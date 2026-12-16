@@ -216,7 +216,8 @@ case against the old 0.0698 pairs.
   loop (`onConnect` called once): both cases fail there and pass with the fix. The centre press sliding 11 px passes at the
   base and after, as it should (round 1's rule holds). In `flow-canvas.test.ts`, the cases that tell the rules apart (4 px
   with the mouse's slop, a release at its step's centre, beyond both over empty canvas) fail at the base. The two press
-  cases (3 px and 5 px) pass at the base too, so they are not claimed as red.
+  cases (3 px and 5 px) pass at the base too, so they were measured against a mutant instead: with the slop line removed
+  from `linkRelease`, those two fail, and so do the mouse and finger diagram cases (four in all).
 - **The dead drag (F2).** At the base, a pointer drag whose outcome leaves the draft left the status line empty and Escape
   was prevented: the case fails there and passes with the fix. `escapeEnds` written as "a wire or an open link is set" (the
   old shape, which does not ask whether the outcome is still there): the wire-gone case and the dead-link case fail. The
@@ -350,6 +351,9 @@ keeps. Left as follow-ups:
   `connectTarget(doc, w, to)` predicate beside `pressMeans`. No second writer and no outward import come of leaving them.
 - **F7:** the generator's status step-down moves in 0.005 steps, so "the largest distance that still fits" is found to
   0.005. No palette uses the step-down today (`D9805` is empty).
+- The round's task review: the drag's words show from the press, before the pointer moves, because the link is set at
+  pointerdown. A plain mouse click on a handle therefore says the release words, then the waiting words. That follows F6 as
+  ruled; if the status line proves noisy, the drag words could wait until the pointer leaves its slop.
 
 **Not this wave's:** the settings catalogue's hand list of Settings doors (`settings-catalogue-census.test.ts`) does not
 take the hide door, because it is a Flows-list preference, not a Setting. The palette words guard in

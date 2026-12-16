@@ -243,9 +243,9 @@ export function FlowDiagram(p: {
         const r = linkRelease(p.doc, { x: was.sx, y: was.sy }, { x: was.ox, y: was.oy }, pointAt(ev), was.touch ? TOUCH_SLOP : DRAG_SLOP);
         linkDragged.current = r.kind !== 'press';
         if (r.kind === 'press') {
-          // A release inside the handle's own circle, or within the pointer's slop of its press, is no drag. A tap that wobbled had its touchmove held and may fire no
-          // click: it presses here, and the click that may follow is spent (`tapAt`), so one tap is one press. A mouse leaves
-          // it to the click that follows.
+          // A release inside the handle's own circle, or within the pointer's slop of its press, is no drag. A tap that
+          // wobbled had its touchmove held and may fire no click: it presses here, and the click that may follow is spent
+          // (`tapAt`), so one tap is one press. A mouse leaves it to the click that follows.
           if (was.touch) { tapAt.current = Date.now(); toggle(was); }
           return;
         }

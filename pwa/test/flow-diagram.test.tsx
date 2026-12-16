@@ -857,6 +857,8 @@ describe('the flow diagram: connecting steps', () => {
     rerender(<FlowDiagram doc={gone} selected={null} onSelect={onSelect} onConnect={onConnect} onMove={() => {}} />);
     expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
     expect(container.querySelector('.flow-link-line')).toBeNull();
+    // The effect has cleared the drag before this Escape, so the diagram's old `wire === null` guard would pass here too
+    // (an equivalent mutant, measured). The guard's own pin is `escapeEnds` in flow-canvas.test.ts.
     expect(fireEvent.keyDown(step(verify), { key: 'Escape' }), 'not prevented').toBe(true);
     expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
     expect(onConnect).not.toHaveBeenCalled();
