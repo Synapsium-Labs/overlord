@@ -4,23 +4,24 @@
 
 **Goal:** The fleet list leads with programmes, repositories inside them, and answers at a glance which coordinators need the operator, which programmes are stalled, how close each is to done and how much it has done (desktop-polish completion plan Task 6q, ticket `left-panel-programme-first`).
 
-**Architecture:** One new pure model, `programmePanel` (L1), composes what already exists. The rows are the board's: one per open programme, from `openCards` (the owner the Runs board already uses). Placement stays `fleetTree`'s (unchanged): the panel takes the WHOLE tree and only lifts whole subtrees out of it into a programme, so every row left behind keeps the card and the parent the full tree gives it. The box-and-members step Instrument's Status view runs is lifted out of `statusView` into `fleetBoxes`, so both skins read one derivation of a coordinator's members. The bar and the count read the one fleet-wide programmes read the board owns (`usePrograms`, `GET /api/programmes`: waves done, current wave, wave count), held by the fleet list in a context of its own, outside the chrome's memoised value; before it lands, or from an older server, they keep the waves the box shows today. No server change, no change to `pwa/src/lib/api.ts`.
+**Architecture:** One new pure model, `programmePanel` (L1), composes what already exists. The rows are the board's: one per open programme, from `openCards` (the owner the Runs board already uses). Placement stays `fleetTree`'s (unchanged): the panel takes the WHOLE tree and only lifts rows out of it into a programme or Needs you, then rebuilds each rest card's group facts from the sessions left in it with the existing grouping step, so every row left behind keeps the card and the parent the full tree gives it and every card fact reads what is left. The box-and-members step Instrument's Status view runs is lifted out of `statusView` into `fleetBoxes`, so both skins read one derivation of a coordinator's members, and both skins draw the panel's programme rows. The bar and the count read the one fleet-wide programmes read the board owns (`usePrograms`, `GET /api/programmes`: waves done, current wave, wave count), held once per fleet screen in a context of its own, outside the chrome's memoised value; before it lands, or from an older server, they keep the waves the box shows today. No server change, no change to `pwa/src/lib/api.ts`.
 
 **Tech Stack:** TypeScript, React, the PWA's vitest (jsdom) suites, the Chrome browser suite (`vitest.browser.config.ts`), `@overlord/ui` primitives.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-session-overview-card-design.md` §2.6 "The left panel, next"; goal change 134 (the operator, 2026-11-30) in `docs/superpowers/programs/desktop-polish.md`; completion plan `docs/superpowers/plans/2026-11-23-desktop-polish-completion.md` Task 6q; the ledger entry "2026-12-15: the closeout reconciliation begins". Rulings on this plan: coordinator calls 5802 and 5803 (revision 2).
+**Spec:** `docs/superpowers/specs/2026-11-29-session-overview-card-design.md` §2.6 "The left panel, next"; goal change 134 (the operator, 2026-11-30) in `docs/superpowers/programs/desktop-polish.md`; completion plan `docs/superpowers/plans/2026-11-23-desktop-polish-completion.md` Task 6q; the ledger entry "2026-12-15: the closeout reconciliation begins". Rulings on this plan: coordinator calls 5802 and 5803 (revision 2), 5809 and 5810 (revision 3).
 
 ## Global Constraints
 
-- One model decides each row's card and parent for both skins (`fleetTree`, D-5527). Programmes become the top level through it and through the box model, never through a second placement rule: the panel moves whole subtrees of the full tree, and never runs `fleetTree` over part of the fleet.
-- One row per open programme, from `openCards` (`pwa/src/screens/usePrograms.ts`), whatever its coordinator's state: alive, measured dead, archived, released or missing, and a coordinator's second programme too.
+- One model decides each row's card and parent for both skins (`fleetTree`, D-5527). Programmes become the top level through it and through the box model, never through a second placement rule: the panel lifts rows out of the full tree, and never runs `fleetTree` over part of the fleet.
+- One row per open programme, from `openCards` (`pwa/src/screens/usePrograms.ts`), whatever its coordinator's state: alive, measured dead, unknown, archived, released or missing, and a coordinator's second programme too, in both skins.
 - A session with no programme renders where it does today: on its project card, now inside a quiet group. A row in no programme that asks the operator is drawn in Needs you, as the Status view already draws it.
 - The bar and the count read the programmes read the board already owns (`usePrograms`). No new server field, no per-programme read, no edit to `pwa/src/lib/api.ts` (held under claim 11018), and no progress value in the fleet chrome's memoised value.
-- Box hues (`fleetHues`), the stall words (`movementWords`, `motionState`) and the Needs-you meaning (`boxNeeds`, `operatorAsk`, `programmeWaitingCount`) keep their one definition; this plan extends them and copies none.
+- Box hues (`fleetHues`), the stall words (`movementWords`, `motionState`), the coordinator's presence words (`coordinatorGoneOf`, `coordinatorFactWord`) and the Needs-you meaning (`boxNeeds`, `operatorAsk`) keep their one definition; this plan extends them and copies none. `pwa/src/fleet/runWords.ts` is read, not edited (it is under another wave's claim).
 - A fold never hides an operator-facing row (the rollup's rule 5, D-6088), a stalled programme, or the session the operator has open.
-- Pictures in this plan, the tests and the PR use neutral fixtures only: projects `project-a`, `project-b`, `project-c`, lane `lane-a`, programmes `billing`, `search-index`, `port-api`.
+- Pictures in this plan, the tests and the PR use neutral fixtures only: projects `project-a`, `project-b`, `project-c`, lane `lane-a`, programmes `billing`, `search-index`, `port-api`, `docs-sweep`.
 - Every test and typecheck runs through `ccrc test -- <command>` from inside `pwa/`, with the package's own binary (`./node_modules/.bin/vitest run --maxWorkers=2 …`, `./node_modules/.bin/tsc …`), in the foreground; never a bare global runner.
 - Each new rule gets a case that is red before the change, and a mutation proof (`mutation-run.py`, the coordinator references' tool) that removing the rule turns a named case red. Red and green evidence go in the task note.
+- Before the first edit of each task, read the claims again (`ccrc-api claims list --project ccrc-pwa`) and claim only the files that task changes.
 
 ## What the panel looks like
 
@@ -36,8 +37,7 @@ Needs you · 2
  ┃ ◐ plain-c      needs you · a permission     project-c
 Programmes · 3
  ┃ ⚙ search-index                             wave 4
- ┃   project-a
- ┃ ○ coordinator gone                         no move 2h 10m
+ ┃   project-a · coordinator gone              no move 2h 10m
  ┃ ⚙ port-api                                 ▓▓▓▓▓▓░░ 6 of 8 waves done
  ┃   project-b
  ┃ ● coord-p      working                     moved just now
@@ -46,18 +46,21 @@ Programmes · 3
 ▸ Not in a programme · 1
 ```
 
+`search-index` reads "coordinator gone" because the server's verdict on its newest open run says so (`coordinatorGoneOf`); a coordinator that is only missing from the fleet list reads its measured word, or its name, never "gone".
+
 Opened, the quiet group holds today's project cards with only the rows no programme draws, then the existing "projects with no sessions" disclosure. A phone draws the same order in one column; the kicker wraps (title and chip, then the bar and its words, then the repositories).
 
-Instrument keeps its Status view's groups (Needs you, Programmes, then the buckets over rows in no programme), which already lead with programmes; its boxes gain the same bar, words and repositories. Its Project mode keeps today's cards by repository, as an explicit choice.
+Instrument keeps its Status view's groups (Needs you, Programmes, then the buckets over rows in no programme); its Needs you and Programmes groups now hold every open programme, the orphaned and second ones included, and its boxes gain the same bar, words and repositories. Its Project mode keeps today's cards by repository, as an explicit choice.
 
 ## What each row reads
 
 | Fact | Question | Read from (already fetched) | Rule |
 |---|---|---|---|
 | Which programmes have a row | 1, 2 | `openCards(runs, null)` over the live runs frame: one per programme with an open run | Task 4 |
-| Group (Needs you / Programmes) | 1 | the programme's state: a led programme's box state (`boxState` over `boxNeeds`, `operatorAsk`); otherwise needs when `programmeWaitingCount` > 0 or one of its workers asks, else `motionState` | Task 4 |
-| Order within a group | 1, 2 | `boxOrder`'s ranks: needs, stalled, moving and paused; longest quiet first | unchanged ranks |
+| Group (Needs you / Programmes) | 1 | the one needs rule (`programmeNeeds`): a row it draws or a session bound to its open runs asks; else `motionState` | Task 4 |
+| Order within a group | 1, 2 | `programmeOrder`: `boxRank`, then the oldest known last move first, then title | Task 4 |
 | Stall word | 2 | `movementWords` over the move, `stallQuietMs`, the coord pause (`useBoxClock`) | unchanged |
+| Coordinator words (no box) | 1 | `coordinatorFactWord(coordinatorGoneOf…)` over its newest open run and `coordinatorPresence` | Task 4 |
 | Waiting chip | 1 | `programmeWaitingCount` over the `waiting` frame | unchanged |
 | Bar and count | 3, 4 | the programme's `ProgrammeRow` in `usePrograms`' answer: `waves.done` of `waveOf`; else the frame's waves (`progressWords`) | Task 2 |
 | Repositories | — | the programme's open runs' `project`, the box's own project first | Task 3 |
@@ -66,46 +69,22 @@ Instrument keeps its Status view's groups (Needs you, Programmes, then the bucke
 ## Review Focus
 
 - A fleet with no open programme (most installs) must draw exactly today's list: no group heads, no quiet group (Task 6, case `no programme: today's cards, byte for byte`).
-- Every row of the full tree is drawn exactly once, and a row left in the quiet group keeps the card, depth and parent the full tree gives it (Task 4, property case `the panel partitions the full tree`), including a dead coordinator's pending spawn (`a dead coordinator's spawn goes with its head`).
-- A programme whose coordinator is gone, archived, released or missing, and a coordinator's second programme, has a row, ranked by its own stall (Task 4, `an orphaned programme has a row`, `a second programme has a row`).
-- A stored fold never hides a stalled programme, an asking row or the open session (Task 6, `a stalled programme shows through a closed Programmes fold`, `an asking row is in Needs you`, `the open session holds the quiet group open`).
+- Every row of the full tree is drawn exactly once, a row left in the quiet group keeps the card, depth and parent the full tree gives it, and a rest card's facts read only what is left in it (Task 4, `the panel partitions the full tree`, `a card emptied by the panel goes to the no-sessions section`, `a card whose asking row moved is not held`).
+- A programme whose coordinator is gone, unknown, archived, released or missing, and a coordinator's second programme, has a row in both skins, ranked by its own stall and needs, worded by the measured presence (Task 4 and Task 4b).
+- A stored fold never hides a stalled programme, an asking row or the open session (Task 4, `kept through a closed fold`; Task 6, `a stalled programme shows through a closed Programmes fold`, `the open session holds the quiet group open`).
 - A programmes read that has not landed, fails, comes from an older server, or answers an ending for a programme the frame still holds open must leave the waves readout as it is today, never a zero bar (Task 2, `no row: frame waves`, `ended row: frame waves`).
 
 ---
 
-### Task 1: Lift the box-and-members step out of `statusView` (`fleetBoxes`)
+### Task 1: Lift the box-and-members step out of `statusView` (`fleetBoxes`) — DONE
 
-A move, characterization first. Today's Status view behaviour is the pin: `test/status-groups.test.ts` and `test/status-programmes.test.tsx` stay green unchanged through the move commit. (Go given in call 5803; building.)
+Built as a pure move (commit `50be0297e0`): the two Status view suites pass the same 57 cases before and after; `test/programme-panel.test.ts` holds the `fleetBoxes` cases.
 
-**Files:**
-- Create: `pwa/src/fleet/programmePanel.ts`
-- Modify: `pwa/src/fleet/statusGroups.ts` (`statusView` calls `fleetBoxes`)
-- Test: `pwa/test/programme-panel.test.ts`
-
-**Interfaces:**
-- Produces, in `programmePanel.ts`:
-  ```ts
-  export interface BoxMember { readonly session: FleetSession; readonly hue: ProgHue | undefined }
-  export interface FleetBox {
-    readonly view: ProgrammeBoxView; readonly state: BoxState; readonly project: string;
-    /** Every member: its children on its own card, then its far workers, each in its card's order. Empty for a gone box. */
-    readonly members: readonly BoxMember[];
-    readonly gone: boolean;
-  }
-  export function fleetBoxes(
-    tree: readonly FleetTreeGroup[], coordOf: (id: string) => FleetSession | null, frameSeen: boolean, clock: BoxClock,
-  ): { readonly boxes: readonly FleetBox[]; readonly drawn: ReadonlySet<string> }
-  ```
-  `boxes` in `boxOrder`; `drawn` is every head and every member id. `BoxClock` and `NO_CLOCK` move here from `statusGroups.ts` and are re-exported there, so no importer changes.
-
-- [ ] **Step 1: Run the two Status view suites on the unchanged tree and record the counts.** `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/status-groups.test.ts test/status-programmes.test.tsx` — PASS.
-- [ ] **Step 2: Write `fleetBoxes` cases** in `programme-panel.test.ts` over a fixture built with `fleetTree`: a box's members are its own-card children then its far workers in card order; a gone box (its coordinator's presence `dead`) has `members: []` and its workers are not in `drawn`; `drawn` holds every head; a coordinator that claims no open run has no box; boxes in `boxOrder`. Run: FAIL (`fleetBoxes` is not exported).
-- [ ] **Step 3: Move the computation** (the `cards`, `heads`, `gone`, `members` and state lines of `statusView`) into `fleetBoxes` unchanged; `statusView` keeps only its tray filter (`operatorAsk` or selected) and its groups. Run Step 1's command and the new file: PASS, counts equal.
-- [ ] **Step 4: Commit** `refactor(fleet): lift the box-and-members step out of the Status view (left-panel-programme-first)`.
+**Interfaces (produced):** in `pwa/src/fleet/programmePanel.ts`, `BoxMember { session, hue }`, `FleetBox { view, state, project, members, gone }`, `fleetBoxes(tree, coordOf, frameSeen, clock): { boxes, drawn }`, `BoxClock`, `NO_CLOCK`; `statusGroups.ts` re-exports `BoxClock`.
 
 ### Task 2: Progress from the programmes read (`programmeProgress`)
 
-Revised by call 5802: no plan read. The count and the bar read the board's own programmes read; the Work map's words are not touched.
+Revised by call 5803: no plan read. The count and the bar read the board's own programmes read; the Work map's words are not touched.
 
 **Files:**
 - Modify: `pwa/src/fleet/programmeBoxes.ts` (beside `progressWords`)
@@ -113,12 +92,12 @@ Revised by call 5802: no plan read. The count and the bar read the board's own p
 
 **Interfaces:**
 - Produces: `export function programmeProgress(row: ProgrammeRow | undefined, frame: ProgrammeBoxView['progress']): { text: string; share: number | null } | null` in `programmeBoxes.ts`.
-  - `row` present, `row.ending === null`, `row.waveOf > 0`: `text = '<done> of <waveOf> waves done'` (`1 of 8 waves done` singular-safe: the noun stays `waves`, as `progressWords` writes it), `share = min(1, waves.done / waveOf)`; with `waves.failed > 0` the text adds ` · <failed> failed`.
+  - `row` present, `row.ending === null`, `row.waveOf > 0`: `text = '<done> of <waveOf> waves done'`, `share = min(1, waves.done / waveOf)`; with `waves.failed > 0` the text adds ` · <failed> failed`.
   - `row` present, `ending === null`, no `waveOf`, `waves.done > 0`: `text = '<done> waves done'` (`1 wave done` for one), `share = null`.
   - Otherwise (`row` undefined: not landed, failed, older server, or the read has no row for the slug; an ending set while the frame holds an open run; no declared total and nothing done): `progressWords(frame)` unchanged.
   - The row is the ANSWER's row for the slug (`answer.programmes`), never `openCards`' derived stand-in, whose `done` reads zero for unknown.
 
-- [ ] **Step 1: Write the failing cases:** `row: 3 of 8 waves done` (`waves.done = 3`, `waveOf = 8` → text `3 of 8 waves done`, share 0.375); `row with a failure` (`· 1 failed`); `the clamp` (`done = 9`, `waveOf = 8` → share 1); `row, no total` (`done = 2` → `2 waves done`, share null; `done = 1` → `1 wave done`); `no row: frame waves` (row undefined, frame `{wave: 3, waveOf: 6}` → `3/6 waves`, 0.5); `ended row: frame waves` (ending set → `3/6 waves`); `empty row: frame waves` (no `waveOf`, `done = 0` → frame words); `no row, no wave: null`. Run: FAIL.
+- [ ] **Step 1: Write the failing cases:** `row: 3 of 8 waves done` (share 0.375); `row with a failure` (`· 1 failed`); `the clamp` (`done = 9`, `waveOf = 8` → share 1); `row, no total` (`2 waves done`, share null; `1 wave done`); `no row: frame waves` (`3/6 waves`, 0.5); `ended row: frame waves`; `empty row: frame waves`; `no row, no wave: null`. Run: FAIL.
 - [ ] **Step 2: Implement.** Run the new cases and `test/programme-box*.test.ts*`: PASS.
 - [ ] **Step 3: Commit** `feat(fleet): a programme's progress from the board's programmes read, the frame's waves before it`.
 
@@ -133,7 +112,8 @@ No ticket-level share is proposed: waves done of declared waves answers "how clo
 **Interfaces:**
 - Produces: `export function reposOf(runs: readonly RunSummary[], first: string | null): readonly string[]` — the distinct `project` of the runs, `first` first when it is among them, the rest in alphabetical order.
 - Produces: `ProgrammeBoxView.repos = reposOf(<every run the box claims, here and far>, <its card's project>)`.
-- Produces: `export const reposWords = (repos: readonly string[], except: string | null): string | null` — the repositories less `except`, joined by ` · `; null when none is left. The panel passes `except = null` (it keeps the box's own project, call 5803); the Status view and a box drawn on its own project card pass that card's project, which their kicker already names.
+- Produces: `export const reposWords = (repos: readonly string[], except: string | null): string | null` — the repositories less `except`, joined by ` · `; null when none is left.
+- Which list each surface draws: a led programme in the panel and in the Status view draws `reposOf(card.open, box.project)` (its OWN programme's runs, the box's project first) with `except = null` (call 5803 keeps the box's own project); a box drawn inside its own project card (today's Refined card, Instrument's project mode) draws `view.repos` with `except` = that card's project, which the card already names; a second or orphan programme draws `reposOf(card.open, null)` with `except = null`.
 
 - [ ] **Step 1: Write the failing cases:** a box on `project-a` claiming runs in `project-b` and `project-a` → `['project-a', 'project-b']`; a box whose runs are all in `project-c` → `['project-c']`; `reposOf` of runs in `project-c`, `project-b` with `first = null` → `['project-b', 'project-c']`; `reposWords(['project-a','project-b'], 'project-a')` → `'project-b'`; `reposWords(['project-a'], 'project-a')` → null; `reposWords(['project-a','project-b'], null)` → `'project-a · project-b'`. Run: FAIL.
 - [ ] **Step 2: Implement.** Run `test/programme-box.test.ts`, `test/programme-box-card.test.tsx`, `test/status-*.test.ts*`: PASS.
@@ -144,71 +124,118 @@ No ticket-level share is proposed: waves done of declared waves answers "how clo
 **Files:**
 - Modify: `pwa/src/fleet/programmePanel.ts`
 - Modify: `pwa/src/fleet/rollup.ts` (export the worker fold)
+- Modify: `pwa/src/fleet/programmeBoxes.ts` (export `boxRank`; export the private `lead` as `leadFacts`)
 - Test: `pwa/test/programme-panel.test.ts`
 
 **Interfaces:**
-- Consumes: `fleetBoxes` (Task 1), `fleetTree`'s full tree, `CardProgramme` (type only, from `usePrograms.ts`; the caller runs `openCards`), `motionState`, `boxOrder`'s ranks, `operatorAsk`, `RollupPrefs`.
-- Produces: `rollup.ts` exports `foldChildren` (unchanged body) as `export function foldRows(rows: readonly FleetRow[], open: ReadonlySet<string>, selectedId: string | null): RolledRow[]`; `rollupCard` calls it.
+- Consumes: `fleetBoxes` (Task 1), `fleetTree`'s full tree, `groupFleet` (the grouping step, for the rest cards' facts), `CardProgramme` (type only, from `usePrograms.ts`; the caller runs `openCards`), `motionState`, `operatorAsk`, `workerOf`, `cardAbroad`, `coordinatorPresence`, `coordinatorGoneOf`, `coordinatorFactWord`, `selectionHolder`, `RollupPrefs`.
+- Produces in `programmeBoxes.ts`: `export const boxRank = (s: BoxState): number => RANK[s]`, which `boxOrder` reads (the rank table stays the one copy); `export function leadFacts(runs: readonly RunSummary[]): LeadFacts` (today's private `lead`, unchanged, so a programme with no box reads the same progress, waiting and title a box reads).
+- Produces in `rollup.ts`: `foldChildren` (unchanged body) exported as `export function foldRows(rows: readonly FleetRow[], open: ReadonlySet<string>, selectedId: string | null): RolledRow[]`; `rollupCard` calls it.
 - Produces, in `programmePanel.ts`:
   ```ts
   export type PanelProgrammeKind = 'led' | 'second' | 'orphan';
+  /** What a programme with no box view draws in its kicker (Task 6's `BoxKicker`). */
+  export interface ProgrammeKickerFacts {
+    readonly slug: string; readonly title: string; readonly hue: ProgHue | undefined;
+    readonly frame: ProgrammeBoxView['progress'];            // leadFacts(card.open).progress
+    readonly waiting: ProgrammeBoxView['waiting'];           // leadFacts(card.open).waiting
+    readonly repos: readonly string[];
+    /** second: `coordinated by <id>, under <lead title>`. orphan: `coordinator <coordinatorFactWord>` when it answers,
+     *  else `coordinated by <claimedBy>`; null for led. */
+    readonly coordinatorWords: string | null;
+  }
   export interface PanelProgramme {
-    readonly card: CardProgramme;            // the board's card: slug, title, open runs
+    readonly card: CardProgramme;
     readonly kind: PanelProgrammeKind;
-    /** led: the box whose lead programme this is. second: the box that leads another of its coordinator's programmes. orphan: null. */
+    /** led: the box whose lead programme this is (live or dead head). second: the box that leads another of its
+     *  coordinator's programmes. orphan: null. */
     readonly box: FleetBox | null;
     readonly state: BoxState;
-    /** The head's card in the full tree (led only): the row renderer's context. */
+    /** The move it sorts and stalls by: led `box.view.lastMoveAt` (every run its coordinator claims, the move `boxState`
+     *  reads); otherwise `card.row.lastMoveAt`. */
+    readonly lastMoveAt: number | null;
+    readonly kicker: ProgrammeKickerFacts;
+    /** led: the head's card in the full tree, the row renderer's context. Else null. */
     readonly treeCard: FleetTreeGroup | null;
-    /** led: the head's row, its whole subtree on its card (sessions and spawns), then its far members, folded by `foldRows`. Else []. */
+    /** led: the head's row and its whole subtree on its card (sessions and spawns, depth 1), then, for a live box, its far
+     *  members at depth 1, folded together by `foldRows` (so the footer's count includes them). Else []. */
     readonly rows: readonly RolledRow[];
     /** led: `box.view.abroad` less every run whose worker is drawn in `rows`. Else []. */
     readonly abroad: readonly RunSummary[];
-    readonly repos: readonly string[];       // reposOf(card.open, box?.project ?? null)
   }
-  export interface PanelLone { readonly project: string; readonly rows: readonly FleetRow[] } // an asking rest row and its subtree
   export interface ProgrammePanel {
     /** 'projects' when no open programme: the list is today's, unchanged. */
     readonly lead: 'programmes' | 'projects';
     readonly needs: readonly PanelProgramme[];
-    /** Rows in no programme that ask the operator, each with its subtree, in the tree's order (decision 6, call 5802). */
-    readonly needsLone: readonly PanelLone[];
+    /** Rows in no programme that ask the operator, each lifted alone, in the tree's order (decision 6, call 5803). */
+    readonly needsLone: readonly { readonly project: string; readonly row: FleetRow }[];
     readonly programmes: readonly PanelProgramme[];
-    /** The full tree less every subtree drawn above. Every row keeps its card, depth and parent. */
+    /** What a closed Programmes fold still draws: every stalled programme and any programme drawing the open session. */
+    readonly programmesKept: readonly PanelProgramme[];
+    /** The full tree less every lifted row, each card's group facts rebuilt from the sessions left in it. */
     readonly rest: readonly FleetTreeGroup[];
     readonly restCount: number;                // the rest's live rows at depth 0
-    /** The open session is in the rest: the quiet group is held open. */
+    /** The open session is anywhere in the rest, its Released and Archived folds included (`selectionHolder`). */
     readonly restHeld: boolean;
   }
   export function programmePanel(
-    cards: readonly CardProgramme[], tree: readonly FleetTreeGroup[], boxes: ReturnType<typeof fleetBoxes>,
-    waiting: (slug: string) => number, clock: BoxClock, prefs: RollupPrefs, selectedId: string | null,
+    cards: readonly CardProgramme[], sessions: FleetSession[], projects: readonly string[], acks: Acks,
+    tree: readonly FleetTreeGroup[], boxes: ReturnType<typeof fleetBoxes>,
+    coordOf: (id: string) => FleetSession | null, frameSeen: boolean,
+    clock: BoxClock, prefs: RollupPrefs, selectedId: string | null,
   ): ProgrammePanel
+  export function programmeNeeds(drawn: readonly FleetSession[], bound: readonly FleetSession[]): boolean
+  export function programmeOrder(a: PanelProgramme, b: PanelProgramme): number
   ```
 - The rules, each with its case:
-  - **Kind.** A programme is `led` when a box's lead slug (`box.view.slug`) is it; `second` when a box claims one of its open runs and leads another (`box.view.more > 0`); else `orphan` (no box: the coordinator is archived, released or missing). A gone box (measured dead) still leads its programme: `led`, its head drawn.
-  - **What a led programme draws.** The head's row and its whole subtree on its card in the FULL tree (its depth-1 rows, sessions and spawns, in the tree's order), then, for a live box only, its far members (`box.members` not on its card). A gone box draws its head and its subtree on its card, and no far rows: its far workers stay in the rest with the orphan marker. This is the change to how Refined draws a dead coordinator's workers (named in the task note): today they sit on the head's project card under the head; now they sit under the head in its programme's row, with the same orphan marker.
-  - **Second and orphan programmes draw no session row**: a second programme's kicker names its coordinator and the programme it is drawn under; an orphan's names `coordinator gone`; their workers stay where the tree puts them.
-  - **State.** led: `box.state`. Otherwise `needs` when `waiting(slug) > 0` or a session bound to one of its open runs asks (`operatorAsk`), else `motionState(card.row.lastMoveAt, clock.now, clock.quietMs, clock.paused)`. Ordered by `boxOrder`'s ranks, then the longest quiet first; ties by title.
-  - **Needs-lone.** A rest row at depth 0 that asks the operator is lifted with its subtree into `needsLone`; a depth-1 rest row that asks is lifted alone (its parent stays). The Status view draws the same rows in its Needs you group.
-  - **Rest.** The full tree, each card's `rows` less every lifted row; a card's `abroad` less runs a live drawn head claims; a card left with no live row goes, as `splitNoSessions` decides today, to the no-sessions section (hence decision 7's title). `fleetTree` is never re-run.
+  - **Kind.** `led` when a box's lead slug (`box.view.lead.slug`) is the programme; `second` when a box claims one of its open runs and leads another; else `orphan` (no box: the coordinator is archived, released, missing, or a row nested under another coordinator's run). A gone box (measured dead) still leads its programme: `led`, its head drawn.
+  - **What a led programme draws.** The head's row and its whole subtree on its card in the FULL tree (its depth-1 rows, sessions and spawns, in the tree's order); then, for a live box only, its far members (`box.members` not on its card), at depth 1; the fold (`foldRows`) runs over the lot, so the summary row and the footer count far members too. A gone box draws its head and its subtree on its card, and no far rows: its far workers stay in the rest with the orphan marker. This is the change to how Refined draws a dead coordinator's workers (named in the task note): today they sit on the head's project card under the head; now they sit under the head in its programme's row, with the same orphan marker.
+  - **Second and orphan programmes draw no session row**; their kicker reads `ProgrammeKickerFacts`. An orphan's coordinator words come from `coordinatorFactWord(coordinatorGoneOf(newest open run, presence), presence)` with `presence = coordinatorPresence(run.claimedBy, coordOf(run.claimedBy), frameSeen)`: "coordinator gone" only when that reads gone; an unknown presence with no server verdict answers null, and the kicker then names the coordinator (`coordinated by <claimedBy>`).
+  - **The one needs rule** (`programmeNeeds`), for every kind and both skins: needs when a session among the rows the programme draws asks (`operatorAsk`), or a session bound to one of its open runs (`workerOf`) asks. A led live box reads exactly today's `boxNeeds` plus its members; a led gone box now reads its own-card workers too (blocker 2 of call 5809); a second or orphan programme reads its bound sessions.
+  - **State.** `needs` by the one rule, else `motionState(lastMoveAt, clock.now, clock.quietMs, clock.paused)`; a led box reads `boxState` with the one rule's answer, which is the same function.
+  - **Order** (`programmeOrder`): `boxRank(state)`; then, within a rank, programmes whose move is known before those whose move is not, the oldest move first; then title (`localeCompare`).
+  - **Kept through a closed fold.** `programmesKept` = the Programmes group's stalled programmes, and any of its programmes whose `rows` hold the open session, in `programmeOrder`. Decided here, not in the list.
+  - **Needs-lone.** A rest row that asks the operator is lifted alone into `needsLone`. No subtree arm: a row with children in the full tree is a box's head (every coordinator row that claims an open run is one), and every head is drawn by a programme, so a rest row has no child; the property case asserts it.
+  - **Rest.** For each tree card: its rows less every lifted row; its `abroad` less the runs any drawn programme lists, through `cardAbroad` over every drawn box's view, whatever the head's presence; then its group facts (`sessions`, `attention`, `busy`, `unseen`, `pin`, `stranded`, `archived`, `released`, `elsewhere`) rebuilt by running `groupFleet` once over the sessions left in the rest (the sessions not lifted) and the same `projects` and `acks`, each card keeping the tree's `rows`, `runs`, `claimed` and `hues`. A card left with no live session goes, as `quietCard` and `splitNoSessions` decide today, to the no-sessions section; a card whose asking row moved to Needs you reads `attention` false and is not pinned open. `fleetTree` is never re-run.
+- [ ] **Step 0: Read the claims; claim** `programmePanel.ts`, `rollup.ts`, `programmeBoxes.ts`, `programme-panel.test.ts`.
 - [ ] **Step 1: Write the failing cases** over full-tree fixtures:
   - `no programme: lead projects` — no open run: `lead === 'projects'`, `rest` deep-equals the tree.
-  - `the panel partitions the full tree` — a property case over a generated fleet (several coordinators alive, dead and missing; workers here and far; pending spawns; asking rows; plain rows): every row of the tree is drawn exactly once across `needs`, `programmes`, `needsLone` and `rest`, and every rest row has the card, depth and parent (the row above it at depth 0) the full tree gives it.
-  - `a dead coordinator's spawn goes with its head` — a dead head with a pending spawn on its card: the spawn is in its programme's `rows` under the head, not lost and not in the rest.
-  - `a far worker of a live head is drawn once`; `a far worker of a dead head stays in the rest`.
-  - `an orphaned programme has a row` — runs claimed by a coordinator that is no row: `kind 'orphan'`, ranked stalled first when quiet past the threshold, its workers in the rest.
-  - `a second programme has a row` — one coordinator claims `billing` (3 runs) and `docs-sweep` (1 run): `billing` is `led` with the head, `docs-sweep` is `second` with `box` set and no rows.
-  - `needs and programmes split by state`; `stalled is a programme, not Needs you`.
-  - `an asking plain row is in Needs you` — lifted into `needsLone`, gone from its rest card, and its card stays for its other rows.
-  - `a session abroad` — a plain session working away from its home card stays where the tree puts it.
-  - `the tray folds as a card's does` — four workers fold into one summary unless `prefs.openChildren` names the head; an asking worker stays drawn.
-  - `restHeld` true exactly when `selectedId` is a rest row.
+  - `the panel partitions the full tree` — a property case over generated fleets (coordinators alive, dead, unknown and missing; a coordinator nested under another's run; workers here and far; pending spawns; asking rows; plain rows): every tree row is drawn exactly once across `needs`, `programmes`, `needsLone` and `rest`; every rest row keeps its card, depth and parent; no rest row has a child lifted away.
+  - `a card emptied by the panel goes to the no-sessions section` — a card holding only a far worker of a live box: `splitNoSessions(rest, …)` lists it in the section.
+  - `a card whose asking row moved is not held` — its rest card reads `attention` false, `rollupCard(...).pinnedOpen` false, and `selectionHolder` does not name it.
+  - `a dead coordinator's spawn goes with its head` — the spawn is in its programme's `rows` under the head.
+  - `a dead coordinator's asking worker makes its programme need you` — a gone head whose own-card worker asks: the programme is in `needs`.
+  - `a far worker of a live head is drawn once`; `a far worker of a dead head stays in the rest`; `a dead head's far run is drawn once` (its rest card's `abroad` drops it).
+  - `an orphaned programme has a row` — `kind 'orphan'`, ranked stalled first when quiet past the threshold.
+  - `a missing coordinator is not gone` — no fleet row, no server verdict: the kicker names the coordinator, never "coordinator gone"; `a server verdict of gone reads gone` — `coordinatorGone: true` on its newest open run: "coordinator gone".
+  - `a second programme has a row` — one coordinator claims `billing` (3 runs) and `docs-sweep` (1 run): `billing` is `led`, `docs-sweep` is `second`, worded `coordinated by coord-a, under billing`.
+  - `a second programme's needs arm` — its own worker asks: `docs-sweep` is in `needs`; `an orphan's needs arm` likewise.
+  - `stalled is a programme, not Needs you`; `programme order` (rank, known moves oldest first, unknown after, then title).
+  - `kept through a closed fold` — a stalled programme and a moving one holding the open session are in `programmesKept`; a moving one without it is not.
+  - `an asking plain row is in Needs you`; `a session abroad` — a plain session working away from its home card stays where the tree puts it.
+  - `the tray folds as a card's does` — four workers, two of them far, fold into one summary counting four unless `prefs.openChildren` names the head; an asking worker stays drawn.
+  - `restHeld` — true when the open session is a rest row, in a rest card's Released fold, or in its Archived fold; false otherwise.
   Run: FAIL.
-- [ ] **Step 2: Implement.** Run: PASS, and `test/fleetTree.test.ts`, `test/fleet-rollup-render.test.tsx`, `test/status-*.test.ts*` PASS.
+- [ ] **Step 2: Implement.** Run: PASS, and `test/fleetTree.test.ts`, `test/fleet-rollup-render.test.tsx`, `test/status-*.test.ts*`, `test/programme-box*.test.ts*` PASS.
 - [ ] **Step 3: Commit** `feat(fleet): the panel model, one row per programme over the one fleet tree`.
 
-### Task 5: The fleet list holds the board's programmes read
+### Task 4b: The Status view draws every programme (call 5810)
+
+**Files:**
+- Modify: `pwa/src/fleet/statusGroups.ts`
+- Test: `pwa/test/status-programmes.test.tsx`, `pwa/test/status-groups.test.ts`
+
+**Interfaces:**
+- Consumes: `programmePanel`, `programmeNeeds`, `programmeOrder` (Task 4).
+- Produces: `statusView(sessions, tree, acks, selectedId, coordOf, frameSeen, clock = NO_CLOCK, cards: readonly CardProgramme[] = [])`. With no `cards` its answer is today's, field for field.
+- Produces: `StatusViewGroup.programmes: readonly StatusProgramme[]`, with `type StatusProgramme = { kind: 'box'; box: StatusBox } | { kind: 'programme'; programme: PanelProgramme }`: every programme of the group (Needs you, Programmes) in `programmeOrder`, a led one as its `StatusBox`, a second or orphan one as the panel's row. `boxes` keeps the led ones (its readers are unchanged); `count` = `programmes.length + sessions.length`.
+- The Status view keeps its own draws: a led box's tray is its asking or open members, and a gone box's workers are rows of the buckets. Its programme states come from `programmeNeeds` over what it draws plus the bound sessions, so a gone box whose worker asks now reads needs (an intended change from Task 1's pinned case, in its own commit, naming the case).
+- [ ] **Step 0: Read the claims; claim** `statusGroups.ts`, the two Status test files.
+- [ ] **Step 1: Write the failing cases:** `an orphaned programme is in Programmes` (its kicker words, its place by `programmeOrder`); `a second programme is in Programmes`; `an orphan that needs you is in Needs you`; `no cards: today's view` (deep-equal to the answer without `cards`). Run: FAIL.
+- [ ] **Step 2: Implement.** Update Task 1's `a gone box's state reads only its coordinator's ask` case to the one needs rule in its own commit (`test(fleet): a gone box needs you when a worker bound to its runs asks (call 5809)`). Run the Status suites and `test/instrument-list.test.tsx`, `test/w7-bucket-orders.test.ts`: PASS.
+- [ ] **Step 3: Commit** `feat(fleet): the Status view draws every open programme, orphaned and second ones too`.
+
+### Task 5: The fleet screen holds the board's programmes read
 
 **Files:**
 - Create: `pwa/src/fleet/FleetProgrammes.tsx`
@@ -216,8 +243,9 @@ No ticket-level share is proposed: waves done of declared waves answers "how clo
 
 **Interfaces:**
 - Produces: `export function FleetProgrammesProvider({ store, read?, children })`, which calls `usePrograms({ read, live: <the runs frame's active runs>, seen: <runs heard> })` once and provides its `answer` in a context of its own (not the fleet chrome's value); and `export function useFleetProgramme(slug: string): ProgrammeRow | undefined` (undefined outside a provider, with no answer, or with no row for the slug).
-- The list mounts the provider once around itself (Task 6), so one read per run-state change, as the Runs board makes, never one per programme. The Runs board keeps its own `usePrograms`; when both are on screen the console reads `GET /api/programmes` twice per change (named in the task note; sharing the board's holder is a follow-up, not this wave).
-- [ ] **Step 1: Write the failing cases** with a stubbed reader: one read on mount; a frame that moves no run's state → no read; a run's state change → one read; a failed read after a good one keeps the good rows; outside a provider `useFleetProgramme` answers undefined; a leaf reading one slug re-renders on a new answer while a sibling list row does not (render counts). Run: FAIL.
+- Mounted ONCE, by `FleetScreen` (`pwa/src/screens/FleetScreen.tsx`) around the list it draws (`FleetCards`, or the skin's `FleetList`, which in Instrument's project mode draws `FleetCards` inside it), so each skin and mode makes one read per run-state change, never one per programme (Task 6).
+- The console's other holders of that read stay as they are: the Runs board (`RunsScreen`) and the Programme screen (`ProgrammeRuns`). With one of them on screen beside the list, the console reads `GET /api/programmes` twice per change (named in the task note; sharing one holder is a follow-up).
+- [ ] **Step 1: Write the failing cases** with a stubbed reader: one read on mount; a frame that moves no run's state → no read; a run's state change → one read; a failed read after a good one keeps the good rows; outside a provider `useFleetProgramme` answers undefined; a leaf reading one slug re-renders on a new answer while a sibling does not (render counts). Run: FAIL.
 - [ ] **Step 2: Implement.** Run the file and `test/fleet-screen.test.tsx`, `test/fleet-list-memo.test.tsx`: PASS.
 - [ ] **Step 3: Commit** `feat(fleet): the fleet list reads the board's programmes once`.
 
@@ -226,28 +254,29 @@ No ticket-level share is proposed: waves done of declared waves answers "how clo
 **Files:**
 - Modify: `pwa/src/fleet/ProgrammeBox.tsx`, `pwa/src/fleet/programmeBox.css`
 - Create: `pwa/src/fleet/cardRows.tsx` (moved from `ProjectCard.tsx`)
-- Modify: `pwa/src/fleet/ProjectCard.tsx`, `pwa/src/fleet/FleetCards.tsx`, `pwa/src/fleet/foldState.ts`, `pwa/src/fleet/rollup.ts` (`noSessionsTitle`), `pwa/src/fleet/fleet.css`, `pwa/src/skins/instrument/FleetTable.tsx`
+- Modify: `pwa/src/fleet/ProjectCard.tsx`, `pwa/src/fleet/FleetCards.tsx`, `pwa/src/fleet/foldState.ts`, `pwa/src/fleet/rollup.ts` (`noSessionsTitle`), `pwa/src/fleet/fleet.css`, `pwa/src/skins/instrument/FleetTable.tsx`, `pwa/src/screens/FleetScreen.tsx` (mount the provider)
 - Test: `pwa/test/fleet-programme-lead.test.tsx`, `pwa/test/programme-box-card.test.tsx`
 
 **Interfaces:**
 - Produces: `cardRows.tsx` exports `cardRows(ctx: CardRowsContext): CardRows`, with `CardRowsContext` the values `ProjectCard`'s `line`, `rowBody`, `nested`, `summaryLine`, `abroadLine` close over today (project, runs, live sessions, coordOf, frameSeen, roster, poolOf, selectedId, onOpen, onActions, onToggleChildren, nowMs) and `CardRows` those five drawers plus `PendingSpawn`. A move: `ProjectCard` calls it, and its suites pass unchanged in that commit.
-- Produces: `ProgrammeBox` draws `BoxProgress` (a leaf reading `useFleetProgramme(slug)` through `programmeProgress`, so the card's memo holds) in place of `progressWords`, and a `.pg-repos` line (`reposWords(repos, except)`; the panel passes `null`). `.pg-project` keeps its class and meaning. A second or orphan programme draws the same box kicker with no coordinator row: `coordinated by <coordinator>, under <lead title>` or `coordinator gone`.
-- Produces: `FleetCards({ selectedId, onOpen, lead = 'programmes' })`; `FleetTable`'s project mode passes `lead="projects"`. Both mount `FleetProgrammesProvider` once.
+- Produces: `BoxKicker({ facts: ProgrammeKickerFacts, state, except })`, the kicker `ProgrammeBox` draws today (title door, hue, waiting chip, Spec link, stall word), now with `BoxProgress` (a leaf reading `useFleetProgramme(slug)` through `programmeProgress(row, facts.frame)`, so the card's memo holds) and a `.pg-repos` line (`reposWords(facts.repos, except)`), and the coordinator words when `facts.coordinatorWords` is set. `ProgrammeBox` draws it from its view's facts; a second or orphan programme draws it alone. `.pg-project` keeps its class and meaning.
+- Produces: `FleetCards({ selectedId, onOpen, lead = 'programmes' })`; `FleetTable`'s project mode passes `lead="projects"`; its Status mode draws `StatusViewGroup.programmes`, a `programme` entry through `BoxKicker`.
 - Produces in `foldState.ts`: `PROGRAMMES_FOLD_KEY = '::programmes'` (presence means closed; the group starts open) and `NO_PROGRAMME_FOLD_KEY = '::no-programme'` (presence means open; the group starts closed). Neither can name a project (no project name starts with `:`).
 - Produces: `noSessionsTitle(quiet, held, other = false)`, `other` writing `N projects with no other sessions`.
 
 Layout (Refined, `lead === 'programmes'` and `programmePanel(...).lead === 'programmes'`): three sections in this DOM order, each a `section.fleet-lead` with a `BareRow.fleet-lead-head` (chevron, label, ` · count`):
-1. **Needs you** (`statusGroupLabel('attention')`): its programmes, then its lone asking rows (each with its project named), drawn when it has either, held open (`aria-disabled`, the sr-only words Instrument's held head uses).
-2. **Programmes** (`statusGroupLabel('programmes')`), drawn when it has one, open unless `PROGRAMMES_FOLD_KEY` is stored. Closed, it still draws every stalled programme (a stored fold never hides one); its count stays the whole group's.
+1. **Needs you** (`statusGroupLabel('attention')`): its programmes, then the `needsLone` rows (each with its project named), drawn when it has either, held open (`aria-disabled`, the sr-only words Instrument's held head uses).
+2. **Programmes** (`statusGroupLabel('programmes')`), drawn when it has one, open unless `PROGRAMMES_FOLD_KEY` is stored. Closed, it draws `programmesKept` only; its count stays the whole group's.
 3. **Not in a programme** (`restCount`), closed unless `NO_PROGRAMME_FOLD_KEY` is stored or `restHeld`; its body is today's cards over `rest` (`splitNoSessions` over `rest`, the no-sessions section inside it with `other = true`).
 
 A led programme is a `ProgrammeBox` drawn with `cardRows` over its `treeCard` (runs = the card's runs and claimed runs), its tray `trayOf(rows, coordinatorId)`, its `abroad` from the panel. With `lead === 'projects'` from either source the list is today's, unchanged. The view hold (`useHoldView`) key gains one segment, `|#lead:` then each section's open state and each programme's slug and drawn row count; with `lead === 'projects'` the key is today's, byte for byte.
 
 Keyboard order is the DOM order: each group head, then per programme its title door, waiting chip, Spec link, the coordinator row's controls, its tray rows and footer toggle; the lone asking rows; then the quiet group's head, its cards in tree order, the no-sessions toggle. No tab index or roving focus is added.
 
+- [ ] **Step 0: Read the claims; claim** the files above.
 - [ ] **Step 1: Move the row renderer** into `cardRows.tsx`; run `test/project-card.test.tsx`, `test/programme-box-card.test.tsx`, `test/fleet-rollup-render.test.tsx`, `test/fleet-list-memo.test.tsx`: PASS unchanged. Commit `refactor(fleet): the card's row renderer in a module of its own`.
-- [ ] **Step 2: Write the failing kicker cases** in `programme-box-card.test.tsx`: under a provider whose answer has `billing` at 3 done of 8, the kicker reads `3 of 8 waves done` and the bar's width is `38%`; outside a provider it reads `3/6 waves` as today; the repos line reads `project-a · project-b` in the panel and `project-b` on `project-a`'s own card; a second programme's kicker names its coordinator and lead. Run: FAIL. Implement. Run: PASS. Commit `feat(fleet): the box kicker reads the board's progress and names its repositories`.
-- [ ] **Step 3: Write the failing list cases** in `fleet-programme-lead.test.tsx` (Refined `FleetScreen` over `fleetFixture.ts`): `no programme: today's cards, byte for byte` (the list's markup equals the `lead="projects"` render); `group order`; `stalled is a programme, not Needs you`; `a stalled programme shows through a closed Programmes fold`; `an asking row is in Needs you`; `a far worker is drawn once`; `an orphaned programme has a row`; `the quiet group starts closed and remembers`; `the open session holds the quiet group open`; `the view hold` (a run that moves under a held view does not reorder the drawn programmes until release, and the key equals today's with `lead === 'projects'`); `Instrument project mode stays by project`; `keyboard order` (the focusable elements in document order match the list above). Run: FAIL. Implement. Run: PASS. Commit `feat(fleet): Refined's list leads with programmes (left-panel-programme-first)`.
+- [ ] **Step 2: Write the failing kicker cases** in `programme-box-card.test.tsx`: under a provider whose answer has `billing` at 3 done of 8, the kicker reads `3 of 8 waves done` and the bar's width is `38%`; outside a provider it reads `3/6 waves` as today; the repos line reads `project-a · project-b` in the panel and `project-b` on `project-a`'s own card; a second programme's kicker names its coordinator and lead; an orphan's reads `coordinator gone` only with the server's verdict. Run: FAIL. Implement. Run: PASS. Commit `feat(fleet): the box kicker reads the board's progress and names its repositories`.
+- [ ] **Step 3: Write the failing list cases** in `fleet-programme-lead.test.tsx` (Refined `FleetScreen` over `fleetFixture.ts`): `no programme: today's cards, byte for byte` (the list's markup equals the `lead="projects"` render); `group order`; `stalled is a programme, not Needs you`; `a stalled programme shows through a closed Programmes fold`; `an asking row is in Needs you`; `a far worker is drawn once`; `an orphaned programme has a row`; `the quiet group starts closed and remembers`; `the open session holds the quiet group open` (a rest row, and a row in a rest card's Released fold); `the view hold` (a run that moves under a held view does not reorder the drawn programmes until release, and the key equals today's with `lead === 'projects'`); `Instrument project mode stays by project`; `one programmes read in each skin and mode` (a stubbed reader counts one call on mount for Refined, Instrument Status mode and Instrument project mode); `keyboard order` (the focusable elements in document order match the list above). Run: FAIL. Implement. Run: PASS. Commit `feat(fleet): Refined's list leads with programmes (left-panel-programme-first)`.
 - [ ] **Step 4: Run the whole pwa suite** `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2`. A case whose fixture has an open run may now find its programme above the cards in Refined: update each such case to the new place in its own commit, naming the cases and why; any other red is a defect to fix.
 
 ### Task 7: Browser cases, both skins, phone and desk
@@ -256,7 +285,8 @@ Keyboard order is the DOM order: each group head, then per programme its title d
 - Create: `pwa/browser/fleet-programme-lead.browser.test.ts`
 - Modify (only where Task 6 moved Refined's boxes): `pwa/browser/programme-box.browser.test.ts`
 
-- [ ] **Step 1: Write the cases** over the production build (`serveDist`, `openApp`), a fixture of `billing` (coordinator on `project-a`, a worker on `project-b` that asks), `search-index` (its coordinator missing, stalled past the quiet time), `port-api` (declared 8 waves, 6 done) and `docs-sweep` (the `port-api` coordinator's second programme), a plain session on `project-c`, and `/api/programmes` answering those rows. Refined and Instrument (Status mode, its default), each at 390 and 1280: the groups in order; the bar drawn at its share; no sideways scroll; the kicker inside its box; group heads at the 44 px tap floor under a coarse pointer; the quiet group closed and its toggle opening today's cards. With `CCRC_SHOTS` set, one picture per skin and width, outside the work tree.
+- [ ] **Step 0: Read the claims; claim** the two files.
+- [ ] **Step 1: Write the cases** over the production build (`serveDist`, `openApp`), a fixture of `billing` (coordinator on `project-a`, a worker on `project-b` that asks), `search-index` (its newest open run carrying the server's `coordinatorGone: true`, stalled past the quiet time), `port-api` (declared 8 waves, 6 done) and `docs-sweep` (the `port-api` coordinator's second programme), a plain session on `project-c`, and `/api/programmes` answering those rows. Refined and Instrument (Status mode, its default), each at 390 and 1280: the groups in order; the bar drawn at its share; no sideways scroll; the kicker inside its box; group heads at the 44 px tap floor under a coarse pointer; the quiet group closed and its toggle opening today's cards. With `CCRC_SHOTS` set, one picture per skin and width, outside the work tree.
 - [ ] **Step 2: Run** `CCRC_CHROME=<chrome> ccrc test -- ./node_modules/.bin/vitest run --config vitest.browser.config.ts --maxWorkers=2 browser/fleet-programme-lead.browser.test.ts browser/programme-box.browser.test.ts browser/instrument-desk.browser.test.ts browser/fleet-empty-projects.browser.test.ts`: PASS.
 - [ ] **Step 3: Commit** `test(fleet): the programme-led list in a real Chrome, both skins, phone and desk`.
 
@@ -265,20 +295,30 @@ Keyboard order is the DOM order: each group head, then per programme its title d
 **Files:**
 - Create: `docs/superpowers/programs/desktop-polish/left-panel-programme-first.md`
 
-- [ ] **Step 1: Run the mutants** with `mutation-run.py`, each named case red: Needs you takes stalled programmes → `stalled is a programme, not Needs you`; the closed-fold stalled exception removed → `a stalled programme shows through a closed Programmes fold`; the `lead === 'projects'` guard removed → `no programme: today's cards, byte for byte`; a gone head's subtree left in the rest → `a dead coordinator's spawn goes with its head`; far members drawn for a dead head → `a far worker of a dead head stays in the rest`; the orphan kind dropped → `an orphaned programme has a row`; the second kind dropped → `a second programme has a row`; the needs-lone lift removed → `an asking plain row is in Needs you`; `restHeld` ignored → `the open session holds the quiet group open`; the quiet group's default flipped to open → `the quiet group starts closed and remembers`; project mode given `lead="programmes"` → `Instrument project mode stays by project`; the row arm of `programmeProgress` removed → `row: 3 of 8 waves done`; the ending check removed → `ended row: frame waves`; the empty-row check removed → `empty row: frame waves`; the clamp removed → `the clamp`; the repos order reversed → the repos case; the provider's standing key replaced by a constant → the re-read case.
-- [ ] **Step 2: Write the task note:** what was built, the rulings (calls 5802, 5803), every D-TBD departure with its reason, the red and green evidence of each case, the mutants, the pictures' paths in words, the change to how Refined draws a dead coordinator's workers, and the second holder of the programmes read.
+- [ ] **Step 1: Run the mutants** with `mutation-run.py`, each named case red:
+  - Needs you takes stalled programmes → `stalled is a programme, not Needs you`; the stalled arm of `programmesKept` removed → `kept through a closed fold` and `a stalled programme shows through a closed Programmes fold`; its open-session arm removed → `kept through a closed fold`.
+  - the `lead === 'projects'` guard removed → `no programme: today's cards, byte for byte`; the quiet group's default flipped to open → `the quiet group starts closed and remembers`; project mode given `lead="programmes"` → `Instrument project mode stays by project`.
+  - a gone head's subtree left in the rest → `a dead coordinator's spawn goes with its head`; the one needs rule reading only the coordinator for a gone head → `a dead coordinator's asking worker makes its programme need you`; far members drawn for a dead head → `a far worker of a dead head stays in the rest`.
+  - the rest cards' fact rebuild dropped → `a card emptied by the panel goes to the no-sessions section` and `a card whose asking row moved is not held`; each abroad subtraction dropped (a live head's, a dead head's) → `a far worker of a live head is drawn once`, `a dead head's far run is drawn once`.
+  - the orphan kind dropped → `an orphaned programme has a row` (both skins); the second kind dropped → `a second programme has a row`; the bound-session arm of `programmeNeeds` dropped → `a second programme's needs arm`, `an orphan's needs arm`.
+  - "coordinator gone" for any missing coordinator → `a missing coordinator is not gone`; the server verdict ignored → `a server verdict of gone reads gone`.
+  - the needs-lone lift removed → `an asking plain row is in Needs you`; `restHeld` ignored → `the open session holds the quiet group open`; its Released and Archived arms dropped → `restHeld`.
+  - `programmeOrder`'s known-before-unknown or title tie removed → `programme order`.
+  - the row arm of `programmeProgress` removed → `row: 3 of 8 waves done`; the ending check removed → `ended row: frame waves`; the empty-row check removed → `empty row: frame waves`; the clamp removed → `the clamp`; the repos order reversed → the repos case; the provider's standing key replaced by a constant → the re-read case; a second provider mounted by `FleetCards` → `one programmes read in each skin and mode`.
+- [ ] **Step 2: Write the task note:** what was built, the rulings (calls 5802, 5803, 5809, 5810), every D-TBD departure with its reason, the red and green evidence of each case, the mutants, the pictures' paths in words, the change to how Refined draws a dead coordinator's workers, the gone box's needs change in the Status view, and the read's other holders (the Runs board and the Programme screen).
 - [ ] **Step 3: Run the guards that read the browser folder and the whole tree** (`test/typecheck-tests`, pwa `tsc --noEmit`, the ui `themes:check` if a token moved), then push once and open one draft PR from `ws/polish-left-panel-250` naming the ticket in words, no issue cited.
 
-## Decisions (revision 2, after calls 5802 and 5803)
+## Decisions (revision 3, after calls 5802, 5803, 5809 and 5810)
 
-1. **A row per programme** (changed by call 5802), from `openCards`: led by a live or dead coordinator's box, a coordinator's second programme, or an orphan whose coordinator is archived, released or missing.
-2. **The bar and count read the board's programmes read** (changed by call 5802): `usePrograms` once in the fleet list, in a context of its own; no per-programme read, no server field. Waves done of declared waves; the frame's waves before the read lands.
-3. **Stalled programmes rank first in Programmes**, never in Needs you (accepted); a departure from the spec's sketch, written `D-TBD-stalled-in-programmes` in the task note, naming call 5802. A stored Programmes fold never hides one.
-4. **Instrument's Status view keeps one box per coordinator and its groups; its Project mode stays by repository** (accepted). An orphaned or second programme shows there as it does today (the box's `more`, its workers in the buckets); bringing the Status view onto the panel's programme rows is a follow-up, not this wave.
+1. **A row per programme** (changed by call 5803), from `openCards`: led by a live or dead coordinator's box, a coordinator's second programme, or an orphan with no box; in both skins (call 5810).
+2. **The bar and count read the board's programmes read** (changed by call 5803): `usePrograms` once per fleet screen, mounted by `FleetScreen`, in a context of its own; no per-programme read, no server field. Waves done of declared waves; the frame's waves before the read lands.
+3. **Stalled programmes rank first in Programmes**, never in Needs you (accepted); a departure from the spec's sketch, written `D-TBD-stalled-in-programmes` in the task note, naming call 5802. A stored Programmes fold never hides one (`programmesKept`).
+4. **Instrument's Status view draws every open programme** (changed by call 5810): its Needs you and Programmes groups take the panel's orphaned and second programmes beside its boxes (Task 4b). Its Project mode stays by repository.
 5. **A fleet with no open programme draws today's list unchanged** (accepted).
-6. **A row in no programme that asks the operator is drawn in Needs you** (changed by call 5802), as the Status view does.
+6. **A row in no programme that asks the operator is drawn in Needs you** (changed by call 5803), as the Status view does.
 7. **The no-sessions section inside the quiet group is titled "N projects with no other sessions"** (accepted).
-8. **The open session holds the quiet group open**; the repositories line keeps the box's own project (call 5803).
+8. **The open session holds the quiet group open**, wherever in the rest it is; the repositories line keeps the box's own project (call 5803).
+9. **One needs rule for every programme** (call 5809): a row it draws or a session bound to its open runs asks. In the Status view this makes a gone box whose worker asks read needs, an intended change in its own commit.
 
 ## Deviations found
 
