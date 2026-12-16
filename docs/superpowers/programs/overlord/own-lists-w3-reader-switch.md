@@ -126,7 +126,25 @@ new profile digest (a new row).
 
 ## Red-on-mutation cases the brief names, measured at the tip
 
-<!-- tip-mutants: filled by the tip measurement -->
+| Case | Mutant (removed guard) | Red at the tip |
+| --- | --- | --- |
+| 1. An empty table reads every build `unmeasured` | `ownListsServedOf` starts from a seeded entry for the fixture build instead of `{}` (an empty table serves a name) | 19: own-lists-lane (13), own-lists-store (3), overlord-expected-surface (3) |
+| 1. An absent store reads every build `unmeasured` | the helper's starting `lists` is a seeded entry instead of `{}` (no `coord` serves a name) | 1: overlord-expected-surface (1) |
+| 2. A row of another digest reads `unmeasured` | `ownListsServedOf` drops the `r.digest !== digest` clause | 3: own-lists-lane (1), own-lists-store (1), overlord-expected-surface (1) |
+| 3. A row of the current digest holds when the names are within it | `ownListsServedOf` keeps no row (the `out[r.build] = …` line replaced by `continue`) | 5: own-lists-lane (2), own-lists-store (1), overlord-expected-surface (2) |
+| 3. The same | the helper asks the store for another digest (`'b'.repeat(64)` for `launchDigestOf('overlord')`) | 4: overlord-expected-surface (4) |
+| 4. An older version reads `unmeasured` | `isCurrentOwnLists` drops `r.version === version` | 4: own-lists-lane (3), own-lists-store (1) |
+| 4. A refused row reads `unmeasured` | `isCurrentOwnLists` drops `r.word === 'listed'` | 4: own-lists-lane (4) |
+| 4. Empty or unclean evidence reads `unmeasured` | `ownListsServedOf` drops the `everyOwnListsCheckClean` evidence line | 6: own-lists-lane (5), own-lists-store (1) |
+| 5. An unreadable table fails closed | the helper's `try`/`catch` removed (the read is a bare assignment) | 4: overlord-expected-surface (3), sandbox-ladder-input (1) |
+| 6. A reader-refused answer counts no fault | `ownListsTryIsFault` also answers true for `unread` | 3: own-lists-lane-capture (2), own-lists-lane (1) |
+| 6. The same, in the lane | `ownListsPass` passes `ownListsTryIsFault(answer) \|\| answer.kind === 'unread'` as the fault | 2: own-lists-lane-capture (2) |
+| 6. A no-answer counts a fault | `ownListsTryIsFault` tests `why === 'unanswered-x'`, so `unanswered` is no fault | 3: own-lists-lane-capture (2), own-lists-lane (1) |
+| 6. The same, in the lane | `ownListsPass` passes `ownListsTryIsFault(answer) && answer.kind !== 'unavailable'`, so `unanswered` is no fault | 2: own-lists-lane-capture (2) |
+| 7. A reset row is picked on the next pass | `resetOwnListsFaults` keeps `lastAttemptAt` (`SET faults = 0` only) | 4: own-lists-store (1), testbox-builds-route (3) |
+| 8. A caller that bypasses the helper reds | `overlordStartPass.ts` calls `expectedSurfaceOf('overlord', {})` beside the helper | 2: single-definition/own-lists-reader (2) |
+
+Measured at 3145eaa213, each mutant applied alone, then reverted, and the suites green again.
 
 ## Mutants by step, measured as each step was built
 
