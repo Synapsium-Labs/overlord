@@ -11,10 +11,9 @@
 // or hand-off commit (`find` is a slim read): those say so in their title rather than reading as zero.
 import type { RunHit, RunSignals, RunSummary, SuiteWord } from '../../../shared/api';
 import type { WorkMapView } from '../../../shared/plan';
-import { closeWords } from '../fleet/closeWords';
 import { reviewCapOf } from '../fleet/reviewCapWords';
 import {
-  RUN_WORD, crossingNote, itemTallyLabel, itemTallyTitle, runItems, runKindChip, runLastMove, runState, runStateWord, runWaitLine,
+  RUN_WORD, crossingNote, endedBySomeone, itemTallyLabel, itemTallyTitle, runItems, runKindChip, runLastMove, runState, runStateWord, runWaitLine,
   type CrossingNote,
 } from '../fleet/runWords';
 import {
@@ -155,11 +154,12 @@ const CLOSED_ABSENT: Cell = { text: ABSENT, title: CLOSED_ABSENT_TITLE };
  *  a reviewed run waiting on its coordinator warning; otherwise its state's own tone. */
 function stateOf(row: TableRun): { word: string; tone: Tone } {
   if (!row.live) {
-    const closed = closeWords(row.run);
-    return closed === null ? { word: RUN_WORD[runState(row.run)], tone: toneOf(runState(row.run)) } : { word: closed, tone: 'neutral' };
+    // `runStateWord` leads with `closeWords`, so for an ended run it is the close words.
+    if (endedBySomeone(row.run)) return { word: runStateWord(row.run), tone: 'neutral' };
+    return { word: RUN_WORD[runState(row.run)], tone: toneOf(runState(row.run)) };
   }
   const word = runStateWord(row.run);
-  if (closeWords(row.run) !== null) return { word, tone: 'neutral' };
+  if (endedBySomeone(row.run)) return { word, tone: 'neutral' };
   if (word === 'stuck') return { word, tone: toneOf('stuck') };
   if (word === 'reviewed') return { word, tone: toneOf('awaiting-review') };
   return { word, tone: toneOf(runState(row.run)) };

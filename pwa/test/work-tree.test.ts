@@ -305,9 +305,21 @@ describe('the run pills', () => {
       expect(pillsFor(item('t-1', 'working', { runId: 5, runHistory: [hrun(3), hrun(5)] })).pills.map((p) => p.runId)).toEqual([3, 5]);
     });
 
-    it('P7 an abandoned run is not drawn as failed', () => {
+    it('P7 an abandoned run is not drawn as failed: its word stays, its tone is the runs rows\' neutral', () => {
       const t = pillsFor(item('t-1', 'closed', { runHistory: [hrun(4, { closedBy: 'operator', closeDetail: null })] }));
-      expect(t.pills).toEqual([{ runId: 4, wave: 4, word: 'closed by you', state: 'failed' }]);
+      expect(t.pills).toEqual([{ runId: 4, wave: 4, word: 'closed by you', state: 'closed' }]);
+    });
+
+    it('P7b an abandoned run the runs frame holds takes the same neutral tone, in its fact and on the pill', () => {
+      const abandoned = { id: 4, program: 'prog-a', programTitle: 'Prog A', wave: 4, waveOf: null, project: 'project-a', state: 'failed', kind: 'work',
+        closedBy: 'operator', closeDetail: null } as unknown as RunSummary;
+      const facts = runFactsOf('prog-a', [abandoned]);
+      expect(facts.get(4)).toEqual({ wave: 4, state: 'closed', word: 'closed by you' });
+      const t = pillsFor(item('t-1', 'closed', { runId: 4, runHistory: [hrun(4, { closedBy: 'operator', closeDetail: null })] }), facts);
+      expect(t.pills).toEqual([{ runId: 4, wave: 4, word: 'closed by you', state: 'closed' }]);
+      // The link a history lacks takes the same fact.
+      const linked = pillsFor(item('t-1', 'closed', { runId: 4, runHistory: [hrun(3)] }), facts);
+      expect(linked.pills[1]).toEqual({ runId: 4, wave: 4, word: 'closed by you', state: 'closed' });
     });
 
     it('P8 a state this build does not know reads unknown, as the runs frame\'s rows do', () => {

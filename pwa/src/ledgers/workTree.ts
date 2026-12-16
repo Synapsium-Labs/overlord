@@ -22,21 +22,28 @@
 import type { EpicView, PlanView, TicketView, WorkEpicView, WorkItemRun, WorkItemView, WorkMapView, WorkPhaseView, WorkStatus } from '../../../shared/plan';
 import { WORK_COUNTED_GROUPS } from '../../../shared/plan';
 import type { RunSummary } from '../../../shared/api';
-import { runState, runStateWord } from '../fleet/runWords';
+import { endedBySomeone, runState, runStateWord } from '../fleet/runWords';
 import { NO_EPIC, type StateFilter } from './workTreeWords';
 
 /** What the screen knows of one run, from the runs frame or the closed waves read: its wave, the state word it draws, and the
- *  word its tone is keyed by (`STATE_TONE`: a run state, or "stuck"). */
+ *  word its tone is keyed by (`STATE_TONE`: "closed" for a run someone ended, "stuck", or a run state). */
 export interface RunFact { readonly wave: number | null; readonly state: string; readonly word: string }
 
+/** The tone key of a run, in the order the runs rows tone it (`runsTable.ts#stateOf`): "closed" (neutral) for a run someone
+ *  ended, so an abandon is not drawn as failed, then "stuck" when the server set a verdict, else the run's state (an unknown
+ *  state reads `unknown`, `runState`). The one place the Work map's pills decide it. */
+function toneKeyOf(r: Pick<RunSummary, 'state' | 'closedBy' | 'closeDetail' | 'stuck'>): string {
+  if (endedBySomeone(r)) return 'closed';
+  return r.stuck !== undefined && r.stuck !== null ? 'stuck' : runState(r);
+}
+
 /** The run facts of this programme's runs as the screen holds them: the word is the run row's own (`runStateWord`), the tone's
- *  key "stuck" when the server set a verdict and the run's state otherwise (an unknown state reads `unknown`, `runState`). */
+ *  key `toneKeyOf`'s. */
 export function runFactsOf(slug: string, runs: readonly RunSummary[]): ReadonlyMap<number, RunFact> {
   const out = new Map<number, RunFact>();
   for (const r of runs) {
     if (r.program !== slug) continue;
-    const stuck = r.stuck !== undefined && r.stuck !== null;
-    out.set(r.id, { wave: r.wave, state: stuck ? 'stuck' : runState(r), word: runStateWord(r) });
+    out.set(r.id, { wave: r.wave, state: toneKeyOf(r), word: runStateWord(r) });
   }
   return out;
 }
@@ -134,7 +141,7 @@ function pillsOf(it: WorkItemView, runs: ReadonlyMap<number, RunFact>): { pills:
   const shown = history.slice(Math.max(0, history.length - room));
   const pills = shown.map((r): RunPill => {
     const f = runs.get(r.runId);
-    return { runId: r.runId, wave: f?.wave ?? r.wave, word: f?.word ?? runStateWord(r), state: f?.state ?? runState(r) };
+    return { runId: r.runId, wave: f?.wave ?? r.wave, word: f?.word ?? runStateWord(r), state: f?.state ?? toneKeyOf(r) };
   });
   if (missing && it.runId !== null) pills.push(linkPill(it, runs, it.runId));
   return { pills, earlierRuns: history.length - shown.length };

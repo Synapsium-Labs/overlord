@@ -160,6 +160,9 @@ describe('runRowFacts', () => {
       .toEqual({ word: 'stuck', tone: 'danger' });
     expect(runRowFacts({ live: true, run: live(2, { state: 'awaiting-review', waitsOn: 'coordinator' }) }, ctx).state)
       .toEqual({ word: 'reviewed', tone: 'warning' });
+    // A run someone ended reads neutral on a live row too: an abandon is not a failure.
+    expect(runRowFacts({ live: true, run: live(3, { state: 'failed', closedBy: 'operator', closeDetail: null }) }, ctx).state)
+      .toEqual({ word: 'closed by you', tone: 'neutral' });
   });
 
   it('draws a closed run with its close word, and the fields find does not carry as absent with the reason', () => {
