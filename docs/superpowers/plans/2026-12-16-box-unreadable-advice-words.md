@@ -35,7 +35,7 @@ On the console's prompt route (`onDraft` `refuse` or `replace`) and the Send it 
 | C | Replace draft's clear | part of the person's draft they asked to replace | some `C-u` |
 | D | echo poll lost the box, before the clear | our own message, untouched | typed only |
 | E | the blind clear after a failed echo | part of our own message | typed, some `C-u` |
-| F | no echo poll ever saw a box | our own message, untouched | typed only |
+| F | the last echo poll saw no box | our own message, untouched | typed only |
 | G | `submitEnter` (Send it) | whatever is there; Enter not pressed | none |
 
 (B, the mail lane's residue clear, never reaches the console's words.)
@@ -74,7 +74,7 @@ These replace the two sentences above; the Step 1 code block below is the round-
 
 - send table (`box-unreadable`):
   `The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.`
-- submit table (`box-unreadable`):
+- submit table (`box-unreadable`), as fix round 1 shipped it; fix round 2 (below) drops its last sentence:
   `The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.`
 
 - F1: the send arms that answer after our message was typed (cases D, E, F) follow the line loop's `M-Enter`, which the
@@ -82,14 +82,31 @@ These replace the two sentences above; the Step 1 code block below is the round-
   the answer. One code covers every arm and the words module cannot tell them apart, so one sentence must fit all: it
   no longer says nothing was sent. The submit sentence keeps "Enter was not pressed": `submitEnter` answers before its
   one Enter on its only path.
-- F2: both sentences end with a Discard clause. The failed bubble keeps Retry and Discard, and Retry types the message
-  again, so a person who sends it from the terminal discards it here.
+- F2: the send sentence ends with a Discard clause. Its failed bubble keeps Retry and Discard, and for `box-unreadable`
+  Retry types the message again, so a person who sends it from the terminal discards it here. (This round gave the
+  submit sentence the clause too; fix round 2 dropped it there, because the Send it toast's bubbles resume on Retry and
+  type nothing.)
 - F3: the never-advises case covers the other spellings of clearing (`Ctrl+C`, `Ctrl C`, `^C`, Esc, empty, wipe, delete,
   `C-u`), proved by mutants that re-word the source and the test's own constant together.
 - Tests added: `claims only what every arm proves`, and `tells the person to discard the message here if they send it
   from the terminal`. The exact pins and the snapshot stay.
 - F5: `api.test.ts`'s comment names the other failures that send the person to the terminal (`draft-clear-failed`, and
   the submit table's `enter-ignored` and `blank-first-row`).
+
+## Fix round 2 (review 6175, ruled in call 5983): the submit sentence and wider cases
+
+- submit table (`box-unreadable`), the words that ship:
+  `The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds.`
+- F1: the submit sentence drops its Discard clause. Its one reader is the Send it toast, and Send it shows only on
+  `enter-ignored` and `verify-failed` bubbles, whose Retry resumes and types nothing, so its reason ("so Retry doesn’t
+  send it twice") was false there. The send sentence keeps the clause. The case `tells the person to discard the message
+  here if they send it from the terminal` now pins the clause on the send sentence and refuses Retry and discard in the
+  submit sentence.
+- F2: the never-advises patterns add the human spellings of the clear key (Ctrl+U, Ctrl-U, Ctrl U, `^U`) and erase,
+  reset, backspace and start over; `claims only what every arm proves` refuses "not sent" in any form in the send
+  sentence. The exact pins and the snapshot stay.
+- F3: the typecheck runs the package's own binary (Step 7).
+- F4: case F reads "the last echo poll saw no box" (the sender reads only the last poll).
 
 ## Global Constraints
 
@@ -217,7 +234,7 @@ commands run with pass counts; and any departure as `D-TBD-<slug>`.
 
 - [ ] **Step 7: Typecheck the pwa package**
 
-Run (in `pwa/`): `ccrc test -- npx tsc --noEmit`
+Run (in `pwa/`): `ccrc test -- ./node_modules/.bin/tsc --noEmit`
 Expected: no errors.
 
 - [ ] **Step 8: Commit**

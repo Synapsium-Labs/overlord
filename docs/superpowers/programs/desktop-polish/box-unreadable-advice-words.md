@@ -3,7 +3,7 @@
 Ticket `box-unreadable-advice-words` (closeout list, row "tall draft submit"; ledger row `tall-draft-submit`, ruled to
 this ticket by review 4018 of #3470). Plan: `docs/superpowers/plans/2026-12-16-box-unreadable-advice-words.md`, committed
 at `a964e208c6`, amended per the coordinator's go with changes (call 5926) in its own commit `43e69dabac`, and
-corrected in fix round 1 (review 6164, call 5952). Words only: `pwa/src/lib/refusalWords.ts` and its pins. The sender is
+corrected in fix round 1 (review 6164, call 5952) and fix round 2 (review 6175, call 5983). Words only: `pwa/src/lib/refusalWords.ts` and its pins. The sender is
 unchanged.
 
 ## What was measured (main `b9ec0ed384`, read)
@@ -62,20 +62,22 @@ only path, so its sentence keeps "Enter was not pressed".
 Left for wave 257: the sender's own comment at the all-polls-absent site still says the name "is what tells them to go
 clear an over-tall draft". That is the sender's text, not this wave's to change.
 
-## Words now (ruled in call 5926, corrected in call 5952)
+## Words now (ruled in call 5926, corrected in calls 5952 and 5983)
 
 - send: `The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.`
-- submit: `The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.`
+- submit: `The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds.`
+
+Fix round 1 ended the submit sentence with the send sentence's Discard clause too; fix round 2 dropped it there (below).
 
 Round 0 shipped `…, so nothing was sent. In the terminal, check what the box holds before you send or change it —
 clearing it loses that text.` (and the submit twin). The plan first proposed "send or shorten what the box holds"; the
 coordinator ruled it unsafe in C and E, where the box may hold a fragment, and the advice became a look first. No key
 is named: Claude Code's prompt stash key replaces a stash already held. "then send again" is gone.
 
-## Retry after a terminal send (the Discard clause, and what remains)
+## Retry after a terminal send (the send sentence's Discard clause, and what remains)
 
-The failed bubble keeps Retry and Discard for `box-unreadable` (no Send it, and Retry sends no resume for this code), and
-Retry types the message again. Sending from the terminal does not retire the failed bubble. So each case below opens a
+The send path's failed bubble keeps Retry and Discard for `box-unreadable` (no Send it, and Retry sends no resume for
+this code), and Retry types the message again. Sending from the terminal does not retire the failed bubble. So each case below opens a
 duplicate send, and the words now close it by asking the person to discard the message here after a terminal send:
 
 - A: our own earlier tall send is in the box (a Retry after `box-unreadable` lands here). The person sends it from the
@@ -86,7 +88,13 @@ duplicate send, and the words now close it by asking the person to discard the m
 - F: as D (the last poll read no box).
 - D, E, F after an auto-submit split: the first line is already in the session, and Retry sends it again with the rest.
 
-What remains is a person who sends from the terminal and taps Retry anyway; only the sender or the bubble can stop that
+The submit path (case G) opens no duplicate send, so its sentence has no Discard clause (review 6175 F1). Its one reader
+is the Send it toast, and Send it shows only on `enter-ignored` and `verify-failed` bubbles. For both, Retry resumes: it
+asks the server to submit our own message if it is still in the box, and never types, clears or stashes. After a
+terminal send the box is empty or holds something else, so that Retry answers `nothing-to-submit` or `draft-present`
+and cannot send the message twice.
+
+What remains on the send path is a person who sends from the terminal and taps Retry anyway; only the sender or the bubble can stop that
 (for example by retiring the bubble when the transcript echoes the message), which is not this wave's.
 
 The Overlord chat reads the same send sentence through `refusalWords`, but it has no Retry or Discard: its sends record
@@ -102,7 +110,7 @@ Red first: `pwa/test/box-unreadable-words.test.ts`, five cases, all failing on a
 
 Green, all through `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2` in `pwa/`, 456 cases in six files:
 `box-unreadable-words` 5, `refusal-words.characterization` 3, `api` 156, `stores` 176, `overlord-chat` 55,
-`overlord-chat-words` 61. `ccrc test -- npx tsc --noEmit` in `pwa/`: no errors.
+`overlord-chat-words` 61. `ccrc test -- ./node_modules/.bin/tsc --noEmit` in `pwa/`: no errors.
 
 Mutation proof, each old sentence restored alone, the new file run:
 
@@ -123,7 +131,7 @@ and `tells the person to discard the message here if they send it from the termi
 against the round-0 sentences.
 
 Green: the same six files through the package's own binary, 458 cases (`box-unreadable-words` now 7).
-`ccrc test -- npx tsc --noEmit` in `pwa/`: no errors.
+`ccrc test -- ./node_modules/.bin/tsc --noEmit` in `pwa/`: no errors.
 
 Mutation proof, each mutant applied, the new file and the characterization file run, then restored from the commit:
 
@@ -137,6 +145,29 @@ Mutation proof, each mutant applied, the new file and the characterization file 
 
 Restored, the two files are green, 10 of 10. The re-word mutants are review 6164's mutant 3b, which stayed green in the
 new file at round 0.
+
+### Fix round 2 (review 6175, call 5983)
+
+Before the change, review 6175's three mutants (each applied to the source and the test's own `SEND` constant
+together) left the new file green, 7 of 7; only the snapshot case was red.
+
+Red first: with the new submit pin, the new submit snapshot cell and the submit sentence's no-Retry check, the two
+files against fix round 1's source fail three cases: the snapshot case, `pins the submit sentence` and `tells the person
+to discard the message here if they send it from the terminal`.
+
+Green: the same six files, 458 cases. `ccrc test -- ./node_modules/.bin/tsc --noEmit` in `pwa/`: no errors. The document
+guards in `server/` (`dtbd`, `deviation-refs` against a fresh `origin/main`, `citations`, `anchors`): 49 of 49.
+
+Mutation proof, each mutant applied, run, then restored by file checkout:
+
+| mutant (source and the test's own constant together) | red cases |
+|---|---|
+| "…before you send or change anything, or press Ctrl+U to start over — …" | the snapshot case, `never advises clearing the box` |
+| "…before you send or change anything, or erase the box and start over — …" | the snapshot case, `never advises clearing the box` |
+| "…so the message was not sent. Part of this message may already be…" (the hedge kept) | the snapshot case, `claims only what every arm proves` |
+| the advice re-worded once per spelling: "or press Ctrl-U", "or press ^U", "or reset it", "or press Backspace" (new file only) | each: `never advises clearing the box` |
+
+Restored, the two files are green, 10 of 10.
 
 ## Departures
 
