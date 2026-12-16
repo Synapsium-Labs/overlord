@@ -52,6 +52,8 @@ export interface TicketRow {
   id: number; program: string | null; project: string; epicId: number; checkpointId: number | null; key: string;
   kind: TicketKind; title: string; body: string; source: TicketSource; state: TicketState; runId: number | null;
   droppedWhy: string | null; putBackAt: number | null;
+  /** Programme console C7: the ticket's Jira or Keryx key, null for none (absent in a fixture written before it). */
+  trackerKey?: string | null;
 }
 export interface BindingRow {
   id: number; localKind: BindingKind; localId: number; workspaceId: string; teamKey: string | null;
@@ -88,10 +90,12 @@ export type CheckpointPatch = Partial<{ ordinal: number; title: string; kind: Ch
 export interface NewTicket {
   program: string | null; epicKey: string; checkpointKey: string | null; key: string; kind: TicketKind; title: string;
   body: string; project: string; source: TicketSource;
+  /** C7: the ticket's tracker key, when the plan names one. */
+  trackerKey?: string;
 }
 export type TicketPatch = Partial<{
   epicId: number; checkpointId: number | null; kind: TicketKind; title: string; body: string; project: string;
-  state: TicketState; droppedWhy: string | null; runId: number | null;
+  state: TicketState; droppedWhy: string | null; runId: number | null; trackerKey: string | null;
 }>;
 export interface Changes<N, P> { insert: N[]; update: (P & { id: number })[]; drop: { id: number; why: string }[] }
 export interface PlanChanges {
@@ -303,7 +307,7 @@ function patchStatement(update: string, patch: Record<string, unknown>, allowed:
 }
 const EPIC_COLS = ['project', 'waves', 'ordinal', 'title', 'summary'] as const;
 const CHECKPOINT_COLS = ['ordinal', 'title', 'kind', 'proves', 'itemId'] as const;
-const TICKET_COLS = ['epicId', 'checkpointId', 'kind', 'title', 'body', 'project', 'state', 'droppedWhy', 'runId'] as const;
+const TICKET_COLS = ['epicId', 'checkpointId', 'kind', 'title', 'body', 'project', 'state', 'droppedWhy', 'runId', 'trackerKey'] as const;
 
 function epicIdByKey(db: DatabaseSync, program: string | null, project: string, key: string): number | null {
   const r = (program === null
@@ -322,8 +326,8 @@ function insertTicketInTx(db: DatabaseSync, t: NewTicket, now: number): number {
   const checkpointId = t.checkpointKey === null ? null : checkpointIdByKey(db, epicId, t.checkpointKey);
   if (t.checkpointKey !== null && checkpointId === null) throw new Error(`plan store: no checkpoint ${t.checkpointKey} in epic ${t.epicKey}`);
   const res = db.prepare(
-    "INSERT INTO plan_tickets (program, project, epicId, checkpointId, key, kind, title, body, source, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')",
-  ).run(t.program, t.project, epicId, checkpointId, t.key, t.kind, t.title, t.body, t.source);
+    "INSERT INTO plan_tickets (program, project, epicId, checkpointId, key, kind, title, body, source, state, trackerKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+  ).run(t.program, t.project, epicId, checkpointId, t.key, t.kind, t.title, t.body, t.source, t.trackerKey ?? null);
   const e = epicById(db, epicId);
   if (e !== null) markSyncDueInTx(db, dueKeyOf(e), now);
   return Number(res.lastInsertRowid);

@@ -5896,6 +5896,24 @@ export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);
   `,
+
+  // ── 186: user_version 185 -> 186 ──────────────────────────────────────────
+  // Programme console C7 (plan `docs/superpowers/plans/2026-12-16-programme-console-c7.md`, D-9816; design
+  // `2026-12-15-programme-console-design.md` §5.3a): a project's tracker link, `products.trackerKind` (`PRODUCT_TRACKERS`;
+  // NULL is unset and reads `linear`, today's behaviour), `trackerBase` and `trackerProjectKey` (Jira's and Keryx's base address
+  // and project key, NULL for the other two), and a plan ticket's key in that tracker, `plan_tickets.trackerKey` (NULL for none).
+  // ONE writer of each: `productsStore.ts` (`setSources`, and `mergeProducts`, which keeps the chosen side's with `trackerOf`)
+  // and `planStore.ts`'s ticket writers. No CHECK: the doors shape every value. FOUR NEW COLUMNS: an older build opening a file
+  // at this `user_version` takes `db.ts` rule 3 and never names them; its INSERTs name their own columns, so its rows read
+  // unset. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print
+  // 185 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE products ADD COLUMN trackerKind TEXT;
+  ALTER TABLE products ADD COLUMN trackerBase TEXT;
+  ALTER TABLE products ADD COLUMN trackerProjectKey TEXT;
+  ALTER TABLE plan_tickets ADD COLUMN trackerKey TEXT;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

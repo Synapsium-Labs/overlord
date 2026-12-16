@@ -174,3 +174,43 @@ describe('Settings › Projects', () => {
     expect(screen.getByText(W.retry)).toBeTruthy();
   });
 });
+
+describe("a project's tracker (programme console C7)", () => {
+  it('words: a stored link seeds the draft (an older server\'s project reads Linear), and a keyed draft is sent only when whole', async () => {
+    const { trackerDraftOf, trackerLinkToSend } = await import('../src/screens/settings/projectsWords');
+    expect(trackerDraftOf(A)).toEqual({ kind: 'linear', base: '', projectKey: '' });
+    expect(trackerDraftOf(product(3, 'p', [], { trackerLink: { kind: 'jira', base: 'https://jira.example.test', projectKey: 'ABC' } })))
+      .toEqual({ kind: 'jira', base: 'https://jira.example.test', projectKey: 'ABC' });
+    expect(trackerLinkToSend({ kind: 'none', base: 'x', projectKey: '' })).toEqual({ kind: 'none' });
+    expect(trackerLinkToSend({ kind: 'keryx', base: ' https://keryx.example.test ', projectKey: 'ABC' }))
+      .toEqual({ kind: 'keryx', base: 'https://keryx.example.test', projectKey: 'ABC' });
+    expect(trackerLinkToSend({ kind: 'jira', base: '', projectKey: 'ABC' })).toBeNull();
+    expect(trackerLinkToSend({ kind: 'jira', base: 'https://jira.example.test', projectKey: 'abc' })).toBeNull();
+  });
+
+  it('the card saves a Jira link through the sources door, and Save stays off until the link is whole', async () => {
+    const api = await mount();
+    const row = rowOf(1);
+    const kind = row.querySelector('[data-settings-input="project-tracker-kind"]') as HTMLSelectElement;
+    expect(kind.value).toBe('linear');
+    expect(row.querySelector('[data-settings-input="project-tracker-base"]')).toBeNull();
+    fireEvent.change(kind, { target: { value: 'jira' } });
+    const save = row.querySelector('[data-settings-control="project-tracker-save"]') as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(within(row).getByText(W.trackerKeyedNeeds)).toBeTruthy();
+    fireEvent.change(row.querySelector('[data-settings-input="project-tracker-base"]')!, { target: { value: 'https://jira.example.test' } });
+    fireEvent.change(row.querySelector('[data-settings-input="project-tracker-key"]')!, { target: { value: 'ABC' } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(api.setProductSources).toHaveBeenCalledWith(1, { trackerLink: { kind: 'jira', base: 'https://jira.example.test', projectKey: 'ABC' } }));
+  });
+
+  it('choosing none saves no address', async () => {
+    const api = await mount();
+    const row = rowOf(2);
+    fireEvent.change(row.querySelector('[data-settings-input="project-tracker-kind"]')!, { target: { value: 'none' } });
+    fireEvent.click(row.querySelector('[data-settings-control="project-tracker-save"]')!);
+    await waitFor(() => expect(api.setProductSources).toHaveBeenCalledWith(2, { trackerLink: { kind: 'none' } }));
+    expect(screen.queryByText(W.trackerKeyedNeeds)).toBeNull();
+  });
+});

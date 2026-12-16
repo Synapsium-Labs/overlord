@@ -56,7 +56,9 @@ JSON
 ```
 
 `project` on an epic or a ticket is optional and defaults to the home project. Name `project` on a ticket whose work lands
-outside the home project. A new ticket's key may not start `run-`:
+outside the home project. `trackerKey` on a ticket is optional too: the ticket's key in its project's Jira or Keryx
+(`ABC-12`), recorded as you would note a Linear identifier, so the console opens that ticket from the ticket's name. A put
+that omits it keeps the stored key, and `null` clears it; `plan ticket-add` takes it as well. A new ticket's key may not start `run-`:
 that is how ccrc names the ticket of a run opened with none. Refusals: `not-plan-owner` (only the
 programme's coordinator declares it), `plan-bad-body`, `plan-too-large` (at most 24 epics, 16 checkpoints in an epic and
 200 tickets in a body), `waves-not-contiguous`, `wave-overlap`, `dropped-needs-reason`, `ticket-workspace-mismatch`,

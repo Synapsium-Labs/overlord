@@ -73,6 +73,7 @@ export function planViewOf(
       key: t.key, kind: t.kind, title: t.title, project: t.project,
       checkpoint: e.checkpoints.find((c) => c.id === t.checkpointId)?.key ?? null, source: t.source, state: t.state,
       runId: t.runId, identifier: by.get(`ticket:${t.id}`)?.[0]?.identifier ?? null, url: null, ...syncFor(t.project, by.get(`ticket:${t.id}`)),
+      ...(typeof t.trackerKey === 'string' ? { trackerKey: t.trackerKey } : {}),
     }));
     return {
       key: e.key, title: e.title, summary: e.summary, project: e.project, waves: e.waves, state: e.state, url: null,

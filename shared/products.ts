@@ -22,6 +22,9 @@ export interface ProductWire {
   readonly programmes: readonly ProductProgrammeWire[];
   readonly poolOf: string | null;
   readonly trackerOf: string | null;
+  /** Which tracker the project's tickets live in, and for Jira and Keryx where (programme console C7). Absent from an older
+   *  server: read it through `trackerLinkOf`. */
+  readonly trackerLink?: ProductTrackerLink;
   readonly counts: {
     readonly repositories: number;
     readonly programmes: number;
@@ -50,7 +53,74 @@ export interface ProductAnswer {
 export interface ProductSourcesBody {
   readonly pool?: string | null;
   readonly tracker?: string | null;
+  /** Programme console C7: which tracker the project's tickets live in. Jira and Keryx need `base` and `projectKey`; the other
+   *  two store neither. */
+  readonly trackerLink?: ProductTrackerLinkBody;
 }
+
+// ── Tracker links (programme console C7; design §5.3a) ──────────────────────────────────────────────────────────────────
+
+/** Which tracker a project's tickets live in. `linear` opens a ticket's Linear binding (the team is `trackerOf`'s), `jira`
+ *  links out to the ticket's Jira issue, `keryx` renders its Keryx ticket inside Overlord, `none` opens the brief. */
+export const PRODUCT_TRACKERS = ['linear', 'jira', 'keryx', 'none'] as const;
+export type ProductTracker = (typeof PRODUCT_TRACKERS)[number];
+/** The trackers that need a base address and a project key. */
+export const KEYED_TRACKERS = ['jira', 'keryx'] as const;
+export const isKeyedTracker = (k: ProductTracker): k is (typeof KEYED_TRACKERS)[number] =>
+  (KEYED_TRACKERS as readonly string[]).includes(k);
+
+/** A project's tracker link. `base` and `projectKey` are null for `linear` and `none`, and for a keyed tracker the store holds
+ *  them as the door took them (the base normalised, no trailing `/`). */
+export interface ProductTrackerLink {
+  readonly kind: ProductTracker;
+  readonly base: string | null;
+  readonly projectKey: string | null;
+}
+export interface ProductTrackerLinkBody {
+  readonly kind: ProductTracker;
+  readonly base?: string | null;
+  readonly projectKey?: string | null;
+}
+/** A project that never set its tracker: today's, Linear. */
+export const DEFAULT_TRACKER_LINK: ProductTrackerLink = { kind: 'linear', base: null, projectKey: null };
+/** The one reader of a project's tracker link off the wire: an older server's project has none, which is the default. */
+export const trackerLinkOf = (p: Pick<ProductWire, 'trackerLink'>): ProductTrackerLink => p.trackerLink ?? DEFAULT_TRACKER_LINK;
+
+/** A tracker project key: an upper-case letter, then up to 19 upper-case letters, digits or `_` (Jira's grammar, D-9817). */
+export const isTrackerProjectKey = (raw: unknown): raw is string => typeof raw === 'string' && /^[A-Z][A-Z0-9_]{0,19}$/.test(raw);
+/** A tracker ticket key, `<PROJECT>-<n>` (`ABC-12`). */
+export const isTrackerTicketKey = (raw: unknown): raw is string =>
+  typeof raw === 'string' && /^[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}$/.test(raw);
+/** Whether a ticket key is in the project's tracker project (`ABC-12` in `ABC`). */
+export const ticketKeyInProject = (key: string, projectKey: string): boolean => key.startsWith(`${projectKey}-`);
+
+/** Where a tracker ticket opens in the tracker's own page, or null when the link is not whole: Jira's `<base>/browse/<KEY>`,
+ *  and Keryx's `<base>/tickets/<KEY>` (D-9817: assumed until Keryx's API is known). */
+export function trackerTicketHref(link: ProductTrackerLink, key: string): string | null {
+  if (link.base === null || !isTrackerTicketKey(key)) return null;
+  if (link.kind === 'jira') return `${link.base}/browse/${key}`;
+  if (link.kind === 'keryx') return `${link.base}/tickets/${key}`;
+  return null;
+}
+
+/** A Keryx ticket as the Keryx port answers it (D-9817): its text is Keryx's, drawn as plain text. */
+export interface KeryxTicketWire {
+  readonly key: string;
+  readonly title: string;
+  readonly description: string;
+  readonly status: string;
+  /** The ticket's own page when Keryx names one. */
+  readonly url: string | null;
+  readonly comments: readonly { readonly author: string; readonly body: string; readonly at: string | null }[];
+}
+/** `GET /api/products/:id/keryx/tickets/:key`'s answer: the ticket, or why it cannot be read here, each with the link out
+ *  (`href`) when the project's link can make one. `unconfigured`: the project's tracker is not Keryx, its link is not whole, or
+ *  the key is not in its project. `unreachable`: the read failed, timed out, was refused or answered a body this server cannot
+ *  read. */
+export type KeryxTicketAnswer =
+  | { readonly ok: true; readonly kind: 'ticket'; readonly ticket: KeryxTicketWire; readonly href: string }
+  | { readonly ok: true; readonly kind: 'unconfigured'; readonly why: string; readonly href: string | null }
+  | { readonly ok: true; readonly kind: 'unreachable'; readonly why: string; readonly href: string };
 
 /** `POST /api/programmes/:slug/product`'s answer. */
 export interface ProgrammeProductAnswer {

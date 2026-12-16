@@ -1,7 +1,7 @@
 // The brief drawer (programme console C5; spec 2026-12-15 §5.3a; D-9809). A ticket's name opens the ticket: the bound Linear
-// issue in a new tab when its binding has an address (`ticketTargetOf`), else this drawer, with the brief its run was dispatched
-// with. A brief is mail stored on the server, not a repository file, so it opens here rather than in the Docs reader (D-9809),
-// drawn as plain text, never Markdown or HTML: it is a coordinator's text. A ticket no run has carried yet shows the plan's text
+// issue in a new tab when its binding has an address (`ticketTargetWords.ts#ticketTargetOf`; C7 adds Jira and Keryx), else
+// this drawer, with the brief its run was dispatched with. A brief is mail stored on the server, not a repository file, so it
+// opens here rather than in the Docs reader (D-9809), drawn as plain text, never Markdown or HTML: it is a coordinator's text. A ticket no run has carried yet shows the plan's text
 // for it. A binding that stands but cannot be opened says so above the brief, so the name is never a dead link.
 //
 // Ring L4: one read of the run's record per opening (`GET /api/runs/:id/record`'s `brief`); the words are `liveChipWords.ts`'.

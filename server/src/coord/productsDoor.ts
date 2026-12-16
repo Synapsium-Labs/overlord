@@ -1,7 +1,11 @@
 // The project doors' body checks (Projects P1, plan `docs/superpowers/plans/2026-12-16-projects-p1.md`). Ring L1 policy,
 // context C5: pure, no I/O; `productsRoutes.ts` (L4) asks these and acts on the answer. A refusal is `bad-request` with a
 // detail the console can show; nothing here reads the database.
-import { PRODUCT_MERGE_KEEPS, isRepositoryName, shapeProductName, type ProductMergeKeep } from '../../../shared/products.js';
+import { BASE_URL_OK } from '../../../shared/base-url.js';
+import {
+  PRODUCT_MERGE_KEEPS, PRODUCT_TRACKERS, isKeyedTracker, isRepositoryName, isTrackerProjectKey, shapeProductName,
+  type ProductMergeKeep, type ProductTrackerLink,
+} from '../../../shared/products.js';
 
 export type DoorParse<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly detail: string };
 
@@ -59,17 +63,38 @@ export function parseMerge(body: unknown): DoorParse<{ into: number; pool: Produ
   return { ok: true, value: { into, pool, tracker } };
 }
 
-/** `POST /api/products/:id/sources` (Projects P2): `{pool?, tracker?}`, each a repository name or null; at least one. Whether
- *  the repository is the project's own is the store's to answer (`repository-not-in-product`). */
-export function parseSources(body: unknown): DoorParse<{ poolOf?: string | null; trackerOf?: string | null }> {
+/** `POST /api/products/:id/sources` (Projects P2): `{pool?, tracker?, trackerLink?}`, `pool` and `tracker` each a repository
+ *  name or null; at least one. Whether the repository is the project's own is the store's to answer
+ *  (`repository-not-in-product`). `trackerLink` (programme console C7) is shaped by `parseTrackerLink`. */
+export function parseSources(body: unknown): DoorParse<{ poolOf?: string | null; trackerOf?: string | null; trackerLink?: ProductTrackerLink }> {
   const b = objectOf(body);
-  if (b === null || !onlyKeys(b, ['pool', 'tracker']) || Object.keys(b).length === 0) return bad('the body is { pool?, tracker? }, at least one');
+  if (b === null || !onlyKeys(b, ['pool', 'tracker', 'trackerLink']) || Object.keys(b).length === 0) {
+    return bad('the body is { pool?, tracker?, trackerLink? }, at least one');
+  }
   const side = (v: unknown): v is string | null | undefined => v === undefined || v === null || isRepositoryName(v);
   if (!side(b['pool']) || !side(b['tracker'])) return bad('pool and tracker: a repository of the project, or null for none');
+  const link = b['trackerLink'] === undefined ? undefined : parseTrackerLink(b['trackerLink']);
+  if (link !== undefined && !link.ok) return link;
   return { ok: true, value: {
     ...(b['pool'] === undefined ? {} : { poolOf: b['pool'] as string | null }),
     ...(b['tracker'] === undefined ? {} : { trackerOf: b['tracker'] as string | null }),
+    ...(link === undefined ? {} : { trackerLink: link.value }),
   } };
+}
+
+/** A tracker link (C7): `{kind, base?, projectKey?}`. Jira and Keryx need both: the base passes the endpoint gate
+ *  (`BASE_URL_OK`: https, or http on loopback; no credentials, query or fragment) and is stored with no trailing `/`, and the
+ *  project key is `isTrackerProjectKey`'s. Linear and none store neither, whatever was sent. */
+export function parseTrackerLink(raw: unknown): DoorParse<ProductTrackerLink> {
+  const b = objectOf(raw);
+  if (b === null || !onlyKeys(b, ['kind', 'base', 'projectKey'])) return bad('trackerLink is { kind, base?, projectKey? }');
+  const kind = PRODUCT_TRACKERS.find((k) => k === b['kind']);
+  if (kind === undefined) return bad(`trackerLink.kind: one of ${PRODUCT_TRACKERS.join(', ')}`);
+  if (!isKeyedTracker(kind)) return { ok: true, value: { kind, base: null, projectKey: null } };
+  const base = BASE_URL_OK(b['base']);
+  if (!base.ok) return bad(`trackerLink.base: an https address with no credentials, query or fragment (${base.reason})`);
+  if (!isTrackerProjectKey(b['projectKey'])) return bad('trackerLink.projectKey: an upper-case project key, such as ABC');
+  return { ok: true, value: { kind, base: base.url.replace(/\/+$/, ''), projectKey: b['projectKey'] } };
 }
 
 /** `POST /api/programmes/:slug/product`: `{product}`. */
