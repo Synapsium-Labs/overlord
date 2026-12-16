@@ -170,6 +170,11 @@ Under the live masker the same rows are 7.02% (heavy), 1.89% (pane-wide heavy) a
 refusals are almost all `private-shape` (1,893 of 1,915 in the first configuration), with 22 `masked`; under the live masker
 `masked` is 3. The bare, light and pane-wide light controls change by exactly 0 frames.
 
+The final review's own fuzz (160,000 frames, two seeds) agreed with (a) 0 and (b) 0, and found that about 0.3% of the
+frames both main and the tip refuse now carry a different refusal word, because an earlier rule (for example `pathTail`)
+now fires first. Only-tighten counts keep and refuse, so a word change is not a loosening, but a reader that counts
+refusals by word will see it.
+
 **This passed the plan's 1% line**, so the figures went to the coordinator for a ruling before any push. **Parity
 argument:** a card in prose is refused at a rate that does not depend on the bar. Main already refuses 13.2% of the prose
 frames it draws in a light card (20,827 of 24,000 kept), and the tip refuses 12.0% of the prose frames drawn in a heavy
@@ -193,7 +198,7 @@ half of the claim, and the generated frames are the other half.
 
 One probe per changed rule (review S4), each kept by main's reducer and refused at the tip, all in one commit so the
 recipe version moves once. Run as `reducerFingerprint` runs a probe (pane 40x6, the frame boxed between two rules with the
-capture's status row, the box list of five strings, scan none, default mask). **Measured on main and the tip:** all seven
+capture's status row, the box list of six strings, scan none, default mask). **Measured on main and the tip:** all seven
 separate as stated, so none was redrawn.
 
 | # in the table | Rule | Frame (as given) | Main | Tip |
@@ -244,5 +249,5 @@ and its case does, as the table's comment says.
 
 - **D-9850:** the mutants ran in a scratch clone, one exact edit at a time, because the shared mutation runner mutates
   Python modules only (section 4). It is the one entry in the plan's `## Deviations found`.
-- **The probe table's literal pin.** The brief said no literal pins the recipe version; `server/test/recipe-hash.test.ts`
-  does, so it moved with the probes (section 7). Not a deviation of the design.
+- **The probe table's literal pin.** The plan did not name `server/test/recipe-hash.test.ts`, which pins the recipe
+  version as a literal, so the pin moved in the same commit as the probes (section 7). Not a deviation of the design.

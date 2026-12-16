@@ -481,7 +481,8 @@ function firstCells(content: string): number {
 /** THE READER OF THE NEXT ROW AS MAIN READS IT (the coordinator's ruling on review 4133's F1): its content after the
  *  leading decoration (`spans`). `pathOffTheEdge`'s tail and full-row arm and the token-row arm's slash test read it alone;
  *  the two straddle tests read it beside the join reading (`nextRowContents`, wave 258). The join content is a substring
- *  of this one, so a tail or a `/` found in it is found here too, and the readers that take the tail cannot disagree. */
+ *  of this one, so a `/` found in it is found here too: `pathOffTheEdge`'s full-row arm (which refuses any `/`) and the
+ *  token-row arm's slash test answer the same either way, which is why those two readers are not read both ways. */
 const nextRowContent = (next: string): string => spans(next).content;
 
 /** The next row's content read both ways, for the two straddle tests only (wave 258): main's (`nextRowContent`) and the
@@ -494,10 +495,10 @@ const nextRowContents = (next: string): string[] => [...new Set([nextRowContent(
  *  trailing spaces are dropped, its last character is neither the decoration nor a rule's `─`, and it either fills the
  *  pane's width, or it ends ONE CELL SHORT and the next row's content (after its leading decoration, read both ways by
  *  `nextRowContents`: as `nextRowContent` reads it, and with the heavy bar stripped too, the straddle test's one reader of
- *  the next row) begins with a two-cell character. That is a STRADDLE: a wide character that does not fit in the last cell is wrapped
- *  whole to the next row, and the last cell is left blank, which a read of the pane may give as a trailing space or as
- *  nothing (ruling 3). Measured on the row as drawn, a row that keeps that blank cell as a space would read as full but
- *  ending in a space, and the rule would keep the path it continues: the wrong direction. */
+ *  the next row) begins with a two-cell character. That is a STRADDLE: a wide character that does not fit in the last
+ *  cell is wrapped whole to the next row, and the last cell is left blank, which a read of the pane may give as a
+ *  trailing space or as nothing (ruling 3). Measured on the row as drawn, a row that keeps that blank cell as a space
+ *  would read as full but ending in a space, and the rule would keep the path it continues: the wrong direction. */
 export function runsToTheEdge(row: string, next: string, pane: FramesPane): boolean {
   const cps = Array.from(row.replace(/\s+$/u, ''));
   const last = cps[cps.length - 1];
@@ -529,7 +530,8 @@ function pathOffTheEdge(a: string, b: string, pane: FramesPane): boolean {
  *  drawn, SGR removed and its trailing spaces KEPT (trimmed, every token row would read short): its last code point is
  *  not a decoration character other than the two spaces (a border closes the row), and its width in screen cells is at
  *  least the pane's, or one cell short with the next row's first character two cells (the straddle, as `runsToTheEdge`
- *  reads it: the next row's content both ways, `nextRowContents`). Its last-character test keeps main's reading (`DECOR`). A row whose source had trailing spaces drawn out to the edge reads as at the edge too: that only refuses,
+ *  reads it: the next row's content both ways, `nextRowContents`). Its last-character test keeps main's reading
+ *  (`DECOR`). A row whose source had trailing spaces drawn out to the edge reads as at the edge too: that only refuses,
  *  and the recorded cost is 0 of 147. */
 const SPACES = new Set([' ', String.fromCodePoint(0xa0)]);
 function tokenRowAtTheEdge(a: string, b: string, pane: FramesPane): boolean {
