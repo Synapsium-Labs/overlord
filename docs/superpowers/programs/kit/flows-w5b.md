@@ -82,11 +82,13 @@ One entry, `flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NUL
 every version of a hidden template stays hidden. A hide is an INSERT OR IGNORE (the first `at` is kept) and a show is a
 DELETE. No other statement writes it.
 
-**Its slot is 182.** The plan took 181. While this wave was built, D-9770 (#5048, a server item's subject) landed at 181
-first, so this branch merged `origin/main` and renumbered in a commit of its own: the coord-db pins (182), the
-migration-slots row (index 181), the four rewind tests (this table dropped first, then 181's column and index) and the
-limit-samples offset (57). Another open pull request, #5081, also appends a migration after 181 (its author said so by mail
-on 2026-12-15); whichever of the two lands second renumbers again.
+**Its slot is 183.** The plan took 181. While this wave was built, D-9770 (#5048, a server item's subject) landed at 181
+first, so this branch merged `origin/main` and renumbered to 182 in a commit of its own. Then D-9771 (#5050, a degraded
+renewal's notice) landed at 182 before this branch's first push, so, by the coordinator's leave, the branch merged
+`origin/main` again and renumbered to 183 the same way: the coord-db pins (183), the migration-slots row (index 182), the
+four rewind tests (this table dropped first, then 182's table, then 181's column and index) and the limit-samples offset
+(58). Another open pull request, #5081, also appends a migration after 181 (its author said so by mail on 2026-12-15);
+whichever of the two lands second renumbers again.
 The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot number.
 
 ## 3. The tests
@@ -138,7 +140,7 @@ guard that matters is the mutant above, a handle press that starts the move, whi
 
 - **D-9800:** the two hand-tuned palettes have no seeds, so their four `--kind-*` values are hand-written in the same hue
   families and held by the same contrast rows as the generated ten.
-- **D-9801:** the hidden list adds `flow_hidden_templates` to §7 (slot 182 as landed; the plan said 181) and an eleventh
+- **D-9801:** the hidden list adds `flow_hidden_templates` to §7 (slot 183 as landed; the plan said 181) and an eleventh
   Flows door to §8, `PUT /api/flows/templates/hidden`, behind the account gate with no step-up.
 - **D-9802:** §13 Q2's "still gets its template moved to vN notice" is held by construction, since no such notice exists
   until `ccrc@2` ships (D-8893): the hidden list's one reader is the list answer, and a hidden template can still be copied.
