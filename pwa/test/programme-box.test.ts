@@ -403,6 +403,45 @@ describe('nextStallBoundary', () => {
   });
 });
 
+// Characterization (fix round 1, F1 precondition): what the boxes' wake answers today, over the shapes a programme-wide
+// wake will sit beside. Green on the code before `nextProgrammeStallBoundary` joins the clock, and unchanged by it.
+describe('nextStallBoundary, characterized before the programme wake joins it', () => {
+  const QUIET = 2 * HOUR;
+  const at = (id: number, claimedBy: string | null, worker: string, moved: number | null, over: Partial<RunSummary> = {}): RunSummary =>
+    run(id, claimedBy as string, worker, { lastMoveAt: moved, claimedBy, ...over });
+  const next = (runs: RunSummary[], quiet: number | null = QUIET, paused = false): number | null =>
+    nextStallBoundary(runs, runLastMove, NOW, quiet, paused);
+
+  it('two claimants: the earliest of their own boundaries still ahead', () => {
+    expect(next([at(1, 'coord-a', 'w1', NOW - 30 * MIN), at(2, 'coord-b', 'w2', NOW - 90 * MIN)])).toBe(NOW + 30 * MIN);
+  });
+
+  it('a claimant with two programmes: one boundary, from the newest move over all its runs', () => {
+    const runs = [
+      at(1, 'coord-a', 'w1', NOW - 100 * MIN, { program: 'docs-sweep' }),
+      at(2, 'coord-a', 'w2', NOW - 20 * MIN, { program: 'port-api' }),
+    ];
+    expect(next(runs)).toBe(NOW - 20 * MIN + QUIET);
+  });
+
+  it('runs with no claimant are skipped', () => {
+    expect(next([at(1, null, 'w1', NOW - 30 * MIN)])).toBeNull();
+    expect(next([at(1, null, 'w1', NOW - 30 * MIN), at(2, 'coord-a', 'w2', NOW - 90 * MIN)])).toBe(NOW + 30 * MIN);
+  });
+
+  it("a coordinator's run on itself is skipped: the box's boundary is its workers' newest move", () => {
+    const runs = [at(1, 'coord-a', 'coord-a', NOW - 5 * MIN), at(2, 'coord-a', 'w2', NOW - 90 * MIN)];
+    expect(next(runs)).toBe(NOW + 30 * MIN);
+  });
+
+  it('paused, no quiet time, or every boundary past: null', () => {
+    const runs = [at(1, 'coord-a', 'w1', NOW - 30 * MIN)];
+    expect(next(runs, QUIET, true)).toBeNull();
+    expect(next(runs, null)).toBeNull();
+    expect(next([at(1, 'coord-a', 'w1', NOW - 3 * HOUR), at(2, 'coord-b', 'w2', NOW - QUIET)])).toBeNull();
+  });
+});
+
 describe('motionState', () => {
   const quiet = 2 * HOUR;
   it('is the pure state step: paused, then stalled, then moving, and never stalled without a threshold and a move', () => {
