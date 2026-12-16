@@ -131,3 +131,15 @@ The migration slot as measured at push time: **186** (`user_version` 185 → 186
 `384beac8d5` and 186 on this branch). With it: `COORD_SCHEMA_VERSION` and `MIGRATIONS.length` pinned at 186 in three
 places, the slot row `[185, 'ALTER TABLE admission_wake_mail ADD COLUMN notice']`, and `limit-samples-store`'s relative pin
 `COORD_SCHEMA_VERSION - 61` (sixty-one replayed). The upgrade file finds the slot by its DDL, so it needed no edit.
+
+After the absorb (measured on the merged tree):
+- `tsc --noEmit -p tsconfig.json`: clean. `-p test/tsconfig.tests.json`: the agent package's known `ws` lines only.
+- The migration, upgrade and census files (`coord-db`, `migration-slots`, the four rewind chains, the three upgrade files,
+  the admission wake files, `run-session-census` and both single-definition files this wave touches): 15 files, 536 passed.
+- Every test file this wave touches or its plan names, 32 files: green, in batches of eight.
+- `GROWTH_CHECK=1` with `growth-check` and `growth-caps`: 75 passed, 3 skipped.
+- `deviation-refs` (after a fetch of main), `dtbd`, `anchors`, `citations`, `topology-clean`, `oss-metadata`, and eight
+  censuses (`coord-policy-rings`, `run-session-census`, `run-binding-census`, `stall-unattended-census`,
+  `consolidation-census`, `landing-entry-census`, `watcher-quiet-census`, `ownership`): green.
+- `test/single-definition/` and `test/rings/`: 16 files timed out at 20 s at a load average near 12, every failure a
+  timeout and none an assertion; all 16 were green re-run four at a time.
