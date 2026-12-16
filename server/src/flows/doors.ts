@@ -4,12 +4,17 @@ import {
   parseFlowDoc, readFlowFile, skeletonFlowDoc, validateFlow, FLOW_LIMITS, FLOW_MOVE_SOURCES, FLOW_MOVE_MAPPING_KINDS,
   type FlowDoc, type FlowParse, type FlowProblem, type FlowSource, type FlowMoveSource, type FlowMoveMappingKind,
 } from '../../../shared/flows.js';
+import type { FlowNeed, FlowNeedsView } from '../../../shared/kit.js';
 import { findTemplate } from './templates.js';
 
 export type DoorRefusal =
   | { ok: false; refusal: 'bad-request'; detail: string }
   | { ok: false; refusal: 'not-found'; detail: string }
-  | { ok: false; refusal: 'conflict'; detail: string; problems?: FlowProblem[] };
+  | { ok: false; refusal: 'conflict'; detail: string; problems?: FlowProblem[] }
+  // Kit wave 19: a version whose packages the kit store cannot serve (`needs-packages`, with the needs), or whose needs cannot be
+  // measured because the store cannot be read (`store-unreadable`): never folded into "no needs".
+  | { ok: false; refusal: 'needs-packages'; detail: string; needs: FlowNeed[] }
+  | { ok: false; refusal: 'store-unreadable'; detail: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -64,6 +69,16 @@ export function decidePublish(draft: FlowParse | null, body: unknown): { ok: tru
   const problems = validateFlow(shown.doc);
   if (problems.length > 0) return { ok: false, refusal: 'conflict', detail: 'the draft breaks the flow rules', problems };
   return { ok: true, doc: shown.doc };
+}
+
+/** Kit wave 19: whether a version's needs refuse the door, the ONE rule Publish, the default and a move ask. An unreadable view
+ *  refuses `store-unreadable` (a flow that names a package is never read as "no needs" off a store that could not be read); any
+ *  need refuses `needs-packages` and carries them; none is null. */
+export function needsRefusalOf(view: FlowNeedsView): DoorRefusal | null {
+  if (view.state === 'unreadable') return { ok: false, refusal: 'store-unreadable', detail: view.detail };
+  const n = view.needs.length;
+  if (n === 0) return null;
+  return { ok: false, refusal: 'needs-packages', detail: `needs ${n} plugin${n === 1 ? '' : 's'}`, needs: [...view.needs] };
 }
 
 /** A read's problems: none to report for a draft the read could not parse (its reason says why). */

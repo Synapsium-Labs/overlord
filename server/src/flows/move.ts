@@ -8,7 +8,8 @@ import {
 } from '../../../shared/flows.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { LEDGER_ROUTE_REFUSALS } from '../../../shared/refusal.js';
-import type { DoorRefusal } from './doors.js';
+import type { FlowNeedsView } from '../../../shared/kit.js';
+import { needsRefusalOf, type DoorRefusal } from './doors.js';
 
 /** The two shapes of a move's body, `decideMoveBody`'s answers less `ok`. */
 export type MoveBody =
@@ -86,6 +87,10 @@ export function decideMove(i: {
   /** Null: the caller could not compute one (no pin, or `to` not published), which the earlier checks refuse first. */
   preview: FlowMovePreview | null;
   openGateItem: { itemId: number; blockId: string; version: number } | null;
+  /** Kit wave 19: the target version's needs against the kit store, or null when the caller read none (no needs port, or `to` not
+   *  read: the earlier checks refuse that case). Only the target's needs refuse a move: a programme already pinned to a version
+   *  with needs can still leave it. */
+  toNeeds: FlowNeedsView | null;
 }): { ok: true; toBlock: string | null; picked: boolean } | MoveRefusal {
   const { body, preview } = i;
   if (i.pinVersion === null) return refuse('conflict', 'the programme follows no flow');
@@ -97,6 +102,11 @@ export function decideMove(i: {
   if (i.pinVersion !== body.from) return { ok: false, refusal: 'superseded', detail: `the programme now pins version ${i.pinVersion}` };
   if (i.openGateItem !== null) {
     return refuse('conflict', moveHeldDetail(i.openGateItem));
+  }
+  // Kit wave 19: the target's needs, through the one rule Publish and the default ask, before the preview is shown or applied.
+  if (i.toNeeds !== null) {
+    const needs = needsRefusalOf(i.toNeeds);
+    if (needs !== null) return needs;
   }
   // No preview reaches here only when the caller could not compute one; the checks above refuse its two known causes first.
   if (preview === null) return refuse('conflict', `the move to version ${body.to} has no preview`);

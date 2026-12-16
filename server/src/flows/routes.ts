@@ -21,11 +21,13 @@ import type { FastifyInstance } from 'fastify';
 import type {
   FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer, FlowTemplateHiddenAnswer,
 } from '../../../shared/flows.js';
+import type { FlowNeedsView } from '../../../shared/kit.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import type { CoordStore } from '../coord/store.js';
 import {
-  decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, decideTemplateHidden, flowIdOf, problemsOf, type DoorRefusal,
+  decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, decideTemplateHidden, flowIdOf, needsRefusalOf, problemsOf,
+  type DoorRefusal,
 } from './doors.js';
 import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, moveHeldDetail, type MoveRefusal } from './move.js';
 import { FLOW_TEMPLATES } from './templates.js';
@@ -37,12 +39,16 @@ export interface FlowsRouteOpts {
   /** The account gate every write asks first (`server.ts`'s `accountGate`). */
   gate: AccountGate;
   now?: () => number;
+  /** Kit wave 19: a flow document's needs against the kit store (`kit/flowLayerRead.ts#flowNeedsOf` over the store `server.ts` reads).
+   *  Absent (a rig, a build with no kit): no needs check and no `needs` field, as before. */
+  needsOf?: (doc: FlowDoc) => FlowNeedsView;
 }
 
 export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts): void {
   const now = opts.now ?? Date.now;
   const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal | MoveRefusal) =>
-    refuseRoute(reply, r.refusal, { detail: r.detail, ...(r.refusal === 'conflict' && r.problems ? { problems: r.problems } : {}) });
+    refuseRoute(reply, r.refusal, { detail: r.detail, ...(r.refusal === 'conflict' && r.problems ? { problems: r.problems } : {}),
+      ...(r.refusal === 'needs-packages' ? { needs: r.needs } : {}) });
 
   app.get('/api/flows', async (_req, reply) => {
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
@@ -77,6 +83,22 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     const d = decideDefault(req.body);
     if (!d.ok) return refuse(reply, d);
     if (d.widens && !opts.gate(req, reply, { cap: null, stepUp: true }).pass) return reply;
+    // Kit wave 19: naming a flow reads its NEWEST version's needs (the version a new programme pins), after the step-up and before
+    // the write. A flow that is absent or has no version reads nothing here: the store's own answers (`not-found`, `unpublished`)
+    // stand. Clearing never reads the store.
+    if (d.flowId !== null && opts.needsOf !== undefined) {
+      const flow = opts.coord.readFlow(d.flowId);
+      if (!flow.ok) return refuseRoute(reply, 'unavailable', { detail: flow.detail });
+      const newest = flow.value === null ? undefined : Math.max(0, ...flow.value.versions.map((v) => v.version));
+      if (newest !== undefined && newest > 0) {
+        const version = opts.coord.readFlowVersion(d.flowId, newest);
+        if (!version.ok) return refuseRoute(reply, 'unavailable', { detail: version.detail });
+        if (version.value !== null && version.value.doc.ok) {
+          const needs = needsRefusalOf(opts.needsOf(version.value.doc.doc));
+          if (needs !== null) return refuse(reply, needs);
+        }
+      }
+    }
     const done = opts.coord.setDefaultFlow(d.flowId);
     if (!done.ok) {
       return done.refused === 'not-found' ? refuseRoute(reply, 'not-found')
@@ -93,7 +115,9 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
     if (read.value === null) return refuseRoute(reply, 'not-found');
     const { draft, versions, ...flow } = read.value;
-    const answer: FlowAnswer = { flow, draft, problems: problemsOf(draft), versions, isDefault: opts.coord.readDefaultFlow() === id };
+    const answer: FlowAnswer = { flow, draft, problems: problemsOf(draft), versions, isDefault: opts.coord.readDefaultFlow() === id,
+      // Kit wave 19: the needs of a draft that reads; none for one that does not, and none without the port.
+      ...(draft.ok && opts.needsOf !== undefined ? { needs: opts.needsOf(draft.doc) } : {}) };
     return answer;
   });
 
@@ -202,7 +226,10 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
         if (gate.value === null) return unavailable(`the approval gate of item ${gateItem.itemId} cannot be read`);
         openGateItem = { itemId: gateItem.itemId, blockId: gateItem.blockId, version: gate.value.version };
       }
-      const decided = decideMove({ pinVersion: pin === null ? null : pin.version, programmeState: lifecycle.state, published, body, preview, openGateItem });
+      // Kit wave 19: the target's needs, read only where `to` was read; `decideMove` refuses on them through `needsRefusalOf`.
+      const toNeeds = opts.needsOf !== undefined && 'doc' in to ? opts.needsOf(to.doc) : null;
+      const decided = decideMove({ pinVersion: pin === null ? null : pin.version, programmeState: lifecycle.state, published, body, preview, openGateItem,
+        toNeeds });
       if (!decided.ok) return refuse(reply, decided);
       // `decideMove` never answers ok without a preview; this narrows the type for the answer and the write below.
       if (preview === null) return unavailable(`the move to version ${body.to} has no preview`);
@@ -252,7 +279,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     const d = decideDraft(req.body);
     if (!d.ok) return refuse(reply, d);
     if (!opts.coord.saveFlowDraft(id, d.doc, now()).changed) return refuseRoute(reply, 'not-found');
-    return { ok: true, problems: d.problems };
+    return { ok: true, problems: d.problems, ...(opts.needsOf !== undefined ? { needs: opts.needsOf(d.doc) } : {}) };
   });
 
   app.post('/api/flows/:id/publish', async (req, reply) => {
@@ -264,6 +291,9 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
     const d = decidePublish(read.value?.draft ?? null, req.body);
     if (!d.ok) return refuse(reply, d);
+    // Kit wave 19: the shown draft's needs, after the reads and the rules and before the write; a refusal writes nothing.
+    const needs = opts.needsOf === undefined ? null : needsRefusalOf(opts.needsOf(d.doc));
+    if (needs !== null) return refuse(reply, needs);
     // D-9306: the shown draft, published only while the stored draft is the same; otherwise `superseded`.
     const done = opts.coord.publishFlow(id, d.doc, now());
     if (!done.ok) {
