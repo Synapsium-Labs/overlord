@@ -1084,26 +1084,23 @@ describe('isMailResidue', () => {
 });
 
 describe('sendPrompt clearMailResidue', () => {
-  it('clears a paste-chip residue, then types and sends normally', async () => {
+  // Desktop polish wave 266: nothing proves who typed a chip or a fence, so it is a person's draft like any other.
+  it('a paste chip is a draft: refused as draft-present, never cleared', async () => {
     const { tmux, calls } = fakeTmux([
-      '❯ [Pasted text #1 +54 lines]\n',   // initial — stranded chip from the old lane
-      '❯ \n',                              // after C-u — cleared
-      '❯ ccrc-mail: you have new mail…\n', // verify — the nudge echoed
-      '❯ \n',                              // after Enter — box emptied
+      '❯ [Pasted text #1 +54 lines]\n',
+      '❯ \n',                              // what a clear would leave: never reached
+      '❯ ccrc-mail: you have new mail…\n',
+      '❯ \n',
     ]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
       { resumeIfOwn: true, clearMailResidue: true },
     );
-    expect(res).toEqual({ ok: true });
-    expect(sendKeysCalls(calls)).toEqual([
-      ['tmux', 'send-keys', '-t', '=cc-x:', 'C-u'],
-      ['tmux', 'send-keys', '-t', '=cc-x:', '-l', '--', 'ccrc-mail: you have new mail. List it.'],
-      ['tmux', 'send-keys', '-t', '=cc-x:', 'Enter'],
-    ]);
+    expect(res).toEqual({ ok: false, error: 'draft-present', draft: '[Pasted text #1 +54 lines]' });
+    expect(sendKeysCalls(calls)).toEqual([]);
   });
 
-  it('clears a stranded ```ccrc-mail fence opener, then types and sends normally', async () => {
+  it('a ccrc-mail fence is a draft: refused as draft-present, never cleared', async () => {
     const { tmux, calls } = fakeTmux([
       '❯ ```ccrc-mail\n',
       '❯ \n',
@@ -1114,8 +1111,8 @@ describe('sendPrompt clearMailResidue', () => {
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
       { resumeIfOwn: true, clearMailResidue: true },
     );
-    expect(res).toEqual({ ok: true });
-    expect(sendKeysCalls(calls)[0]).toEqual(['tmux', 'send-keys', '-t', '=cc-x:', 'C-u']);
+    expect(res).toEqual({ ok: false, error: 'draft-present', draft: '```ccrc-mail' });
+    expect(sendKeysCalls(calls)).toEqual([]);
   });
 
   it('a genuine human draft is STILL refused as draft-present, even with clearMailResidue set — F2 preserved (hard case d)', async () => {
@@ -1160,16 +1157,6 @@ describe('sendPrompt clearMailResidue', () => {
     expect(sendKeysCalls(calls)).toEqual([]);
   });
 
-  it('reports draft-clear-failed, not a false success, when the residue will not clear', async () => {
-    const { tmux, calls } = fakeTmux(['❯ [Pasted text #1 +54 lines]\n', '❯ [Pasted text #1 +54 lines]\n']);
-    const res = await sendPrompt(
-      { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true, clearMailResidue: true },
-    );
-    expect(res).toEqual({ ok: false, error: 'draft-clear-failed', draft: '[Pasted text #1 +54 lines]' });
-    expect(new Set(sendKeysCalls(calls).map((c) => c.join(' ')))).toEqual(new Set(['tmux send-keys -t =cc-x: C-u']));
-  });
-
   it('resumeIfOwn still takes priority: a stale OWN nudge is resumed (Enter only), never cleared', async () => {
     const nudge = 'ccrc-mail: you have new mail. List it.';
     const { tmux, calls } = fakeTmux([boxPane([nudge]), EMPTY_BOX]);
@@ -1183,15 +1170,6 @@ describe('sendPrompt clearMailResidue', () => {
     expect(sendKeysCalls(calls)).toEqual([['tmux', 'send-keys', '-t', '=cc-x:', 'Enter']]);
   });
 
-  it('a menu that opens mid-clear is reported as dialog-open, same as the replaceDraft site', async () => {
-    const { tmux, calls } = fakeTmux(['❯ [Pasted text #1 +54 lines]\n', 'some scrollback\n\n❯ 1. Yes\n  2. No\n  Enter to select\n']);
-    const res = await sendPrompt(
-      { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true, clearMailResidue: true },
-    );
-    expect(res).toEqual({ ok: false, error: 'dialog-open' });
-    expect(sendKeysCalls(calls)).toEqual([['tmux', 'send-keys', '-t', '=cc-x:', 'C-u']]);
-  });
 });
 
 // THE STRANDED `/clear` (Task 407, operator ruling). `dispatch.ts` types a
@@ -1305,6 +1283,27 @@ describe('sendPrompt ownStrandedClear', () => {
       { resumeIfOwn: true, ownStrandedClear: true },
     );
     expect(res).toEqual({ ok: false, error: 'draft-clear-failed', draft: '/clear' });
+  });
+
+  // The two clear-arm failure cases the residue clear used to carry (desktop polish wave 266): the arm is this one's now.
+  it('reports draft-clear-failed with only C-u pressed, when the proven /clear will not clear', async () => {
+    const { tmux, calls } = fakeTmux([CLEAR_BOX, CLEAR_BOX]);
+    const res = await sendPrompt(
+      { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE,
+      { resumeIfOwn: true, ownStrandedClear: true },
+    );
+    expect(res).toEqual({ ok: false, error: 'draft-clear-failed', draft: '/clear' });
+    expect(new Set(sendKeysCalls(calls).map((c) => c.join(' ')))).toEqual(new Set(['tmux send-keys -t =cc-x: C-u']));
+  });
+
+  it('a menu that opens mid-clear is reported as dialog-open, same as the replaceDraft site', async () => {
+    const { tmux, calls } = fakeTmux([CLEAR_BOX, 'some scrollback\n\n❯ 1. Yes\n  2. No\n  Enter to select\n']);
+    const res = await sendPrompt(
+      { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE,
+      { resumeIfOwn: true, ownStrandedClear: true },
+    );
+    expect(res).toEqual({ ok: false, error: 'dialog-open' });
+    expect(sendKeysCalls(calls)).toEqual([['tmux', 'send-keys', '-t', '=cc-x:', 'C-u']]);
   });
 });
 
@@ -2185,12 +2184,12 @@ describe('every lane that can reach an unreadable box refuses on the LAST measur
 
   it('the mail lane’s own clear stops on an unreadable box too, not just replaceDraft’s', async () => {
     const { tmux, calls } = fakeTmux([
-      '❯ [Pasted text #1 +54 lines]\n',   // recognized machine residue → the clear is opened
+      '❯ /clear\n',                       // the proven stranded /clear → the clear is opened
       BOX_TALLER_THAN_THE_WINDOW,         // and the box leaves the window mid-clear
     ]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail',
-      { clearMailResidue: true },
+      { ownStrandedClear: true },
     );
     expect(res).toEqual({ ok: false, error: 'box-unreadable' });
     expect(cuPresses(calls)).toBe(1);                                   // the blind press, then it stopped

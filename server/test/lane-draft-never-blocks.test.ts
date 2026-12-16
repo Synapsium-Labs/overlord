@@ -23,6 +23,7 @@ import { renderMailNudge } from '../src/coord/envelope.js';
 import { dispatchRun, type DispatchRunDeps } from '../src/coord/dispatch.js';
 import { clearSender } from '../src/inject/send.js';
 import { ACTOR_FLAGS_CAP, ROUTE_ARGV_CAP, ROUTE_CAP } from '../src/ccdargv.js';
+import { MAIL_REPLAY_MS } from '../../shared/api.js';
 import { configDirFor } from '../src/config.js';
 import type { PushPayload } from '../src/push.js';
 import { testDeps, withFakeClock } from './helpers.js';
@@ -192,6 +193,71 @@ describe('the mail lane stashes a draft (D-5912)', () => {
     expect(p.keys).toEqual([]);
     expect(r.row()).toMatchObject({ state: 'queued', lastGate: 'parked', parkReason: 'enter-ignored' });
     expect(p.box).toBe(DRAFT);
+  });
+});
+
+// ── a person's paste chip and fence (desktop polish wave 266) ───────────────────────────────────────────────────────────
+
+// The lane no longer clears a paste chip or a ```ccrc-mail fence on shape: nothing proves who typed one, so each is a
+// draft like any other, stashed around the nudge and given back, on a first delivery and on every replay and retry.
+describe("the mail lane leaves a person's paste chip and fence alone (desktop polish wave 266)", () => {
+  /** The first delivery, then the replay of the same unacked delivery once MAIL_REPLAY_MS has passed. */
+  const deliverThenReplay = async (box: string) => {
+    const p: Pane = { box, stash: null, history: [], keys: [] };
+    const r = await mailRig(p);
+    await r.w.sweepMail();
+    vi.setSystemTime(NOW + MAIL_REPLAY_MS + 60_000);
+    seedRecipient(r.home);
+    await r.w.sweepMail();
+    return { p, r };
+  };
+
+  it.each([
+    ['a paste chip with a line count', '[Pasted text #1 +12 lines]'],
+    ['a paste chip without one', '[Pasted text #3]'],
+    ['a stranded ccrc-mail fence', '```ccrc-mail'],
+  ])('%s survives the first delivery and its replay: stashed and given back, never cleared', async (_name, box) => {
+    const { p, r } = await deliverThenReplay(box);
+    expect(p.keys).not.toContain('C-u');
+    expect(p.box, 'given back').toBe(box);
+    expect(p.stash).toBeNull();
+    expect(p.history).toEqual([NUDGE, NUDGE]);
+    expect(r.row().state).toBe('delivered');
+  }, 60_000);
+
+  it('a paste chip on a delivery with earlier failed attempts is stashed and given back, never cleared', async () => {
+    const p: Pane = { box: '[Pasted text #1 +12 lines]', stash: null, history: [], keys: [] };
+    const r = await mailRig(p);
+    r.coord.db.prepare('UPDATE mail_deliveries SET attempts = 2 WHERE id = ?').run(r.id);
+    await r.w.sweepMail();
+    expect(p.keys).toEqual(['C-s', `lit:${NUDGE}`, 'Enter']);
+    expect(p.box).toBe('[Pasted text #1 +12 lines]');
+    expect(r.row().state).toBe('delivered');
+  });
+
+  it('a paste chip over a stash already held, with prior attempts, meets stash-occupied and is never cleared', async () => {
+    const p: Pane = { box: '[Pasted text #1 +12 lines]', stash: 'an earlier stashed note', history: [], keys: [] };
+    const r = await mailRig(p);
+    r.coord.db.prepare('UPDATE mail_deliveries SET attempts = 2 WHERE id = ?').run(r.id);
+    await r.w.sweepMail();
+    expect(p.keys).toEqual([]);
+    expect(r.row()).toMatchObject({ state: 'queued', lastError: 'stash-occupied', lastGate: 'stash-occupied' });
+    expect(p.box).toBe('[Pasted text #1 +12 lines]');
+    expect(p.stash).toBe('an earlier stashed note');
+  });
+
+  // What remains of the lane's own recovery: its own unsubmitted nudge, proven by its text and its place in the box.
+  it("the lane's own leftover nudge on a replay is resumed with Enter only, never cleared or stashed", async () => {
+    const p: Pane = { box: NUDGE, stash: null, history: [], keys: [] };
+    const r = await mailRig(p);
+    r.coord.db.prepare("UPDATE mail_deliveries SET state = 'delivered', deliveredAt = ? WHERE id = ?")
+      .run(NOW - MAIL_REPLAY_MS - 1_000, r.id);
+    await r.w.sweepMail();
+    expect(p.keys).toEqual(['Enter']);
+    expect(p.history.at(-1)).toBe(NUDGE);
+    expect(p.stash).toBeNull();
+    expect(p.keys).not.toContain('C-u');
+    expect(p.keys).not.toContain('C-s');
   });
 });
 

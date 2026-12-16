@@ -587,15 +587,14 @@ describe('sweepMail: hard cases', () => {
     expect(deliveryRow(coord, id).state).toBe('delivered');
   });
 
-  // (c): the wave-2 acceptance walkthrough (spec §4) — a session whose box
-  // holds accumulated non-human paste-chip fragments from the OLD lane's
-  // failed retries (modelled on the already-corrupted `ccrc-pwa-amber-harbor`
-  // worker the orchestrator will re-run this proof against live), idle+quiet,
-  // with a PRIOR attempt on this delivery already on record. No human clears
-  // the box.
-  it('(c) a DIRTY box (accumulated non-human residue) on an idle+quiet worker with a prior attempt is CLEARED then delivered', async () => {
+  // (c): a session whose box holds a paste chip, idle+quiet, with a PRIOR
+  // attempt on this delivery already on record. The old lane's residue is now
+  // treated as a person's draft, because nothing proves who typed it: it is
+  // stashed and given back, never cleared (desktop polish wave 266). A chip
+  // that a person pasted is theirs, and a replay or a retry must not destroy it.
+  it('(c) a paste chip on a delivery with a prior attempt is stashed and given back, never cleared (desktop polish wave 266)', async () => {
     const dirtyBox = '❯ [Pasted text #1 +212 lines]\n';
-    const h = harness({ panes: [dirtyBox, emptyBox, echoedBox(NUDGE), emptyBox] });
+    const h = harness({ panes: [dirtyBox, emptyBox, echoedBox(NUDGE), dirtyBox] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
     seedRegistry(h.home, ID);
@@ -607,14 +606,15 @@ describe('sweepMail: hard cases', () => {
     coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id);
 
     await w.sweepMail();
-    // The chip was cleared (C-u), THEN the nudge was typed and submitted —
-    // never retyped over, never left stranded.
-    expect(keyPresses(h.calls)).toContain('C-u');
+    // The chip was stashed (C-s), the nudge typed and submitted, and the chip
+    // given back: no C-u ever reached it.
+    expect(keyPresses(h.calls)).not.toContain('C-u');
+    expect(keyPresses(h.calls)).toContain('C-s');
     expect(literalSends(h.calls)).toEqual([NUDGE]);
     expect(deliveryRow(coord, id).state).toBe('delivered');
   });
 
-  it('(c, continued) the SAME dirty box on a NEVER-attempted delivery is left untouched — clearMailResidue needs a prior attempt on record', async () => {
+  it('(c, continued) the SAME dirty box on a NEVER-attempted delivery is left untouched — it is stashed, never cleared, whatever the attempts', async () => {
     const dirtyBox = '❯ [Pasted text #1 +212 lines]\n';
     const h = harness({ panes: [dirtyBox] });
     const coord = store(h.home);
@@ -634,7 +634,7 @@ describe('sweepMail: hard cases', () => {
     expect(row.lastError).toBe('stash-failed');
   });
 
-  it('(d) a genuine human draft is STILL never cleared or typed over, even with a prior attempt on record — clearMailResidue does not widen what counts as human text', async () => {
+  it('(d) a genuine human draft is STILL never cleared or typed over, even with a prior attempt on record — a prior attempt does not widen what the lane may clear', async () => {
     const humanBox = '❯ can you also check the staging deploy\n';
     const h = harness({ panes: [humanBox] });
     const coord = store(h.home);

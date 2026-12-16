@@ -311,6 +311,16 @@ describe('the mail lane types it', () => {
     expect(r.calls.filter((c) => c[0] === 'send-keys')).toEqual([]);
     expect(delivery(r.coord)).toMatchObject({ state: 'queued', lastError: 'draft-present', attempts: 0 });
   }, 60_000);
+  it('a paste chip is refused as a person\'s draft is, even after an earlier failed attempt: no key, the row waits, the count unchanged', async () => {
+    const r = await one();
+    await r.sweep(FAIL_AT + MIN);
+    r.coord.db.prepare('UPDATE mail_deliveries SET attempts = 2 WHERE id = ?').run(delivery(r.coord).id);
+    r.pane.text = `${'─'.repeat(80)}\n❯ [Pasted text #1 +12 lines]\n${'─'.repeat(80)}\n  ⏵⏵ auto mode on\n`;
+    at(FAIL_AT + 3 * MIN);
+    await r.w.sweepMail();
+    expect(r.calls.filter((c) => c[0] === 'send-keys')).toEqual([]);
+    expect(delivery(r.coord)).toMatchObject({ state: 'queued', lastError: 'draft-present', attempts: 2 });
+  }, 60_000);
   it('an empty box gets the line, and nothing else', async () => {
     const r = await one();
     await r.sweep(FAIL_AT + MIN);
