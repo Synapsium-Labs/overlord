@@ -358,7 +358,9 @@ const ACT_DOORS = ['/api/acts/:id/seen'];
  *  registered twice, `GET` and `POST /api/products`, so listed once per registration), compared with the file's registrations
  *  in both directions below. None consults the box token or sits in EXEMPT. */
 const PRODUCT_DOORS = ['/api/products', '/api/products', '/api/products/:id/name', '/api/products/:id/repositories',
-  '/api/products/:id/merge', '/api/products/:id/sources', '/api/programmes/:slug/product'];
+  '/api/products/:id/merge', '/api/products/:id/sources', '/api/programmes/:slug/product',
+  // programme console C7: the Keryx drawer's read
+  '/api/products/:id/keryx/tickets/:key'];
 
 /** The operator's request doors (Overlord W2, plan `w2-operator-request-doors.md` §6, OD11), registered from `coord/requestRoutes.ts`
  *  beside the coordinator's four box-token lanes: the requests read and the five taps, behind the session gate (the taps behind the

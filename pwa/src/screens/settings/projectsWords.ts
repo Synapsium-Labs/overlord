@@ -2,7 +2,10 @@
 // `2026-12-15-programme-console-design.md` §5.0, §5.1). Ring L1: pure. `ProjectsSection.tsx` (L4) draws what this decides:
 // which repositories a project can add, which are in no project, where a project can merge, what a door's answer or refusal
 // says. The console says "project" for the server's `product`, and "repository" for its `project`.
-import type { ProductProgrammeWire, ProductsAnswer, ProductWire } from '../../../../shared/products';
+import {
+  isKeyedTracker, isTrackerProjectKey, trackerLinkOf,
+  type ProductProgrammeWire, type ProductsAnswer, type ProductTracker, type ProductTrackerLinkBody, type ProductWire,
+} from '../../../../shared/products';
 
 export const PROJECTS_TEXT = {
   reading: 'Reading the projects…',
@@ -45,7 +48,37 @@ export const PROJECTS_TEXT = {
   trackerFrom: 'Linear team from',
   noSource: "None (each repository's own)",
   sourcesWhy: "The project's sessions are placed by this repository's pool, and its programmes use this repository's Linear team.",
+  tracker: 'Tracker',
+  trackerWhy: "What a ticket's name opens: its Linear issue, its Jira or Keryx ticket by the key its coordinator recorded, or its brief.",
+  trackerBase: 'Base address',
+  trackerProjectKey: 'Project key',
+  trackerSave: 'Save tracker',
+  trackerKeyedNeeds: 'Jira and Keryx need an https base address and an upper-case project key, such as ABC.',
 } as const;
+
+/** The tracker choices (programme console C7), in the order the select offers them. */
+export const TRACKER_CHOICES: readonly { readonly kind: ProductTracker; readonly label: string }[] = [
+  { kind: 'linear', label: 'Linear (the team above)' },
+  { kind: 'jira', label: 'Jira (opens in a new tab)' },
+  { kind: 'keryx', label: 'Keryx (shown inside Overlord)' },
+  { kind: 'none', label: 'None (the brief)' },
+];
+
+/** The tracker card's editable state, seeded from the project's stored link. */
+export interface TrackerDraft { readonly kind: ProductTracker; readonly base: string; readonly projectKey: string }
+export function trackerDraftOf(p: ProductWire): TrackerDraft {
+  const link = trackerLinkOf(p);
+  return { kind: link.kind, base: link.base ?? '', projectKey: link.projectKey ?? '' };
+}
+
+/** The body the sources door takes for a draft, or null while a keyed tracker lacks its base address or a well-formed project
+ *  key (Save stays off). The door checks the address itself. */
+export function trackerLinkToSend(d: TrackerDraft): ProductTrackerLinkBody | null {
+  if (!isKeyedTracker(d.kind)) return { kind: d.kind };
+  const base = d.base.trim();
+  const projectKey = d.projectKey.trim();
+  return base === '' || !isTrackerProjectKey(projectKey) ? null : { kind: d.kind, base, projectKey };
+}
 
 /** Whose pool or Linear team a merge keeps, as the sheet offers it: the target's first (the default, call P-b). */
 export const MERGE_KEEP_CHOICES = [

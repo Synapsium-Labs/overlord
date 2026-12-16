@@ -3,6 +3,7 @@
 // `collect-lane-l0.test.ts`). Every list, bound and reserved word of the plan is spelled once, here
 // (`server/test/single-definition/plan.test.ts`).
 import { shapeProgramSlug, type RunClosedBy, type RunState } from './api.js';
+import type { ProductTrackerLink } from './products.js';
 
 /** An epic's states: planned, running, finished, or dropped from the plan. */
 export const EPIC_STATES = ['planned', 'active', 'done', 'dropped'] as const;
@@ -127,6 +128,9 @@ export interface PlanCheckpointBody {
 }
 export interface PlanTicketBody {
   key: string; kind: TicketKind; title: string; body?: string; project?: string; checkpoint?: string;
+  /** Programme console C7: the ticket's key in its project's Jira or Keryx (`ABC-12`, `isTrackerTicketKey`). A put that
+   *  omits it keeps the stored one; null clears it. */
+  trackerKey?: string | null;
 }
 /** `waves` is optional (programme work map WM6, D-8780; spec Q5): `[]` is an epic with no wave range, and an absent field
  *  keeps a stored epic's range (a new epic lists none). Read it through `listedWaves` (`server/src/coord/planPolicy.ts`). */
@@ -169,6 +173,8 @@ export interface TicketView {
   key: string; kind: TicketKind; title: string; project: string; checkpoint: string | null; source: TicketSource;
   state: TicketState; runId: number | null; identifier: string | null; url: string | null; sync: SyncWord;
   syncWord: string | null;
+  /** Programme console C7: the ticket's Jira or Keryx key, absent for none and from an older server. */
+  trackerKey?: string;
 }
 export interface EpicView {
   key: string; title: string; summary: string; project: string; waves: number[]; state: EpicState; url: string | null;
@@ -193,6 +199,10 @@ export interface PlanView {
   /** The phases in order; absent when the programme declares none, so a plan with no phases reads as it did before WM0.
    *  Optional on the wire (review 2268 F6); its reader is `ccrc-api plan show`. */
   phases?: PhaseView[];
+  /** Programme console C7: the programme's project and its tracker link, what a ticket's name opens
+   *  (`pwa/src/ledgers/ticketTargetWords.ts`). Absent when the programme is in no project, and from an older server. Served by
+   *  the plan read (`GET /api/programmes/:slug/plan`) only. */
+  tracker?: { product: number; link: ProductTrackerLink };
 }
 
 // ── The work map (programme work map WM2, D-8779; spec 2026-11-16 §3.1, §4, §5.1 and §7, D2, D3, D4, D19 and D20) ──────

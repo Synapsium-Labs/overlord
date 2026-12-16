@@ -3,8 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import type { TicketView } from '../../shared/plan';
 import {
-  abandonTicketLine, blockingItemsOf, chipParts, fallbackActsOf, liveChipOf, ticketTargetOf, workerStateOf,
+  abandonTicketLine, blockingItemsOf, chipParts, fallbackActsOf, liveChipOf, workerStateOf,
 } from '../src/ledgers/liveChipWords';
+// The reader C5 brought moved into the one reader (programme console C7, D-9818); its cases stay here, unchanged.
+import { ticketTargetOf } from '../src/ledgers/ticketTargetWords';
 import { runRow } from './ledgersFixture';
 
 // A Linear address built from parts, so no literal tracker URL sits in the tree (`topology-clean`'s private tracker id class).

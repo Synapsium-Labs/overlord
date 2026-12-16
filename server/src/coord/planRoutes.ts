@@ -466,6 +466,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     plan.insertTicket({
       program: slug, epicKey, checkpointKey: ticket.checkpoint ?? null, key: ticket.key, kind: ticket.kind, title: mask(ticket.title),
       body: mask(ticket.body ?? ''), project, source: caller === owner || owner === null ? 'plan' : 'worker',
+      ...(typeof ticket.trackerKey === 'string' ? { trackerKey: ticket.trackerKey } : {}),
     }, opts.now());
     // Wave 6 review 3 F4, carried to wave 7 (D-8186): a worker's follow-up is told to the programme's coordinator, once.
     const told = followUpTicketMail({ slug, key: ticket.key, title: mask(ticket.title), epic: epicKey, caller, owner });
@@ -877,7 +878,9 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (slug === null) return refuseRoute(reply, 'bad-request', { detail: 'slug' });
     const { coord, plan } = opts;
     if (coord === undefined || plan === undefined) return refuseRoute(reply, 'unavailable');
-    const view = readPlanView(plan, coord, slug);
+    // Programme console C7: the programme's project and its tracker link, what a ticket's name opens; this read alone serves it.
+    const tracker = coord.programmeTracker(slug);
+    const view: PlanView = { ...readPlanView(plan, coord, slug), ...(tracker === null ? {} : { tracker }) };
     // `workMapFactsOf` gathers the facts and answers a failed read's word; `workMapOf` decides the map. The clock, the verdicts
     // read and the decider sit inside this try as they sat inside the old closure's, so a throw anywhere answers `read-failed`
     // with the same warning line, and the plan is served either way (U0's review F1).

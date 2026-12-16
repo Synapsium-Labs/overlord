@@ -168,6 +168,7 @@ describe('the store: three states per group, default shadow', () => {
     // index), 180 (Kit wave 17: flow_pin_moves; its index goes with it), 179 (U4-1: coordinator_calls.ticketKey; its column goes with the `DROP TABLE coordinator_calls` below), 178 (Task 6n: admission_wake_mail), 177 (the kickoff read's index, D-9772), 176 (the start scope record), 175 (Kit wave 16: flow_outcomes.gateItemId; its column goes with the `DROP TABLE flow_outcomes` below), 174 (the unattended lane's three tables; its stall-unattended row goes with lane_arm_settings), 172 (the plan act record), 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
     // 166 (Flows columns, index and row), 165 (work_state_entries; its row goes with lane_arm_settings), then 163
     // (its row goes with lane_arm_settings too), then 162.
+    fresh.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
     fresh.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     fresh.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
     fresh.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
