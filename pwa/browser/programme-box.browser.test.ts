@@ -431,7 +431,8 @@ describe.each(SKINS)('the programme\'s Goals page, opened from the title in %s',
           expect(w.groups).toEqual(['billing']);
           expect(w.rail, 'the held list draws no rail').toBe(0);
           expect(w.listHeading, 'the tab names the list: no second heading').toBe(0);
-          expect(new URL(page.url()).pathname, 'the tab stays on the programme\'s page').toBe('/programmes/billing');
+          // The tab is an address of the programme's page (programme console C1's `/programmes/<slug>/<tab>`).
+          expect(new URL(page.url()).pathname, 'the tab stays on the programme\'s page').toBe('/programmes/billing/waiting');
           expect(m.nameColour, 'the icon is drawn in the programme\'s hue').toBe(m.hueColour);
           expect(m.nameRatio, 'the icon on the surface').toBeGreaterThanOrEqual(4.5);
           expect(m.inShortRatio).toBeGreaterThanOrEqual(4.5);

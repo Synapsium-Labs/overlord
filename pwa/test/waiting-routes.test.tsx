@@ -245,7 +245,7 @@ describe('a call named in the URL forwards to its programme\'s Decisions tab (pr
     const store = mk();
     act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: null }));
     render(<WaitingRoute store={store} />);
-    expect(here()).toBe('/waiting?call=7');
+    expect(here()).toBe(callPath(7)); // the list's own address, `/programmes/all/waiting?call=7` since programme console C2
     act(() => store.setState({ waiting: view() }));
     await waitFor(() => expect(here()).toBe('/programmes/prog-a/decisions?call=7'));
   });
@@ -259,7 +259,7 @@ describe('a call named in the URL forwards to its programme\'s Decisions tab (pr
     expect(screen.getAllByRole('status').map((n) => n.textContent)).toContain(SAVED_ROWS_WORD);
     expect(document.querySelector('[data-call-target="gone"]')!.textContent).toBe(CALL_REDIRECT_WORDS.gone);
     expect(document.querySelector('[data-call-target="unheard"]')).toBeNull();
-    expect(here()).toBe('/waiting?call=99');
+    expect(here()).toBe(callPath(99));
   });
 
   it('the device\'s saved list says "not in the list saved on this device" for a call it holds in neither list, never gone (review 3222 F1)', () => {

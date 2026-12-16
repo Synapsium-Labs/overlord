@@ -194,7 +194,9 @@ describe.each(SKINS)('the programme page and a session without a programme in %s
         // programme's own page.
         await page.locator('.ph-tab[data-tab="waiting"]').click();
         await page.waitForSelector('.pv .wl-groups .wl-item');
-        expect(await here(page)).toBe('/programmes/prog-a');
+        // The tab is an address of the programme's page (programme console C1's `/programmes/<slug>/<tab>`).
+        await page.waitForFunction(() => location.pathname === '/programmes/prog-a/waiting');
+        expect(await here(page)).toBe('/programmes/prog-a/waiting');
         expect(await listed(page)).toEqual(['4', '5']);
         expect(await page.locator('.pv .wl-rail').count()).toBe(0);
         expect(await sideScroll(page), 'sideways scroll on the Waiting tab').toBe(0);
