@@ -367,6 +367,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/history',
   // The operator's projects (Projects P1): programme titles a coordinator wrote.
   '/api/products',
+  // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
+  '/api/programmes/:slug/mail',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',

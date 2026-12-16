@@ -1500,6 +1500,18 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  measure of the last 7 days. An older server's 404 rejects, which the tab says it could not read. */
     programmeDecisions: (slug: string) =>
       getJson<{ readonly ok: true; readonly decisions: DecisionsRead }>(`/api/programmes/${encodeURIComponent(slug)}/decisions`),
+    /** `GET /api/programmes/:slug/history?limit=…[&before=…][&kinds=…]` (programme console C4): one page of the programme's
+     *  history, newest first. Answered `unknown`: an older server answers the whole story with no `events`, and
+     *  `programmeHistoryWords.ts#readHistoryPage` is the one reader that tells the two apart. Session-gated when armed. */
+    programmeHistory: (slug: string, q: { readonly limit: number; readonly before: string | null; readonly kinds: readonly string[] | null }) => {
+      const params = new URLSearchParams({ limit: String(q.limit) });
+      if (q.before !== null) params.set('before', q.before);
+      if (q.kinds !== null) params.set('kinds', q.kinds.join(','));
+      return getJson<unknown>(`/api/programmes/${encodeURIComponent(slug)}/history?${params}`);
+    },
+    /** `GET /api/programmes/:slug/mail` (programme console C4): the programme's newest mail deliveries, no body. Answered
+     *  `unknown` for `programmeMailWords.ts#readProgrammeMail`; an older server's 404 rejects with an `ApiError`. Session-gated. */
+    programmeMail: (slug: string) => getJson<unknown>(`/api/programmes/${encodeURIComponent(slug)}/mail`),
     /** `DELETE /api/programmes/:slug/secrets/:slot` (programme item 9): removes one stored secret. A credential act: session-gated
      *  with a step-up when armed. A refusal (`step-up-required`, `secret-not-stored`, `remove-failed`, …) rejects with an
      *  `ApiError` like every non-2xx. No body is sent and none of the value comes back. */

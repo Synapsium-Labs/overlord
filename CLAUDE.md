@@ -757,7 +757,8 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   the Shadow lanes row the item names through that door's own decision and answers its refusals alike, behind the account
   gate with no step-up, so it refuses while sign-in is dark; the decline ("Not now") closes it and sets nothing, working while
   sign-in is dark as the Keep does, and a tick never closes it), `POST /api/calls/:id/seen` (D-8126: the operator's Seen on a big call a coordinator made in their name), `PUT /api/items/:id/secret` (plan PL6), and
-  `GET /api/programmes/:slug/secrets` and `DELETE /api/programmes/:slug/secrets/:slot` (the PL6 follow-up), `GET /api/portfolio`
+  `GET /api/programmes/:slug/secrets` and `DELETE /api/programmes/:slug/secrets/:slot` (the PL6 follow-up), `GET /api/programmes/:slug/mail`
+  (programme console C4: the operator's read of a programme's mail, its deliveries' subjects and names, never a body), `GET /api/portfolio`
   and `POST /api/portfolio/rank` (Overlord W1: the operator's portfolio read and the rank door, which works while sign-in is dark
   and records `flag-off` then; Overlord W2 overlaps B: the read also answers the standing programme pairs and their firing rate),
   and `POST /api/programme-pairs/rule` (Overlord W2 overlaps B: the operator's ruling of a goal-conflict pair, which, as the

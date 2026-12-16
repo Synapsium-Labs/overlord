@@ -1,10 +1,10 @@
 // The programme screen's Runs & claims tab (desktop polish wave 235; spec 2026-12-03 §4; plan 2026-12-05). Ring L4: it mounts the
 // tab's reads only while the tab is shown (the screen draws it only then) and composes the Runs panel, the Claims panel and, at
-// its foot, the screen's Stored secrets section (its `children`). It decides nothing: the order, the facts and the claims that
-// belong are `runsTable.ts`' and `claimsTable.ts`'.
+// its foot, the screen's Stored secrets and Mail sections (its `children`). It decides nothing: the order, the facts and the claims
+// that belong are `runsTable.ts`' and `claimsTable.ts`'.
 //
-// MAIL IS NOT HERE. The coordinator moved the Mail panel and its read to a wave of its own (plan §5 and §10); this tab draws no
-// Mail panel and no placeholder for it.
+// MAIL is the screen's `ProgrammeMailSection` (programme console C4, the wave plan 2026-12-05 §5 left it to), passed in as a
+// child after Stored secrets, folded; this tab holds no mail read of its own.
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useNow } from '@overlord/ui';
 import type { FleetSession, RunHit } from '../../../shared/api';
@@ -30,7 +30,7 @@ export function RunsClaimsTab({ view, work, sessions, fleetFrameSeen, runsHeard,
   /** Moves on Refresh: the claims and every suite are read again. */
   epoch: number;
   readers?: RunsClaimsReaders;
-  /** The Stored secrets section, at the tab's foot. */
+  /** The Stored secrets and Mail sections, at the tab's foot. */
   children?: ReactNode;
 }): ReactNode {
   const now = useNow(30_000);

@@ -52,7 +52,7 @@ export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 /** A programme screen's tabs, in order (design 2026-12-15 §5.3): each is a path of its own, `/programmes/<slug>/<tab>`
  *  (`programmeTabPath`), so the selected tab is read from the URL and a reload or a link keeps it. `work` is the default, and
  *  its path is the programme's own. */
-export const PROGRAMME_TABS = ['work', 'runs', 'waiting', 'decisions'] as const;
+export const PROGRAMME_TABS = ['work', 'runs', 'waiting', 'decisions', 'history'] as const;
 export type ProgrammeTab = (typeof PROGRAMME_TABS)[number];
 export const isProgrammeTab = (t: string): t is ProgrammeTab => (PROGRAMME_TABS as readonly string[]).includes(t);
 

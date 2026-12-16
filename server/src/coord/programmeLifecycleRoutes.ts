@@ -19,8 +19,9 @@ import { isRegistryId, programmeNameFromSlug, shapeProgramSlug } from '../../../
 import { ITEM_TEXT_MAX, doneWhenOf } from '../../../shared/ledgers.js';
 import {
   NO_PROGRAMME_SENTENCE, PROGRAMME_STORED_STATES, isProgrammeStateEdge, lifecycleOf, type CoordinatorRegistryReading, type PlaceholderState,
-  type ProgrammeDoorAct, type ProgrammeEndOutcome, type ProgrammeStoredState, type SessionProgrammeAnswer,
+  type ProgrammeDoorAct, type ProgrammeEndOutcome, type ProgrammeHistoryPage, type ProgrammeStoredState, type SessionProgrammeAnswer,
 } from '../../../shared/programmeLifecycle.js';
+import { parseHistoryQuery } from './programmeHistoryPolicy.js';
 import type { CoordStore, ItemRow } from './store.js';
 import type { CoordRoutesHandle } from './routes.js';
 import type { CloseOutcome } from './close.js';
@@ -365,7 +366,10 @@ export function programmeDoors(deps: ProgrammeDoorDeps) {
   };
 
   /** `GET /api/programmes/:slug/history` (spec §11): the programme's story, oldest first. With the box token (`viaToken`),
-   *  only the programme's bound coordinator reads it (spec §14), attributed, then owning it (`claimsProgramme`). */
+   *  only the programme's bound coordinator reads it (spec §14), attributed, then owning it (`claimsProgramme`).
+   *  THE PAGED FORM (programme console C4): a query naming `limit`, `before` or `kinds` (`parseHistoryQuery`) answers one page
+   *  of typed events, newest first, with checkpoints met, items raised and settled and calls recorded beside the story's
+   *  lines (`ProgrammeHistoryPage`); without them the answer is the whole story, as before. */
   async function history(req: FastifyRequest, reply: FastifyReply, viaToken: boolean) {
     const coord = deps.coord;
     if (!coord) return refuseRoute(reply, 'not-configured');
@@ -376,6 +380,14 @@ export function programmeDoors(deps: ProgrammeDoorDeps) {
       if (!coord.claimsProgramme(who.byId, slug, who.byUuid)) {
         return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.notYourProgramme, { detail: `${who.byId} is not the coordinator of programme ${slug}` });
       }
+    }
+    const asked = parseHistoryQuery(isObject(req.query) ? req.query : {});
+    if (asked.paged && !asked.ok) return bad(reply, asked.detail);
+    if (asked.paged) {
+      const page = coord.programmeHistoryPage(slug, asked.query);
+      if (page === null) return refuseRoute(reply, 'unknown-programme', { detail: `no programme ${slug}` });
+      const answer: ProgrammeHistoryPage = { ok: true, slug, events: page.events, next: page.next };
+      return reply.code(200).send(answer);
     }
     const h = coord.programmeHistory(slug);
     if (h === null) return refuseRoute(reply, 'unknown-programme', { detail: `no programme ${slug}` });

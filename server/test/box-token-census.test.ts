@@ -259,7 +259,9 @@ const LEDGER_OPERATOR_DOORS = ['/api/waiting', '/api/items/:id', '/api/items/:id
   // Programme lifecycle W3: the backfill door; it previews with the session alone and applies behind the step-up.
   '/api/programmes/decisions',
   // Programme console C3: the Decisions tab's read, the programme's calls and the asks measure; session only, no box token.
-  '/api/programmes/:slug/decisions'];
+  '/api/programmes/:slug/decisions',
+  // Programme console C4: the operator's read of a programme's mail, for its Runs & claims tab; no body.
+  '/api/programmes/:slug/mail'];
 
 /** The continuity routes file's session-gated doors (Overlord W1a, the timers piece, slug continuity-session-doors-list):
  *  every door `continuity/routes.ts` registers beyond its box-token lanes (`CONTINUITY_LANES`), whichever piece adds it. The
