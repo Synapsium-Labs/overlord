@@ -5,10 +5,10 @@ import { BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_RETRY_MS } from '../../shared
 import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import {
-  isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
+  captureAgainPlan, isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsServedOf, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
   type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
-import { OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
+import { OWN_LISTS_CHECKS, OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
 import { record } from './deliveryLaneHelpers.js';
 
 const AT = 10_000_000;
@@ -101,7 +101,16 @@ describe('nextOwnListsJob', () => {
       expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, V2), V1)).toBe(false);
       expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, null), V1)).toBe(false);
     });
+    it('an operator reset (faults 0, no last try, the version kept) names the given-up build on the next pass (own lists W3 step 1)', () => {
+      const given = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V1, lastAttemptAt: AT - 100 * H });
+      const only = [record('2.1.320', 'pass')];
+      expect(nextOwnListsJob(only, [given], AT, CURRENT, ['2.1.320'])).toBeNull();
+      const reset = attemptOnly('2.1.320', { faults: 0, faultVersion: V1, lastAttemptAt: null });
+      expect(ownListsGivenUp(reset, V1)).toBe(false);
+      expect(nextOwnListsJob(only, [reset], AT, CURRENT, ['2.1.320'])).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+    });
     it('ownListsTryIsFault: only a try the box ended with no result is a box fault', () => {
+      expect(ownListsTryIsFault({ kind: 'unread' })).toBe(false);
       expect(ownListsTryIsFault({ kind: 'unavailable', why: 'unanswered' })).toBe(true);
       expect(ownListsTryIsFault({ kind: 'answered' })).toBe(false);
       expect(ownListsTryIsFault({ kind: 'unavailable', why: 'busy' })).toBe(false);
@@ -208,8 +217,139 @@ describe('ownListsViewsOf', () => {
       row('2.1.310'), row('2.1.330', { digest: D2 }), row('2.1.320', { word: 'unclean' }), row('2.1.340', { role: 'researcher' }),
       row('not-a-build'),
     ];
-    const views = ownListsViewsOf(rows, D1);
+    const views = ownListsViewsOf(rows, D1, V1);
     expect(views.map((v) => v.build)).toEqual(['2.1.320', '2.1.310']);
-    expect(views[0]).toEqual({ build: '2.1.320', word: 'unclean', version: V1, at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null });
+    expect(views[0]).toEqual({
+      build: '2.1.320', word: 'unclean', version: V1, at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null, faults: 0, givenUp: false,
+    });
+  });
+
+  // Own lists W3 step 1: the operator's console reads the retry bound's standing, through the one give-up rule.
+  describe('faults and givenUp', () => {
+    const faulty = (build: string, faults: number, faultVersion: string | null = V1): OwnListsRow =>
+      attemptOnly(build, { attempts: faults, faults, faultVersion });
+    it('a row at the ceiling under the current version is given up, and says its faults', () => {
+      const [v] = ownListsViewsOf([faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING)], D1, V1);
+      expect(v).toMatchObject({ faults: BUILD_CAPTURE_FAIL_CEILING, givenUp: true });
+    });
+    it('a row below the ceiling is not given up, and counts its faults', () => {
+      const [v] = ownListsViewsOf([faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING - 1)], D1, V1);
+      expect(v).toMatchObject({ faults: BUILD_CAPTURE_FAIL_CEILING - 1, givenUp: false });
+    });
+    it('faults under another recipe version count 0 and are not given up', () => {
+      const [v] = ownListsViewsOf([faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING, V2)], D1, V1);
+      expect(v).toMatchObject({ faults: 0, givenUp: false });
+    });
+    it('with no current version nothing is given up and no fault counts', () => {
+      const [v] = ownListsViewsOf([faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING)], D1, undefined);
+      expect(v).toMatchObject({ faults: 0, givenUp: false });
+    });
+    it('the view says given up exactly when the decider skips the build (one rule)', () => {
+      for (const f of [0, 1, BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_FAIL_CEILING + 2]) {
+        const r = faulty('2.1.320', f);
+        expect(ownListsViewsOf([r], D1, V1)[0]!.givenUp, String(f)).toBe(ownListsGivenUp(r, V1));
+      }
+    });
+    it('ownListsGivenUp itself answers false with no current version, whatever the row holds (the one place the rule is written)', () => {
+      expect(ownListsGivenUp(faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING), undefined)).toBe(false);
+      expect(ownListsGivenUp(faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING, null), undefined)).toBe(false);
+    });
+  });
+});
+
+// The operator's Capture again, decided (own lists W3 step 1; fix round 1): which of the two captures moves, and the words.
+describe('captureAgainPlan', () => {
+  const given = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V1 });
+  const notGiven = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING - 1, faultVersion: V1 });
+  const failed = { capture: 'fail' } as const;
+  const passed = { capture: 'pass' } as const;
+  const TRUST = 'build 2.1.320 is queued for its capture again: the test box gets it on the next pass while a session runs this build';
+
+  it('a failed trust row alone is requeued, with the trust words', () => {
+    expect(captureAgainPlan('2.1.320', failed, undefined, V1)).toEqual({ kind: 'act', requeueTrust: true, resetOwnLists: false, words: TRUST });
+    expect(captureAgainPlan('2.1.320', failed, notGiven, V1)).toEqual({ kind: 'act', requeueTrust: true, resetOwnLists: false, words: TRUST });
+  });
+  it('a given-up own-lists row alone is reset, with the own-lists words, whether the trust row passed, is queued or is absent', () => {
+    for (const trust of [passed, { capture: 'queued' } as const, undefined]) {
+      const plan = captureAgainPlan('2.1.320', trust, given, V1);
+      expect(plan).toMatchObject({ kind: 'act', requeueTrust: false, resetOwnLists: true });
+      expect((plan as { words: string }).words).toBe('build 2.1.320 is queued for its own-lists capture again: the test box gets it on the next pass while a session runs this build or it is the newest trusted build');
+    }
+  });
+  it('both: both move, and the words say both', () => {
+    const plan = captureAgainPlan('2.1.320', failed, given, V1);
+    expect(plan).toEqual({ kind: 'act', requeueTrust: true, resetOwnLists: true, words: `${TRUST}; its own-lists capture is queued again with it` });
+  });
+  it('neither, with a row of either kind: a conflict that says both reasons', () => {
+    const conflict = { kind: 'refuse', error: 'conflict', detail: 'build 2.1.320 has not failed its capture and its own-lists capture is not given up' };
+    expect(captureAgainPlan('2.1.320', passed, notGiven, V1)).toEqual(conflict);
+    expect(captureAgainPlan('2.1.320', passed, undefined, V1)).toEqual(conflict);
+    expect(captureAgainPlan('2.1.320', undefined, notGiven, V1)).toEqual(conflict);
+  });
+  it('no trust row and no own-lists row: not found', () => {
+    expect(captureAgainPlan('2.1.320', undefined, undefined, V1)).toEqual({ kind: 'refuse', error: 'not-found', detail: 'no build 2.1.320 is recorded' });
+  });
+  it('a server that binds no recipe version gives up nothing: a given-up-looking row is a conflict, a failed trust row still moves', () => {
+    expect(captureAgainPlan('2.1.320', passed, given, undefined)).toMatchObject({ kind: 'refuse', error: 'conflict' });
+    expect(captureAgainPlan('2.1.320', failed, given, undefined)).toMatchObject({ kind: 'act', requeueTrust: true, resetOwnLists: false });
+  });
+  it('faults counted under another recipe version are not a give-up', () => {
+    const other = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V2 });
+    expect(captureAgainPlan('2.1.320', passed, other, V1)).toMatchObject({ kind: 'refuse', error: 'conflict' });
+  });
+});
+
+describe('ownListsServedOf (the one read of the Overlord\'s own lists, with the M3 evidence re-check)', () => {
+  const CLEAN = OWN_LISTS_CHECKS.map((check) => ({ check, clean: true, detail: null }));
+  const served = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow => row(build, { evidence: CLEAN, ...o });
+  const OK = { '2.1.320': { agents: ['a'], skills: ['s'] } };
+
+  it('empty rows serve no build', () => {
+    expect(ownListsServedOf([], D1, V1)).toEqual({});
+  });
+  it('a current listed row of the digest serves its build with its lists', () => {
+    expect(ownListsServedOf([served('2.1.320')], D1, V1)).toEqual(OK);
+    expect(ownListsServedOf([served('2.1.320'), served('2.1.321', { skills: ['s2'], agents: [] })], D1, V1)).toEqual({
+      ...OK, '2.1.321': { agents: [], skills: ['s2'] },
+    });
+  });
+  it('leaves out another digest', () => {
+    expect(ownListsServedOf([served('2.1.320', { digest: D2 })], D1, V1)).toEqual({});
+  });
+  it('leaves out another role', () => {
+    const other = OWN_LISTS_ROLES.find((r) => r !== OWN_LISTS_LANE_ROLE);
+    expect(other).toBeDefined();
+    expect(ownListsServedOf([served('2.1.320', { role: other as OwnListsRow['role'] })], D1, V1)).toEqual({});
+  });
+  it('leaves out an older recipe version', () => {
+    expect(ownListsServedOf([served('2.1.320', { version: V2 })], D1, V1)).toEqual({});
+  });
+  it.each(['unclean', 'plugin-name', 'unmeasured'] as const)('leaves out the word %s', (word) => {
+    expect(ownListsServedOf([served('2.1.320', { word })], D1, V1)).toEqual({});
+  });
+  it('leaves out a row with a list null', () => {
+    expect(ownListsServedOf([served('2.1.320', { skills: null })], D1, V1)).toEqual({});
+    expect(ownListsServedOf([served('2.1.320', { agents: null })], D1, V1)).toEqual({});
+  });
+  it('leaves out a row with no time', () => {
+    expect(ownListsServedOf([served('2.1.320', { at: null })], D1, V1)).toEqual({});
+  });
+  describe('the evidence re-check (M3)', () => {
+    it('leaves out null evidence', () => {
+      expect(ownListsServedOf([served('2.1.320', { evidence: null })], D1, V1)).toEqual({});
+    });
+    it('leaves out empty evidence', () => {
+      expect(ownListsServedOf([served('2.1.320', { evidence: [] })], D1, V1)).toEqual({});
+    });
+    it('leaves out evidence with one check missing', () => {
+      expect(ownListsServedOf([served('2.1.320', { evidence: CLEAN.slice(1) })], D1, V1)).toEqual({});
+    });
+    it('leaves out evidence with one check not clean', () => {
+      const dirty = CLEAN.map((e, i) => (i === 0 ? { ...e, clean: false, detail: 'a file' } : e));
+      expect(ownListsServedOf([served('2.1.320', { evidence: dirty })], D1, V1)).toEqual({});
+    });
+  });
+  it('one bad row never hides a good one', () => {
+    expect(ownListsServedOf([served('2.1.321', { evidence: [] }), served('2.1.320')], D1, V1)).toEqual(OK);
   });
 });

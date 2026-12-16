@@ -31,13 +31,14 @@ import { closeSync, constants as fsConstants, openSync, readSync } from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import {
-  TESTBOX_CAPTURE_DEADLINE_MS, TESTBOX_PROBE_DEADLINE_MS, readTestboxCaptureReply, updateLauncherPath,
+  OWN_LISTS_UNREAD_DETAIL, TESTBOX_CAPTURE_DEADLINE_MS, TESTBOX_PROBE_DEADLINE_MS, readTestboxCaptureReply, updateLauncherPath,
   type TestboxBoxRead, type TestboxCaptureReply, type TestboxHostMeasure, type TestboxHostTools, type TestboxOpReply, type TestboxToolsSyncReply,
 } from '../../shared/agent-protocol.js';
 import { isReleaseTag } from '../../shared/api.js';
 import type { CaptureRecipe } from '../../shared/claudeBuildCapture.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
 import { parseBuildInfo } from '../../shared/buildinfo.js';
+import { ownListsResultUnread } from '../../shared/ownListsResult.js';
 import { readTestboxFrame, TESTBOX_TOOLS, type StatusAnswer, type TestboxTool, type ToolsSync } from '../../shared/testbox.js';
 import { absPath, durationMs, parseKnobLines, type KnobLine } from './testbox/config.js';
 import { boundedExec, type Exec } from './testbox/exec.js';
@@ -334,7 +335,17 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
       try { raw = JSON.parse(text); } catch { return; }
       if (typeof raw !== 'object' || raw === null || (raw as { t?: unknown }).t !== 'capture.state' || (raw as { captureId?: unknown }).captureId !== captureId) return;
       const r = readTestboxFrame(text);
-      if (!r.ok) { finish('unanswered', { detail: `a frame for this capture was refused: ${r.reason}` }); return; }
+      if (!r.ok) {
+        // An own-lists capture's ended frame whose result this side's reader refuses, with the frame otherwise reading, is
+        // a result shape it refuses (most likely another release's), not a box fault (spec 2026-12-14, review 6121 F1): told apart as `unread`.
+        if (recipe === 'own-lists' && role !== undefined && (raw as { state?: unknown }).state === 'ended'
+          && ownListsResultUnread((raw as { ownLists?: unknown }).ownLists, build, role)) {
+          const bare = readTestboxFrame(JSON.stringify({ ...(raw as Record<string, unknown>), ownLists: null }));
+          if (bare.ok && bare.value.t === 'capture.state' && bare.value.build === build) { finish('unread', { detail: OWN_LISTS_UNREAD_DETAIL }); return; }
+        }
+        finish('unanswered', { detail: `a frame for this capture was refused: ${r.reason}` });
+        return;
+      }
       if (r.value.t !== 'capture.state') return;
       const f = r.value;
       if (f.build !== build) { finish('unanswered', { detail: 'a state for another build' }); return; }

@@ -167,6 +167,11 @@ function readEvidence(v: unknown): OwnListsEvidence[] | null {
   return out;
 }
 
+/** THE ONE rule "every check of {@link OWN_LISTS_CHECKS} is named and clean": each check has an entry that read clean. */
+export function everyOwnListsCheckClean(evidence: readonly OwnListsEvidence[]): boolean {
+  return OWN_LISTS_CHECKS.every((c) => evidence.some((e) => e.check === c && e.clean));
+}
+
 const RESULT_KEYS = ['recipe', 'version', 'build', 'role', 'digest', 'word', 'skills', 'agents', 'builtInTypes', 'evidence', 'detail'];
 
 /** THE ONE READER of an own-lists capture's result, for the `build` and `role` asked. `null`: no answer to trust. It reads
@@ -186,7 +191,7 @@ export function readOwnListsCaptureResult(raw: unknown, build: string, role: str
   if (!has(OWN_LISTS_WORD_MAP, word) || !isDetail(detail)) return null;
   const evidence = readEvidence(raw['evidence']);
   if (evidence === null) return null;
-  const everyCheckClean = (): boolean => OWN_LISTS_CHECKS.every((c) => evidence.some((e) => e.check === c && e.clean));
+  const everyCheckClean = (): boolean => everyOwnListsCheckClean(evidence);
   const head = { recipe: 'own-lists' as const, version, build, role, digest, word, evidence, detail };
   if (word === 'listed') {
     const skills = readNames(raw['skills']);
@@ -200,4 +205,13 @@ export function readOwnListsCaptureResult(raw: unknown, build: string, role: str
   if (word === 'plugin-name' && !everyCheckClean()) return null;
   if (word === 'unclean' && !evidence.some((e) => !e.clean)) return null;
   return { ...head, skills: null, agents: null, builtInTypes: null };
+}
+
+/** THE ONE test of "the box answered this job with a result whose shape this side's reader refuses (most likely
+ *  another release's shape, though a box-side fault in the same release meets the same test)": `raw` is an object that names the own-lists recipe, the `build` and the `role` asked, and
+ *  {@link readOwnListsCaptureResult} answers null for it. A result naming another build or role, or not naming the recipe, is
+ *  not unread: it is no answer to this job, a fault as ever. */
+export function ownListsResultUnread(raw: unknown, build: string, role: string): boolean {
+  if (!isObj(raw) || raw['recipe'] !== 'own-lists' || raw['build'] !== build || raw['role'] !== role) return false;
+  return readOwnListsCaptureResult(raw, build, role) === null;
 }

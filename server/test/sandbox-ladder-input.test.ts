@@ -11,16 +11,11 @@ import type { NewestStartLoadsRead } from '../src/continuity/continuityStore.js'
 import { expectedSurfaceOf } from '../src/continuity/sandboxCheck.js';
 import { FIXTURE_OWN_LISTS, heldReport, pendingRead, startRow } from './sim/sandboxSets.js';
 
-// The input reads the release's own lists, which list no build (review 3325 F4). A case that needs a held report swaps in the
-// isolated fixture lists through this mock; `release` puts the release's table back for the fail-closed case.
-const lists = vi.hoisted(() => ({ fixture: true }));
-vi.mock('../src/continuity/sandboxCheck.js', async (actual) => {
-  const m = await actual<typeof import('../src/continuity/sandboxCheck.js')>();
-  const { FIXTURE_OWN_LISTS: fixture } = await import('./sim/sandboxSets.js');
-  return { ...m, expectedSurfaceOf: (role: Parameters<typeof m.expectedSurfaceOf>[0], own?: Parameters<typeof m.expectedSurfaceOf>[1]) =>
-    m.expectedSurfaceOf(role, own ?? (lists.fixture ? fixture : undefined)) };
-});
-afterEach(() => { lists.fixture = true; });
+// The input reads the own-lists table through `overlordExpectedSurface`, and a table that lists no build reads every build
+// `unmeasured` (review 3325 F4). A case that needs a held report hands the isolated fixture lists through the fake store's
+// read; `lists.fixture = false` hands the empty table back for the fail-closed case.
+const lists = { fixture: true, throws: false };
+afterEach(() => { lists.fixture = true; lists.throws = false; });
 
 const OV = 'lane-a-overlord';
 const VIEW = { bound: { sessionId: OV, generation: 'g1' }, pending: null, term: 2, designatedTerm: 2, model: 'opus', accountPools: { pools: [], untagged: true },
@@ -33,6 +28,7 @@ function reading(designation: DesignationRead | 'throws', loads?: NewestStartLoa
   const coord = {
     designationRead: () => { if (designation === 'throws') throw new Error('locked'); return designation; },
     liveGenerations: () => ({ ok: false, detail: 'none' }), laneArmSetting: () => ({ kind: 'absent' }), ladderRungRead: () => ({ kind: 'absent' }),
+    claudeBuildOwnLists: () => { if (lists.throws) throw new Error('table unreadable'); return lists.fixture ? FIXTURE_OWN_LISTS : {}; },
     ...(loads === 'absent' ? {} : { startLoadsOfNewestStart: (id: string) => { asked.push(id); return loads ?? { ok: true, newest: null }; } }),
   } as unknown as Parameters<typeof ladderConditionInputs>[0]['coord'];
   return { value: ladderConditionInputs({ coord, serverCaps: [] })['launch-profile-unengaged'](), asked };
@@ -63,11 +59,22 @@ describe('the launch-profile-unengaged input (W1 sandbox B)', () => {
     expect(r.value).toBe('lifted');
     expect(r.asked).toEqual([]);
   });
-  it('with the release\'s lists, a designated body on 2.1.330 stands: no build is listed (review 3325 F4)', () => {
+  it('with an empty own-lists table, a designated body on 2.1.330 stands: no build is listed (review 3325 F4)', () => {
     lists.fixture = false;
-    const p = expectedSurfaceOf('overlord')!;
+    const p = expectedSurfaceOf('overlord', {})!;
     expect(Object.keys(p.ownLists)).toStrictEqual([]);
     expect(reading(bound, newest(heldReport(p, { claudeVersion: '2.1.330' }))).value).toBe('standing');
+  });
+  it('an own-lists read that throws reads as an empty table does: the report that lifts with the fixture lists stands (fail closed)', () => {
+    const held = newest(heldReport(e));
+    expect(reading(bound, held).value).toBe('lifted'); // the same report, with the fixture lists readable
+    lists.throws = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(reading(bound, held).value).toBe('standing');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain('table unreadable');
+    } finally { warn.mockRestore(); }
   });
   it('an unreadable designation, a failed read, a throw and a store without the read are unmeasured', () => {
     expect(reading({ kind: 'unmeasured', why: 'x' }).value).toBe('unmeasured');

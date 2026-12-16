@@ -153,7 +153,7 @@ import { registerContinuityRoutes, settleFactOf, settleLoads, type SandboxSettle
 import { registerWorkStateRoutes } from './continuity/workStateRoutes.js';
 import { workStateOf } from './continuity/workState.js';
 import { workStateEntriesOf } from './continuity/workStateStore.js';
-import { expectedSurfaceOf } from './continuity/sandboxCheck.js';
+import { overlordExpectedSurface } from './continuity/overlordExpectedSurface.js';
 import { registerQuizRoutes } from './continuity/quizRoutes.js';
 import { witnessPorts } from './continuity/witnessPorts.js';
 import { markOperatorPrompt } from './continuity/promptHandoffs.js';
@@ -2604,7 +2604,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const overlordKitRoute = (route: RouteFields): RouteFields => routeWithKit(deps.coord, deps.fleetState, 'overlord', OVERLORD_PROJECT, route) ?? route;
   // The loads door's settle step (W1 sandbox B, Task 9): the designation's writers and its one drain, on the serialiser.
   const settlePort: SandboxSettlePort | undefined = designationStore === undefined ? undefined : { serial: coordRoutes.serial, read: () => designationStore.coord.designationRead(),
-      expected: () => expectedSurfaceOf('overlord', deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
+      expected: () => overlordExpectedSurface(deps.coord, deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
       goLive: (id, g, at) => {
         const r = designationStore.coord.goLive(designationStore.journal, id, g, at);
         if (!r.ok) return { ok: false, detail: r.detail };

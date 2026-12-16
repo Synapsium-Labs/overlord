@@ -396,7 +396,9 @@ describe('ladder GET', () => {
     const coord = new CoordStore(db);
     const caps = ['overlord-route-v1', 'overlord-answer-v1'];
     const app = Fastify();
-    registerOverlordRoutes(app, { identity, coord, facts: {}, ladder: { coord, inputs: { ...ladderConditionInputs({ coord, serverCaps: caps, continuityGate: () => null }), 'load-past-95': () => 'lifted' }, serverCaps: caps } } as unknown as OverlordRouteDeps);
+    // This fixture's database holds only the tables the ladder reads, so the own-lists read, which another input makes, answers no lists.
+    const inputsCoord: CoordStore = Object.assign(Object.create(coord) as CoordStore, { claudeBuildOwnLists: () => ({}) });
+    registerOverlordRoutes(app, { identity, coord, facts: {}, ladder: { coord, inputs: { ...ladderConditionInputs({ coord: inputsCoord, serverCaps: caps, continuityGate: () => null }), 'load-past-95': () => 'lifted' }, serverCaps: caps } } as unknown as OverlordRouteDeps);
     const res = await app.inject({ method: 'GET', url: '/api/overlord/ladder' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ operatorRung: 'full', effectiveRung: 'chat', binding: [{ cause: 'generation-degraded', reading: 'standing' }], conditions: expect.arrayContaining([expect.objectContaining({ cause: 'generation-degraded', reading: 'standing' })]) });
