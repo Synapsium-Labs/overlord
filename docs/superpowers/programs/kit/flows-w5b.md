@@ -79,8 +79,9 @@ panning the page. A drag from a step's centre still moves the step.
 **Fix round 1 (review 6117).**
 - **The drop is where the pointer is (F1, F8).** The diagram reads the svg's box at the press, at each move and at the
   release, and hit-tests at the pointer's own diagram point (`toDiagram`). The dashed line runs from the handle to that
-  point. A release still inside the handle's 12 px hit circle (`HANDLE_HIT_R`) is no drag: it is a press, so a short slide
-  no longer writes a loop. A deliberate release in the body of its own step still connects, as the plan said. This
+  point. A release within 12 px of the handle's centre (`HANDLE_HIT_R`, the hit circle) is no drag: it is a press. That
+  rule alone still let an off-centre press slide a few pixels into the step's body and write a loop (review 6133 F1);
+  fix round 2 below closes it. A deliberate release in the body of its own step still connects, as the plan said. This
   changes plan Decision 1, which said the hit test needs no DOM measurement.
 - **A waiting connection clears when its outcome goes (F9).** If the draft no longer has the outcome a handle waits on,
   the connection clears at once and the status line says the cancel word. Escape is left alone when nothing is waiting.
@@ -98,6 +99,22 @@ panning the page. A drag from a step's centre still moves the step.
   and the light palette's gate turned about 14 degrees toward orange (`#AB5D09`).
 - **Tests only (F10, F15):** 5a's Tab walk asserts the exact press count; the hide door, the failed write and the store's
   failed write have tests (see §3 and §4).
+
+**Fix round 2 (review 6133, call 5879).**
+- **A short slide from where the pointer went down is a press (F1).** A press may land anywhere in the handle's 12 px hit
+  circle, and the circle's upper half lies over the step's own body. A release is now a press when EITHER it is within
+  12 px of the handle's centre, OR it is within the pointer's slop of its own press point: under 4 px for a mouse and
+  under 10 px for a finger, the slops the step move uses. The link keeps its press point beside the handle's centre, and
+  `linkRelease` takes both and the slop. Beyond both, a release in the body of its own step still connects, as the plan
+  says. So a press at the circle's top edge that slides up by more than the slop still lands on the body and connects: a
+  loop the validator judges.
+- **A dead drag clears too (F2).** If the outcome a pointer drag carries leaves the draft while the pointer is down, the
+  drag clears in the same effect that clears a dead waiting connection, and the status line says the cancel word. Whether
+  Escape ends a connection is `escapeEnds` (L1): a live wire, or a live link not already ended.
+- **The drag says release (F6).** During a pointer drag from a handle, the status line says to release over a step
+  (`flowDraggingWords`), not to press one. A handle waiting after a press still says to press a step.
+- **Text (F4, F3):** plan Decision 1 and Review Focus point at the measured drop and the Outcome; the untested-path lines
+  in §7 are marked tested; a rewind comment and the kind test's pair count are corrected; F3's distances are in §7.
 
 ## 2. The migration
 
@@ -137,6 +154,9 @@ The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot numbe
 | `server/test/flows-routes.test.ts`, `flows-hidden-templates.test.ts` | fix round 1 adds: a 200-character id (show answers 200, hide answers not-found, 201 characters is bad-request); no store answers 503; a failed write answers 503 with a detail; the store's `ok: false` for a hide and a show when the table is gone |
 | `pwa/browser/flows-connect.browser.test.ts` (new) | the walk above, in Chrome |
 | `pwa/browser/flows-move.browser.test.ts` | 5a's walk, now tabbing through a step's handles to reach the next step, and asserting the exact number of Tab presses (a step's outcome count plus one), there and back |
+| `pwa/test/flow-canvas.test.ts` | fix round 2: `linkRelease` takes the press point and the slop (an off-centre press released 3 px up with a mouse's slop and 5 px up with a finger's is a press; 4 px up with the mouse's is not, and connects to its own step; a centre press released at its step's centre connects; beyond both over empty canvas is a miss); `escapeEnds` (no connection, a live wire, a wire whose outcome is gone, a live link, an ended link, a dead link) |
+| `pwa/test/flow-diagram.test.tsx` | fix round 2: an off-centre mouse press that slides 3 px up into its step's body writes no edge, and its click starts the waiting state; the same press by a finger, sliding 5 px, waits on release and the click after it does not undo that; a centre press sliding 11 px stays a click; a pointer drag whose outcome leaves the draft says the cancel word and leaves Escape to the browser; during a pointer drag the status line says to release over a step |
+| `pwa/test/flow-words.test.ts`, `pwa/browser/flows-connect.browser.test.ts` | fix round 2: `flowDraggingWords`; the connect walk's mouse drag now expects those words (F6 changes them on purpose; nothing else in the walk changed) |
 
 ## 4. Guards measured red
 
@@ -191,6 +211,21 @@ Not measured: the value of `HANDLE_HIT_R` (the tests use offsets of 2, 6, 8 and 
 mutant of the value was run), the new hide word's text rules on their own, and the raised 0.07 floor of the kind-tokens
 case against the old 0.0698 pairs.
 
+**Fix round 2.** Each new test was written first and run against the round's base (7c9f34e209), then against the fix.
+- **The press point (F1).** At the base, the off-centre mouse press sliding 3 px and the finger's sliding 5 px each wrote a
+  loop (`onConnect` called once): both cases fail there and pass with the fix. The centre press sliding 11 px passes at the
+  base and after, as it should (round 1's rule holds). In `flow-canvas.test.ts`, the cases that tell the rules apart (4 px
+  with the mouse's slop, a release at its step's centre, beyond both over empty canvas) fail at the base. The two press
+  cases (3 px and 5 px) pass at the base too, so they are not claimed as red.
+- **The dead drag (F2).** At the base, a pointer drag whose outcome leaves the draft left the status line empty and Escape
+  was prevented: the case fails there and passes with the fix. `escapeEnds` written as "a wire or an open link is set" (the
+  old shape, which does not ask whether the outcome is still there): the wire-gone case and the dead-link case fail. The
+  Escape call site in the diagram put back to the old `wire === null` shape: no diagram case fails (79 pass). The effect
+  clears a dead wire and a dead link before the next event, so the two guards behave the same there. That mutant is
+  equivalent, and the `escapeEnds` case is the test that pins the guard.
+- **The drag's words (F6).** At the base, a drag's status line read the waiting words: the diagram case fails there, and
+  so did the connect walk in Chrome until its expected words were changed. Both pass with the fix.
+
 The plan said that removing the handle's `stopPropagation` would turn "never starts the step's move" red. That cannot hold,
 because handles are siblings of the step and no diagram ancestor listens. That mutant turns only "does not bubble" red; the
 guard that matters is the mutant above, a handle press that starts the move, which was measured.
@@ -234,8 +269,10 @@ note's F1 and A-1 themselves. The other minors in that section stay open.
 **Minors left open from this wave's reviews:**
 - The kind-tokens test's block parser ends a palette block at the first line-start `}`; the file is generated and a count
   assertion backs it.
-- The store's `ok: false` branch of `setTemplateHidden` has no test.
-- The door's failed-write and no-store paths have no test, and the CLAUDE.md phrase check was not measured on its own.
+- The store's `ok: false` branch of `setTemplateHidden` had no test. Tested since fix round 1
+  (`flows-hidden-templates.test.ts`).
+- The door's failed-write and no-store paths had no test. Tested since fix round 1 (`flows-routes.test.ts`). The CLAUDE.md
+  phrase check was not measured on its own, and still is not.
 - "Show hidden" resets only on the newest answer's path.
 - The Move row's step-up echo can outlive the page note when another row claims it, and `stepSubject` is not released on
   Cancel or a refusal (older).
@@ -295,9 +332,24 @@ Also left open (not ruled into this round, or minors the round's task reviews le
 - Some kind moves are large. They hold 3:1 and their hue, but change the lightness a lot: nord's protocol is now near white,
   and solarized-light's and catppuccin-latte's gate and protocol are now close to the text colour. `KIND_STATUS_APART`
   (`ui/design/make-themes.mjs`) is the one constant that would lessen them, at the price of a smaller distance from the
-  status colours.
+  status colours. Measured in review 6133 (F3), the protocol kind's OKLab distance from its palette's `--ink-primary`
+  (the colour a step's title is drawn in) is 0.0145 in solarized-light, 0.0158 in catppuccin-latte and 0.0365 in nord.
+  The first two are under the 0.02 a reader is taken to notice. Nothing keeps a kind apart from ink, and by the
+  coordinator's ruling none is added: the kind is shown by an 8 px swatch that is `aria-hidden`, the kind word beside it
+  names the kind, and every kind keeps 3:1 on its grounds.
 - `typecheck-tests` was not run to a result in review 6117 (it fails on the test box for a missing module and was killed
   for memory locally). In fix round 1 it was run locally in the heavy slice with one worker, and passed 12 of 12.
+
+**Review 6133 (fix round 2), call 5879.** Taken: F1 (a release within the pointer's slop of its own press point is a press
+too), F2 (a pointer drag whose outcome leaves the draft clears, and Escape's decision is `escapeEnds`, tested), F4 (the
+stale and overstated text: plan Decision 1 and Review Focus, the untested-path lines above, a rewind comment, the kind
+test's pair count) and F6 (the drag's own status line). F3 is recorded above, with its numbers, as a trade-off the ruling
+keeps. Left as follow-ups:
+- **F5:** the handle's toggle (the waiting handle cancels, another starts) and `connect`'s "the target still exists"
+  check are pure decisions still in `FlowDiagram.tsx` (L4). The cleanest moves are `handleMeans(pending, w)` and a
+  `connectTarget(doc, w, to)` predicate beside `pressMeans`. No second writer and no outward import come of leaving them.
+- **F7:** the generator's status step-down moves in 0.005 steps, so "the largest distance that still fits" is found to
+  0.005. No palette uses the step-down today (`D9805` is empty).
 
 **Not this wave's:** the settings catalogue's hand list of Settings doors (`settings-catalogue-census.test.ts`) does not
 take the hide door, because it is a Flows-list preference, not a Setting. The palette words guard in

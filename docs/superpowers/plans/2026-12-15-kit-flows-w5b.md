@@ -47,6 +47,9 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
    a hit test against the blocks' own stored geometry (`blockAt`, L1), which jsdom can test and which needs no DOM
    measurement. That is the same shape as 5a's move (pointer events, capture, deltas). §11 asked for a measurement before a
    library (bundle, accessibility, licence): none is needed when nothing the canvas does is beyond 200 lines of React.
+   *Changed in review (see the Outcome):* the drop is measured against the svg's box at the press, at each move and at the
+   release (`toDiagram`), and hit-tested at the pointer's own point, not the handle's centre plus deltas (fix round 1). A
+   release within the handle's hit circle, or within the pointer's slop of its own press point, is a press (fix round 2).
 2. **Outcome handles are siblings, never children, of a step's button.** A handle is its own focusable `role="button"`,
    drawn right after its step in document order (so Tab reaches a step, then its handles), because a button inside a
    button is an accessibility error and a pointer down on a child would also start the step's move. Handle `i` of `n` sits
@@ -98,7 +101,9 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
 ## Review Focus
 
 - A drag from a handle released on the empty canvas, or on its own step: no edit on the canvas, and its own step
-  connects (a loop is the validator's to judge, as the outline's select allows it) (Task 6).
+  connects (a loop is the validator's to judge, as the outline's select allows it) (Task 6). Since review, the drop is
+  measured against the svg's box at the press, each move and the release (`toDiagram`), and a release within the handle's
+  hit circle or within the pointer's slop of its own press point is a press, not a drag (see the Outcome).
 - Escape while not connecting, and Tab away while connecting: nothing changes, and the mode stays until Escape or a press
   (Task 6).
 - A programme row whose `position` is missing or `null`, or names a block the draft has not got: no dot, no throw
@@ -423,7 +428,16 @@ Built as planned, with these differences. The task note, `docs/superpowers/progr
   The diagram now reads the svg's box at the press, at each move and at the release, and hit-tests at the pointer's own
   diagram point through `toDiagram`. A release still inside the source handle's 12 px hit circle (`HANDLE_HIT_R`) is no
   drag. "Its own step connects" stands: a deliberate release in the body of its own step still connects.
-- **F9's choice:** a waiting connection whose outcome leaves the draft clears at once and says the cancel word.
+- **Fix round 2 refined it** (review 6133 F1, call 5879, refining call 5833). A press may land anywhere in the 12 px
+  circle, whose upper half lies over the step's own body. So a centre-based rule alone let an off-centre press that slid a
+  few pixels up write a loop. A release is now a press when EITHER it is inside the hit circle of the handle's centre, OR
+  it is within the pointer's slop of its own press point (4 px for a mouse, 10 px for a finger, strictly less, as the
+  step move counts it). The link keeps its press point beside the centre, and `linkRelease` takes both and the slop.
+  Beyond both, a release in the body of its own step still connects.
+- **F9's choice:** a waiting connection whose outcome leaves the draft clears at once and says the cancel word. Since fix
+  round 2 (F2) a pointer drag whose outcome leaves the draft clears in the same effect and says the same word. Whether
+  Escape ends a connection is `escapeEnds` in `flowCanvas.ts`, whose test fails if it reads "a wire is set" again. During
+  a pointer drag the status line says to release over a step (`flowDraggingWords`, F6).
 - **F2 (call 5834):** kinds are kept at least 0.06 OKLab from every six-digit hex `--status-*` value of their palette
   (the `colour-mix` tint is skipped), and at least 0.07 from each other and from every account colour, on the shipped
   hex (D-9805). Every palette met 0.06 with no step-down; the closest pair is 0.0600, in dracula.
