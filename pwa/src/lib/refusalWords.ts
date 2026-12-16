@@ -45,14 +45,22 @@ const SEND_ERROR_TEXT: Record<string, string> = {
   // the lines before it may be sitting in the box (Retry sees them as a draft).
   'type-failed': "Couldn't type the whole message, so it wasn't sent.",
   'draft-clear-failed': "Couldn't clear the existing draft — open the terminal.",
-  // The box is TALLER THAN THE PANE, so its `❯` row has scrolled out of the
-  // capture the server reads and nothing in the box can be read at all
-  // (`send.ts`'s `box-unreadable`, measured on a live session 2026-09-18).
-  // This sentence has to name the remedy, because it is the one failure the
-  // PWA genuinely cannot fix from here: nothing typed from this app can shrink
-  // that draft — every attempt used to make it taller. The operator clears the
-  // box in the terminal (Ctrl-C once), and sends work again immediately.
-  'box-unreadable': 'The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.',
+  // The server's capture holds no box marker row (`send.ts`'s `box-unreadable`):
+  // the box is taller than the pane (measured on a live session 2026-09-18),
+  // sits under a labelled top rule (wave 185), or no prompt row is on screen.
+  // No plain Enter is pressed on any arm, but the words do not say "nothing
+  // was sent" (review 6164 F1): on the arms that answer after our message was
+  // typed, the line loop's M-Enter can submit a long first line alone (the
+  // auto-submit split the sender records), and nothing checks that before
+  // this answer. The code does not tell the arms apart, so one sentence fits
+  // them all: part of the message may already be in the session or the box.
+  // The words never advise a clear: the box may hold the person's own draft,
+  // our own message or a fragment of either, and the console cannot tell
+  // which. The advice is to look first, in the terminal. The last clause is
+  // for this code's failed bubble, whose Retry types the message again (it
+  // does not resume): a person who sends it from the terminal discards it
+  // here (review 6164 F2).
+  'box-unreadable': 'The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.',
   'not-alive': 'That session is not running.',
   // D-2368/D-2369: the recipient's OWN limit recovery is armed (any keystroke
   // cancels it) — only the mail lane's `holdIfAutoContinueArmed` opt-in ever
@@ -126,9 +134,12 @@ const SUBMIT_ERROR_TEXT: Record<string, string> = {
   'dialog-open': 'A question is up — answer that first.',
   'not-alive': 'That session is not running.',
   'enter-ignored': "Still not taking it — open the terminal.",
-  // `submitEnter`'s own copy of the refusal above. Same remedy, and the same
-  // reason it cannot be done from here.
-  'box-unreadable': 'The box is too full to read — clear it in the terminal (Ctrl-C once).',
+  // `submitEnter`'s own copy of the refusal above. Its one path answers before
+  // its one Enter, so "Enter was not pressed" is true here; the advice is the
+  // send sentence's, for the same reasons. No Discard clause (review 6175 F1):
+  // Send it shows only on `enter-ignored` and `verify-failed` bubbles, whose
+  // Retry resumes and types nothing, so it cannot send the message twice.
+  'box-unreadable': 'The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds.',
 };
 
 export const submitErrorText = (code: string): string => SUBMIT_ERROR_TEXT[code] ?? code;
@@ -680,8 +691,9 @@ export const LEDGER_REFUSAL_TEXT: Readonly<Record<
   | 'not-a-secret-item' | 'bad-slot' | 'stored-not-ticked' | 'secret-not-one-line' | 'slot-busy' | 'secret-not-stored'
   | 'secrets-unreadable' | 'remove-failed' | 'secret-name-collides' | 'outside-doc-link' | 'bad-request' | 'conflict' | 'too-large' | 'unknown-item' | 'not-big' | 'rank-changed' | 'goals-changed' | 'not-markable' | 'unknown-ask'
   | 'ask-unreadable' | 'not-configured' | 'pair-changed' | 'pair-not-rulable' | 'pair-unreadable'
-  | 'lane-already' | 'switch-item-open' | 'actor-not-entrusted' | 'rebind-refused' | 'rebind-placeholder', string
+  | 'lane-already' | 'switch-item-open' | 'actor-not-entrusted' | 'rebind-refused' | 'rebind-placeholder' | 'yours-to-decide', string
 >> = {
+  'yours-to-decide': 'This item is yours to decide: it is irreversible, spends beyond plan, or touches credentials, so it is not sent back to the coordinator.',
   'programme-ended': 'This programme has no open run, so no coordinator is waiting for this. Dismiss the item instead.',
   'programme-unclaimed': 'This programme has an open run, but no coordinator holds it, so nobody would see your tick. Abandon that run from the Runs screen first, or wait for a coordinator to take it.',
   'not-open': 'This item is not open any more: it was already marked done, or the coordinator closed it. The list will update.',

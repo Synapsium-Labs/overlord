@@ -8,7 +8,8 @@
 // - a mouse drag moves the step live, then snaps it to the 8 px grid on release; the click it ends with selects nothing;
 // - the focused step shows a focus ring in the accent hue, an arrow key moves it 8 px and Shift with an arrow 40;
 // - focus and selection read apart (fix round 1, F1): a selected step's accent edge and a focused step's inner ring, each
-//   alone and both on one step, the ring at 3:1 or more on the step's fill;
+//   alone and both on one step, the ring at 3:1 or more on the step's fill (Kit wave 18: Tab from a step passes its outcome
+//   handles before the next step, so the case presses Tab until it gets there);
 // - a moved step is an unsaved change, Save draft sends one PUT carrying its place, and nothing publishes;
 // - at 390 a touch drag moves the step and neither the page nor the diagram's own box scrolls, and the tap after it selects;
 //   a one-finger touchmove on a step is held, and a pinch's touches (its touchstarts and its two-finger moves) are not;
@@ -98,6 +99,21 @@ const placeOf = async (step: Locator): Promise<string | null> => step.getAttribu
 const at = (x: number, y: number): string => `translate(${x},${y})`;
 /** The outline's row for a step: its text starts with the title (a locked step's goes on " · locked"). */
 const rowOf = (page: Page, title: string): Locator => page.locator('.flow-step').filter({ hasText: new RegExp(`^${title}`) });
+
+/** Real key presses until the element named `name` has the focus, at most `max` of them, and how many it took: a step's outcome
+ *  handles stand between it and the next step in the tab order (Kit wave 18), one per outcome, so the way there is the outcome
+ *  count plus one, and a caller asserts that exact number (a handle that is not tabbable brings the focus in one press). Fails
+ *  naming the presses made and where the focus is. */
+async function pressUntilFocused(page: Page, key: 'Tab' | 'Shift+Tab', name: string, max: number): Promise<number> {
+  const seen: (string | null)[] = [];
+  for (let n = 1; n <= max; n++) {
+    await page.keyboard.press(key);
+    const now = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null);
+    seen.push(now);
+    if (now === name) return n;
+  }
+  throw new Error(`${key} did not reach "${name}" within ${max} presses; the focus went ${JSON.stringify(seen)}`);
+}
 
 const shoot = async (page: Page, name: string): Promise<void> => {
   const shots = process.env['CCRC_SHOTS'];
@@ -191,8 +207,9 @@ describe.each([
       await first.focus();
       await page.keyboard.press('Enter');   // select the first step
       await expect.poll(() => first.getAttribute('aria-pressed')).toBe('true');
-      await page.keyboard.press('Tab');     // and focus the second by the keyboard
-      await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null)).toBe(stepButtonName(SECOND));
+      // and focus the second by the keyboard: Tab passes the first step's outcome handles (Kit wave 18) on the way
+      const presses = FIRST.outcomes.length + 1;
+      expect(await pressUntilFocused(page, 'Tab', stepButtonName(SECOND), presses), 'each outcome handle takes one Tab, then the next step').toBe(presses);
       const sel = await cuesOf(first);
       const foc = await cuesOf(second);
       expect(sel.edge, 'the selected step: an accent edge').toBe(sel.accent);
@@ -202,8 +219,8 @@ describe.each([
       expect(foc.ringContrast).toBeGreaterThanOrEqual(3);
       expect(await second.getAttribute('aria-pressed')).toBe('false');
       await shoot(page, `flows-move-focus-other-${width}-${theme}`);
-      await page.keyboard.press('Shift+Tab');   // back to the selected step: both cues at once
-      await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null)).toBe(stepButtonName(FIRST));
+      // back to the selected step, through its handles again: both cues at once
+      expect(await pressUntilFocused(page, 'Shift+Tab', stepButtonName(FIRST), presses), 'and back through the same handles').toBe(presses);
       const both = await cuesOf(first);
       expect(both.edge, 'still the selected edge').toBe(both.accent);
       expect(both.ring, 'and the focus ring on it').toBe(both.accent);

@@ -73,6 +73,9 @@
 
 .ins-topbar {
   display: flex;
+  /* At large text the line may not hold the doors with their words (programme console C1 added Projects, an eighth door): it
+     wraps onto a second line rather than push the page sideways. At the default text size it is one line, as before. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--tap-min);
@@ -159,8 +162,10 @@
   order: 2;
 }
 /* The current door: a 2px accent underline on its bottom edge, beside `aria-current="page"`, as the list column's chosen
-   tab is drawn (`.ins-tab[aria-selected='true']::after`). It takes no room, so choosing moves no door. */
-.ins-door[aria-current='page']::after {
+   tab is drawn (`.ins-tab[aria-selected='true']::after`). It takes no room, so choosing moves no door. The Machinery menu's
+   button is drawn so while the page is one of its rows (`data-here`, programme console C6): it is no page itself. */
+.ins-door[aria-current='page']::after,
+.ins-door[data-here]::after {
   content: '';
   position: absolute;
   inset: auto 0 0;
@@ -204,9 +209,9 @@
   align-items: center;
   gap: var(--sp-1);
 }
-/* The bell is the fleet head's own control, 28 square there; in the bar it is a finger's square like its neighbours, as in
-   Refined's bar (`.ref-bar-doors > .bell`). */
-.ins-bar-doors > .bell {
+/* The bell (the Waiting on you counter since programme console C2) is a finger's square in the bar like its neighbours, as in
+   Refined's bar (`.ref-bar-doors > .waiting-bell`). */
+.ins-bar-doors > .waiting-bell {
   display: inline-flex;
   align-items: center;
   justify-content: center;

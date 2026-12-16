@@ -4,7 +4,8 @@
 // and passes the digests in; `server/src/buildCaptureLane.ts` acts on these answers and decides nothing of its own:
 // - `nextOwnListsJob`: which (build) to send next, for the one role the lane captures;
 // - `ownListsToStore`: what a result its one reader accepted becomes in `claude_build_own_lists`, or why nothing is stored;
-// - `ownListsViewsOf`: each build's standing for the builds read, with no names.
+// - `ownListsViewsOf`: each build's standing for the builds read, with no names;
+// - `ownListsServedOf`: the Overlord's captured lists for one digest, the one rule the sandbox check's expected surface reads.
 //
 // IT NEVER TOUCHES BUILD TRUST. An own-lists row lives in its own table, and the trust predicate has ONE owner,
 // `deliveryLane.ts#trustedBuildsNewestFirst`.
@@ -13,7 +14,8 @@ import { BUILD_CAPTURE_FAIL_CEILING, captureRetryAfterMs, type ClaudeBuildRecord
 import { trustedBuildsNewestFirst } from './deliveryLane.js';
 import type { DeliveryNotSent } from './deliveryResult.js';
 import { FLEET_ROLES, type FleetRole } from './fleetRoles.js';
-import type { OwnListsCaptureResult, OwnListsEvidence, OwnListsWord } from './ownListsResult.js';
+import type { ClaudeCodeOwnLists } from './overlord-sandbox.js';
+import { everyOwnListsCheckClean, type OwnListsCaptureResult, type OwnListsEvidence, type OwnListsWord } from './ownListsResult.js';
 
 /** The one role the lane captures (spec 4.3, "Only the Overlord's row"). */
 export const OWN_LISTS_LANE_ROLE: FleetRole = 'overlord';
@@ -39,8 +41,9 @@ export interface OwnListsRow {
   readonly attempts: number;
   readonly lastAttemptAt: number | null;
   readonly notSent: DeliveryNotSent | null;
-  /** Sent tries the box answered with no result ({@link ownListsTryIsFault}) since the last stored result, under recipe version
-   *  {@link OwnListsRow.faultVersion}: the retry bound's count. */
+  /** Sent tries the box gave no answer to ({@link ownListsTryIsFault}: no result, a deadline, a lost link or an op error) since
+   *  the last stored result, under recipe version {@link OwnListsRow.faultVersion}: the retry bound's count. An answer whose
+   *  result this side's reader refuses (`unread`) is no fault and is not counted. */
   readonly faults: number;
   readonly faultVersion: string | null;
 }
@@ -56,22 +59,45 @@ export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'ski
   return r.version === version && r.word === 'listed' && r.skills !== null && r.agents !== null && r.at !== null;
 }
 
-/** The faults a row counts under `version`: its `faults` while its `faultVersion` is `version`, else none. */
-function countedFaults(row: OwnListsRow | undefined, version: string): number {
+/** THE ONE READ of the Overlord's captured own lists for one launch digest (spec 4.3, section 8; the reader switch): each build
+ *  with a row of role {@link OWN_LISTS_LANE_ROLE}, this `digest`, a CURRENT capture ({@link isCurrentOwnLists}: the current recipe
+ *  `version`, word `listed`, both lists, a time) AND evidence that is stored, non-empty and clean on every check
+ *  ({@link everyOwnListsCheckClean}, the re-check a stored row gets because the table's writer is not its reader, M3), maps to its
+ *  `{ agents, skills }`. A row that fails any of these is left out, so its build reads `unmeasured` (fail closed): the sandbox
+ *  check's `ownLists` for the Overlord is this and nothing else. */
+export function ownListsServedOf(rows: readonly OwnListsRow[], digest: string, version: string): ClaudeCodeOwnLists {
+  const out: Record<string, { readonly agents: readonly string[]; readonly skills: readonly string[] }> = {};
+  for (const r of rows) {
+    if (r.role !== OWN_LISTS_LANE_ROLE || r.digest !== digest || !isCurrentOwnLists(r, version)) continue;
+    // Stored, and every check named and clean: an empty list names none, so it fails the same rule (M3).
+    if (r.evidence === null || !everyOwnListsCheckClean(r.evidence)) continue;
+    if (r.agents === null || r.skills === null) continue;
+    out[r.build] = { agents: r.agents, skills: r.skills };
+  }
+  return out;
+}
+
+/** The faults a row counts under `version`: its `faults` while its `faultVersion` is `version`, else none. With no current
+ *  version (a server that binds none) no fault counts, since a stored `faultVersion` is a string or null and never equals
+ *  `undefined`: the one place that rule is written. */
+function countedFaults(row: OwnListsRow | undefined, version: string | undefined): number {
   return row !== undefined && row.faultVersion === version ? row.faults : 0;
 }
 
 /** THE ONE GIVE-UP RULE (the trust lane's `captureStandingOf` reading of `BUILD_CAPTURE_FAIL_CEILING`): the row's counted faults
- *  under `version` have reached the ceiling. {@link nextOwnListsJob} skips such a build, and the lane tells once when a try
- *  moves a row from false to true; neither re-derives it. */
-export function ownListsGivenUp(row: OwnListsRow | undefined, version: string): boolean {
+ *  under `version` have reached the ceiling; with no current version nothing is given up. {@link nextOwnListsJob} skips such a
+ *  build, the lane tells once when a try moves a row from false to true, the builds read says it, and the Capture again door
+ *  resets it; none re-derives it. */
+export function ownListsGivenUp(row: OwnListsRow | undefined, version: string | undefined): boolean {
   return countedFaults(row, version) >= BUILD_CAPTURE_FAIL_CEILING;
 }
 
-/** Whether a sent try's answer is a BOX FAULT, the only thing the retry bound counts: the box ended with no result, the job went
- *  unanswered, or the transport threw (the lane maps a throw to this same answer). A result that is skipped for another version or
- *  digest (release skew), one that is not an own-lists result, and one that is stored are no fault. The shape is structural
- *  because `shared/` cannot import the server's answer type. */
+/** Whether a sent try's answer is a BOX FAULT, the only thing the retry bound counts: the box gave no answer to a job that went
+ *  out (it ended with no result, the request hit its deadline, the link was lost after the send, the id was already used, or an
+ *  agent op failed), or the transport threw (the lane maps all of these to the one `unanswered` answer). An answer whose result
+ *  this side's reader refuses (`unread`, another release's shape), a result that is skipped for another version or digest
+ *  (release skew), one that is not an own-lists result, and one that is stored are no fault. The shape is structural because
+ *  `shared/` cannot import the server's answer type. */
 export function ownListsTryIsFault(answer: { readonly kind: string; readonly why?: string }): boolean {
   return answer.kind === 'unavailable' && answer.why === 'unanswered';
 }
@@ -86,8 +112,8 @@ export function ownListsTryIsFault(answer: { readonly kind: string; readonly why
  *  another role is not this role's row.
  *
  *  THE RETRY BOUND (review 6098 F1; the build-trust lane's own `BUILD_CAPTURE_FAIL_CEILING` and `captureRetryAfterMs`, no
- *  second mechanism): a build the test box keeps answering with no result (a box fault, {@link ownListsTryIsFault}: only that
- *  counts, never release skew or an answer that is not an own-lists result) is sent at most three times, one hour and then
+ *  second mechanism): a build the test box keeps giving no answer to (a box fault, {@link ownListsTryIsFault}: only that
+ *  counts, never an `unread` answer, release skew or an answer that is not an own-lists result) is sent at most three times, one hour and then
  *  two hours apart, under one recipe version ({@link ownListsGivenUp}). A row's `faults` count only while its `faultVersion` is the
  *  current recipe version. The count is RESET by a stored result of any word (`recordOwnLists` zeroes it, so a refused
  *  `unclean` row is retried at the hour as ever, F11), by a new recipe version (a new runner release: the stored
@@ -159,11 +185,49 @@ export interface OwnListsView {
   readonly attempts: number;
   readonly lastAttemptAt: number | null;
   readonly notSent: DeliveryNotSent | null;
+  /** The faults the row counts under the current recipe version (0 for another `faultVersion`, and with no current version). */
+  readonly faults: number;
+  /** The retry bound's verdict ({@link ownListsGivenUp}): the lane no longer asks the test box for this build under the current
+   *  recipe version. The console words it and offers the operator's reset. */
+  readonly givenUp: boolean;
 }
 
-/** The views of the rows with role {@link OWN_LISTS_LANE_ROLE} and this digest, newest build first, builds off the version grammar left out. */
-export function ownListsViewsOf(rows: readonly OwnListsRow[], digest: string): OwnListsView[] {
+/** The views of the rows with role {@link OWN_LISTS_LANE_ROLE} and this digest, newest build first, builds off the version grammar
+ *  left out. `version` is the current recipe version: `faults` and `givenUp` are read under it (with `undefined`, as on a server
+ *  that binds none, no fault counts and nothing is given up). */
+export function ownListsViewsOf(rows: readonly OwnListsRow[], digest: string, version: string | undefined): OwnListsView[] {
   return rows.filter((r) => r.role === OWN_LISTS_LANE_ROLE && r.digest === digest && isClaudeVersion(r.build))
     .sort((a, b) => compareClaudeVersions(b.build, a.build))
-    .map((r) => ({ build: r.build, word: r.word, version: r.version, at: r.at, attempts: r.attempts, lastAttemptAt: r.lastAttemptAt, notSent: r.notSent }));
+    .map((r) => ({
+      build: r.build, word: r.word, version: r.version, at: r.at, attempts: r.attempts, lastAttemptAt: r.lastAttemptAt, notSent: r.notSent,
+      faults: countedFaults(r, version), givenUp: ownListsGivenUp(r, version),
+    }));
+}
+
+/** What the operator's Capture again does for one build: refuse (`not-found` when the build has no trust row and no own-lists
+ *  row, `conflict` when neither capture can be asked again) or act on `requeueTrust` (a failed trust row goes back to the queue)
+ *  and `resetOwnLists` (a given-up own-lists row is reset), with the one sentence that says which. The caller reads the two rows
+ *  and acts in the same synchronous turn, so the plan is what the writes find. */
+export type CaptureAgainPlan =
+  | { readonly kind: 'refuse'; readonly error: 'not-found' | 'conflict'; readonly detail: string }
+  | { readonly kind: 'act'; readonly requeueTrust: boolean; readonly resetOwnLists: boolean; readonly words: string };
+
+/** THE CAPTURE AGAIN DECISION (decided here, acted on by `server/src/coord/routes.ts`): `trust` is the build's trust row (absent
+ *  when none is recorded), `ownRow` its own-lists row for the Overlord's current digest, `version` the current recipe version.
+ *  Only a `fail` trust row is requeued and only a row {@link ownListsGivenUp} names is reset; no other row moves. */
+export function captureAgainPlan(
+  build: string, trust: Pick<ClaudeBuildRecord, 'capture'> | undefined, ownRow: OwnListsRow | undefined, version: string | undefined,
+): CaptureAgainPlan {
+  const requeueTrust = trust?.capture === 'fail';
+  const resetOwnLists = ownListsGivenUp(ownRow, version);
+  if (!requeueTrust && !resetOwnLists) {
+    return trust === undefined && ownRow === undefined
+      ? { kind: 'refuse', error: 'not-found', detail: `no build ${build} is recorded` }
+      : { kind: 'refuse', error: 'conflict', detail: `build ${build} has not failed its capture and its own-lists capture is not given up` };
+  }
+  // The queue sends only a build a session runs (slug capture-queue-sends-run-builds-only), so the words say when it goes, never
+  // that it goes on the next pass whatever runs; the own-lists capture also goes for the newest trusted build (`nextOwnListsJob`).
+  const trustWords = `build ${build} is queued for its capture again: the test box gets it on the next pass while a session runs this build`;
+  const ownWords = `build ${build} is queued for its own-lists capture again: the test box gets it on the next pass while a session runs this build or it is the newest trusted build`;
+  return { kind: 'act', requeueTrust, resetOwnLists, words: !resetOwnLists ? trustWords : !requeueTrust ? ownWords : `${trustWords}; its own-lists capture is queued again with it` };
 }

@@ -533,6 +533,67 @@ export const VIEW_CASES: WorkMapCase[] = [
     const v = map(m, { declared: false, runs: [run(4, 'done', { runTitle: 'Prog A' }), run(5, 'done', { runTitle: null }), run(6, 'done', { runTitle: 'Build the thing' })] });
     expect(v.runs!.items.map((i) => [i.wave, i.title])).toEqual([[6, 'Build the thing'], [5, null], [4, null]]);
   } },
+  // ── A ticket's run history (Task 6r): every work run that held it, oldest first ──────────────────────────────────────
+  { name: 'a ticket\'s run history lists every work run that held it, oldest first, whatever the read\'s order', run: (m) => {
+    const v = map(m, {
+      epics: [ep('e1', [tk('t1', { state: 'started', runId: 8 })])],
+      runs: [run(8, 'working', { ticketKey: 't1' }), run(3, 'failed', { ticketKey: 't1' }), run(5, 'failed', { ticketKey: 't1' })],
+    });
+    expect(item(v, 't1').runHistory).toEqual([3, 5, 8].map((id) => ({
+      runId: id, wave: id, state: id === 8 ? 'working' : 'failed', closedBy: null, closeDetail: null,
+    })));
+  } },
+  { name: 'a ticket no run held has an empty history; one back at not-started lists its failed runs', run: (m) => {
+    const v = map(m, {
+      epics: [ep('e1', [tk('t1'), tk('t2')])],
+      runs: [run(5, 'failed', { ticketKey: 't2' }), run(3, 'failed', { ticketKey: 't2' })],
+    });
+    expect(item(v, 't1').runHistory).toEqual([]);
+    expect([item(v, 't2').status, item(v, 't2').runHistory!.map((r) => r.runId)]).toEqual(['not-started', [3, 5]]);
+  } },
+  { name: 'every run is on the wire, the bound is the console\'s', run: (m) => {
+    const ids = Array.from({ length: 15 }, (_, i) => i + 1);
+    const v = map(m, { epics: [ep('e1', [tk('t1')])], runs: [...ids].reverse().map((id) => run(id, 'failed', { ticketKey: 't1' })) });
+    expect(item(v, 't1').runHistory!.map((r) => r.runId)).toEqual(ids);
+  } },
+  { name: 'a folded auto ticket\'s run is listed under the ticket it folds into', run: (m) => {
+    const v = map(m, {
+      epics: [ep('e1', [tk('t1', { state: 'done' }), tk('run-7', { state: 'done', runId: 7, source: 'worker' })])],
+      runs: [run(7, 'done', { ticketKey: 'run-7' })],
+      done: [['t1', { at: 500, evidence: { runId: 7 } }], ['run-7', { at: 500, evidence: { runId: 7 } }]],
+      evidence: [['t1', HOLDS], ['run-7', HOLDS]],
+    });
+    expect(item(v, 't1').runHistory!.map((r) => r.runId)).toEqual([7]);
+    expect(v.items.some((i) => i.key === 'run-7')).toBe(false);
+  } },
+  { name: 'an auto ticket handed on to the wave\'s next run folds with both its runs', run: (m) => {
+    const v = map(m, {
+      epics: [ep('e1', [tk('t1', { state: 'done' }), tk('run-7', { state: 'done', runId: 9, source: 'worker' })])],
+      runs: [run(9, 'done', { ticketKey: 'run-7' }), run(7, 'failed', { ticketKey: 'run-7' })],
+      done: [['t1', { at: 500, evidence: { runId: 9 } }], ['run-7', { at: 500, evidence: { runId: 9 } }]],
+      evidence: [['t1', HOLDS], ['run-7', HOLDS]],
+    });
+    expect(item(v, 't1').runHistory!.map((r) => [r.runId, r.state])).toEqual([[7, 'failed'], [9, 'done']]);
+  } },
+  { name: 'only this programme\'s work runs that hold the ticket are listed', run: (m) => {
+    const v = map(m, {
+      epics: [ep('e1', [tk('t1'), tk('t2')])],
+      runs: [run(3, 'failed', { ticketKey: 't1' }), run(4, 'done', { kind: 'review', ticketKey: 't1' }), run(5, 'failed', { ticketKey: null }),
+        run(6, 'failed', { ticketKey: 't2' })],
+    });
+    expect(item(v, 't1').runHistory!.map((r) => r.runId)).toEqual([3]);
+  } },
+  { name: 'the no-plan fallback\'s rows carry no history', run: (m) => {
+    const v = map(m, { declared: false, runs: [run(3, 'done'), run(4, 'failed')] });
+    expect('runHistory' in v.runs!.items[0]!).toBe(false);
+  } },
+  { name: 'a run\'s close facts ride its entry', run: (m) => {
+    const v = map(m, {
+      epics: [ep('e1', [tk('t1')])],
+      runs: [run(4, 'failed', { ticketKey: 't1', closedBy: 'operator', closeDetail: 'abandon:owner-gone' })],
+    });
+    expect(item(v, 't1').runHistory).toEqual([{ runId: 4, wave: 4, state: 'failed', closedBy: 'operator', closeDetail: 'abandon:owner-gone' }]);
+  } },
 ];
 
 // ── The read side of the evidence rule ───────────────────────────────────────────────────────────────────────────────

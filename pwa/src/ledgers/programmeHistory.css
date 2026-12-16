@@ -1,0 +1,30 @@
+/* The programme screen's History tab and the Runs & claims tab's Mail section (programme console C4). They build on the panel card
+   (`.pv-card`, ledgers.css) and the Work map's filter segments' look. Existing tokens only; every word wraps, so no width scrolls
+   sideways. */
+
+/* GROUNDS. Each root names the ground it sits on beside its ink, so the contrast gate measures every ink below against it. */
+.phist,
+.pmail { background: var(--bg-surface); color: var(--ink-primary); }
+
+.phist,
+.pmail { display: grid; gap: var(--sp-2); min-width: 0; }
+.phist-filters { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.phist .phist-filter { height: auto; min-height: var(--tap-min); border: 1px solid var(--edge-subtle); }
+.phist .phist-filter[aria-pressed='true'] { background: var(--accent-tint); border-color: var(--accent); color: var(--ink-primary); font-weight: var(--weight-medium); }
+
+.phist-rows,
+.pmail-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); min-width: 0; }
+.phist-row,
+.pmail-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); min-width: 0; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--edge-subtle); border-radius: var(--r-md); font-size: var(--fs-xs); }
+.phist .phist-when,
+.phist .phist-mark,
+.phist .phist-detail,
+.pmail .pmail-who,
+.pmail .pmail-when { color: var(--ink-secondary); }
+.phist-mark { font-size: var(--fs-2xs); }
+.phist-text,
+.pmail-subject { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); min-width: 0; overflow-wrap: anywhere; }
+.phist .phist-link,
+.phist .phist-more,
+.pmail .pmail-fold,
+.pmail .pmail-link { width: auto; min-width: var(--tap-min); min-height: var(--tap-min); padding-inline: var(--sp-2); justify-self: start; }

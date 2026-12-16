@@ -1,7 +1,10 @@
 // The Flows screen's words for assistive tech (flows design 2026-11-19 §9, wave 5a), and for the account gate's answers
 // to a Flows write (Kit wave 15 PR A). Ring L1: pure, no store, no DOM.
 import type { FlowBlock, FlowMoveMapping,FlowMovePreview, FlowMoveView } from '../../../shared/flows';
+import { ApiError } from '../lib/apiError';
+import { refusalText } from '../lib/refusalWords';
 import { KIND_WORD } from './flowEdits';
+import type { LiveHere } from './flowCanvas';
 
 /** The account gate's refusals of a Flows write, said in words after "Not saved:", "Not published:" and the like. Since Kit
  *  wave 15 every Flows write asks the gate, so a dark console refuses each one `auth-off`. `step-up-required` is not here:
@@ -13,6 +16,30 @@ export const FLOW_GATE_TEXT: Readonly<Record<'auth-off' | 'unauthenticated' | 'i
   'insecure-origin': 'this console is not served over HTTPS, so it refuses every change to a flow',
   'step-up-locked': "Confirm it's you is locked on this device after too many tries; sign out and sign in again",
 };
+
+/** A refusal's word, with the server's detail when it sent one ("conflict: the draft breaks the flow rules"); the pinned
+ *  delete's own word is said in words instead ("it is pinned by 1 programme, and a pinned flow is kept", D-9211). It moved here
+ *  from the screen (Kit wave 18) so the programmes hook and the screen say a failure alike. */
+export const failWord = (e: unknown, gateText: Readonly<Record<string, string>> = FLOW_GATE_TEXT): string => {
+  const detail = e instanceof ApiError ? (e.body as { detail?: unknown } | null)?.detail : undefined;
+  const word = e instanceof Error ? e.message : String(e);
+  // The account gate's refusals (Kit wave 15 PR A), said in words; the move's own door says them for a move (Kit wave 17).
+  const gate = refusalText(e, gateText);
+  if (gate !== null) return gate;
+  if (typeof detail !== 'string' || detail === '') return word;
+  // The pinned delete's own word (D-9211): said in words, since the detail already counts the programmes.
+  return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
+};
+
+/** The programmes read answered with no list: a failed read, said after "The programmes could not be read:". */
+export const FLOW_PROGRAMMES_NO_LIST = 'the answer carried no list of programmes';
+/** A hide or unhide answered with no list of hidden templates: a failed act, said after "Not hidden:" or "Still hidden:". */
+export const FLOW_HIDDEN_NO_LIST = 'the answer carried no list of hidden templates';
+/** The answer's list held an entry that is not a programme, so none of it can be trusted: a failed read too. */
+export const FLOW_PROGRAMMES_BAD_ROW = 'the answer held a programme that could not be read';
+
+/** A read that failed after a good one: the rows stay on screen, and this line says they may be old. */
+export const flowProgrammesStale = (why: string): string => `Not read again: ${why}. What is shown may be out of date.`;
 
 /** The same refusals for the Move to vN door (Kit wave 17): the act moves a programme's flow pin, never changes a flow. */
 export const FLOW_MOVE_GATE_TEXT: Readonly<Record<keyof typeof FLOW_GATE_TEXT, string>> = {
@@ -133,6 +160,19 @@ export const FLOW_MOVE_AFTER = 'After';
 /** A refused preview or apply, said after its prefix with the server's detail. */
 export const flowMoveNotPreviewed = (why: string): string => `Not previewed: ${why}`;
 export const flowMoveNotMoved = (why: string): string => `Not moved: ${why}`;
+/** Kit wave 18: hiding a template from the Flows list. Hiding changes the list only; a hidden template stays usable. */
+export const FLOW_TEMPLATE_HIDE = 'Hide';
+export const FLOW_TEMPLATE_UNHIDE = 'Unhide';
+export const FLOW_TEMPLATES_ALL_HIDDEN = 'Every template is hidden.';
+export const flowTemplateHideName = (title: string): string => `Hide the template ${title}`;
+export const flowTemplateUnhideName = (title: string): string => `Unhide the template ${title}`;
+export const flowShowHiddenWord = (n: number): string => `Show hidden (${n})`;
+/** What a successful hide or unhide says, in the list's polite status line. */
+export const flowTemplateHiddenWords = (title: string): string => `${title} is hidden.`;
+export const flowTemplateUnhiddenWords = (title: string): string => `${title} is back in the list.`;
+/** A refused hide or unhide, said after its prefix with the server's detail. */
+export const flowTemplateNotHidden = (why: string): string => `Not hidden: ${why}`;
+export const flowTemplateNotUnhidden = (why: string): string => `Still hidden: ${why}`;
 /** The accessible names that tell each older row's move apart: the programme's title is in every one. */
 export const flowMoveOfferName = (newest: number, title: string): string => `${flowMoveOfferWord(newest)}, ${title}`;
 export const flowMoveConfirmName = (title: string): string => `${FLOW_MOVE_CONFIRM}, ${title}`;
@@ -148,9 +188,32 @@ export function flowMoveHistoryWords(m: FlowMoveView): string {
   return m.toBlock === null ? `${head}, where its runs place it` : `${head}, at ${m.toBlock}${m.picked ? ' (picked)' : ''}`;
 }
 
+/** Who stands on a step, said once: "1 programme here: A" or "2 programmes here: A, B". The step's accessible name and its
+ *  `<title>` both use it. */
+export const flowHereWords = (here: LiveHere): string =>
+  `${here.titles.length} programme${here.titles.length === 1 ? '' : 's'} here: ${here.titles.join(', ')}`;
+
 /** A movable step's accessible name: the step's own text (its kind, whether it is ccrc's locked one, its title and its role),
- *  then how to move it. The button's name replaces its children's text, so everything the step shows is said here. */
-export function stepButtonName(b: Pick<FlowBlock, 'kind' | 'title' | 'role'>): string {
+ *  then how to move it. The button's name replaces its children's text, so everything the step shows is said here. A diagram
+ *  that cannot move a step (`movable` false: it selects and connects only) does not offer the arrow keys. */
+export function stepButtonName(b: Pick<FlowBlock, 'kind' | 'title' | 'role'>, here?: LiveHere, movable = true): string {
   const locked = b.kind === 'protocol' ? ', locked' : '';
-  return `${b.title}, ${KIND_WORD[b.kind].toLowerCase()}${locked}, ${b.role}: arrow keys move it`;
+  // Kit wave 18: the programmes standing on the step, said before the key hint.
+  const who = here === undefined || here.titles.length === 0 ? '' : `, ${flowHereWords(here)}`;
+  return `${b.title}, ${KIND_WORD[b.kind].toLowerCase()}${locked}, ${b.role}${who}${movable ? ': arrow keys move it' : ''}`;
 }
+
+/** Kit wave 18, task 6: connecting one step's outcome to another on the canvas. A handle's name says which outcome of which
+ *  step it connects, and where that outcome leads now (`to` null: nowhere yet). */
+export const flowHandleName = (outcome: string, from: string, to: string | null): string =>
+  `Connect ${outcome} from ${from}; it leads to ${to ?? 'nowhere yet'}`;
+/** The status line while a connection waits for its step. */
+export const flowConnectingWords = (outcome: string, from: string): string =>
+  `Connecting ${outcome} from ${from}. Press a step to lead it there, or Escape to cancel.`;
+/** The status line while a pointer drag from a handle is live: a release connects (Kit wave 18, fix round 2: F6). */
+export const flowDraggingWords = (outcome: string, from: string): string =>
+  `Connecting ${outcome} from ${from}. Release over a step to lead it there, or Escape to cancel.`;
+/** The status line after a connection: the editor's edit has been made. */
+export const flowConnectedWords = (outcome: string, from: string, to: string): string => `${outcome} from ${from} now leads to ${to}.`;
+export const FLOW_CONNECT_CANCELLED = 'Not connected.';
+export const FLOW_CONNECT_MISSED = 'Not connected: release over a step.';

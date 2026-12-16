@@ -28,7 +28,7 @@ import {
 } from './workMapWords';
 import {
   CLEAR_FILTER, EVIDENCE_WORD, FILTER_LABEL, FILTER_TEXT_LABEL, FILTER_WORDS, NOTHING_MATCHES, OTHER_TICKETS, RUNNING_MARK, WORK_MAP_NEEDS_SERVER,
-  epicCarriedWords, epicFigures, exactWhen, metAgoWords, phaseEpicsWords, pillWords, syncWords, wavesWords, type StateFilter,
+  earlierRunsWords, epicCarriedWords, epicFigures, exactWhen, metAgoWords, phaseEpicsWords, pillWords, syncWords, wavesWords, type StateFilter,
 } from './workTreeWords';
 import { toneOf } from './stateTone';
 import {
@@ -202,6 +202,8 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
       <Badges ids={blockingItemsOf(it.itemIds, [])} ctx={ctx} />
       {t.pills.length > 0 && (
         <span className="pw-pills">
+          {/* The pills run oldest first, so the count of the runs older than the first one drawn leads them. */}
+          {t.earlierRuns > 0 && <span className="pw-earlier">{earlierRunsWords(t.earlierRuns)}</span>}
           {t.pills.map((p) => {
             // C5: the ticket's current run is its live chip, opening the run drawer, when the screen gave a drawer.
             const chip = ctx.chips.get(p.runId);

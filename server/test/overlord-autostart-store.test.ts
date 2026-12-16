@@ -74,10 +74,15 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     const file = path.join(dir, 'coord.db');
     copyFileSync(template, file);
     const first = openCoordDb(file);
-    // Undo newest first, so the reopen replays 156 through 180. Undo 180's flow_pin_moves (Kit wave 17; its index goes with
-    // the table), then 179's block ticket column (U4-1), then 178's admission wake evidence (Task 6n), then 177's kickoff
+    // Undo newest first, so the reopen replays 156 through 186. Undo 186's run notice word (run notice provenance), then
+    // 185's flow_hidden_templates (Kit wave 18), then 184's
+    // project tables and column (Projects P1), then 183's own-lists capture (own lists W2), then 182's
+    // degrade stays (D-9771), then 181's
+    // server item subject (D-9770), then 180's
+    // flow_pin_moves (Kit wave 17; its index goes with the table), then 179's block ticket column (U4-1), then 178's admission wake evidence (Task 6n), then 177's kickoff
     // read index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16).
-    first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // run notice provenance
+    first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 186, run notice provenance
+    first.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     first.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
     first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
     first.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)

@@ -101,6 +101,20 @@ export function decideMoveBody(body: unknown):
     block: b.block ?? null };
 }
 
+const TEMPLATE_ID_MAX = 200;
+
+/** `PUT /api/flows/templates/hidden` (Kit wave 18): `{ template, hidden }`. Hiding a template the server does not ship is
+ *  `not-found`; showing any id is allowed, so a stale row of a template no longer shipped can be cleared. Neither takes the
+ *  step-up: it is reversible in one tap and changes no flow, version or programme. */
+export function decideTemplateHidden(body: unknown): { ok: true; template: string; hidden: boolean } | DoorRefusal {
+  const b = isObj(body) ? body : {};
+  if (typeof b.template !== 'string' || b.template.length < 1 || b.template.length > TEMPLATE_ID_MAX || typeof b.hidden !== 'boolean') {
+    return { ok: false, refusal: 'bad-request', detail: 'the body is { template, hidden }' };
+  }
+  if (b.hidden && findTemplate(b.template) === undefined) return { ok: false, refusal: 'not-found', detail: 'no such template' };
+  return { ok: true, template: b.template, hidden: b.hidden };
+}
+
 /** `PUT /api/flows/default`: `{ flowId }`, a flow id or null to clear. Whether the flow can be one is the store's.
  *  `widens` is the step-up's rule (D-9305), decided here as Kit's `layerWidens` is: naming a flow widens what new
  *  programmes run, so it takes the step-up; clearing narrows it and takes none. The route only acts on it. */

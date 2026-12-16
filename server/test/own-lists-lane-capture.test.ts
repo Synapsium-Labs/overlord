@@ -294,6 +294,9 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     for (let i = 0; i < 4; i++) { s.tick(100 * BUILD_CAPTURE_RETRY_MS); await s.pass(); }
     expect(sent, 'given up: never sent a fourth time').toHaveLength(3);
     expect(ceilingLines(), 'one line at the try that reached it, none on later passes').toHaveLength(1);
+    // The line says what a fault is: no answer, whatever the cause, never "answered ... with no result".
+    expect(ceilingLines()[0]).toContain('the test box gave no answer to 3 tries (no result, a deadline, a lost link or an op error)');
+    expect(ceilingLines()[0]).not.toContain('answered');
     s.setVersion(OTHER_VERSION);
     await s.pass();
     expect(sent, 'a new recipe version sends it again').toHaveLength(4);
@@ -314,13 +317,75 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     expect(ownJobs(t), 'asked again after the spacing').toHaveLength(4);
     expect(ceilingLines()).toEqual([]);
   });
-  it('an answer that is not an own-lists result is no box fault either', async () => {
+  it('a box answer this side\'s reader refuses (what a real arm produces: unread) is no box fault: one counted attempt, the next try at the hour', async () => {
+    const t = fake((job) => (job.recipe === 'own-lists' ? { kind: 'unread', detail: 'another release\'s shape' } : { kind: 'unavailable', why: 'unanswered' }));
+    const s = await setup(t);
+    await s.pass();
+    expect(rowOf(s)).toMatchObject({ attempts: 1, faults: 0, faultVersion: null, word: null, notSent: null });
+    expect(rowOf(s)!.lastAttemptAt).not.toBeNull();
+    expect(warned().filter((l) => l.includes('own-lists capture'))).toEqual([
+      expect.stringMatching(/^ccrc-server: own-lists capture: 2\.1\.302: .*no row is stored and no fault is counted; it is asked again at its retry spacing$/),
+    ]);
+    // The answer's own detail rides the one line, so a box that answers unread every hour says why.
+    expect(warned().filter((l) => l.includes('own-lists capture'))[0]).toContain('(most likely another release\'s shape): another release\'s shape; no row is stored');
+    await s.pass();
+    expect(ownJobs(t), 'within the spacing: no second own-lists job').toHaveLength(1);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(ownJobs(t), 'at the hour: asked again').toHaveLength(2);
+    expect(rowOf(s)).toMatchObject({ attempts: 2, faults: 0, faultVersion: null });
+  });
+  it('the box\'s detail on the unread line is one line and bounded: control characters become one space, a long text is cut', async () => {
+    const t = fake((job) => (job.recipe === 'own-lists'
+      ? { kind: 'unread', detail: `first\nsecond\r\n\t third‮end ${'x'.repeat(500)}` }
+      : { kind: 'unavailable', why: 'unanswered' }));
+    const s = await setup(t);
+    await s.pass();
+    const [line] = warned().filter((l) => l.includes('own-lists capture'));
+    expect(line).toBeDefined();
+    expect(line).not.toMatch(/[\u0000-\u001f\u007f‮]/);
+    expect(line).toContain('first second third end ');
+    const detail = line!.split('(most likely another release\'s shape): ')[1]!.split('; no row is stored')[0]!;
+    expect([...detail].length).toBe(201); // 200 characters and the ellipsis
+    expect(detail.endsWith('…')).toBe(true);
+  });
+  it('three unread tries in a row never give the build up: a fourth job is still named after the spacing', async () => {
+    const t = fake((job) => (job.recipe === 'own-lists' ? { kind: 'unread' } : { kind: 'unavailable', why: 'unanswered' }));
+    const s = await setup(t);
+    for (let i = 0; i < 4; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
+    expect(ownJobs(t)).toHaveLength(4);
+    expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null });
+    expect(ceilingLines()).toEqual([]);
+    // An answer with no detail adds none to the line.
+    for (const l of warned().filter((x) => x.includes('own-lists capture'))) expect(l).toContain("(most likely another release's shape); no row is stored");
+  });
+  it('defence in depth: a fake answer that is no own-lists result (the lane\'s own reader check) is no box fault either', async () => {
     const t = fake((job) => (job.recipe === 'own-lists' ? { kind: 'answered', result: { recipe: 'own-lists' } } : { kind: 'unavailable', why: 'unanswered' }));
     const s = await setup(t);
     for (let i = 0; i < 4; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
     expect(ownJobs(t)).toHaveLength(4);
     expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null });
     expect(ceilingLines()).toEqual([]);
+  });
+  it('a stored result clears the faults before it (review 6121 F2): two faults, then an unclean result, then the next try is at one hour, not two', async () => {
+    // Faults 2 stand a two-hour wait; a stored result clears them, so the wait after it is the hour alone.
+    let n = 0;
+    const t = fake((job) => {
+      if (job.recipe !== 'own-lists') return { kind: 'unavailable', why: 'unanswered' };
+      return n++ < 2 ? { kind: 'unavailable', why: 'unanswered' } : { kind: 'answered', result: resultFor(job.build, { word: 'unclean' }) };
+    });
+    const s = await setup(t);
+    await s.pass();
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(rowOf(s)).toMatchObject({ attempts: 2, faults: 2 });
+    s.tick(2 * BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(ownJobs(t)).toHaveLength(3);
+    expect(rowOf(s)).toMatchObject({ word: 'unclean', faults: 0 });
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(ownJobs(t), 'one hour after the stored result: asked again').toHaveLength(4);
   });
   it('a stored refusal is still asked again at the hour however long it has stood (F11)', async () => {
     const t = fake(ownResult({ word: 'unclean' }));

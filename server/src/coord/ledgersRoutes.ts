@@ -36,7 +36,7 @@ import {
   actAbandons, doneWhenOf, earlierTickBlocks, isCloseRefusedAction, parseItemActBody, refusedCloseDetail, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction, isOneLine, isSecretValue, isSlotSlug, isSpecPath, itemIsStale,
   laneArmItemAction, nextItemState, outsideDocLink, parseGoalsVersion, secretAnswer, secretTailOf,
   type CoordinatorPresence, type GoalsRead, type ItemAction, type ItemKind, type ItemView, type LaneArmItemAction, type NeededBy, type SecretRemoveAnswer,
-  type StoredSecret, type StoredSecretsAnswer, type WaitingView,
+  PROGRAMME_MAIL_LIMIT, type ProgrammeMailAnswer, type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
 import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateItemNotOpenDetail, gateTickKey } from '../flows/gatePass.js';
 import { decideEntry, engineAfterSettling, entryWriteOf } from '../flows/entry.js';
@@ -63,6 +63,7 @@ import { endRequestEndedMail, itemMailSubject, tickMail } from './ledgersMail.js
 import { callViewOf } from './coordCalls.js';
 import { actsInOf, callsFor, operatorActsSince } from './callsFor.js';
 import { insertSystemMailTx } from './rundefsTx.js';
+import { DECIDE_YOURSELF_BY, decideYourselfPlan } from './decideYourself.js';
 import { programmeRequestVerdict } from './requestMail.js';
 import { WITHDRAWN_DUPLICATE_WINDOW_MS, decideItemRaise, readDoneWhenLine } from './itemRaisePolicy.js';
 import type { PlanStorePort } from './planStore.js';
@@ -90,7 +91,8 @@ import type { BoundOf, BoundRowRef } from './pushOutboxStore.js';
 import { WAITING_URL } from '../pushOutbox.js';
 import { itemBoundOf, type OutboxView } from '../pushSender.js';
 import type { OtherLane } from './otherLanes.js';
-import { isEndProgrammeAction } from '../../../shared/ledgers.js';
+import { ASKS_WINDOW_MS, DECISIONS_CALLS_PER_CLASS, isEndProgrammeAction, isProgramSlug, type DecisionsRead } from '../../../shared/ledgers.js';
+import { asksMeasureOf } from './asksMeasure.js';
 import { itemPlainText } from '../../../shared/itemText.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { parseEndProposal, programmeDoors, raiseEndProposal, type ProgrammeDoorPorts } from './programmeLifecycleRoutes.js';
@@ -823,6 +825,9 @@ export interface LedgerOperatorDeps {
   /** Programme lifecycle W2: the reclaim ladder, the serialiser and one registry reading, for the start naming a session,
    *  the hand-over and the session's programme read. Absent, those answer `not-configured`. */
   lifecycle?: ProgrammeDoorPorts;
+  /** The server's build stamp, the one `/health` answers as `version`, for the operator's ruling recorded as a call ("Decide this
+   *  yourself"); absent or null where the build carries none, as the coordinator's call door has it. */
+  build?: string | null;
 }
 
 /** What the tick of a degraded renewal's item carries into the store: the registry's two readings and who ticked. */
@@ -1169,6 +1174,23 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const coord = deps.coord;
     if (!coord) return refuseRoute(reply, 'not-configured');
     return reply.code(200).send({ ok: true, ...goalsReadOf(coord, (req.params as { slug: string }).slug, deps.now()) });
+  });
+
+  // Programme console C3 (spec 2026-12-15 §5.3, §5.4 item 3): the Decisions tab's read. The programme's calls of every class,
+  // newest first (`DECISIONS_CALLS_PER_CLASS` of each), and the asks measure (`asksMeasure.ts`, the one reader). The operator's
+  // read: session-gated only, no box token (`LEDGER_OPERATOR_DOORS`). A slug the owner's grammar refuses is `bad-request`.
+  app.get('/api/programmes/:slug/decisions', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const slug = (req.params as { slug: string }).slug;
+    if (!isProgramSlug(slug)) return bad(reply, 'the programme is a slug of letters, digits, \'_\' and \'-\'');
+    const now = deps.now();
+    const decisions: DecisionsRead = {
+      program: slug,
+      calls: coord.programmeCalls(slug, DECISIONS_CALLS_PER_CLASS).map(callViewOf),
+      asks: asksMeasureOf(coord.askFactsSince(slug, now - ASKS_WINDOW_MS), now),
+    };
+    return reply.code(200).send({ ok: true, decisions });
   });
 
   // ── programme lifecycle W2: the operator's doors and the two reads (spec §5, §11, §14; D-8987, D-8989, D-8992, D-8993) ──
@@ -1547,6 +1569,36 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
   });
 
   /**
+   * `POST /api/items/:id/decide-yourself` (programme console C2, spec 2026-12-15 §5.4 item 1): the operator sends an open item
+   * back to its programme's coordinator, "this was yours to decide; record the call and continue". SESSION ONLY: no box token,
+   * no body. Decided by `decideYourselfPlan` (L1: never an O1, O2 or O4 item, a secret, an item with an action, a held or closed
+   * one, an ended programme's or one with no coordinator), then ONE transaction (`moveItemWithMail`): the item's withdraw by the
+   * operator with the note, the system mail to the coordinator, and the ruling's call (`routine`, made by `operator`). A throw in
+   * either write rolls all three back. Synchronous from its first read to its write, as the tick is.
+   */
+  app.post('/api/items/:id/decide-yourself', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const id = itemIdOf(req);
+    if (id === null) return bad(reply, 'the item id is a positive integer');
+    const item = coord.itemById(id);
+    if (item === null) return refuseRoute(reply, 'unknown-item', { detail: `no item ${id}` });
+    const now = deps.now();
+    const plan = decideYourselfPlan(item, coord.programmeLifecycleRow(item.program), now);
+    if (!plan.ok) {
+      const why = plan.why === 'programme-ended' ? LEDGER_ROUTE_REFUSALS.programmeEnded : plan.why;
+      return refuseRoute(reply, why, { detail: plan.detail });
+    }
+    const moved = coord.moveItemWithMail(id, 'withdraw', 'operator', { note: plan.note }, now, { programmeHasOpenRun: true }, (m) => ({
+      mail: insertSystemMailTx(coord, null, { fromId: 'operator', toId: plan.coordinator, runId: null, kind: 'answer', subject: plan.mail.subject, body: plan.mail.body }),
+      callId: coord.insertCall(m.program, DECIDE_YOURSELF_BY, plan.call, deps.build ?? null, now),
+    }));
+    if (!moved.ok) return refuseRoute(reply, moved.why, { detail: `item ${id} cannot be sent back from here` });
+    deps.bus.emit('waiting');
+    return reply.code(200).send({ ok: true, item: operatorView(coord, moved.item, now), callId: moved.mail.callId });
+  });
+
+  /**
    * `PUT /api/items/:id/secret` (plan PL6, spec §5): the operator pastes a secret straight into its slot. A CREDENTIAL ACT, so
    * the account gate runs FIRST, with a step-up, before the body is used: refused while sign-in is not armed (`auth-off`),
    * from a plain-HTTP origin (`insecure-origin`) and without a recent step-up; it never falls back to an unconfirmed save.
@@ -1667,6 +1719,19 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       return { slot: s.slot, setAt: s.setAt, item: item !== null && item.program === slug ? { id: item.id, title: item.title } : null };
     });
     const answer: StoredSecretsAnswer = { ok: true, program: slug, slots };
+    return reply.code(200).send(answer);
+  });
+
+  // `GET /api/programmes/:slug/mail` (programme console C4; design 2026-12-15 §6 call 3): the programme's mail for the folded
+  // section of its Runs & claims tab. The operator's read: session-gated, no box token, not EXEMPT; masked by the answer hook
+  // (`MASKED_GET_ROUTES`). The store's `mailForProgram` (deliveries of mail naming one of the programme's runs, every state),
+  // as `GET /api/mail?program=`'s `all` arm reads it, with no body: a row opens the Inbox. A programme with no mail, or none
+  // by that name, answers an empty list, as that arm does. D-9810: no body, so not plan 2026-12-05 §5's account-gated door.
+  app.get('/api/programmes/:slug/mail', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const slug = (req.params as { slug: string }).slug;
+    const answer: ProgrammeMailAnswer = { ok: true, program: slug, mail: coord.mailForProgram(slug, { limit: PROGRAMME_MAIL_LIMIT, all: true }) };
     return reply.code(200).send(answer);
   });
 

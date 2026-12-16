@@ -184,6 +184,7 @@ describe('ownListsArgvRefusal, the argv word grammar', () => {
   const controlArm: [string, readonly unknown[]][] = [
     ['a settings value with a newline', ['--settings', '{\n"a":1}']],
     ['an agents value with a tab', ['--agents', '{\t"a":1}']],
+    ['a settings value with a carriage return', ['--settings', '{\r"a":1}']],
   ];
   for (const [name, w] of controlArm) {
     it(`refuses ${name} at word 1 by the quote-or-control rule`, () => {
@@ -222,6 +223,7 @@ describe('ownListsArgvFingerprint', () => {
       1, 1, null, 1,
       1, 1, 1, 1,
       0, 0, 0,
+      1,
     ]);
   });
   // A loosened RULE (not a faked answer): the fingerprint and the recipe's version both move with it.
@@ -230,6 +232,7 @@ describe('ownListsArgvFingerprint', () => {
     ['the quote arm removed', { flagWord, quoteOrControl: /[\u0000-\u001f\u007f]/ }],
     ['the control range removed', { flagWord, quoteOrControl: /['\u007f]/ }],
     ['DEL removed', { flagWord, quoteOrControl: /['\u0000-\u001f]/ }],
+    ['the carriage return removed from the control class', { flagWord, quoteOrControl: /['\u0000-\u000c\u000e-\u001f\u007f]/ }],
     ['the flag word widened by a slash', { flagWord: /^[A-Za-z0-9,._/-]+$/, quoteOrControl }],
     ['the flag word widened by a colon', { flagWord: /^[A-Za-z0-9,._:-]+$/, quoteOrControl }],
     ['the flag word widened by a plus', { flagWord: /^[A-Za-z0-9,._+-]+$/, quoteOrControl }],

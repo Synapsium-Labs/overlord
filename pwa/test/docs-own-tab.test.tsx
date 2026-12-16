@@ -237,8 +237,9 @@ describe('a Docs tab draws the reader alone', () => {
         // A plain click moves this tab: the shell is the console now, and nothing was opened.
         await act(async () => { fireEvent.click(back); await new Promise((r) => setTimeout(r, 30)); });
         expect(open).not.toHaveBeenCalled();
-        // The console's root redirects in place to the fleet, so no entry of its own stands between the document and here.
-        expect(location.pathname).toBe('/fleet');
+        // The console's root redirects in place to the home (Projects since programme console C1), so no entry of its own
+        // stands between the document and here.
+        expect(location.pathname).toBe('/projects');
         expect(shell()).not.toHaveAttribute('data-tab');
         // Browser Back returns to the document INSIDE the console: this tab is the console for good.
         await act(async () => { history.back(); await new Promise((r) => setTimeout(r, 50)); });
@@ -494,8 +495,11 @@ describe('a tab’s kind across a reload', () => {
       await mount('/fleet');
       noteActivated();
       now += 60_000;
+      // Docs is a row of the bar's More sheet (programme console C6).
       const bar = document.querySelector<HTMLElement>('nav.shell-phone-nav')!;
-      await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Docs' })); await new Promise((r) => setTimeout(r, 30)); });
+      fireEvent.click(within(bar).getByRole('button', { name: 'More' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Machinery' });
+      await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Docs' })); await new Promise((r) => setTimeout(r, 30)); });
       expect(go, 'the release turns the tap into a full load of the Docs address').toHaveBeenCalledWith('/docs', false);
       await reloadAt('/docs');
       expect(shell()).not.toHaveAttribute('data-tab');

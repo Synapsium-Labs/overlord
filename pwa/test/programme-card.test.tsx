@@ -75,7 +75,7 @@ describe('the card', () => {
     draw(cardOf([run(1)]), { needs: 1 });
     const el = screen.getByTestId('programme-card');
     expect(el).toHaveAttribute('data-word', 'moving');
-    expect(within(el).getByRole('link', { name: 'needs you · 1' })).toHaveAttribute('href', '/waiting?programme=prog-a');
+    expect(within(el).getByRole('link', { name: 'needs you · 1' })).toHaveAttribute('href', '/programmes/all/waiting?programme=prog-a');
   });
 
   it('no marker at zero', () => {

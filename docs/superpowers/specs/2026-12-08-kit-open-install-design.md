@@ -184,7 +184,7 @@ of work has no layer of its own, and the Kit design's layers (K2, agreed) are ro
 
 | Option | What it means | Verdict |
 |---|---|---|
-| A flow's `requires` | A flow already describes a kind of work, and wave 6 joins its `requires` into the kit | Proposed: no new layer |
+| A flow's `requires` | A flow already describes a kind of work, and wave 6 joins its `requires` into the kit | Agreed 2026-12-16: no new layer |
 | A fourth layer, the work kind | A new key on every launch, chosen per run | Rejected unless you want it: it reopens K2 |
 | The project layer | Per project, not per kind of work | Kept for what it is |
 
@@ -206,9 +206,9 @@ This spec amends `2026-11-27-kit-design.md`:
 
 | Id | Decision | Options | Choice | Status |
 |---|---|---|---|---|
-| K18 | Rebinding after a degraded renewal | operator hand-over only; the tick rebinds; both | Both (B1 to B3) | Proposed |
-| K19 | How a package is installed | a fleet box download; the test box capture | The test box capture, pinned to a commit (K14) | Proposed |
-| K20 | The kit as text | a file sessions can edit; one store with a JSON view | One store, one JSON door, the operator's only | Proposed |
+| K18 | Rebinding after a degraded renewal | operator hand-over only; the tick rebinds; both | Both (B1 to B3) | Agreed 2026-12-16 |
+| K19 | How a package is installed | a fleet box download; the test box capture | The test box capture, pinned to a commit (K14) | Agreed 2026-12-16 |
+| K20 | The kit as text | a file sessions can edit; one store with a JSON view | One store, one JSON door, the operator's only | Agreed 2026-12-16 |
 | K21 | The Overlord and kits | none; propose only; entrusted layer acts; acts on command | Entrusted layer acts, and every other kit act on the operator's passkey-confirmed command (table 3) | Agreed 2026-12-08 |
 
 *Table 5. This spec's decisions.*
@@ -247,10 +247,10 @@ New done-conditions, for the operator to ratify:
 - Table 3 (2026-12-08): the two entrustable rows need no passkey each time. K21 agreed.
 - Wave 27 builds the command's kit rows in this programme (2026-12-08).
 - Fix B is built now, as its own pull request (2026-12-08).
+- Table 4 (2026-12-16): a kind of work gets its packages through a flow's `requires`, with no fourth layer. K18 to K20
+  agreed as proposed.
 
 **Waiting on you**
-- Table 4: a kind of work through a flow's `requires`, or a fourth layer.
-- K18 to K20.
 - The three new done-conditions (§9).
 
 **Later**

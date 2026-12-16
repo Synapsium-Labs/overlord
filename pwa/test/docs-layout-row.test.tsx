@@ -118,7 +118,7 @@ function Harness(p: {
 const paletteCtx: CommandContext = {
   path: '/docs/demo/specs/a.md', sessions: [], runs: [], navigate: () => {}, setSkin: () => {}, setTheme: () => {}, setCharacter: () => {},
   openShortcuts: () => {}, openNewSession: () => {}, openPalette: () => {}, paletteOpen: true, session: null, overview: null,
-  home: { place: 'fleet', why: 'not-advertised' }, overlordShown: false,
+  home: { place: 'projects', why: 'not-advertised' }, overlordShown: false,
 };
 
 /** A reader frame body beside the head, over a fake `ReaderMount` whose `remount` is a spy (one per mount, in `remounts`): what a

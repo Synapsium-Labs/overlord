@@ -303,7 +303,7 @@ cmd_pr_train_prove() {   # ccd pr-train-prove --project <project> [--max <K>]
 # spend on train records, over every member it proves, each gh call bounded by
 # what is left (never more than `PR_GH_TIMEOUT`). The proof is made by `_ws_train_record`, entered through `_pr_train_proofs` for a workspace's rows and directly by `pr-train-prove` and `pr-state --pr`; the verdict is `_pr_py`'s one `train_flags` judge,
 # so the budgets are the only per-verb difference:
-#   pr-state --session  PR_STATE_TRAIN_TIMEOUT (inside the 25 s bound, beside its one rows call)
+#   pr-state --session  PR_STATE_TRAIN_TIMEOUT (inside the 25 s bound, beside its rows call and its checks call)
 #   pr-state --project  0 — the sweep has no room (`pr-timeout-budget.test.ts`) and reads proofs a
 #                       `--session` read, an audit or `pr-train-prove` already made and kept; a
 #                       labelled member with no kept proof reads `train-unread` (D-7378), unmeasured

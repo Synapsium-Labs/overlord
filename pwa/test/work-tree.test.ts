@@ -5,10 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   WORK_GROUPS, type CheckpointView, type EpicView, type PlanView, type TicketView, type WorkEpicView, type WorkGroup, type WorkItemView,
-  type WorkMapView, type WorkPhaseView, type WorkStatus,
+  type WorkItemRun, type WorkMapView, type WorkPhaseView, type WorkStatus,
 } from '../../shared/plan';
 import {
-  STARTED_STATUSES, epicCarriedFrom, filterTree, firstStarted, initialOpen, isOpenRow, progressOf, projectCountOf, runFactsOf, workTreeOf, type RunFact,
+  STARTED_STATUSES, TICKET_PILLS_MAX, epicCarriedFrom, filterTree, firstStarted, initialOpen, isOpenRow, progressOf, projectCountOf, runFactsOf, runHistoryOf, workTreeOf, type RunFact,
   type TreeEpic, type WorkTree,
 } from '../src/ledgers/workTree';
 import type { RunSummary } from '../../shared/api';
@@ -233,6 +233,99 @@ describe('the run pills', () => {
   it('a current run that is also the last failed run draws one pill', () => {
     const w = view({ items: [item('t-1', 'failed', { runId: 3, lastFailedRunId: 3 })], epics: [wepic(EA, { items: ['t-1'] })] });
     expect(workTreeOf(w, null, NO_RUNS).topEpics[0]!.groups[0]!.tickets[0]!.pills.map((x) => x.runId)).toEqual([3]);
+  });
+
+  // The run history (Task 6r): the plan read lists every run that held a ticket, and the console draws one pill for each of the
+  // newest TICKET_PILLS_MAX. An older server sends none, and the cases above pin its answer.
+  describe('with the ticket\'s run history', () => {
+    const hrun = (runId: number, over: Partial<WorkItemRun> = {}): WorkItemRun =>
+      ({ runId, wave: runId, state: 'failed', closedBy: 'coordinator', closeDetail: null, ...over });
+    const pillsFor = (it: WorkItemView, runs: ReadonlyMap<number, RunFact> = NO_RUNS) => {
+      const w = view({ items: [it], epics: [wepic(EA, { items: [it.key] })] });
+      return workTreeOf(w, null, runs).topEpics[0]!.groups[0]!.tickets[0]!;
+    };
+    const three = [hrun(3, { wave: 1 }), hrun(5, { wave: 2 }), hrun(8, { wave: 3, state: 'done' })];
+
+    it('P1 a ticket worked by three runs draws three pills, oldest first, with no current run of its own', () => {
+      const t = pillsFor(item('t-1', 'done', { runId: null, lastFailedRunId: null, runHistory: three }));
+      expect(t.pills.map((p) => p.runId)).toEqual([3, 5, 8]);
+    });
+
+    it('P2 a run the frames name takes the frame\'s facts; one they do not takes its own', () => {
+      const runs = new Map<number, RunFact>([[8, { wave: 3, state: 'stuck', word: 'stuck' }]]);
+      const t = pillsFor(item('t-1', 'done', { runId: null, runHistory: [hrun(3, { wave: 1 }), hrun(5, { wave: 2 }), hrun(8, { wave: 3, state: 'working' })] }), runs);
+      expect(t.pills).toEqual([
+        { runId: 3, wave: 1, word: 'failed', state: 'failed' },
+        { runId: 5, wave: 2, word: 'failed', state: 'failed' },
+        { runId: 8, wave: 3, word: 'stuck', state: 'stuck' },
+      ]);
+    });
+
+    it('P3 a ticket with no run draws none, whatever its last failed run says', () => {
+      expect(pillsFor(item('t-1', 'not-started', { runId: null, lastFailedRunId: 9, runHistory: [] })).pills).toEqual([]);
+    });
+
+    it('P4 the newest TICKET_PILLS_MAX are drawn, oldest first, and the rest counted', () => {
+      const runsOf = (n: number) => Array.from({ length: n }, (_, i) => hrun(i + 1));
+      const twelve = pillsFor(item('t-1', 'done', { runHistory: runsOf(TICKET_PILLS_MAX) }));
+      expect(twelve.pills.map((p) => p.runId)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+      expect(twelve.earlierRuns).toBe(0);
+      const thirteen = pillsFor(item('t-1', 'done', { runHistory: runsOf(TICKET_PILLS_MAX + 1) }));
+      expect(thirteen.pills.map((p) => p.runId)).toEqual(Array.from({ length: 12 }, (_, i) => i + 2));
+      expect(thirteen.earlierRuns).toBe(1);
+      expect(pillsFor(item('t-1', 'working', { runId: 4 })).earlierRuns).toBe(0);
+    });
+
+    it('P5 a malformed history reads as an older server\'s', () => {
+      for (const bad of [{ runs: [] }, [{ runId: 3, state: 'failed', closedBy: null, closeDetail: null }], [{ runId: '3', wave: 1 }], [null]]) {
+        const it2 = item('t-1', 'failed', { runId: 12, wave: 4, lastFailedRunId: 9, runHistory: bad as unknown as WorkItemRun[] });
+        expect(runHistoryOf(it2)).toBeNull();
+        expect(pillsFor(it2).pills).toEqual([{ runId: 12, wave: 4, word: null, state: null }, { runId: 9, wave: null, word: 'failed', state: 'failed' }]);
+      }
+      expect(runHistoryOf(item('t-1', 'done'))).toBeNull();
+      expect(runHistoryOf(item('t-1', 'done', { runHistory: three }))).toEqual(three);
+    });
+
+    it('P6 a history that lacks the ticket\'s current run keeps today\'s link for it', () => {
+      const t = pillsFor(item('t-1', 'working', { runId: 20, wave: 6, runHistory: [hrun(3), hrun(5)] }));
+      expect(t.pills).toEqual([
+        { runId: 3, wave: 3, word: 'failed', state: 'failed' }, { runId: 5, wave: 5, word: 'failed', state: 'failed' },
+        { runId: 20, wave: 6, word: null, state: null },
+      ]);
+      const framed = pillsFor(item('t-1', 'working', { runId: 20, wave: 6, runHistory: [hrun(3)] }), new Map([[20, { wave: 7, state: 'working', word: 'working' }]]));
+      expect(framed.pills[1]).toEqual({ runId: 20, wave: 7, word: 'working', state: 'working' });
+      const many = pillsFor(item('t-1', 'working', { runId: 20, wave: 6, runHistory: Array.from({ length: 13 }, (_, i) => hrun(i + 1)) }));
+      expect(many.pills.map((p) => p.runId)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20]);
+      expect(many.earlierRuns).toBe(2);
+      // An empty history is a history too: the current run is added back and nothing is left out.
+      const empty = pillsFor(item('t-1', 'working', { runId: 20, wave: 6, runHistory: [] }));
+      expect(empty.pills).toEqual([{ runId: 20, wave: 6, word: null, state: null }]);
+      expect(empty.earlierRuns).toBe(0);
+      // A current run the history holds is drawn once, where the history has it.
+      expect(pillsFor(item('t-1', 'working', { runId: 5, runHistory: [hrun(3), hrun(5)] })).pills.map((p) => p.runId)).toEqual([3, 5]);
+    });
+
+    it('P7 an abandoned run is not drawn as failed: its word stays, its tone is the runs rows\' neutral', () => {
+      const t = pillsFor(item('t-1', 'closed', { runHistory: [hrun(4, { closedBy: 'operator', closeDetail: null })] }));
+      expect(t.pills).toEqual([{ runId: 4, wave: 4, word: 'closed by you', state: 'closed' }]);
+    });
+
+    it('P7b an abandoned run the runs frame holds takes the same neutral tone, in its fact and on the pill', () => {
+      const abandoned = { id: 4, program: 'prog-a', programTitle: 'Prog A', wave: 4, waveOf: null, project: 'project-a', state: 'failed', kind: 'work',
+        closedBy: 'operator', closeDetail: null } as unknown as RunSummary;
+      const facts = runFactsOf('prog-a', [abandoned]);
+      expect(facts.get(4)).toEqual({ wave: 4, state: 'closed', word: 'closed by you' });
+      const t = pillsFor(item('t-1', 'closed', { runId: 4, runHistory: [hrun(4, { closedBy: 'operator', closeDetail: null })] }), facts);
+      expect(t.pills).toEqual([{ runId: 4, wave: 4, word: 'closed by you', state: 'closed' }]);
+      // The link a history lacks takes the same fact.
+      const linked = pillsFor(item('t-1', 'closed', { runId: 4, runHistory: [hrun(3)] }), facts);
+      expect(linked.pills[1]).toEqual({ runId: 4, wave: 4, word: 'closed by you', state: 'closed' });
+    });
+
+    it('P8 a state this build does not know reads unknown, as the runs frame\'s rows do', () => {
+      const t = pillsFor(item('t-1', 'working', { runHistory: [hrun(4, { state: 'later-state' as WorkItemRun['state'] })] }));
+      expect(t.pills).toEqual([{ runId: 4, wave: 4, word: 'unknown', state: 'unknown' }]);
+    });
   });
 
   it('the run facts are this programme\'s runs only: the row\'s own word, toned stuck when a verdict stands, else by the state', () => {

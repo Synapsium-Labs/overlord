@@ -19,7 +19,7 @@ type DesignationState =
   | { kind: 'pending'; sessionId: string } | { kind: 'bound'; sessionId: string };
 type CapRead = { kind: 'unmeasured' } | { kind: 'caps'; caps: readonly string[] };
 type RungRead = { kind: 'unmeasured' } | { kind: 'rung'; rung: string };
-interface HomeAnswer { place: 'overlord' | 'fleet'; why: string }
+interface HomeAnswer { place: 'overlord' | 'projects'; why: string }
 interface Row {
   bound: { sessionId: string; generation: string } | null;
   pending: { sessionId: string } | null;
@@ -58,8 +58,10 @@ interface ReadOutcomeModule {
 interface Place { id: string }
 interface PlacesModule {
   placesFor(shown: boolean, d: DesignationState, consent?: ConsentHome): readonly Place[];
-  deskPlacesFor(shown: boolean, d: DesignationState, home: HomeAnswer, consent?: ConsentHome): readonly Place[];
+  deskPlacesFor(shown: boolean, d: DesignationState, consent?: ConsentHome): readonly Place[];
   phoneDoorsFit(widthPx: number, places: readonly Place[]): readonly Place[];
+  machineryPlaceOf(top: string | null): Place | null;
+  readonly MACHINERY_PLACES: readonly Place[];
 }
 
 // `sinceWords.ts` (Overlord W1 home B, Task 6): "Since you were last here", Table 4.1b's order, its cap of seven, and the rule that a
@@ -91,10 +93,18 @@ const S: Readonly<Record<DesignationState['kind'], DesignationState>> = {
 const OFF: RungRead = { kind: 'rung', rung: 'off' };
 const CHAT: RungRead = { kind: 'rung', rung: 'chat' };
 const UNREAD: RungRead = { kind: 'unmeasured' };
-const TODAY = ['fleet', 'waiting', 'inbox', 'runs', 'accounts', 'docs'];
-/** A desk's places with no Overlord's door: today's less the fleet (D25), with Flows, a desk-only place (flows design
- *  2026-11-19 §9, D-8889), after Runs. The phone's list (`TODAY`) never holds it. */
-const DESK = ['waiting', 'inbox', 'runs', 'flows', 'accounts', 'docs'];
+/** The phone bar's places with no Overlord's door (programme console C6, design 2026-12-15 §6 call 11): Projects, Waiting, the
+ *  Fleet; More and Search follow them and are no places. */
+const TODAY = ['projects', 'waiting', 'fleet'];
+/** The phone's places with the door: the Throne Room after Waiting. */
+const PHONE_DOOR = ['projects', 'waiting', 'overlord', 'fleet'];
+/** A desk's places with no Overlord's door: Projects alone, then the Machinery menu (C6). Waiting is the bell's (C2) and the
+ *  Fleet the side panel's (D25). */
+const DESK = ['projects'];
+/** A desk's places with the door: the Throne Room second, after Projects, and still no Fleet. */
+const DESK_DOOR = ['projects', 'overlord'];
+/** The Machinery menu's places, in its order (design §5.1; Doctor left out, D-9819). */
+const MACHINERY = ['runs', 'inbox', 'flows', 'archive', 'accounts', 'docs'];
 const ids = (ps: readonly Place[]): string[] => ps.map((p) => p.id);
 
 export function designationCases(m: HomeModule): Record<string, SuiteCase> {
@@ -134,21 +144,21 @@ export function homeCases(m: HomeModule): Record<string, SuiteCase> {
   return {
     'without the word the home is the Fleet, not advertised': () => {
       for (const caps of [{ kind: 'caps', caps: [] } as CapRead, { kind: 'unmeasured' } as CapRead]) {
-        for (const d of Object.values(S)) for (const r of [OFF, CHAT, UNREAD]) expect(m.homePlace(caps, d, r)).toEqual({ place: 'fleet', why: 'not-advertised' });
+        for (const d of Object.values(S)) for (const r of [OFF, CHAT, UNREAD]) expect(m.homePlace(caps, d, r)).toEqual({ place: 'projects', why: 'not-advertised' });
       }
     },
     'a designated Overlord is the home unless the rung is off': () => {
       for (const d of [S.bound, S.pending]) {
         expect(m.homePlace(word, d!, CHAT)).toEqual({ place: 'overlord', why: 'designated' });
         expect(m.homePlace(word, d!, UNREAD)).toEqual({ place: 'overlord', why: 'rung-unmeasured' });
-        expect(m.homePlace(word, d!, OFF)).toEqual({ place: 'fleet', why: 'rung-off' });
+        expect(m.homePlace(word, d!, OFF)).toEqual({ place: 'projects', why: 'rung-off' });
       }
     },
     'no Overlord, a failed start and an unread designation are the Fleet': () => {
       for (const r of [OFF, CHAT, UNREAD]) {
-        expect(m.homePlace(word, S.none!, r)).toEqual({ place: 'fleet', why: 'none' });
-        expect(m.homePlace(word, S['failed-start']!, r)).toEqual({ place: 'fleet', why: 'failed-start' });
-        expect(m.homePlace(word, S.unmeasured!, r)).toEqual({ place: 'fleet', why: 'designation-unmeasured' });
+        expect(m.homePlace(word, S.none!, r)).toEqual({ place: 'projects', why: 'none' });
+        expect(m.homePlace(word, S['failed-start']!, r)).toEqual({ place: 'projects', why: 'failed-start' });
+        expect(m.homePlace(word, S.unmeasured!, r)).toEqual({ place: 'projects', why: 'designation-unmeasured' });
       }
     },
     // Auto-start PR 4 (§4, "While it starts"): with the consent on, nothing bound is the Throne Room unless the rung is off.
@@ -156,22 +166,22 @@ export function homeCases(m: HomeModule): Record<string, SuiteCase> {
       for (const k of ['none', 'failed-start'] as const) {
         expect(m.homePlace(word, S[k]!, CHAT, 'on')).toEqual({ place: 'overlord', why: 'start-consent' });
         expect(m.homePlace(word, S[k]!, UNREAD, 'on')).toEqual({ place: 'overlord', why: 'start-consent' });
-        expect(m.homePlace(word, S[k]!, OFF, 'on')).toEqual({ place: 'fleet', why: 'rung-off' });
+        expect(m.homePlace(word, S[k]!, OFF, 'on')).toEqual({ place: 'projects', why: 'rung-off' });
       }
     },
     'the consent on: a designated Overlord and an unread designation answer as before': () => {
       expect(m.homePlace(word, S.bound!, CHAT, 'on')).toEqual({ place: 'overlord', why: 'designated' });
-      expect(m.homePlace(word, S.pending!, OFF, 'on')).toEqual({ place: 'fleet', why: 'rung-off' });
-      expect(m.homePlace(word, S.unmeasured!, CHAT, 'on')).toEqual({ place: 'fleet', why: 'designation-unmeasured' });
+      expect(m.homePlace(word, S.pending!, OFF, 'on')).toEqual({ place: 'projects', why: 'rung-off' });
+      expect(m.homePlace(word, S.unmeasured!, CHAT, 'on')).toEqual({ place: 'projects', why: 'designation-unmeasured' });
     },
     'the consent off, unmeasured or not served: today\'s answers': () => {
       for (const c of ['off', 'unmeasured', 'not-served'] as const) {
-        expect(m.homePlace(word, S.none!, CHAT, c)).toEqual({ place: 'fleet', why: 'none' });
-        expect(m.homePlace(word, S['failed-start']!, CHAT, c)).toEqual({ place: 'fleet', why: 'failed-start' });
+        expect(m.homePlace(word, S.none!, CHAT, c)).toEqual({ place: 'projects', why: 'none' });
+        expect(m.homePlace(word, S['failed-start']!, CHAT, c)).toEqual({ place: 'projects', why: 'failed-start' });
       }
     },
     'without the word the consent changes nothing': () => {
-      expect(m.homePlace({ kind: 'caps', caps: [] }, S.none!, CHAT, 'on')).toEqual({ place: 'fleet', why: 'not-advertised' });
+      expect(m.homePlace({ kind: 'caps', caps: [] }, S.none!, CHAT, 'on')).toEqual({ place: 'projects', why: 'not-advertised' });
     },
     'the consent words: unconfirmed reads as on, off and unmeasured as themselves, no answer is not served': () => {
       expect(m.consentHomeOf({ read: { word: 'on' } })).toBe('on');
@@ -318,12 +328,12 @@ export function placesCases(m: PlacesModule): Record<string, SuiteCase> {
       expect(ids(m.placesFor(true, S.none!))).toEqual(TODAY);
       expect(ids(m.placesFor(true, S.unmeasured!))).toEqual(TODAY);
     },
-    'the Overlord first for bound, pending and a failed start': () => {
-      for (const k of ['bound', 'pending', 'failed-start'] as const) expect(ids(m.placesFor(true, S[k]!))).toEqual(['overlord', ...TODAY]);
+    'the Overlord after Waiting for bound, pending and a failed start': () => {
+      for (const k of ['bound', 'pending', 'failed-start'] as const) expect(ids(m.placesFor(true, S[k]!))).toEqual(PHONE_DOOR);
     },
     // Auto-start PR 4 (§4, "Its door"): the door with nothing bound while the consent is on.
     'the consent on draws the door with nothing bound, and none for an unread designation or without the word': () => {
-      expect(ids(m.placesFor(true, S.none!, 'on'))).toEqual(['overlord', ...TODAY]);
+      expect(ids(m.placesFor(true, S.none!, 'on'))).toEqual(PHONE_DOOR);
       expect(ids(m.placesFor(true, S.unmeasured!, 'on'))).toEqual(TODAY);
       expect(ids(m.placesFor(false, S.none!, 'on'))).toEqual(TODAY);
     },
@@ -334,46 +344,58 @@ export function placesCases(m: PlacesModule): Record<string, SuiteCase> {
 }
 
 export function deskCases(m: PlacesModule): Record<string, SuiteCase> {
-  const OVER: HomeAnswer = { place: 'overlord', why: 'designated' };
   return {
-    'no Fleet door with no Overlord door (D25), whatever the home says': () => {
-      expect(ids(m.deskPlacesFor(false, S.bound!, OVER))).toEqual(DESK);
-      expect(ids(m.deskPlacesFor(true, S.none!, { place: 'fleet', why: 'none' }))).toEqual(DESK);
+    'no Fleet door with no Overlord door (D25)': () => {
+      expect(ids(m.deskPlacesFor(false, S.bound!))).toEqual(DESK);
+      expect(ids(m.deskPlacesFor(true, S.none!))).toEqual(DESK);
     },
-    'the Fleet door second while the home is the Overlord': () => {
-      expect(ids(m.deskPlacesFor(true, S.bound!, OVER))).toEqual(['overlord', 'fleet', ...DESK]);
+    // Programme console C1 (design §6 call 11): the desk never draws the Fleet, and the Throne Room is second, after Projects.
+    'the Overlord door second, after Projects, and still no Fleet door': () => {
+      for (const k of ['bound', 'pending', 'failed-start'] as const) expect(ids(m.deskPlacesFor(true, S[k]!))).toEqual(DESK_DOOR);
     },
-    'no Fleet door while the home is the Fleet': () => {
-      expect(ids(m.deskPlacesFor(true, S.bound!, { place: 'fleet', why: 'rung-off' }))).toEqual(['overlord', ...DESK]);
-    },
-    // Auto-start PR 4: the consent on and nothing bound draws the Overlord's door and, the home being the Throne Room, the Fleet's.
-    'the consent on, nothing bound: the Overlord door and the Fleet door second': () => {
-      const START: HomeAnswer = { place: 'overlord', why: 'start-consent' };
-      expect(ids(m.deskPlacesFor(true, S.none!, START, 'on'))).toEqual(['overlord', 'fleet', ...DESK]);
-      expect(ids(m.deskPlacesFor(true, S['failed-start']!, START, 'on'))).toEqual(['overlord', 'fleet', ...DESK]);
-      expect(ids(m.deskPlacesFor(true, S.none!, { place: 'fleet', why: 'rung-off' }, 'on'))).toEqual(['overlord', ...DESK]);
-      expect(ids(m.deskPlacesFor(true, S.none!, START, 'off'))).toEqual(DESK);
-      expect(ids(m.deskPlacesFor(true, S.none!, START, 'not-served'))).toEqual(DESK);
+    // Auto-start PR 4: the consent on and nothing bound draws the Overlord's door.
+    'the consent on, nothing bound: the Overlord door; off, unmeasured or not served: none': () => {
+      expect(ids(m.deskPlacesFor(true, S.none!, 'on'))).toEqual(DESK_DOOR);
+      expect(ids(m.deskPlacesFor(true, S['failed-start']!, 'on'))).toEqual(DESK_DOOR);
+      expect(ids(m.deskPlacesFor(true, S.none!, 'off'))).toEqual(DESK);
+      expect(ids(m.deskPlacesFor(true, S.none!, 'not-served'))).toEqual(DESK);
     },
   };
 }
 
 export function phoneCases(m: PlacesModule): Record<string, SuiteCase> {
-  const eight = (): readonly Place[] => m.placesFor(true, S.bound!);
+  const four = (): readonly Place[] => m.placesFor(true, S.bound!);
+  const three = (): readonly Place[] => m.placesFor(false, S.none!);
   return {
-    'six doors at 320 px and seven at 360 and 390, dropped from the end': () => {
-      expect(ids(m.phoneDoorsFit(320, eight()))).toEqual(['overlord', ...TODAY.slice(0, -2)]);
-      expect(ids(m.phoneDoorsFit(360, eight()))).toEqual(['overlord', ...TODAY.slice(0, -1)]);
-      expect(ids(m.phoneDoorsFit(390, eight()))).toEqual(['overlord', ...TODAY.slice(0, -1)]);
+    // Programme console C6: the bar's places sit beside two fixed doors, More and Search (D-9820).
+    'all four from 300 px, and Waiting drops at 299': () => {
+      for (const w of [300, 320, 390]) expect(ids(m.phoneDoorsFit(w, four()))).toEqual(PHONE_DOOR);
+      expect(ids(m.phoneDoorsFit(299, four()))).toEqual(['projects', 'overlord', 'fleet']);
     },
-    'all eight from 400 px': () => {
-      expect(ids(m.phoneDoorsFit(400, eight()))).toEqual(['overlord', ...TODAY]);
-      expect(ids(m.phoneDoorsFit(412, eight()))).toEqual(['overlord', ...TODAY]);
+    'all three from 250 px, and Waiting drops at 249': () => {
+      expect(ids(m.phoneDoorsFit(250, three()))).toEqual(TODAY);
+      expect(ids(m.phoneDoorsFit(249, three()))).toEqual(['projects', 'fleet']);
     },
-    'the Overlord and the Fleet are never dropped': () => {
-      expect(ids(m.phoneDoorsFit(132, eight()))).toEqual(['overlord', 'fleet']);
-      expect(ids(m.phoneDoorsFit(88, eight()))).toEqual(['overlord', 'fleet']);
-      expect(ids(m.phoneDoorsFit(88, m.placesFor(false, S.none!)))).toEqual(['fleet']);
+    'Projects, the Overlord and the Fleet are never dropped': () => {
+      expect(ids(m.phoneDoorsFit(132, four()))).toEqual(['projects', 'overlord', 'fleet']);
+      expect(ids(m.phoneDoorsFit(88, four()))).toEqual(['projects', 'overlord', 'fleet']);
+      expect(ids(m.phoneDoorsFit(88, three()))).toEqual(['projects', 'fleet']);
+    },
+  };
+}
+
+/** The Machinery places and the one a page is under (programme console C6, design §5.1). */
+export function machineryCases(m: PlacesModule): Record<string, SuiteCase> {
+  return {
+    'the menu lists Runs, Inbox, Flows, Archive, Accounts and Docs, in that order': () => {
+      expect(ids(m.MACHINERY_PLACES)).toEqual(MACHINERY);
+    },
+    'each Machinery place is the place its own page is under': () => {
+      for (const id of MACHINERY) expect(m.machineryPlaceOf(id)?.id).toBe(id);
+    },
+    'any other page, and none, is under no Machinery place': () => {
+      for (const id of ['projects', 'waiting', 'overlord', 'fleet', 'settings']) expect(m.machineryPlaceOf(id)).toBeNull();
+      expect(m.machineryPlaceOf(null)).toBeNull();
     },
   };
 }
@@ -449,16 +471,16 @@ const DESIGNATION_SET: MutantSet<HomeModule> = {
 const HOME_SET: MutantSet<HomeModule> = {
   modulePath: HOME,
   mutants: [
-    { id: 'H1', old: "= {\n  off: FLEET('rung-off'),\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' },", new: "= {\n  off: { place: 'overlord', why: 'designated' },\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' }," },
+    { id: 'H1', old: "= {\n  off: PROJECTS('rung-off'),\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' },", new: "= {\n  off: { place: 'overlord', why: 'designated' },\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' }," },
     { id: 'H2', old: 'if (!overlordShown(caps)) return NOT_ADVERTISED;', new: '' },
     // The consent rows (auto-start PR 4): the consent ignored, always applied, or each of its rows lost.
     { id: 'H19', old: "const table = consent === 'on' ? HOME_TABLE_CONSENT_ON : HOME_TABLE;", new: 'const table = HOME_TABLE;' },
     { id: 'H20', old: "const table = consent === 'on' ? HOME_TABLE_CONSENT_ON : HOME_TABLE;", new: 'const table = HOME_TABLE_CONSENT_ON;' },
-    { id: 'H21', old: "  off: FLEET('rung-off'),\n  unmeasured: { place: 'overlord', why: 'start-consent' },", new: "  off: { place: 'overlord', why: 'start-consent' },\n  unmeasured: { place: 'overlord', why: 'start-consent' }," },
-    { id: 'H22', old: "  other: { place: 'overlord', why: 'start-consent' },\n});", new: "  other: FLEET('none'),\n});" },
+    { id: 'H21', old: "  off: PROJECTS('rung-off'),\n  unmeasured: { place: 'overlord', why: 'start-consent' },", new: "  off: { place: 'overlord', why: 'start-consent' },\n  unmeasured: { place: 'overlord', why: 'start-consent' }," },
+    { id: 'H22', old: "  other: { place: 'overlord', why: 'start-consent' },\n});", new: "  other: PROJECTS('none'),\n});" },
     { id: 'H23', old: "  none: START_CONSENT(),", new: '  none: HOME_TABLE.none,' },
     { id: 'H24', old: "  'failed-start': START_CONSENT(),", new: "  'failed-start': HOME_TABLE['failed-start']," },
-    { id: 'H32', old: "unmeasured: { place: 'overlord', why: 'start-consent' },\n  other", new: "unmeasured: FLEET('none'),\n  other" },
+    { id: 'H32', old: "unmeasured: { place: 'overlord', why: 'start-consent' },\n  other", new: "unmeasured: PROJECTS('none'),\n  other" },
     // `unconfirmed` read as off, the unmeasured word folded into on, and no answer read as a word.
     { id: 'H25', old: "unconfirmed: 'on',", new: "unconfirmed: 'off'," },
     { id: 'H26', old: "answer === undefined ? 'not-served'", new: "answer === undefined ? 'off'" },
@@ -523,28 +545,43 @@ const READ_FAILED_SET: MutantSet<ReadOutcomeModule> = {
 const PLACES_SET: MutantSet<PlacesModule> = {
   modulePath: PLACES,
   mutants: [
-    { id: 'H5', old: 'shown && overlordDoorOf(d, consent) ?', new: 'shown ?' },
-    { id: 'H38', old: 'overlordDoorOf(d, consent) ?', new: "overlordDoorOf(d, 'not-served') ?" },
-    { id: 'H39', old: 'return allPlacesFor(shown, d, consent).filter', new: "return allPlacesFor(shown, d, 'not-served').filter" },
+    { id: 'H5', old: 'shown && overlordDoorOf(d, consent)', new: 'shown' },
+    { id: 'H38', old: 'overlordDoorOf(d, consent)', new: "overlordDoorOf(d, 'not-served')" },
+    { id: 'H39', old: "'waiting', shown, d, consent)", new: "'waiting', shown, d, 'not-served')" },
   ],
   suite: placesCases,
 };
+// Programme console C6 moved the cross-programme places under Machinery: the desk list is the bar places less the phone's own
+// (Waiting, the Fleet). H6 puts them back on a desk, H40 places the Throne Room after Waiting on a desk, H41 reads the consent
+// as unread there.
 const DESK_SET: MutantSet<PlacesModule> = {
   modulePath: PLACES,
   mutants: [
-    { id: 'H6', old: 'rest[0]?.id !== OVERLORD_PLACE.id || ', new: '' },
-    { id: 'H40', old: "home.place === 'fleet' || ", new: '' },
-    { id: 'H41', old: 'const all = allPlacesFor(shown, d, consent);\n  const rest', new: "const all = allPlacesFor(shown, d, 'not-served');\n  const rest" },
+    { id: 'H6', old: 'BAR_PLACES.filter((p) => p.desk !== false)', new: 'BAR_PLACES' },
+    { id: 'H40', old: 'p.desk !== false), PROJECTS_PLACE', new: "p.desk !== false), 'waiting'" },
+    { id: 'H41', old: 'PROJECTS_PLACE, shown, d, consent)', new: "PROJECTS_PLACE, shown, d, 'not-served')" },
   ],
   suite: deskCases,
 };
+// H42 (programme console C6): the bar forgets one of its two fixed doors, More or Search, and fits a place too many.
 const PHONE_SET: MutantSet<PlacesModule> = {
   modulePath: PLACES,
   mutants: [
     { id: 'H7', old: 'Math.floor(widthPx / PHONE_DOOR_FIT_PX)', new: 'Math.ceil(widthPx / PHONE_DOOR_FIT_PX)' },
     { id: 'H8', old: 'if (PHONE_KEEPS.has(kept[i]!.id)) continue;', new: 'if (kept[i]!.id === FLEET_PLACE) continue;' },
+    { id: 'H42', old: 'PHONE_DOOR_FIT_PX) - PHONE_FIXED_DOORS', new: 'PHONE_DOOR_FIT_PX) - 1' },
   ],
   suite: phoneCases,
+};
+// H43 to H45 (programme console C6): the menu's page mark answers the wrong row, any page, or the first row for none.
+const MACHINERY_SET: MutantSet<PlacesModule> = {
+  modulePath: PLACES,
+  mutants: [
+    { id: 'H43', old: 'MACHINERY_PLACES.find((p) => p.id === top) ?? null', new: 'MACHINERY_PLACES.find((p) => p.id !== top) ?? null' },
+    { id: 'H44', old: 'MACHINERY_PLACES.find((p) => p.id === top) ?? null', new: 'MACHINERY_PLACES[0] ?? null' },
+    { id: 'H45', old: 'MACHINERY_PLACES.find((p) => p.id === top) ?? null', new: 'MACHINERY_PLACES.find((p) => p.id === top) ?? MACHINERY_PLACES[0]!' },
+  ],
+  suite: machineryCases,
 };
 
 const SINCE_SET: MutantSet<SinceModule> = {
@@ -705,6 +742,7 @@ export const HOME_MUTANT_SETS: Record<string, MutantSet<never>> = {
   'pwa/src/lib/places.ts#placesFor': PLACES_SET as MutantSet<never>,
   'pwa/src/lib/places.ts#deskPlacesFor': DESK_SET as MutantSet<never>,
   'pwa/src/lib/places.ts#phoneDoorsFit': PHONE_SET as MutantSet<never>,
+  'pwa/src/lib/places.ts#machineryPlaceOf': MACHINERY_SET as MutantSet<never>,
   'pwa/src/overlord/sinceWords.ts#sinceLines': SINCE_SET as MutantSet<never>,
   'pwa/src/overlord/nameListWords.ts#nameListRowsOf': NAME_LIST_SET as MutantSet<never>,
   'pwa/src/overlord/decisionModelWords.ts#decisionRowLine': DECISION_WORDS_SET as MutantSet<never>,

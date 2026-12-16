@@ -30,6 +30,7 @@ import { runsLineLabel } from '../fleet/navBadges';
 import { ConflictChip } from '../fleet/ConflictChip';
 import { HotFilesStrip } from '../fleet/HotFilesStrip';
 import { FleetCards } from '../fleet/FleetCards';
+import { SidePanelList } from '../ledgers/SidePanelList';
 import { BucketBar } from '../fleet/BucketBar';
 import { FleetHead } from '../fleet/FleetHead';
 import { NewProjectDoor } from '../fleet/NewProjectDoor';
@@ -295,9 +296,10 @@ export function FleetScreen({
           Instrument's phone, and in a bare `FleetScreen` mounted with no
           frame, this line IS the only door to /runs, so it renders in every
           branch below. Refined keeps the line beside its own Runs doors (the
-          desk bar's tab and the phone header's `go-runs`), as it was before
-          the desk polish. At Instrument's desk (T2f, D-6371) the rail's Runs
-          door (`go-runs`), mounted at every desk width, is the door, so the
+          Machinery menu's row at a desk and the More sheet's on a phone,
+          programme console C6), as it was before the desk polish. At
+          Instrument's desk (T2f, D-6371) the top bar's Machinery menu, mounted
+          at every desk width, holds the Runs door (`go-runs`), so the
           column draws no line there (`runsLine` false) and the rule still
           holds; the status bar prints the open runs in its count when there
           are any. */}
@@ -393,7 +395,9 @@ export function FleetScreen({
 
           {/* The list itself: the skin's own (Instrument's status-grouped table, W2 Task S10, D-5473), or the shared
               project cards (`FleetCards`), which that table also places in its project mode. */}
-          {FleetList === null ? <FleetCards selectedId={selectedId} onOpen={open} /> : <FleetList />}
+          {/* Programme console C1 (D-9811): the project tree in its place while the console index answers, with a switch back. */}
+          <SidePanelList selectedId={selectedId} onOpen={open}
+            fallback={FleetList === null ? <FleetCards selectedId={selectedId} onOpen={open} /> : <FleetList />} />
           {archiveDoor.length > 0 && (
             /* Folded, never hidden — and never a place that DELETES anything:
                this routes to a list, and every removal still goes through the

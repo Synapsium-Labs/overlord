@@ -384,8 +384,11 @@ export interface FlowSource { template: string; version: number }
 export interface FlowSummary { id: number; title: string; source: FlowSource | null; updatedAt: number; latestVersion: number | null; pinnedBy?: number }
 export interface FlowVersionRow { version: number; publishedAt: number }
 export interface FlowTemplateView { id: string; version: number; title: string; note: string; doc: FlowDoc }
-/** `defaultFlowId` (wave 2): the flow new programmes pin; absent from an older server reads as null. */
-export interface FlowsListAnswer { flows: FlowSummary[]; templates: FlowTemplateView[]; defaultFlowId?: number | null }
+/** `defaultFlowId` (wave 2): the flow new programmes pin; absent from an older server reads as null. `hiddenTemplates` (Kit
+ *  wave 18, spec §13 Q2): the template ids hidden from the list, sorted; absent from an older server reads as none. */
+export interface FlowsListAnswer { flows: FlowSummary[]; templates: FlowTemplateView[]; defaultFlowId?: number | null; hiddenTemplates?: string[] }
+/** `PUT /api/flows/templates/hidden` (Kit wave 18): the list of hidden template ids after the write, sorted. */
+export interface FlowTemplateHiddenAnswer { ok: true; hiddenTemplates: string[] }
 /** One flow. `draft` keeps the read's distinction: an unreadable draft carries its reason and no problems. */
 export interface FlowAnswer {
   flow: FlowSummary;

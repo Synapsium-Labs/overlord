@@ -3816,7 +3816,7 @@ The PWA is one installable page with a handful of **places**, each with its own 
 | **Waiting on you** | `/waiting` | Everything a programme or a session needs from you, one item each (below). |
 | **Inbox** | `/mail` | The durable feed of everything recorded: mail, questions, finished turns, merges and run moves. |
 | **Runs** | `/runs` | The run board, by programme ("Programs, runs and mail", below); a programme opens at `/programmes/<slug>`. |
-| **Flows** | `/flows` | The methods a programme can follow (below). A desk place: a phone reaches it through search. |
+| **Flows** | `/flows` | The methods a programme can follow (below). |
 | **Accounts** | `/accounts` | Every lane's usage and state, its pool and models, and adding an account. |
 | **Docs** | `/docs` | Every project's specs, plans and notes, rendered (below). |
 | **Archive** | `/archive` | Archived workspaces across all projects, with what removing each would free. |
@@ -3829,9 +3829,13 @@ it is refused and does nothing: `auth-off`, or `sign-in-unarmed` for a switch se
 `/` is not a place of its own: it opens the Throne Room while an Overlord is designated and not switched off, and the
 Fleet otherwise. **Search** (the command palette) goes to any place, section or session by name.
 
-**A phone** shows one place at a time, with a bar of places along the bottom (the Throne Room first while it is drawn;
-the bar hides on an open session, where the composer owns the bottom). **A desk**, from 900 px, keeps the sessions in a
-column beside every page. The layout is one of two **skins**, chosen in Settings › Appearance: **Refined** (a bar of
+**The bars hold the daily places; Machinery holds the rest.** At a desk the bar is **Projects**, the **Throne Room** while it
+is drawn, and a **Machinery ▾** menu: Runs, Inbox, Flows, Archive, Accounts and Docs, the cross-programme screens, unchanged,
+with their counts on their rows (the arrow keys move along the menu, Escape closes it). On a phone the bar along the bottom
+is Projects, **Waiting** (with its count), the Throne Room while it is drawn, the Fleet, **More** (the same Machinery places, in
+a sheet) and **Search**; it hides on an open session, where the composer owns the bottom. Every place keeps its path, so a link
+or a bookmark to `/runs`, `/mail` or `/waiting` still opens it. The console has no Doctor page: run `overlord doctor` on the box.
+**A desk**, from 900 px, keeps the sessions in a column beside every page. The layout is one of two **skins**, chosen in Settings › Appearance: **Refined** (a bar of
 tabs across the top) and **Instrument** (a dense top bar with a command field). The default, "Match this device", picks
 Instrument at a desk with a mouse and Refined on a touch screen. The same section picks the **theme**, one of twelve
 palettes, or "Follow system" (the default), which is Phosphor & Ink after dark and Phosphor Daylight otherwise, and the
@@ -3857,7 +3861,7 @@ session's state is known"), an update halt (each halting node with its own **Ack
 socket reconnecting, a dismissible swap notice and — on an armed box with no passkey — *Passphrase only —
 add a passkey*. `Runs · N active` opens `/runs`, beside the **Class**
 chooser (next section), in Refined at every width and in Instrument below 900. At Instrument's desk the column
-draws no runs line (the top bar holds the Runs door), and the chooser sits on the list's status/project toggle row in
+draws no runs line (the top bar's Machinery menu holds the Runs door), and the chooser sits on the list's status/project toggle row in
 project mode. A **Hot files** strip appears only while some session holds a file claim (read-only;
 "Fleet coordination" says what a claim is).
 
@@ -4797,8 +4801,8 @@ the server itself on a box recorded as `CCRC_ROLE=both`), never shipped by
 **Three surfaces.** `/runs` is the board — runs grouped by program, with their
 own status words (a run is a lifecycle position, not an attention state, so it
 borrows none of the bucket vocabulary and nothing on it glows). `/mail` is the
-durable feed, the **Inbox** place (the bar's or the tabs' Inbox door, whose badge
-counts the sessions waiting for you). The feed holds every recorded
+durable feed, the **Inbox** place (the Inbox row of the Machinery menu at a desk or of the More sheet on a
+phone, whose count is the sessions waiting for you). The feed holds every recorded
 event, not only mail — questions, finished turns, merges, run transitions, cap
 changes, update moves the control plane has leased and landing-queue notices,
 each with its own glyph, newest first. A record this device has not seen is

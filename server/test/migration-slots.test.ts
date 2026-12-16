@@ -40,8 +40,12 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [181, 'CREATE TABLE continuity_degrade_stays'],
   // Projects P1: the products tables and programs.product.
   [183, 'CREATE TABLE product_repositories'],
-  // Run notice provenance: the producer's word on a run notice's evidence row.
-  [184, 'ALTER TABLE admission_wake_mail ADD COLUMN notice'],
+  // The hidden templates list (Kit wave 18, D-9801), banner slot 185 (renumbered from 181 when D-9770, D-9771, the
+  // own-lists capture and then Projects P1 landed first).
+  [184, 'CREATE TABLE flow_hidden_templates'],
+  // Run notice provenance: the producer's word on a run notice's evidence row, banner slot 186 (renumbered from 185
+  // when Kit wave 18 landed first).
+  [185, 'ALTER TABLE admission_wake_mail ADD COLUMN notice'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

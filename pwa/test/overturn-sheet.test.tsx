@@ -6,6 +6,8 @@ import { ApiError } from '../src/lib/api';
 import { OverturnSheet } from '../src/ledgers/OverturnSheet';
 import { CALL_REFUSAL_TEXT } from '../src/ledgers/callWords';
 import { WaitingScreen } from '../src/ledgers/WaitingScreen';
+import { DecisionsTab } from '../src/ledgers/DecisionsTab';
+import type { DecisionsRead } from '../../shared/ledgers';
 import { NOW, itemView, waitingView } from './ledgersFixture';
 
 afterEach(cleanup);
@@ -63,82 +65,62 @@ describe('the Overturn sheet', () => {
   });
 });
 
-describe('Overturn… on the Waiting on you group', () => {
-  const view = () => waitingView({ items: [itemView({ id: 1, program: 'prog-a', neededBy: 'blocking' })], calls: [call()] });
-  const props = { sessions: [], runs: [], now: NOW, onOpenItem: vi.fn(), onOpenSession: vi.fn() };
+// Programme console C3 (spec 2026-12-15 §6 call 7): the calls, and Overturn… with them, live on the programme's Decisions tab alone.
+describe('Overturn… on the Decisions tab', () => {
+  const read = (calls: CallView[]): DecisionsRead => ({ program: 'prog-a', calls, asks: { since: 0, raised: 0, answered: 0, sentBack: 0, withdrawn: 0 } });
+  const props = { slug: 'prog-a', view: waitingView(), now: NOW, itemHref: () => null };
 
   it('one tap on Overturn… opens the sheet for that call', () => {
-    render(<WaitingScreen view={view()} {...props} onOverturn={vi.fn()} />);
+    render(<DecisionsTab {...props} read={read([call()])} onOverturn={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Overturn…' }));
     expect(screen.getByRole('form', { name: 'Overturn call 9' })).toBeTruthy();
   });
 
   it('no Overturn… control without the door', () => {
-    render(<WaitingScreen view={view()} {...props} />);
-    expect(screen.queryByRole('button', { name: 'Overturn…' })).toBeNull();
-  });
-
-  it('the device\'s saved copy offers no Overturn…', () => {
-    render(<WaitingScreen view={view()} {...props} onOverturn={vi.fn()} notCurrent="Saved on this device." />);
+    render(<DecisionsTab {...props} read={read([call()])} />);
     expect(screen.queryByRole('button', { name: 'Overturn…' })).toBeNull();
   });
 
   it('an overturned call offers no second Overturn…', () => {
-    const v = waitingView({ items: [itemView({ id: 1, program: 'prog-a' })], calls: [call({ overturnedAt: NOW, overturnNote: 'x' })] });
-    render(<WaitingScreen view={v} {...props} onOverturn={vi.fn()} />);
+    render(<DecisionsTab {...props} read={read([call({ overturnedAt: NOW, overturnNote: 'x' })])} onOverturn={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'Overturn…' })).toBeNull();
+  });
+
+  it('Waiting on you draws no call and no act on one, whatever the frame holds', () => {
+    render(<WaitingScreen view={waitingView({ items: [itemView({ id: 1, program: 'prog-a', neededBy: 'blocking' })], calls: [call()], callsCleared: [call({ id: 10, seenAt: NOW })] })}
+      sessions={[]} runs={[]} now={NOW} onOpenItem={vi.fn()} onOpenSession={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Overturn…' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Seen' })).toBeNull();
+    expect(document.querySelector('[data-call]')).toBeNull();
+    expect(screen.queryByText(/Calls made for you/)).toBeNull();
   });
 });
 
-// Fix round 1 (review 2792 F1, F2): the acts' state lives above the two parents that draw a programme's calls, so a frame that
-// moves a programme across "has rows" or takes the open call away keeps the sheet, its typed note and Seen's pending state.
-describe('the acts on a call survive their frame', () => {
-  const props = { sessions: [], runs: [], now: NOW, onOpenItem: vi.fn(), onOpenSession: vi.fn() };
-  const withRows = () => waitingView({ items: [itemView({ id: 1, program: 'prog-a', neededBy: 'blocking' })], calls: [call()] });
+// Fix round 1 (review 2792 F1, F2), kept on the tab: the acts' state lives above the lists that draw the calls, so a re-read that
+// takes the call away keeps the sheet, its typed note and Seen's pending state.
+describe('the acts on a call survive a re-read', () => {
+  const read = (calls: CallView[]): DecisionsRead => ({ program: 'prog-a', calls, asks: { since: 0, raised: 0, answered: 0, sentBack: 0, withdrawn: 0 } });
+  const props = { slug: 'prog-a', view: waitingView(), now: NOW, itemHref: () => null };
   const typeNote = (text: string) => fireEvent.change(screen.getByRole('textbox', { name: 'What should it have decided?' }), { target: { value: text } });
   const note = () => (screen.queryByRole('textbox', { name: 'What should it have decided?' }) as HTMLTextAreaElement | null)?.value ?? null;
 
-  it('an open sheet and its note survive the programme losing its rows', () => {
-    const view = render(<WaitingScreen view={withRows()} {...props} onOverturn={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Overturn…' }));
-    typeNote('use files');
-    view.rerender(<WaitingScreen view={waitingView({ calls: [call()] })} {...props} onOverturn={vi.fn()} />);
-    expect(screen.queryByRole('form', { name: 'Overturn call 9' })).not.toBeNull();
-    expect(note()).toBe('use files');
-  });
-
-  it('an open sheet and its note survive the programme gaining rows', () => {
-    const view = render(<WaitingScreen view={waitingView({ calls: [call()] })} {...props} onOverturn={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Overturn…' }));
-    typeNote('use files');
-    view.rerender(<WaitingScreen view={withRows()} {...props} onOverturn={vi.fn()} />);
-    expect(note()).toBe('use files');
-  });
-
-  it('an open sheet survives its call leaving the list, and still sends', async () => {
+  it('an open sheet survives its call leaving the read, and still sends', async () => {
     const send = vi.fn().mockResolvedValue({ ok: true });
-    const view = render(<WaitingScreen view={withRows()} {...props} onOverturn={send} />);
+    const view = render(<DecisionsTab {...props} read={read([call()])} onOverturn={send} />);
     fireEvent.click(screen.getByRole('button', { name: 'Overturn…' }));
     typeNote('use files');
-    view.rerender(<WaitingScreen view={waitingView({ items: [itemView({ id: 1, program: 'prog-a' })] })} {...props} onOverturn={send} />);
+    view.rerender(<DecisionsTab {...props} read="reading" onOverturn={send} />);
     expect(note()).toBe('use files');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({ rowKind: 'call', id: 9, text: 'use files' }));
   });
 
-  it('an open sheet and its note survive a frame with no list yet', () => {
-    const view = render(<WaitingScreen view={withRows()} {...props} onOverturn={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Overturn…' }));
-    typeNote('use files');
-    view.rerender(<WaitingScreen view={null} {...props} onOverturn={vi.fn()} />);
-    expect(note()).toBe('use files');
-  });
-
-  it('a Seen in flight stays asked when the programme loses its rows', () => {
+  it('a Seen in flight stays asked across a re-read', () => {
     const onSeen = vi.fn(() => new Promise<unknown>(() => undefined));
-    const view = render(<WaitingScreen view={withRows()} {...props} onSeen={onSeen} />);
+    const view = render(<DecisionsTab {...props} read={read([call()])} onSeen={onSeen} />);
     fireEvent.click(screen.getByRole('button', { name: 'Seen' }));
-    view.rerender(<WaitingScreen view={waitingView({ calls: [call()] })} {...props} onSeen={onSeen} />);
+    view.rerender(<DecisionsTab {...props} read="reading" onSeen={onSeen} />);
+    view.rerender(<DecisionsTab {...props} read={read([call()])} onSeen={onSeen} />);
     expect((screen.getByRole('button', { name: 'Seen' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

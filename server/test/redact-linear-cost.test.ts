@@ -18,6 +18,7 @@ import {
   PROFILES, RULE_IDS, historyRules, redact, redactCount, ruleStep, type HistoryProfile, type RedactProfile,
 } from '../../shared/redact.js';
 import { credentialMaskSource } from '../../shared/api.js';
+import { BOUNDED_RULES, checkCase, longValueCases } from './redactValueShapes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHAPES = { genericSk: credentialMaskSource('genericSk'), jwt: credentialMaskSource('jwt') };
@@ -260,6 +261,25 @@ describe('every history rule runs in time linear in its input', () => {
     }));
     expect(slow).toEqual([]);
   }, 120_000);
+});
+
+// masker-length-1 (plan `docs/superpowers/plans/2026-12-16-redact-long-values-bound.md`): each rule whose value, name or
+// run the engine used to read one repetition at a time is driven with one run of 16 MiB and of 32 MiB, in every shape
+// `redactValueShapes.ts` builds, and answers exactly what a short run of the same shape gets. Each size of each rule is
+// its own case, so a slow box only lengthens one case; the timeout is generous for the same reason.
+describe('a run of 16 MiB and of 32 MiB is masked as a short run of the same shape is', () => {
+  const MiB = 1024 * 1024;
+
+  it('the long-input cases cover every bounded rule', () => {
+    expect([...new Set(longValueCases(64).map((c) => c.id))].sort()).toEqual([...BOUNDED_RULES].sort());
+  });
+
+  const sizes = BOUNDED_RULES.flatMap((id) => [16 * MiB, 32 * MiB].map((n) => [id, n] as const));
+  it.each(sizes)('%s at %i characters', (id, n) => {
+    const step = ruleStep(id, SHAPES);
+    const wrong = longValueCases(n).filter((c) => c.id === id).map((c) => checkCase(c, step)).filter((m) => m !== '');
+    expect(wrong).toEqual([]);
+  }, 600_000);
 });
 
 describe('the header rule at 32 KiB', () => {

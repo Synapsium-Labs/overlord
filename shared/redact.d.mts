@@ -37,6 +37,11 @@ export interface RedactShapes {
 /** The egress mask. */
 export const EGRESS_MASK: '[REDACTED]';
 
+/** A caller's shape with each counted lower bound on a class (`[A-Za-z0-9_-]{8,}`) written as a fixed count and a run
+ *  (`[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*`), as the `jwt` and `known-token` rules build it: the same strings, in the same
+ *  order. For the tests, which read every `CREDENTIAL_MASKS` shape through it. */
+export function boundedRepeats(source: string): string;
+
 /** History's PEM private-key block rule, a regular-expression source (no flags): the first arm of
  *  `ccd/history/lib.mjs`'s shape layer. The egress profiles read `pemBlockSpans` instead. */
 export const PEM_PRIVATE_KEY_SOURCE: string;

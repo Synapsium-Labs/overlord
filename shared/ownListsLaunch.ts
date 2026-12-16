@@ -162,15 +162,17 @@ export function ownListsArgvRefusal(words: readonly unknown[]): string | null {
 }
 
 /** The probe table the fingerprint reads. The first eighteen probes are the original table (do not reorder them). The
- *  last seven are what tells the rule's patterns apart: a quote, a raw DEL and a whitespace control each inside VALID JSON
- *  (so `json-not-object` cannot refuse them first), and one flag-boundary character each (`/`, `:`, `+`) in a plain word. */
+ *  next seven are what tells the rule's patterns apart: a quote, a raw DEL and a whitespace control each inside VALID JSON
+ *  (so `json-not-object` cannot refuse them first), and one flag-boundary character each (`/`, `:`, `+`) in a plain word;
+ *  the last is a raw carriage return in valid JSON. The table is finite: a new flag-word character, or a loosening of the
+ *  control class, needs its probe appended here or the fingerprint and the recipe's version do not move. */
 const ARGV_PROBES: readonly (readonly unknown[])[] = [
   [], ['--a'], ['a;'], ['a b'],
   ['--settings', '{"a":1}'], ['--settings', "{'a':1}"], ['--settings', '[1]'], ['--settings', '{"a":"\u0007"}'],
   ['--agents', '{"r":{"d":"x"}}'], ['--agents'], ['--tools', 'Read,Grep'], ['x=y'], ['--settings', '{"a":1};'], [1],
   ['--settings', 'not json'], ['--settings', 'null'], ['--agents', '{"a":1}', 'x'], ['a', ''],
   ['--settings', '{"a":"it\'s"}'], ['--settings', '{"a":"\u007f"}'], ['--settings', '{\n"a":1}'], ['--agents', '{\t"a":1}'],
-  ['a/b'], ['a:b'], ['a+b'],
+  ['a/b'], ['a:b'], ['a+b'], ['--settings', '{\r"a":1}'],
 ];
 
 /** What `rule` answers on the probe table, as text: for each probe, null or the index of the first refused word. A change in

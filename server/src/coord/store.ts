@@ -23,6 +23,7 @@ import { answerActsIn } from './overlordActsStore.js';
 import * as advisor from './advisorStore.js';
 import type { CoordinatorAdvisorSetting } from '../../../shared/coordinatorAdvisor.js';
 import type { CallRow, NewCall } from './coordCalls.js';
+import type { AskFacts } from './asksMeasure.js';
 import * as planStore from './planStore.js';
 import * as lifecycle from './programmeLifecycleStore.js';
 import { identityPathUuid } from './incarnationRebindPolicy.js';
@@ -68,6 +69,7 @@ import type { DeliveryCaptureResult, DeliveryNotSent } from '../../../shared/del
 import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
+import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
 import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
@@ -4768,6 +4770,9 @@ export class CoordStore {
   deleteFlow(id: number): ReturnType<typeof flows.deleteFlow> { return flows.deleteFlow(this.db, id); }
   readDefaultFlow(): number | null { return flows.readDefaultFlow(this.db); }
   setDefaultFlow(id: number | null): ReturnType<typeof flows.setDefaultFlow> { return flows.setDefaultFlow(this.db, id); }
+  // Kit wave 18 (D-9801): the hidden templates list, sorted ids; `flowsStore.ts#setTemplateHidden` is its one writer.
+  readHiddenTemplates(): flows.FlowsRead<string[]> { return flows.readHiddenTemplates(this.db); }
+  setTemplateHidden(template: string, hidden: boolean, at: number): flows.FlowsRead<string[]> { return flows.setTemplateHidden(this.db, template, hidden, at); }
   flowPinnedBy(id: number): number { return flows.flowPinnedBy(this.db, id); }
   readProgrammeFlowPin(slug: string): flows.FlowPin | null { return flows.readProgrammeFlowPin(this.db, slug); }
   recordFlowOutcome(r: Omit<flows.FlowOutcomeRow, 'id'>): number { return flows.recordFlowOutcome(this.db, r); }
@@ -5973,6 +5978,8 @@ export class CoordStore {
   }
   withdrawProgrammeEnd(item: ItemRow, by: string, now: number): boolean { return tx(this.db, () => acts.withdrawEndInTx(this.db, item, by, now)); }
   programmeHistory(slug: string): ReturnType<typeof acts.historyOf> { return acts.historyOf(this.db, slug); }
+  /** One page of the story with checkpoints, items and calls (programme console C4): `acts.historyPageOf`. */
+  programmeHistoryPage(slug: string, q: Parameters<typeof acts.historyPageOf>[2]): ReturnType<typeof acts.historyPageOf> { return acts.historyPageOf(this.db, slug, q); }
   programmeOpenRunIds(slug: string): number[] { return acts.openRunIdsOf(this.db, slug); }
   programmeLifecycleRows(): ReturnType<typeof acts.lifecycleRowsOf> { return acts.lifecycleRowsOf(this.db); }
   coordinatorsWithoutProgramme(): ReturnType<typeof acts.coordinatorsWithoutProgrammeOf> { return acts.coordinatorsWithoutProgrammeOf(this.db); }
@@ -7254,6 +7261,9 @@ export class CoordStore {
 
   /** Every `claude_build_own_lists` row, newest build first, by digest. Throws when the table cannot be read. */
   claudeBuildOwnListRows(): OwnListsRow[] { return ownListsStore.claudeBuildOwnListRows(this.db); }
+  /** The Overlord's own lists for one launch digest and recipe `version`: the builds with a clean, current `listed` row
+   *  (`ownListsServedOf`). Throws when the table cannot be read; the caller fails closed. */
+  claudeBuildOwnLists(digest: string, version: string): ClaudeCodeOwnLists { return ownListsStore.claudeBuildOwnLists(this.db, digest, version); }
   /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `fault` (the lane's,
    *  decided by `ownListsTryIsFault`) says a sent try was a box fault the retry bound counts. */
   markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, fault = false): boolean {
@@ -7261,6 +7271,8 @@ export class CoordStore {
   }
   /** One current result, replacing an older version's; attempts and the retry clock stay. */
   recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }
+  /** The operator's reset of a given-up capture (**Capture again**): faults 0 and no retry clock, so the next pass names the build. */
+  resetOwnListsFaults(build: string, digest: string): boolean { return ownListsStore.resetOwnListsFaults(this.db, build, digest); }
 
   // ── stall watch settings (design 2026-10-05 §8, §11) ───────────────────────
 
@@ -12643,6 +12655,7 @@ export class CoordStore {
     return bound === undefined ? res : { ...res, row: row as outbox.BoundRowRef | null };
   }
   itemHistory(id: number): ItemEventRow[] { return ledgers.itemHistory(this.db, id); }
+  askFactsSince(program: string, since: number): AskFacts[] { return ledgers.askFactsSince(this.db, program, since); }
   setSpecPin(program: string, specPath: string, inShort: string, now: number, doneWhen: readonly string[] | null, source: WrittenSource): void { ledgers.setSpecPin(this.db, program, specPath, inShort, now, doneWhen, source); }
   setDoneWhen(program: string, doneWhen: readonly string[], now: number, modId: number): void { ledgers.setDoneWhen(this.db, program, doneWhen, now, modId); }
   addModification(program: string, m: { text: string; ruling: string | null; itemId: number | null; pr: number | null; doneWhen?: readonly string[] | null; requestId?: number | null }, now: number): number { return ledgers.addModification(this.db, program, m, now); }
@@ -12679,6 +12692,7 @@ export class CoordStore {
   bigCallsIn(fromMs: number, toMs: number): CallRow[] { return calls.bigCallsIn(this.db, fromMs, toMs); }
   callsForOperator(now: number): { open: CallRow[]; cleared: CallRow[] } { return calls.callsForOperator(this.db, now); }
   bigCalls(): CallRow[] { return calls.bigCalls(this.db); }
+  programmeCalls(program: string, perClass: number): CallRow[] { return calls.programmeCalls(this.db, program, perClass); }
   /** The Overlord's answers made in `[from, to)` (Overlord W2 act reads, `callsFor.ts`), through the act rows' one SQL owner. */
   answerActsIn(from: number, to: number): ReturnType<typeof answerActsIn> { return answerActsIn(this.db, from, to); }
   liveBlocksOf(madeBy: string, now: number): CallRow[] { return calls.liveBlocksOf(this.db, madeBy, now); }

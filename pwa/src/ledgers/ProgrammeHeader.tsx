@@ -28,15 +28,19 @@ import { inAppClick } from '../fleet/settingsText';
 import { ApiError, api } from '../lib/api';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { apiErrorText, refusalText } from '../lib/refusalWords';
-import { programmePath } from '../lib/routes';
+import { ALL_PROGRAMMES_PATH, programmePath } from '../lib/routes';
 import {
   END_CHOICES, END_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, edgeStepsUp, endBody, endOffered, handOverChoices, handOverOffered,
   handOverRefusalText, lifecycleOffer, lifecycleWord, type EndChoice, type LifecycleOfferEdge, type ProgrammeStateBody,
 } from '../screens/programmeLifecycleWords';
-import type { Counter, CounterTab, PickerRow } from './programmeHeadWords';
+import type { Counter, CounterTab, PickerModel, PickerRow } from './programmeHeadWords';
 
 export const HEADER_TEXT = {
   picker: 'Switch programme',
+  allProgrammes: 'All programmes',
+  unassigned: 'Unassigned',
+  ended: (n: number) => `Ended (${n})`,
+  stalled: 'stalled',
   refresh: 'Refresh',
   pause: 'Pause',
   resume: 'Resume',
@@ -85,9 +89,29 @@ const NO_STEP_UP_DEPS: StepUpDeps = {};
 const NO_SESSIONS: readonly never[] = [];
 const ASSUME_FRESH = Infinity;
 
-/** The picker: the current programme's title as the trigger, a list of every programme (title, slug, state word) inside. */
-function Picker({ rows }: { rows: readonly PickerRow[] }): ReactNode {
+/** One programme's row in the picker: its title, slug, state word, waiting count and stalled mark. */
+function PickerLink({ r, onPick }: { r: PickerRow; onPick: () => void }): ReactNode {
+  const href = programmePath(r.slug);
+  return (
+    <li className="ph-picker-row" data-current={r.current ? 'true' : undefined}>
+      {/* A link that stands alone is a control: `buttonVariants` on an anchor (`GHOST_ANCHOR`), never a bare TextLink. */}
+      <a href={href} aria-current={r.current ? 'page' : undefined} className={cn(GHOST_ANCHOR, 'ph-picker-link')}
+        onClick={(ev) => { onPick(); inAppClick(href)(ev); }}>
+        <span className="ph-picker-title">{r.title}</span>
+        <span className="ph-picker-slug">{r.slug}</span>
+        {r.state !== null && <span className="ph-picker-state">{r.state}</span>}
+        {r.waiting !== undefined && r.waiting !== null && r.waiting > 0 && <span className="ph-picker-waiting">{`⚑${r.waiting}`}</span>}
+        {r.stalled === true && <span className="ph-picker-stalled">{HEADER_TEXT.stalled}</span>}
+      </a>
+    </li>
+  );
+}
+
+/** The picker (programme console C1; design §5.2): the current programme's title as the trigger; inside, "All programmes" first,
+ *  then every programme that has not ended grouped by project, then the ended ones folded. Its model is `programmePicker`'s. */
+function Picker({ model }: { model: PickerModel }): ReactNode {
   const [open, setOpen] = useState(false);
+  const close = (): void => setOpen(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -96,22 +120,20 @@ function Picker({ rows }: { rows: readonly PickerRow[] }): ReactNode {
         </Button>
       </PopoverTrigger>
       <PopoverContent className="ph-picker-list" aria-label={HEADER_TEXT.picker}>
-        <ul className="ph-picker-rows">
-          {rows.map((r) => {
-            const href = programmePath(r.slug);
-            return (
-              <li key={r.slug} className="ph-picker-row" data-current={r.current ? 'true' : undefined}>
-                {/* A link that stands alone is a control: `buttonVariants` on an anchor (`GHOST_ANCHOR`), never a bare TextLink. */}
-                <a href={href} aria-current={r.current ? 'page' : undefined} className={cn(GHOST_ANCHOR, 'ph-picker-link')}
-                  onClick={(ev) => { setOpen(false); inAppClick(href)(ev); }}>
-                  <span className="ph-picker-title">{r.title}</span>
-                  <span className="ph-picker-slug">{r.slug}</span>
-                  {r.state !== null && <span className="ph-picker-state">{r.state}</span>}
-                </a>
-              </li>
-            );
-          })}
-        </ul>
+        <a href={ALL_PROGRAMMES_PATH} className={cn(GHOST_ANCHOR, 'ph-picker-link ph-picker-all')}
+          onClick={(ev) => { close(); inAppClick(ALL_PROGRAMMES_PATH)(ev); }}>{HEADER_TEXT.allProgrammes}</a>
+        {model.groups.map((g) => (
+          <section key={g.key} className="ph-picker-group" data-group={g.key}>
+            {model.groups.length > 1 || g.label !== null ? <h3 className="ph-picker-group-head">{g.label ?? HEADER_TEXT.unassigned}</h3> : null}
+            <ul className="ph-picker-rows">{g.rows.map((r) => <PickerLink key={r.slug} r={r} onPick={close} />)}</ul>
+          </section>
+        ))}
+        {model.ended.length > 0 && (
+          <details className="ph-picker-ended">
+            <summary>{HEADER_TEXT.ended(model.ended.length)}</summary>
+            <ul className="ph-picker-rows">{model.ended.map((r) => <PickerLink key={r.slug} r={r} onPick={close} />)}</ul>
+          </details>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -310,11 +332,11 @@ function HandOverDoor({ slug, title, lifecycle, coordinator, sessions, project, 
   );
 }
 
-export function ProgrammeHeader({ slug, title, hue, counters, pickerRows, lifecycle, onOpenTab, onRefresh, onChanged, back, children,
+export function ProgrammeHeader({ slug, title, hue, counters, picker, lifecycle, onOpenTab, onRefresh, onChanged, back, children,
   coordinator = null, sessions = NO_SESSIONS, project = null, call = callState, handOver = callHandOver, stepUpDeps = NO_STEP_UP_DEPS }: {
   slug: string; title: string; hue: string;
   counters: readonly Counter[];
-  pickerRows: readonly PickerRow[];
+  picker: PickerModel;
   /** The programme row's lifecycle, or null when the row carries none (no door is drawn). */
   lifecycle: ProgrammeLifecycle | null;
   onOpenTab: (tab: CounterTab) => void;
@@ -341,7 +363,7 @@ export function ProgrammeHeader({ slug, title, hue, counters, pickerRows, lifecy
       <div className="pv-name ph-name">
         <RoleBadge icon="workflow" label="Programme" title="Programme" className="pv-ico" />
         <h1 className="pv-title">{title}</h1>
-        <Picker rows={pickerRows} />
+        <Picker model={picker} />
         <span className="ph-slug">{slug}</span>
         {lifecycle !== null && <span className="ph-state" data-lifecycle={lifecycle}>{lifecycleWord(lifecycle)}</span>}
       </div>

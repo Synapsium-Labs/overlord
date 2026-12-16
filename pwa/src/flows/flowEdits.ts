@@ -154,6 +154,14 @@ export function moveBlock(doc: FlowDoc, id: string, at: { x: number; y: number }
   return { ...doc, blocks: doc.blocks.map((b) => (b === block ? { ...b, at: to } : b)) };
 }
 
+/** The hidden template ids a hide or unhide answer carries, or null when the answer has none to read: no answer, no field, a
+ *  field that is not an array, or an array holding anything but strings. The wire is cast, never checked, at the api. */
+export function hiddenTemplatesOf(answer: unknown): string[] | null {
+  if (typeof answer !== 'object' || answer === null) return null;
+  const ids = (answer as { hiddenTemplates?: unknown }).hiddenTemplates;
+  return Array.isArray(ids) && ids.every((x) => typeof x === 'string') ? (ids as string[]) : null;
+}
+
 /** Where a key press takes one coordinate: `cells` grid cells in `dir` (-1, 0 or 1), counted from the nearest grid line on
  *  the near side, so a step off the grid (an imported file) lands on the next line in that direction, never part of a cell
  *  away. `dir` 0 leaves the coordinate as it is. */

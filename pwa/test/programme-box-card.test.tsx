@@ -547,16 +547,18 @@ describe('the waiting chip on a programme box (PL5b)', () => {
     expect(title.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('counts its sessions\' questions with its open items: 2 items and 1 question read "3 waiting on you" on the box and on its Goals page\'s link (ruling 14290; PL11)', () => {
+  it('counts its sessions\' questions with its open items: 2 items and 1 question read "3 waiting on you" on the box and on its page\'s Waiting tab (ruling 14290; PL11; C2)', () => {
     const asking = fleet();
     withList(OPEN(2), asking);
     const box = drawCard(asking.sessions, asking.runs, 'project-c');
     expect(chip(box)!.textContent).toContain('3 waiting on you');
     cleanup();
     render(<ProgrammeScreen slug="port-api" store={useFleetStore} />);
-    // The page's waiting link sits in its Waiting on you tab since desktop polish wave 234.
-    fireEvent.click(screen.getByRole('tab', { name: /^Waiting on you/ }));
-    expect(screen.getByRole('link', { name: '3 waiting on you' })).toBeTruthy();
+    // The page's Waiting on you tab counts the same 3, and draws the one list held to the programme (programme console C2).
+    const tab = screen.getByRole('tab', { name: /^Waiting on you/ });
+    expect(tab.querySelector('.ph-tab-count')?.textContent).toBe('3');
+    fireEvent.click(tab);
+    expect(screen.getByRole('tabpanel').querySelectorAll('.wl-item')).toHaveLength(3);
   });
 
   it('counts a question alone: a programme with no open item but one asking session still has a chip', () => {
@@ -612,7 +614,7 @@ describe('the waiting chip on a programme box (PL5b)', () => {
     expect(c.querySelectorAll('.pg-waiting')).toHaveLength(1);
     history.replaceState(null, '', '/');
     fireEvent.click(door);
-    expect(location.pathname + location.search).toBe('/waiting?programme=port-api');
+    expect(location.pathname + location.search).toBe('/programmes/all/waiting?programme=port-api');
     expect(matchRoute(location.pathname)?.route.id).toBe('waiting');
     expect(c.querySelector('.pg-foot button')?.getAttribute('aria-expanded'), 'the footer toggle is untouched').toBe('false');
     history.replaceState(null, '', '/');
@@ -626,7 +628,7 @@ describe('the waiting chip on a programme box (PL5b)', () => {
     const door = within(c).getByRole('button', { name: /2 waiting on you/ });
     history.replaceState(null, '', '/');
     fireEvent.click(door);
-    expect(location.pathname).toBe('/waiting');
+    expect(location.pathname).toBe('/programmes/all/waiting');
     expect(new URLSearchParams(location.search).get('programme')).toBe(slug);
     history.replaceState(null, '', '/');
   });
@@ -759,6 +761,6 @@ describe('every programme box opens its view and links its spec (PL10, D26 amend
     expect(titleDoor(c)!.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(c.querySelectorAll('.pg-kicker button')).toHaveLength(1);
     fireEvent.click(chip);
-    expect(location.pathname + location.search).toBe('/waiting?programme=port-api');
+    expect(location.pathname + location.search).toBe('/programmes/all/waiting?programme=port-api');
   });
 });

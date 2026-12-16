@@ -1,8 +1,8 @@
 // The plan vocabulary (Linear hierarchy design 2026-11-10, wave 2, D-8181). L0: this file imports `./api.js` (the programme
-// slug grammar) and TYPES from `./ledgers.js`, and `shared/api.ts` never imports it (`peers-claims-l0.test.ts`,
+// slug grammar, and the run's state and closer types) and TYPES from `./ledgers.js`, and `shared/api.ts` never imports it (`peers-claims-l0.test.ts`,
 // `collect-lane-l0.test.ts`). Every list, bound and reserved word of the plan is spelled once, here
 // (`server/test/single-definition/plan.test.ts`).
-import { shapeProgramSlug } from './api.js';
+import { shapeProgramSlug, type RunClosedBy, type RunState } from './api.js';
 
 /** An epic's states: planned, running, finished, or dropped from the plan. */
 export const EPIC_STATES = ['planned', 'active', 'done', 'dropped'] as const;
@@ -225,6 +225,9 @@ export const WORK_READ_FAILED = 'read-failed';
 /** Why `work` could not be read: the store's run read-failure word (`run-unreadable`, its own family's, which the plan's
  *  words do not admit), or `read-failed`. */
 export type WorkUnreadable = 'run-unreadable' | typeof WORK_READ_FAILED;
+/** One work run that held a ticket, as the plan read names it (`runs.ticketId`). `closedBy` and `closeDetail` are the run's
+ *  own (`RunSummary`), read ONLY through `closeWords`, so an abandoned run never reads "failed". */
+export interface WorkItemRun { runId: number; wave: number; state: RunState; closedBy: RunClosedBy | null; closeDetail: string | null }
 /** One ticket (or, in the no-plan fallback, one work run) on the map. */
 export interface WorkItemView {
   key: string;
@@ -251,6 +254,9 @@ export interface WorkItemView {
   itemIds: number[];
   /** The newest failed run that held a ticket now back at not-started. */
   lastFailedRunId: number | null;
+  /** Every work run that held this ticket, oldest first. ABSENT from a server older than this field: the console then draws
+   *  the run and last-failed pills as before. Read ONLY through `runHistoryOf` (`pwa/src/ledgers/workTree.ts`). */
+  runHistory?: WorkItemRun[];
 }
 export type PhaseFinish = null | { at: number } | { at: 'unknown' };
 export interface WorkPhaseView {

@@ -229,6 +229,43 @@ export type ProgrammeHistoryEntry =
   | { readonly source: 'run'; readonly at: number; readonly runId: number; readonly wave: number; readonly kind: string;
       readonly fromState: string | null; readonly toState: string; readonly actor: string };
 
+// ── The history's paged form (programme console C4; design 2026-12-15 §5.3, §6 call 10) ────────────────────────────────
+
+/** The kinds of a programme's history event, spelled once, in the order the History tab's filters show them. */
+const PROGRAMME_HISTORY_KIND_MAP = { lifecycle: true, run: true, checkpoint: true, item: true, call: true } as const;
+export type ProgrammeHistoryKind = keyof typeof PROGRAMME_HISTORY_KIND_MAP;
+export const PROGRAMME_HISTORY_KINDS = Object.keys(PROGRAMME_HISTORY_KIND_MAP) as readonly ProgrammeHistoryKind[];
+export const isProgrammeHistoryKind = (v: unknown): v is ProgrammeHistoryKind =>
+  typeof v === 'string' && Object.prototype.hasOwnProperty.call(PROGRAMME_HISTORY_KIND_MAP, v);
+
+/** A page's size when the query names none, and the most one page holds. CHOSEN: a screenful, and a bound on one answer. */
+export const PROGRAMME_HISTORY_PAGE_DEFAULT = 50;
+export const PROGRAMME_HISTORY_PAGE_MAX = 200;
+
+/** One event of the paged history, newest first. `cursor` is opaque to a reader: it is only ever sent back as `before`.
+ *  `lifecycle` and `run` carry the story's own lines; an item is `raised`, or `settled` with its closed state as `outcome`;
+ *  a class the store holds as null (an item raised before classes) stays null. */
+export type ProgrammeHistoryEvent =
+  | { readonly kind: 'lifecycle'; readonly at: number; readonly cursor: string; readonly line: Extract<ProgrammeHistoryEntry, { source: 'programme' }> }
+  | { readonly kind: 'run'; readonly at: number; readonly cursor: string; readonly line: Extract<ProgrammeHistoryEntry, { source: 'run' }> }
+  | { readonly kind: 'checkpoint'; readonly at: number; readonly cursor: string;
+      readonly checkpoint: { readonly id: number; readonly key: string; readonly title: string; readonly epicKey: string } }
+  | { readonly kind: 'item'; readonly at: number; readonly cursor: string;
+      readonly item: { readonly id: number; readonly title: string; readonly step: 'raised' | 'settled'; readonly itemKind: string;
+        readonly class: string | null; readonly outcome: string | null } }
+  | { readonly kind: 'call'; readonly at: number; readonly cursor: string;
+      readonly call: { readonly id: number; readonly class: string; readonly chosen: string; readonly runId: number | null } };
+
+/** `GET /api/programmes/:slug/history?limit=…[&before=…][&kinds=…]`'s 200: one page, newest first; `next` is the `before`
+ *  of the page after it, or null when this page reaches the programme's first event. Absent `events` (an older server
+ *  answers the whole `history` instead) is a server that does not page. */
+export interface ProgrammeHistoryPage {
+  readonly ok: true;
+  readonly slug: string;
+  readonly events: readonly ProgrammeHistoryEvent[];
+  readonly next: string | null;
+}
+
 /** `GET /api/sessions/:id/programme` (spec §7, §14): the session's one programme, or `none` with why. */
 export type SessionProgrammeAnswer =
   | { readonly ok: true; readonly programme: { readonly slug: string; readonly placeholder: PlaceholderState | null;

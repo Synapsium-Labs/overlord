@@ -356,7 +356,8 @@ afterAll(async () => {
   }
 });
 
-/** Open the sidebar at `view`: the session screen at a desk (the fleet column beside it), the fleet list below it. */
+/** Open the sidebar at `view`: the session screen at a desk (the fleet column beside it), the fleet list below it, at `/fleet`
+ *  (the console's home is Projects since programme console C1, so a phone reaches the fleet list by its own path). */
 async function openSidebar(view: AppView, fixture: AppFixture = FIXTURE): Promise<OpenedApp> {
   const opened = await openApp(browser!, view, fixture);
   await opened.ctx.routeWebSocket(/\/ws\/session\//, (ws) => {
@@ -364,7 +365,7 @@ async function openSidebar(view: AppView, fixture: AppFixture = FIXTURE): Promis
     for (const frame of [backlog(), { type: 'status', status: 'busy', statusUpdatedAt: null }]) ws.send(JSON.stringify(frame));
   });
   const { page } = opened;
-  await page.goto(`${server!.origin}${view.width >= DESK_PX ? `/s/${SESSION.id}` : '/'}`);
+  await page.goto(`${server!.origin}${view.width >= DESK_PX ? `/s/${SESSION.id}` : '/fleet'}`);
   await page.waitForSelector('#fleet .sess-line .sess-meta', { timeout: 30_000 });
   await page.waitForTimeout(600); // the first layout, the fonts and the fleet frame settle
   return opened;
