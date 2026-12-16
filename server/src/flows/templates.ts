@@ -5,8 +5,12 @@
 // be a second copy of that text. The wave that moves the method out of the skills ships it as `ccrc@2`,
 // and an operator's copy of v1 then shows "template moved to v2".
 //
-// A plugin's templates never live here: this repository is public (§6).
-import { FLOW_SCHEMA, type FlowDoc, type FlowTemplateView } from '../../../shared/flows.js';
+// A plugin's templates never live here: this repository is public (§6). They are read from the package's own tree
+// (`flows/<stem>.json`, D-9839) through the `packageTemplateFiles` port of `FlowsRouteOpts`. Kit wave 19 builds the format, its one
+// reader (`packageTemplatesOf`) and the catalogue the doors consult, and wires NO source: `server.ts` passes no port, so the
+// catalogue is `ccrc@1` alone until wave 25, where Kit's install path first reads a package's contents on the test box (the fleet
+// box holds no package tree today).
+import { FLOW_SCHEMA, readFlowFile, validateFlow, type FlowDoc, type FlowTemplateView } from '../../../shared/flows.js';
 
 export type FlowTemplate = FlowTemplateView;
 
@@ -56,7 +60,76 @@ export const FLOW_TEMPLATES: readonly FlowTemplate[] = [
   { id: 'ccrc', version: 1, title: 'ccrc', note: 'ccrc\'s own method: spec, plan, waves, review, merge. Descriptive in v1.', doc: ccrc1 },
 ];
 
-export function findTemplate(id: string, version?: number): FlowTemplate | undefined {
-  const all = FLOW_TEMPLATES.filter((t) => t.id === id);
-  return version === undefined ? all.at(-1) : all.find((t) => t.version === version);
+/** A package's `flows/<stem>.json`, as a port hands it over: the package's name and version, the path inside its tree and the
+ *  file's text. The port is the caller's (`FlowsRouteOpts.packageTemplateFiles`); this reader never touches a disk. */
+export interface PackageTemplateFile { package: string; version: string; path: string; text: string }
+
+/** The templates the doors consult: what could be taken, and what could not with each reason (never dropped silently). */
+export interface TemplateCatalogue { templates: readonly FlowTemplate[]; skipped: readonly { id: string; reason: string }[] }
+
+const STEM_RE = /^[a-z0-9-]{1,40}$/;
+const PATH_RE = /^flows\/([^/]*)\.json$/;
+const NOTE_MAX = 200;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The optional `template` key of a package's flow file (D-9839): a positive integer `version` (default 1) and a `note` of up to
+ *  200 characters (default none). Anything else in it is a reason, not a default. */
+function templateKeyOf(v: unknown): { version: number; note: string } | string {
+  if (v === undefined) return { version: 1, note: '' };
+  if (!isObj(v)) return 'the template key is not an object';
+  let version = 1;
+  if (v.version !== undefined) {
+    if (typeof v.version !== 'number' || !Number.isSafeInteger(v.version) || v.version < 1) return 'template.version is not a positive integer';
+    version = v.version;
+  }
+  let note = '';
+  if (v.note !== undefined) {
+    if (typeof v.note !== 'string' || v.note.length > NOTE_MAX) return `template.note is not text of up to ${NOTE_MAX} characters`;
+    note = v.note;
+  }
+  return { version, note };
+}
+
+/** The templates packages contribute (D-9839, spec §6). Pure: each file is read as untrusted input, by the shared file reader (the
+ *  byte cap, JSON, the shape) and then the validator, and one that does not read or breaks a rule is listed as skipped with its
+ *  reason. The id is `<package>:<stem>`, which no built-in id can equal (they hold no `:`), and a second file of one id is skipped. */
+export function packageTemplatesOf(files: readonly PackageTemplateFile[]): TemplateCatalogue {
+  const templates: FlowTemplate[] = [];
+  const skipped: { id: string; reason: string }[] = [];
+  const taken = new Set<string>();
+  for (const f of files) {
+    const stem = PATH_RE.exec(f.path)?.[1] ?? '';
+    const id = `${f.package}:${stem === '' ? f.path : stem}`;
+    const skip = (reason: string): void => { skipped.push({ id, reason }); };
+    if (!PATH_RE.test(f.path) || !STEM_RE.test(stem)) { skip(`the file name is not flows/<stem>.json with a stem of a-z, 0-9 and - (1 to 40): ${f.path}`); continue; }
+    if (taken.has(id)) { skip('a second file of the same id: the first one is kept'); continue; }
+    const read = readFlowFile(f.text);
+    if (!read.ok) { skip(read.reason); continue; }
+    // The shared reader sets the extra key aside; this one reads it (the text passed the byte cap, so parsing it again is bounded).
+    const key = templateKeyOf((JSON.parse(f.text) as Record<string, unknown>).template);
+    if (typeof key === 'string') { skip(key); continue; }
+    const problems = validateFlow(read.doc);
+    if (problems.length > 0) {
+      const rules = [...new Set(problems.map((p) => p.rule))].sort((a, b) => a - b);
+      skip(`the file breaks the flow rules (${rules.length === 1 ? 'rule' : 'rules'} ${rules.join(', ')}; first: ${problems[0]!.message})`);
+      continue;
+    }
+    taken.add(id);
+    templates.push({ id, version: key.version, title: read.doc.title, note: key.note, doc: read.doc, package: { name: f.package, version: f.version } });
+  }
+  return { templates, skipped };
+}
+
+/** The catalogue: ccrc's own templates first, then the packages'. */
+export function templateCatalogueOf(files: readonly PackageTemplateFile[]): TemplateCatalogue {
+  const packages = packageTemplatesOf(files);
+  return { templates: [...FLOW_TEMPLATES, ...packages.templates], skipped: packages.skipped };
+}
+
+/** The only finder: the newest version of `id` by default, or exactly `version`. */
+export function findTemplate(catalogue: TemplateCatalogue, id: string, version?: number): FlowTemplate | undefined {
+  const all = catalogue.templates.filter((t) => t.id === id);
+  if (version !== undefined) return all.find((t) => t.version === version);
+  return all.reduce<FlowTemplate | undefined>((best, t) => (best === undefined || t.version > best.version ? t : best), undefined);
 }

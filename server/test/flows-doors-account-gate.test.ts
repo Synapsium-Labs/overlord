@@ -11,7 +11,9 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { decideDefault } from '../src/flows/doors.js';
 import { registerFlowsRoutes } from '../src/flows/routes.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
+
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 import { refuseRoute } from '../src/refuse.js';
 import type { FlowDoc } from '../../shared/flows.js';
 import type { FlowNeedsView } from '../../shared/kit.js';

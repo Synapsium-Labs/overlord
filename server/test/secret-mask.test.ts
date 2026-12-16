@@ -32,7 +32,7 @@ import { KeyedQueue } from '../src/inject/queue.js';
 import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
 import { NO_TICK, SessionStream } from '../src/sessionws.js';
 import { createSpawnPty } from '../src/remote/pty.js';
 import type { FleetClient } from '../src/remote/client.js';
@@ -940,7 +940,7 @@ describe('the review findings: every egress of session text is masked (D-5995)',
   /** A published copy of the shipped ccrc template, made through the store: since Kit wave 15 PR A the Flows writes ask the
    *  account gate, which this dark fixture server refuses, and these cases test the read's mask, not the writes. */
   const seedPublishedFlow = (coord: CoordStore): number => {
-    const t = findTemplate('ccrc');
+    const t = findIn(templateCatalogueOf([]), 'ccrc');
     if (t === undefined) throw new Error('the ccrc template is not shipped');
     const id = coord.createFlow(t.doc, { template: t.id, version: t.version }, 1);
     expect(coord.publishFlow(id, t.doc, 2)).toMatchObject({ ok: true, version: 1 });

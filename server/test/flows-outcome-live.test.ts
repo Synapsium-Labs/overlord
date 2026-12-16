@@ -5,7 +5,9 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerFlowOutcomeRoute } from '../src/flows/outcomeRoute.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
+
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 import { FLOW_SCHEMA, FLOW_STEP_SUBJECT, type FlowDoc } from '../../shared/flows.js';
 import { FLOWS_ENGINE_LANE } from '../../shared/lane-arm.js';
 import { buildServer } from '../src/server.js';

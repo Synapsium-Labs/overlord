@@ -30,7 +30,7 @@ import {
   type DoorRefusal,
 } from './doors.js';
 import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, moveHeldDetail, type MoveRefusal } from './move.js';
-import { FLOW_TEMPLATES } from './templates.js';
+import { templateCatalogueOf, type PackageTemplateFile } from './templates.js';
 import { flowBlockTitleOf, flowPositionOf } from './position.js';
 
 export interface FlowsRouteOpts {
@@ -42,6 +42,9 @@ export interface FlowsRouteOpts {
   /** Kit wave 19: a flow document's needs against the kit store (`kit/flowLayerRead.ts#flowNeedsOf` over the store `server.ts` reads).
    *  Absent (a rig, a build with no kit): no needs check and no `needs` field, as before. */
   needsOf?: (doc: FlowDoc) => FlowNeedsView;
+  /** Kit wave 19 (D-9839): the `flows/*.json` files of the packages the kit holds, read at each request. Absent (`server.ts` wires
+   *  none this wave; wave 25 does, where the test box first reads a package's contents): the catalogue is `ccrc@1` alone. */
+  packageTemplateFiles?: () => readonly PackageTemplateFile[];
 }
 
 /** One published version's document, or why it cannot be had, each reason its own answer: a failed read is `unavailable`, a version
@@ -60,6 +63,8 @@ function versionDocOf(coord: CoordStore, id: number, version: number):
 
 export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts): void {
   const now = opts.now ?? Date.now;
+  /** The templates the doors consult, ccrc's then the packages', read per request so an install shows without a restart. */
+  const catalogue = () => templateCatalogueOf(opts.packageTemplateFiles?.() ?? []);
   const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal | MoveRefusal) =>
     refuseRoute(reply, r.refusal, { detail: r.detail, ...(r.refusal === 'conflict' && r.problems ? { problems: r.problems } : {}),
       ...(r.refusal === 'needs-packages' ? { needs: r.needs } : {}) });
@@ -71,8 +76,9 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     // Kit wave 18: a failed read of the hidden list refuses the answer, rather than reading as none hidden.
     const hidden = opts.coord.readHiddenTemplates();
     if (!hidden.ok) return refuseRoute(reply, 'unavailable', { detail: hidden.detail });
-    const answer: FlowsListAnswer = { flows: list.value, templates: [...FLOW_TEMPLATES], defaultFlowId: opts.coord.readDefaultFlow(),
-      hiddenTemplates: hidden.value };
+    const templates = catalogue();
+    const answer: FlowsListAnswer = { flows: list.value, templates: [...templates.templates], defaultFlowId: opts.coord.readDefaultFlow(),
+      hiddenTemplates: hidden.value, skippedTemplates: [...templates.skipped] };
     return answer;
   });
 
@@ -81,7 +87,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
   app.put('/api/flows/templates/hidden', async (req, reply) => {
     if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
-    const d = decideTemplateHidden(req.body);
+    const d = decideTemplateHidden(req.body, catalogue());
     if (!d.ok) return refuse(reply, d);
     const done = opts.coord.setTemplateHidden(d.template, d.hidden, now());
     if (!done.ok) return refuseRoute(reply, 'unavailable', { detail: done.detail });
@@ -273,7 +279,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
   app.post('/api/flows', async (req, reply) => {
     if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
-    const d = decideCreate(req.body);
+    const d = decideCreate(req.body, catalogue());
     if (!d.ok) return refuse(reply, d);
     return { ok: true, id: opts.coord.createFlow(d.doc, d.source, now()) };
   });

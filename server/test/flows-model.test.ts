@@ -6,8 +6,9 @@ import {
   validateFlow,
   type FlowBlock, type FlowDoc,
 } from '../../shared/flows.js';
-import { FLOW_TEMPLATES, findTemplate } from '../src/flows/templates.js';
+import { FLOW_TEMPLATES, findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
 
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 const clone = (d: FlowDoc): FlowDoc => structuredClone(d);
 const ccrc = (): FlowDoc => clone(findTemplate('ccrc')!.doc);
 const rules = (d: FlowDoc): number[] => validateFlow(d).map((p) => p.rule);
