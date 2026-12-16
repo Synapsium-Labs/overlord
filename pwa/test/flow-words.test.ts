@@ -8,7 +8,7 @@ import {
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName, flowLastOutcomeWords, flowProgrammesStale, flowHereWords, FLOW_PROGRAMMES_BAD_ROW, FLOW_PROGRAMMES_NO_LIST,
   FLOW_HIDDEN_NO_LIST, failWord,
-  FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName,
+  FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowDraggingWords, flowHandleName,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
 } from '../src/flows/flowWords';
@@ -187,8 +187,14 @@ describe("an outcome handle's words", () => {
     expect(FLOW_CONNECT_CANCELLED).toBe('Not connected.');
     expect(FLOW_CONNECT_MISSED).toBe('Not connected: release over a step.');
   });
+  it('says what a pointer drag does, apart from a handle that waits (Kit wave 18, fix round 2: F6)', () => {
+    const w = flowDraggingWords('done', 'Build it');
+    expect(w).toBe('Connecting done from Build it. Release over a step to lead it there, or Escape to cancel.');
+    expect(w).toContain('Release over a step');
+    expect(w).not.toBe(flowConnectingWords('done', 'Build it'));
+  });
   it('uses no em dash', () => {
-    for (const w of [flowHandleName('a', 'b', null), flowConnectingWords('a', 'b'), flowConnectedWords('a', 'b', 'c'), FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED]) {
+    for (const w of [flowHandleName('a', 'b', null), flowConnectingWords('a', 'b'), flowDraggingWords('a', 'b'), flowConnectedWords('a', 'b', 'c'), FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED]) {
       expect(w).not.toContain('—');
     }
   });

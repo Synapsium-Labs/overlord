@@ -7,7 +7,7 @@ import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows';
 import { FlowDiagram } from '../src/flows/FlowDiagram';
 import { KIND_WORD, addStepAfter, setTarget } from '../src/flows/flowEdits';
 import { outcomeHandles } from '../src/flows/flowCanvas';
-import { FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName, stepButtonName } from '../src/flows/flowWords';
+import { FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowDraggingWords, flowHandleName, stepButtonName } from '../src/flows/flowWords';
 
 afterEach(cleanup);
 
@@ -638,7 +638,8 @@ describe('the flow diagram: connecting steps', () => {
     expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['184', '160', '552', '128']);
     expect(line.getAttribute('stroke-dasharray')).toBe('5 4');
     expect(line.getAttribute('style')).toContain('var(--accent)');
-    expect(status().textContent).toBe(flowConnectingWords('opened', open.title));
+    // Fix round 2 (F6): a pointer drag says a release connects, not "Press a step".
+    expect(status().textContent).toBe(flowDraggingWords('opened', open.title));
     release(h, 1, 552, 128);
     expect(onConnect).toHaveBeenCalledTimes(1);
     expect(onConnect).toHaveBeenCalledWith('open-wave', 'opened', 'verify');
@@ -846,6 +847,32 @@ describe('the flow diagram: connecting steps', () => {
     expect(onConnect).not.toHaveBeenCalled();
   });
 
+  it('a pointer drag whose outcome leaves the draft ends with the cancel word, and Escape then is the browser\'s (Kit wave 18, fix round 2: F2)', () => {
+    const { handle, step, onConnect, onSelect, rerender, status, container } = mount();
+    const h = handle();
+    press(h, 1, HANDLE.x, HANDLE.y);
+    moveTo(h, 1, 300, 300);
+    expect(container.querySelector('.flow-link-line'), 'the drag is live').not.toBeNull();
+    const gone = { ...doc, blocks: doc.blocks.map((b) => (b.id === 'open-wave' ? { ...b, outcomes: [] } : b)) };
+    rerender(<FlowDiagram doc={gone} selected={null} onSelect={onSelect} onConnect={onConnect} onMove={() => {}} />);
+    expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
+    expect(container.querySelector('.flow-link-line')).toBeNull();
+    expect(fireEvent.keyDown(step(verify), { key: 'Escape' }), 'not prevented').toBe(true);
+    expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
+    expect(onConnect).not.toHaveBeenCalled();
+  });
+
+  it('while a pointer drag is live the status line says a release connects; while a handle waits it says to press a step (Kit wave 18, fix round 2: F6)', () => {
+    const { handle, status } = mount();
+    const h = handle();
+    press(h, 1, HANDLE.x, HANDLE.y);
+    moveTo(h, 1, 300, 300);
+    expect(status().textContent).toBe(flowDraggingWords('opened', open.title));
+    release(h, 1, HANDLE.x, HANDLE.y);
+    fireEvent.click(h, { detail: 1 });
+    expect(status().textContent, 'a mouse press and its click: waiting').toBe(flowConnectingWords('opened', open.title));
+  });
+
   describe('the drop is the pointer\'s own position, and a short slide is no drag (Kit wave 18, fix round 1: F1, F8)', () => {
     /** The svg's box at a non-zero origin: client (ox + x, oy + y) is the diagram's (x, y). */
     const OX = 40, OY = 70;
@@ -902,6 +929,47 @@ describe('the flow diagram: connecting steps', () => {
       press(h, 1, HANDLE.x, HANDLE.y);
       release(h, 1, HANDLE.x, HANDLE.y - 12);   // exactly on the circle's edge, over the step's own body
       expect(onConnect).not.toHaveBeenCalled();
+    });
+
+    // Kit wave 18, fix round 2 (F1): a release is also a press within the pointer's slop of where it went down. A press may land
+    // anywhere in the 12 px circle, and its upper half is over the step's own body.
+    it('a mouse press 10 px above the centre that slides 3 px further up into the step body writes no edge; its click then starts waiting', () => {
+      const { handle, onConnect, status } = mount();
+      const h = handle();
+      press(h, 1, HANDLE.x, HANDLE.y - 10);
+      moveTo(h, 1, HANDLE.x, HANDLE.y - 13);
+      release(h, 1, HANDLE.x, HANDLE.y - 13);
+      expect(onConnect, 'no loop from a slide inside the slop').not.toHaveBeenCalled();
+      fireEvent.click(h, { detail: 1 });
+      expect(onConnect).not.toHaveBeenCalled();
+      expect(status().textContent).toBe(flowConnectingWords('opened', open.title));
+      expect(handle().getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('a finger press 10 px above the centre that wobbles 5 px further up writes no edge, waits on release, and its click does not toggle it back', () => {
+      const { handle, onConnect } = mount();
+      const touch = { pointerType: 'touch' };
+      const h = handle();
+      press(h, 1, HANDLE.x, HANDLE.y - 10, touch);
+      moveTo(h, 1, HANDLE.x, HANDLE.y - 15);
+      release(h, 1, HANDLE.x, HANDLE.y - 15, touch);
+      expect(onConnect, 'no loop from a wobble inside the slop').not.toHaveBeenCalled();
+      expect(handle().getAttribute('aria-pressed'), 'the touch press toggles on release').toBe('true');
+      fireEvent.click(handle(), { detail: 1 });
+      expect(handle().getAttribute('aria-pressed'), 'the click within the tap window is the same press').toBe('true');
+      expect(onConnect).not.toHaveBeenCalled();
+    });
+
+    it('holds: a mouse press at the centre that slides 11 px sideways writes no edge, and its click starts waiting', () => {
+      const { handle, onConnect, status } = mount();
+      const h = handle();
+      press(h, 1, HANDLE.x, HANDLE.y);
+      moveTo(h, 1, HANDLE.x + 11, HANDLE.y);
+      release(h, 1, HANDLE.x + 11, HANDLE.y);
+      expect(onConnect).not.toHaveBeenCalled();
+      fireEvent.click(h, { detail: 1 });
+      expect(onConnect).not.toHaveBeenCalled();
+      expect(status().textContent).toBe(flowConnectingWords('opened', open.title));
     });
 
     it('a deliberate release inside the body of its own step still connects it (a loop)', () => {

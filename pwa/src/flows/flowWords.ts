@@ -210,6 +210,9 @@ export const flowHandleName = (outcome: string, from: string, to: string | null)
 /** The status line while a connection waits for its step. */
 export const flowConnectingWords = (outcome: string, from: string): string =>
   `Connecting ${outcome} from ${from}. Press a step to lead it there, or Escape to cancel.`;
+/** The status line while a pointer drag from a handle is live: a release connects (Kit wave 18, fix round 2: F6). */
+export const flowDraggingWords = (outcome: string, from: string): string =>
+  `Connecting ${outcome} from ${from}. Release over a step to lead it there, or Escape to cancel.`;
 /** The status line after a connection: the editor's edit has been made. */
 export const flowConnectedWords = (outcome: string, from: string, to: string): string => `${outcome} from ${from} now leads to ${to}.`;
 export const FLOW_CONNECT_CANCELLED = 'Not connected.';

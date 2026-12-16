@@ -37,13 +37,18 @@ export function outcomeHandles(b: FlowBlock): { outcome: string; x: number; y: n
   return b.outcomes.map((outcome, i) => ({ outcome, x: right - i * gap, y: STEP_H }));
 }
 
-/** What the release of a pointer drag from an outcome handle means. `handle` is the handle's centre and `at` the pointer's own
- *  point at release, both in diagram pixels. A release still inside the handle's own hit circle (on its edge too) is no drag:
- *  `press`, the handle's click. Beyond it over no step is `missed`; over a step is a `connect` to it, the source's own step
- *  included (a loop is the validator's to judge, call 5833). The handle sits on its step's bottom edge, so without the circle
- *  a short slide would land on the step's own body and write a loop by accident. */
-export function linkRelease(doc: FlowDoc, handle: { x: number; y: number }, at: { x: number; y: number }): { kind: 'press' } | { kind: 'missed' } | { kind: 'connect'; to: string } {
+/** What the release of a pointer drag from an outcome handle means. `handle` is the handle's centre, `press` the point where the
+ *  pointer went down (anywhere in the handle's hit circle) and `at` the pointer's own point at release, all in diagram pixels.
+ *  The release is a `press`, the handle's click, when it is within the hit circle of the handle's centre (on the edge too), or
+ *  within `slop` of the point the pointer went down (strictly less, as the step move's own slop is: a movement under it is a
+ *  click). `slop` is the pointer's own, which the caller picks for a mouse or a finger. Beyond both, over no step is `missed`,
+ *  and over a step a `connect` to it, the source's own step included: a deliberate release in its own step's body is a loop the
+ *  validator judges (call 5833). The handle sits on its step's bottom edge and the circle's upper half lies over the step's
+ *  body, so without the two a short slide would land there and write a loop by accident; a press near the circle's edge that
+ *  moves more than the slop into the body still connects. */
+export function linkRelease(doc: FlowDoc, handle: { x: number; y: number }, press: { x: number; y: number }, at: { x: number; y: number }, slop: number): { kind: 'press' } | { kind: 'missed' } | { kind: 'connect'; to: string } {
   if (Math.hypot(at.x - handle.x, at.y - handle.y) <= HANDLE_HIT_R) return { kind: 'press' };
+  if (Math.hypot(at.x - press.x, at.y - press.y) < slop) return { kind: 'press' };
   const to = blockAt(doc, at);
   return to === null ? { kind: 'missed' } : { kind: 'connect', to };
 }
@@ -52,6 +57,13 @@ export function linkRelease(doc: FlowDoc, handle: { x: number; y: number }, at: 
  *  outcome it no longer has. */
 export function wireLive(doc: FlowDoc, w: { block: string; outcome: string } | null): boolean {
   return w !== null && doc.blocks.some((b) => b.id === w.block && b.outcomes.includes(w.outcome));
+}
+
+/** Whether Escape has a connection to end: a handle waiting whose outcome the draft still has, or a pointer drag from one that
+ *  Escape has not already cancelled. A wire or a link that is merely set, with its outcome gone, is no connection: Escape is
+ *  then the browser's (Kit wave 18, fix round 2: F2). */
+export function escapeEnds(doc: FlowDoc, wire: { block: string; outcome: string } | null, link: { block: string; outcome: string; off: boolean } | null): boolean {
+  return wireLive(doc, wire) || (link !== null && !link.off && wireLive(doc, link));
 }
 
 /** What a press of step `id` means: while a connection waits (`pending`, already live) the step is its target; otherwise the

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { skeletonFlowDoc, type FlowProgrammeRow } from '../../shared/flows';
 import type { FlowBlock, FlowDoc } from '../../shared/flows';
 import {
-  HANDLE_HIT_R, STEP_H, STEP_W, blockAt, linkRelease, livePositionsOf, outcomeHandles, pressMeans, readProgrammes, toDiagram, wireLive,
+  HANDLE_HIT_R, STEP_H, STEP_W, blockAt, escapeEnds, linkRelease, livePositionsOf, outcomeHandles, pressMeans, readProgrammes, toDiagram, wireLive,
   type FlowProgrammesView,
 } from '../src/flows/flowCanvas';
 import { FLOW_PROGRAMMES_BAD_ROW, FLOW_PROGRAMMES_NO_LIST, failWord } from '../src/flows/flowWords';
@@ -132,30 +132,84 @@ describe('linkRelease', () => {
   // `a` stands at (0, 0): its handle is on its bottom edge at (160, 64), inside the step's own box edge. `b` is to the right.
   const doc = docOf(blockOf('a', 0, 0), blockOf('b', 300, 0));
   const handle = { x: STEP_W - 16, y: STEP_H };
+  // Fix round 2 (F1): a release is also a press within the pointer's slop of where it went down. These cases press at the
+  // handle's centre unless they say otherwise, with the mouse's slop of 4.
+  const SLOP = 4;
 
   it('keeps the hit circle at 12 px', () => {
     expect(HANDLE_HIT_R).toBe(12);
   });
 
   it('is a press inside the handle circle, and exactly on it', () => {
-    expect(linkRelease(doc, handle, handle)).toEqual({ kind: 'press' });
-    expect(linkRelease(doc, handle, { x: handle.x - 8, y: handle.y })).toEqual({ kind: 'press' });
-    expect(linkRelease(doc, handle, { x: handle.x, y: handle.y - HANDLE_HIT_R }), 'on the circle, over the step body').toEqual({ kind: 'press' });
-    expect(linkRelease(doc, handle, { x: handle.x + HANDLE_HIT_R, y: handle.y })).toEqual({ kind: 'press' });
+    expect(linkRelease(doc, handle, handle, handle, SLOP)).toEqual({ kind: 'press' });
+    expect(linkRelease(doc, handle, handle, { x: handle.x - 8, y: handle.y }, SLOP)).toEqual({ kind: 'press' });
+    expect(linkRelease(doc, handle, handle, { x: handle.x, y: handle.y - HANDLE_HIT_R }, SLOP), 'on the circle, over the step body').toEqual({ kind: 'press' });
+    expect(linkRelease(doc, handle, handle, { x: handle.x + HANDLE_HIT_R, y: handle.y }, SLOP)).toEqual({ kind: 'press' });
   });
 
   it('is a missed release past the circle over no step', () => {
-    expect(linkRelease(doc, handle, { x: handle.x, y: handle.y + HANDLE_HIT_R + 1 })).toEqual({ kind: 'missed' });
-    expect(linkRelease(doc, handle, { x: 250, y: 30 })).toEqual({ kind: 'missed' });
+    expect(linkRelease(doc, handle, handle, { x: handle.x, y: handle.y + HANDLE_HIT_R + 1 }, SLOP)).toEqual({ kind: 'missed' });
+    expect(linkRelease(doc, handle, handle, { x: 250, y: 30 }, SLOP)).toEqual({ kind: 'missed' });
   });
 
   it('connects to another step under the pointer', () => {
-    expect(linkRelease(doc, handle, { x: 388, y: 32 })).toEqual({ kind: 'connect', to: 'b' });
+    expect(linkRelease(doc, handle, handle, { x: 388, y: 32 }, SLOP)).toEqual({ kind: 'connect', to: 'b' });
   });
 
   it('connects to its own step from its body, past the circle: a deliberate loop', () => {
-    expect(linkRelease(doc, handle, { x: 88, y: 32 })).toEqual({ kind: 'connect', to: 'a' });
-    expect(linkRelease(doc, handle, { x: handle.x, y: handle.y - HANDLE_HIT_R - 1 })).toEqual({ kind: 'connect', to: 'a' });
+    expect(linkRelease(doc, handle, handle, { x: 88, y: 32 }, SLOP)).toEqual({ kind: 'connect', to: 'a' });
+    expect(linkRelease(doc, handle, handle, { x: handle.x, y: handle.y - HANDLE_HIT_R - 1 }, SLOP)).toEqual({ kind: 'connect', to: 'a' });
+  });
+
+  describe('an off-centre press that slides a little further into its own step (Kit wave 18, fix round 2: F1)', () => {
+    // Pressed 10 px above the centre: inside the circle, over the step's own body (y 54, the body runs to 64).
+    const press = { x: handle.x, y: handle.y - 10 };
+
+    it('is a press when the release stays within the slop of the press: 3 px further up, 13 from the centre, slop 4', () => {
+      expect(linkRelease(doc, handle, press, { x: press.x, y: press.y - 3 }, 4)).toEqual({ kind: 'press' });
+    });
+
+    it('is a press for a finger: 5 px further up, 15 from the centre, slop 10', () => {
+      expect(linkRelease(doc, handle, press, { x: press.x, y: press.y - 5 }, 10)).toEqual({ kind: 'press' });
+    });
+
+    it('the slop is strict: 4 px further up with a slop of 4 is no press, and over the body it connects its own step', () => {
+      expect(linkRelease(doc, handle, press, { x: press.x, y: press.y - 4 }, 4)).toEqual({ kind: 'connect', to: 'a' });
+    });
+
+    it('a centre press released at its own step\'s centre, far beyond both, connects its own step', () => {
+      expect(linkRelease(doc, handle, handle, { x: 88, y: 32 }, 10)).toEqual({ kind: 'connect', to: 'a' });
+    });
+
+    it('a release beyond both over empty canvas is missed', () => {
+      expect(linkRelease(doc, handle, press, { x: 250, y: 30 }, 10)).toEqual({ kind: 'missed' });
+      expect(linkRelease(doc, handle, press, { x: press.x, y: press.y + 30 }, 10)).toEqual({ kind: 'missed' });
+    });
+  });
+});
+
+describe('escapeEnds', () => {
+  const doc = docOf(blockOf('a', 0, 0, ['go', 'stop']));
+  const live = { block: 'a', outcome: 'go' };
+  const gone = { block: 'a', outcome: 'gone' };
+
+  it('is false for no wire and no link', () => {
+    expect(escapeEnds(doc, null, null)).toBe(false);
+  });
+
+  it('is true for a live wire', () => {
+    expect(escapeEnds(doc, live, null)).toBe(true);
+  });
+
+  it('is false for a wire whose outcome is gone: a wire that is merely set is not a connection', () => {
+    expect(escapeEnds(doc, gone, null)).toBe(false);
+    expect(escapeEnds(doc, { block: 'gone', outcome: 'go' }, null)).toBe(false);
+  });
+
+  it('is true for a live link not off, false for an off one, and false for a dead one not off', () => {
+    expect(escapeEnds(doc, null, { ...live, off: false })).toBe(true);
+    expect(escapeEnds(doc, null, { ...live, off: true })).toBe(false);
+    expect(escapeEnds(doc, null, { ...gone, off: false })).toBe(false);
   });
 });
 
