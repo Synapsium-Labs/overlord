@@ -30,16 +30,38 @@ export const FRAMES_DECORATION: readonly string[] = Object.freeze([
 ]);
 const DECOR = new Set(FRAMES_DECORATION);
 
-/** A row's three spans by code point: the decoration it starts with, its content, the decoration it ends with. Exported
- *  for the shape rule's other-row class (`framesShape.ts`, wave 198), which reads a row's edges by this one rule. */
-export function spans(row: string): { readonly lead: string; readonly content: string; readonly tail: string } {
+/** The heavy vertical bar (U+2503): the one spelling of it in this module. A card may be drawn with it. */
+const HEAVY_BAR = '┃';
+
+/** THE JOIN DECORATION: the decoration list and the heavy bar. It is the set the wrapped-shape reading strips at a break
+ *  and reads a card's border by (`joinSpans`), and nothing else uses it. It is a second list beside the decoration list
+ *  on purpose: the decoration list decides which rows are OURS (rule 2) and where the shape rule's other-row class reads
+ *  a row's edges (`spans`, exported), and a heavy bar on that list would make a row of our text between two heavy bars
+ *  ours, kept byte for byte, where today the later rules read it. A card drawn with the heavy bar needs its border
+ *  stripped for a shape across its break to be read, and that is all this set is for. */
+export const FRAMES_JOIN_DECORATION: readonly string[] = Object.freeze([...FRAMES_DECORATION, HEAVY_BAR]);
+const JOIN_DECOR = new Set(FRAMES_JOIN_DECORATION);
+
+type RowSpans = { readonly lead: string; readonly content: string; readonly tail: string };
+
+/** A row's three spans by code point, the decoration being `decor`: what it starts with, its content, what it ends with. */
+function spansBy(row: string, decor: ReadonlySet<string>): RowSpans {
   const cps = Array.from(row);
   let a = 0;
-  while (a < cps.length && DECOR.has(cps[a]!)) a++;
+  while (a < cps.length && decor.has(cps[a]!)) a++;
   let b = cps.length;
-  while (b > a && DECOR.has(cps[b - 1]!)) b--;
+  while (b > a && decor.has(cps[b - 1]!)) b--;
   return { lead: cps.slice(0, a).join(''), content: cps.slice(a, b).join(''), tail: cps.slice(b).join('') };
 }
+
+/** A row's three spans by code point: the decoration it starts with, its content, the decoration it ends with. Exported
+ *  for the shape rule's other-row class (`framesShape.ts`, wave 198), which reads a row's edges by this one rule. */
+export function spans(row: string): RowSpans {
+  return spansBy(row, DECOR);
+}
+
+/** A row's three spans with the heavy bar a decoration too: what the wrapped-shape reading joins a chain by. */
+const joinSpans = (row: string): RowSpans => spansBy(row, JOIN_DECOR);
 
 /** RULE 2: a row is ours when, SGR removed and the decoration stripped from its two ends, what is left is not empty and,
  *  squashed, is a run of one of `ours` (squashed). One foreign character anywhere and it is not. A wrapped turn's
@@ -556,9 +578,11 @@ export const PRIVATE_SHAPES: readonly RegExp[] = Object.freeze([
  *  - THE CARD ARM: the row is a card row whose content runs to its closing border (its end decoration is the border
  *    alone or one space and the border), and the next row opens with the border too. A card of several columns (a
  *    border inside the content) is not chained by this arm: its next row's text belongs to each column, not to the row,
- *    and a wrap inside one of its cells is kept (a stated limit). A border off the decoration list (U+2503, say) is not a
- *    border to `spans`, so such a card is chained only by the edge arm, and a wrap inside it is kept too (review 4225's
- *    A8, carried).
+ *    and a wrap inside one of its cells is kept (a stated limit). The border is the light bar (U+2502) or the heavy bar
+ *    (U+2503), a card drawn with the heavy bar on both its rows being read by the same conditions with the heavy bar as
+ *    the border. The heavy bar is a border for these readings only (`joinSpans`), never a decoration of the list rule 2
+ *    reads. A card light on one side and heavy on the other is not chained (a stated limit), and a heavy card as wide as
+ *    the pane is chained by the edge arm, not by this one (a stated limit).
  *  A CHAIN is a run of rows each of which but the last continues into the next, so a shape across three rows or more is
  *  one chain. Each chain is read joined two ways, the decoration at the breaks stripped (a next row's indent, its card
  *  border): with nothing at each break, and with one space, since a word wrap takes out the space it breaks at (the two-
@@ -569,10 +593,16 @@ export const PRIVATE_SHAPES: readonly RegExp[] = Object.freeze([
  *  (U+00A0 is decoration to `spans`) is not chained by the card arm, and a wrap inside it is kept (a stated limit). */
 type WrapChain = readonly string[];
 const CARD_END = /^ ?│$/;
+const HEAVY_CARD_END = new RegExp(`^ ?${HEAVY_BAR}$`);
 function cardWrapsInto(a: string, b: string): boolean {
   const [sa, sb] = [spans(a), spans(b)];
-  return sa.lead.includes('│') && CARD_END.test(sa.tail) && sb.lead.includes('│')
-    && !sa.content.includes('│') && !sb.content.includes('│');
+  if (sa.lead.includes('│') && CARD_END.test(sa.tail) && sb.lead.includes('│')
+    && !sa.content.includes('│') && !sb.content.includes('│')) return true;
+  // The heavy arm: the same conditions, the heavy bar the border, read by the join decoration. Neither row's content holds
+  // either bar, so a card light on one side and heavy on the other, or of several columns, is not chained.
+  const [ja, jb] = [joinSpans(a), joinSpans(b)];
+  return ja.lead.includes(HEAVY_BAR) && HEAVY_CARD_END.test(ja.tail) && jb.lead.includes(HEAVY_BAR)
+    && ![ja.content, jb.content].some((c) => c.includes(HEAVY_BAR) || c.includes('│'));
 }
 const wrapsInto = (a: string, b: string, pane: FramesPane): boolean => runsToTheEdge(a, b, pane) || cardWrapsInto(a, b);
 /** Each chain's first and last row, by index. */
@@ -588,11 +618,16 @@ function wrapRuns(rows: readonly string[], pane: FramesPane): (readonly [number,
   return out;
 }
 const wrapChains = (rows: readonly string[], pane: FramesPane): WrapChain[] => wrapRuns(rows, pane).map(([i, k]) => rows.slice(i, k + 1));
-/** A run of rows read joined, the decoration at its breaks stripped: with nothing and with one space at each break. */
+/** A run of rows read joined, the decoration at its breaks stripped: with nothing and with one space at each break. Each
+ *  reading is made twice, by the decoration list and by the join decoration (the heavy bar a border too), and a reading
+ *  the two share is answered once. */
 function joinedReadings(rows: readonly string[]): string[] {
   const last = rows.length - 1;
-  const pieces = rows.map((r, j) => { const s = spans(r); return j === 0 ? s.lead + s.content : j === last ? s.content + s.tail : s.content; });
-  return [pieces.join(''), pieces.join(' ')];
+  const readings = (spansOf: (row: string) => RowSpans): string[] => {
+    const pieces = rows.map((r, j) => { const s = spansOf(r); return j === 0 ? s.lead + s.content : j === last ? s.content + s.tail : s.content; });
+    return [pieces.join(''), pieces.join(' ')];
+  };
+  return [...new Set([...readings(spans), ...readings(joinSpans)])];
 }
 /** Whether a check hits across a break of a chain. A row that hits the check on its own keeps its own rule (rules 5 and
  *  6 replace that row, rule 9 refuses), and joined with its neighbours it would hit every reading, so it is left out: the
@@ -684,12 +719,12 @@ function straddlesTheChain(rows: readonly string[], token: readonly boolean[], r
   const last = rows.length - 1;
   // Whether rows `r` to the chain's end hold both kinds: a match starting in a row where they do not cannot mix them.
   const canMix = rows.map((_, r) => token.slice(r).includes(true) && token.slice(r).includes(false));
-  for (const bare of [false, true]) {
+  for (const spansOf of [spans, joinSpans]) for (const bare of [false, true]) {
     for (const gap of ['', ' ']) {
       let text = '';
       const owner: number[] = [];
       rows.forEach((r, j) => {
-        const s = spans(r);
+        const s = spansOf(r);
         const piece = j === 0 ? s.lead + s.content : j === last ? s.content + s.tail : s.content;
         if (j > 0) { text += gap; for (let g = 0; g < gap.length; g++) owner.push(-1); }
         const p = bare ? lessMarks(piece) : piece;

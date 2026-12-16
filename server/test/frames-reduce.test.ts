@@ -12,7 +12,7 @@ import { framesScan } from '../../shared/framesScan.mjs';
 import { FRAMES_NUDGE_TEXT, FRAMES_RECIPE_VERSION, framesOurs } from '../../shared/framesCapture.js';
 import { FRAMES_PARTS, frameSize, FRAMES_VERSION_SHAPE } from '../../shared/framesResult.js';
 import {
-  FRAMES_DECORATION, FRAMES_MARK_RANGES, FRAMES_REPLACED, FRAMES_STATUS_TEXT, FRAMES_ONE_CELL_RANGES, FRAMES_WIDE_KEPT, PATH_LIKE, checkReducedFrame, credentialShaped, frameCellWidth, isRuleRow, reduceFrame,
+  FRAMES_DECORATION, FRAMES_JOIN_DECORATION, FRAMES_MARK_RANGES, FRAMES_REPLACED, FRAMES_STATUS_TEXT, FRAMES_ONE_CELL_RANGES, FRAMES_WIDE_KEPT, PATH_LIKE, checkReducedFrame, credentialShaped, frameCellWidth, isRuleRow, reduceFrame,
   reducerFingerprint, rowIsOurs, runsToTheEdge, statusRowOf, type FramesScan,
 } from '../../shared/framesReduce.js';
 
@@ -787,6 +787,40 @@ describe('a shape wrapped across rows is read joined: the wrapped-shape reading 
       both(at(...card(13, 'the model Son', 'net 4 here')), NONE, PRIVATE_SHAPE);
       both(at(...card(13, 'key sk-ant-ap', 'i03-abcdefgh').map((r) => `  ${r}`)), NONE, MASKED);
     });
+    /** Rows drawn in a card with the heavy bar whose content width is `inner`. */
+    const heavy = (inner: number, ...cs: string[]): string[] => cs.map((c) => `┃ ${c.padEnd(inner)} ┃`);
+    it(`at ${cols} columns, the heavy card arm: a key, a 32-hex id, an address, a model word and an account word wrapped inside a card drawn with the heavy bar refuse on both hosts`, () => {
+      both(at(...heavy(13, 'key sk-ant-ap', 'i03-abcdefgh')), NONE, MASKED);
+      both(at(...heavy(13, 'id 0123456789', 'abcdef0123456', '789abcdef0123')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(11, 'host 10.20.', '30.40 rest')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(13, 'the model Son', 'net 4 here')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(11, 'with Claude', 'Max tier')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(13, 'key sk-ant-ap', 'i03-abcdefgh').map((r) => `  ${r}`)), NONE, MASKED);
+    });
+    it(`at ${cols} columns, the heavy card arm's conditions, each alone, pinned kept: a heavy bar or a light one inside either row's content, a first row whose lead lacks the bar, a next row with no border, a first row short of its border`, () => {
+      for (const f of [
+        at('┃ a ┃ sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh ┃ y┃'),
+        at('┃ a │ sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh │ y┃'),
+        at('key sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap ┃', 'i03-abcdefgh rest'),
+        at('┃ key sk-ant-ap  ┃', '┃ i03-abcdefgh  ┃'),
+      ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
+    });
+    it(`at ${cols} columns, the heavy card arm's bounds, pinned kept: two columns, a light inner line in the cells, a card light on the left and heavy on the right, and its mirror`, () => {
+      for (const f of [
+        at('┃ a ┃ sk-ant-ap ┃', '┃ b ┃ i03-abcdefgh ┃'),
+        at('┃ a │ sk-ant-ap ┃', '┃ b │ i03-abcdefgh ┃'),
+        at('│ key sk-ant-ap ┃', '│ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap │', '┃ i03-abcdefgh  │'),
+      ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
+    });
+    if (cols === 20) it('at 20 columns, a heavy card as wide as the pane is chained by the edge arm, a stated limit: the heavy card is refused, the same card drawn with the light bar is kept', () => {
+      both(at('┃ on Claude        ┃', '┃ Max tier now     ┃'), NONE, PRIVATE_SHAPE);
+      const f = at('│ on Claude        │', '│ Max tier now     │');
+      expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
+    });
     it(`at ${cols} columns, a chain of three rows: a token whose every two rows hold no shape refuses on both hosts`, () => {
       const filler = 'ghijklmnopqrstuvwxyz'.repeat(12).slice(0, cols - 1);
       both(at(`${'x'.repeat(cols - 2)}ey`, `J${filler}`, '.eyJabc.x rest'), NONE, MASKED);
@@ -818,11 +852,10 @@ describe('a shape wrapped across rows is read joined: the wrapped-shape reading 
       const f = at(edge('hello'), 'our plan is here');
       expect(reduceFrame(f, W, ours, [], NONE)).toEqual(KEPT(f));
     });
-    it(`at ${cols} columns, a card of several columns is not chained by the card arm: the cell under a cell is no continuation of the row, so no word is made across its columns; and the stated limits, pinned: a key wrapped inside one of its cells, or inside a card drawn with a border off the decoration list, is kept`, () => {
+    it(`at ${cols} columns, a card of several columns is not chained by the card arm: the cell under a cell is no continuation of the row, so no word is made across its columns; and the stated limit, pinned: a key wrapped inside one of its cells is kept`, () => {
       for (const f of [
         at('│ x │ the Son │', '│ net 4 │ y     │'),
         at('│ a │ sk-ant-ap │', '│ b │ i03-abcdefgh │'),
-        at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
       ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
     });
     it(`at ${cols} columns, each half of the several-columns guard alone: a border inside the first row only, or inside the next row only, is no card-arm chain (review 4358, F4); and the card end is one ASCII space, so a no-break space before the border is no chain either (a stated limit)`, () => {
@@ -974,6 +1007,9 @@ describe('the replaced row\'s straddle reads the chain as drawn: a shape over th
       const cardRow = (c: string, full: boolean): string => `│ ${full ? c.padStart(inner) : c.padEnd(inner)} │`;
       expect(reduceFrame(at(cardRow('opus 4 /home/', true), cardRow('annlee rest', false)), W, [], [], NONE)).toEqual(SHAPE);
       expect(reduceFrame(at(cardRow('opus 4 /home/ann', true), cardRow('lee rest', false)), W, [], [], NONE)).toEqual(SHAPE);
+      // The same frame drawn with the heavy bar: the chain's break is read with the heavy bar stripped too.
+      const heavyRow = (c: string, full: boolean): string => `┃ ${full ? c.padStart(inner) : c.padEnd(inner)} ┃`;
+      expect(reduceFrame(at(heavyRow('opus 4 /home/', true), heavyRow('annlee rest', false)), W, [], [], NONE)).toEqual(SHAPE);
       // Kept: the card row short of its border continues nothing.
       expect(reduceFrame(at(cardRow('opus 4 /home/', false), cardRow('annlee rest', false)), W, [], [], NONE)).toMatchObject({ kind: 'reduced', replaced: { model: 1 } });
       // Kept, a stated limit (the coordinator's ruling: F6's form (b)): a card's path over two STORED rows, neither row a
@@ -1296,6 +1332,10 @@ describe('rule 2: ours after the closed decoration list (the owner\'s four cases
   });
   it('the decoration list is closed: borders, the glyph, the turn markers and spaces', () => {
     expect(FRAMES_DECORATION).toEqual(['│', '╭', '╮', '╰', '╯', '❯', '>', '⏺', '●', '⎿', ' ', ' ']);
+  });
+  it('the join decoration is the list and the heavy bar, by value: the set the wrapped-shape reading strips at a break, never the set a row is ours by', () => {
+    expect(FRAMES_JOIN_DECORATION).toEqual([...FRAMES_DECORATION, '┃']);
+    expect(FRAMES_JOIN_DECORATION).toEqual(['│', '╭', '╮', '╰', '╯', '❯', '>', '⏺', '●', '⎿', ' ', ' ', '┃']);
   });
 });
 
