@@ -4,15 +4,17 @@ import type { FleetWatcher } from '../watch.js';
 import type { GateDecision } from '../auth/gate.js';
 import { MAIL_TOKEN_HEADER, checkMailToken } from '../coord/token.js';
 import {
-  NODE_ID_RE, type CoordStore, type NodeRow, type ReleaseRow, type RequestNodeResult, type SetIntentResult,
-  type UpdateIntentPatch, type UpdateIntentRow,
+  NODE_ID_RE, type CoordStore, type NodeRow, type ReleaseRow, type RequestNodeResult,
+  type UpdateIntentRow,
 } from '../coord/store.js';
-import { autoGateBlockers, isIngestibleReleaseTag, renderProjection, resolveNodeIntent } from './resolve.js';
+import { isIngestibleReleaseTag, renderProjection, resolveNodeIntent } from './resolve.js';
+import { parseIntentBody } from './intentBody.js';
+import { applyUpdateIntent, ensureInventory, reproject, type UpdateInventoryDeps } from './updateIntentSetting.js';
 import {
   CATALOGUE_MAX_REQUESTS_PER_POLL, CATALOGUE_POLL_INTERVAL_MS, UNAUTHENTICATED_HOURLY_REQUEST_BUDGET,
 } from './catalogue.js';
-import { resolveAndProject, resolveInputFor } from './project.js';
-import { SERVER_LABEL, buildInfoOfRow } from './inventory.js';
+import { resolveInputFor } from './project.js';
+import { buildInfoOfRow } from './inventory.js';
 import { boxSettingsView } from './boxSettings.js';
 import { RELEASE_WINDOW_RECENT, RELEASE_WINDOW_STABLE_BACK, releaseWindow } from './releaseWindow.js';
 import { dispatchViewsFor } from './converge.js';
@@ -25,7 +27,7 @@ import {
 import { UPDATE_OP } from '../../../shared/agent-protocol.js';
 import { REFUSAL_STATUS } from '../../../shared/refusal.js';
 import {
-  isAutoMode, isNotifyMode, isReleaseTag, isUpdateChannel, compareDispatchOrder, dispatchRank, SETTLED_UPDATE_STATES, UPDATE_GATE_CAP,
+  isReleaseTag, compareDispatchOrder, dispatchRank, SETTLED_UPDATE_STATES, UPDATE_GATE_CAP,
   type AckAnswer, type CatalogueState, type DispatchRefusal, type IntentWriteAnswer, type MoveRequestAnswer,
   type MoveSkip, type MoveSkipWhy, type NodeWire, type ReleaseWire, type RequestKind,
   type UpdateIntentWire, type UpdateRouteRefusal, type UpdatesView,
@@ -108,7 +110,8 @@ export const REFRESH_MIN_INTERVAL_MS = Math.ceil(
   (HOUR_MS * CATALOGUE_MAX_REQUESTS_PER_POLL) /
   (UNAUTHENTICATED_HOURLY_REQUEST_BUDGET - (SCHEDULED_POLLS_PER_HOUR + MARGIN_POLLS_PER_HOUR) * CATALOGUE_MAX_REQUESTS_PER_POLL),
 );
-export const INTENT_BODY_KEYS = ['scope', 'channel', 'pinnedTag', 'auto', 'notify'] as const;
+// The intent body's decider moved to `intentBody.ts` (settings S3), re-exported here for its importers.
+export { INTENT_BODY_KEYS, parseIntentBody, type ParsedIntentBody } from './intentBody.js';
 
 export function toReleaseWire(row: ReleaseRow): ReleaseWire {
   return {
@@ -152,88 +155,6 @@ export function toIntentWire(row: UpdateIntentRow): UpdateIntentWire {
     scope: row.scope, channel: row.channel, pinnedTag: row.pinnedTag, auto: row.auto, notify: row.notify,
     setAt: row.setAt, setBy: row.setBy,
   };
-}
-
-export type ParsedIntentBody =
-  | { ok: true; scope: string; patch: UpdateIntentPatch }
-  | { ok: false; error: 'bad-tag' | 'bad-request'; field: string };
-
-/** The intent body, through the one guard per field. A string `pinnedTag` off
- *  the tag shape is `bad-tag` (§12's own answer for it); every other malformed
- *  input — an unknown key, a non-string scope, a value outside its vocabulary,
- *  a body that is not an object — is `bad-request` naming the field. An EMPTY
- *  patch is not refused here: `setIntent` refuses it, and one refusal is enough.
- *
- *  F11 EXTENSION (fix round 1, D-3216, coordinator's ruling on mail 2210):
- *  this route accepts a `pinnedTag` whether or not it is already a catalogue
- *  row — nothing here or in `setIntent` checks catalogue membership, so the
- *  catalogue's own ingress bound does NOT cover a pin. `isIngestibleReleaseTag`
- *  (imported from `resolve.ts`, never a second copy) is applied here too, so
- *  `v0.0.010` is refused `bad-tag` before it ever reaches the store, the same
- *  way it is skipped at the catalogue's own element parse. */
-export function parseIntentBody(body: unknown): ParsedIntentBody {
-  const bad = (field: string): ParsedIntentBody => ({ ok: false, error: 'bad-request', field });
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return bad('body');
-  const o = body as Record<string, unknown>;
-  for (const k of Object.keys(o)) {
-    if (!(INTENT_BODY_KEYS as readonly string[]).includes(k)) return bad(k);
-  }
-  const scope = o.scope;
-  if (typeof scope !== 'string' || scope === '') return bad('scope');
-  const patch: UpdateIntentPatch = {};
-  if ('channel' in o) {
-    const channel = o.channel;
-    if (!isUpdateChannel(channel)) return bad('channel');
-    patch.channel = channel;
-  }
-  if ('pinnedTag' in o) {
-    const pinnedTag = o.pinnedTag;
-    if (pinnedTag === null) patch.pinnedTag = null;
-    else if (typeof pinnedTag !== 'string') return bad('pinnedTag');
-    // Fix round 1, review round 2 (minor): `isIngestibleReleaseTag` calls
-    // `isReleaseTag` itself, so checking both here was redundant.
-    else if (!isIngestibleReleaseTag(pinnedTag)) {
-      return { ok: false, error: 'bad-tag', field: 'pinnedTag' };
-    } else patch.pinnedTag = pinnedTag;
-  }
-  if ('auto' in o) {
-    const auto = o.auto;
-    if (!isAutoMode(auto)) return bad('auto');
-    patch.auto = auto;
-  }
-  if ('notify' in o) {
-    const notify = o.notify;
-    if (!isNotifyMode(notify)) return bad('notify');
-    patch.notify = notify;
-  }
-  return { ok: true, scope, patch };
-}
-
-/** `setIntent`'s refusals as HTTP. `bad-field` cannot arrive past `parseIntentBody`
- *  and is mapped anyway, so a store that learns a new field refusal answers 400
- *  rather than 500.
- *
- *  THE TWO JOURNAL ARMS NEVER PASS `r.detail` TO THE CLIENT (fix round 1,
- *  finding 1): it is `err.message` off a thrown `fs` error, which on an
- *  EACCES/EROFS/ENOSPC carries the server's own absolute `~/.ccrc` path — a
- *  publicly reachable server must not hand that to whoever is asking it to
- *  set an intent. The body carries a fixed sentence instead; the raw
- *  `r.detail` is logged SERVER-SIDE ONLY, by the caller, which has the
- *  request's logger and this function does not. */
-function intentRefusal(r: Exclude<SetIntentResult, { ok: true }>): Omit<UpdateRouteRefusal, 'ok'> {
-  switch (r.why) {
-    case 'empty-patch': return { error: 'bad-request', field: 'body', detail: 'empty-patch' };
-    case 'bad-field': return { error: r.field === 'pinnedTag' ? 'bad-tag' : 'bad-request', field: r.field };
-    case 'unknown-scope': return { error: 'unknown-scope', detail: r.scope };
-    // The merge base's stored channel reads null (a token this build cannot
-    // name) and the patch names none: a state of the stored row, not of the
-    // request — so 409, naming the scope whose row holds it.
-    case 'no-channel': return { error: 'no-channel', detail: r.base };
-    case 'journal-unreadable':
-      return { error: 'journal-unreadable', detail: 'the intent journal could not be read — see the server log' };
-    case 'journal-unwritable':
-      return { error: 'journal-unwritable', detail: 'the intent journal could not be written — see the server log' };
-  }
 }
 
 /** `{nodeId}` and nothing else. */
@@ -563,65 +484,15 @@ export function registerUpdateRoutes(
   sessionAuth: (req: FastifyRequest) => GateDecision,
   watcher?: FleetWatcher,
 ): void {
-  /**
-   * BEFORE THE FIRST SWEEP THERE IS NO ROW FOR THIS BOX, and an empty node list
-   * reads as "no box" — spec §12's pin is "never an empty list". So a read that
-   * finds no live `server` row joins the watcher's single-flight inventory run
-   * once (`inventoryNow()`, which also resolves and projects). With no watcher —
-   * `index.ts` always passes one; a test may not — it answers what is stored. A
-   * failed sweep is logged and the stored rows answered: the read must not 500
-   * on a measurement that has its own error columns.
-   */
-  const ensureInventory = async (req: FastifyRequest): Promise<void> => {
-    if (!deps.coord || !watcher || deps.coord.nodeByLabel(SERVER_LABEL) !== null) return;
-    try {
-      await watcher.inventoryNow();
-    } catch (err) {
-      // `Fastify({ logger: false })` (server.ts) makes `req.log.*` a NOOP
-      // (fix round 2, finding 1, verified under fastify 5.10.0) — `console.warn`
-      // is the house pattern (`server.ts`'s `/api/notify` refusal, ~1487).
-      console.warn(`ccrc-server: update: the on-demand inventory sweep failed; answering the stored ` +
-        `rows: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  /**
-   * RESOLVE EVERY LIVE NODE AND WRITE THIS BOX'S OWN PROJECTION, in the request
-   * that changed an input — spec §9: the server-role writer runs "at every
-   * resolution AND on every inventory sweep". Its outcome is logged, never the
-   * request's answer: the write it follows has already happened, and a
-   * projection that could not be written is re-attempted by the next sweep.
-   * It does NOT go through the watcher's single-flight: a write route must not
-   * wait out a whole sweep's agent reads. What keeps this run and a sweep's run
-   * from interleaving two writers of the file is `resolveAndProject`'s own
-   * per-directory queue (Task 12). It snapshots only after the run ahead of it
-   * has renamed, so a sweep that read epoch E0 before this request's write can
-   * never land its document after this one's E1.
-   */
-  const reproject = async (req: FastifyRequest): Promise<void> => {
-    if (!deps.coord) return;
-    try {
-      const run = await resolveAndProject({ store: deps.coord, role: deps.cfg.role, ccrcDir: deps.cfg.ccrcDir }, Date.now());
-      // `Fastify({ logger: false })` makes `req.log.*` a NOOP (fix round 2,
-      // finding 1) — `console.warn` in the house form is the only place any
-      // of the three outcomes below reaches an operator.
-      if (!run.projection.ok && run.projection.why === 'unwritable') {
-        console.warn(`ccrc-server: update: the server-role projection could not be written: ${run.projection.detail}`);
-      }
-      for (const r of run.refused) {
-        console.warn(`ccrc-server: update: a node resolution was refused: ${r.nodeId} (${r.why})`);
-      }
-    } catch (err) {
-      console.warn(`ccrc-server: update: resolution after a write failed; the next inventory sweep retries it: ` +
-        `${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+  // `ensureInventory` and `reproject` moved to `updateIntentSetting.ts` (settings S3), functions of these deps; every update
+  // door that used them calls them from there.
+  const inventory: UpdateInventoryDeps = { coord: deps.coord, cfg: deps.cfg, watcher };
 
   /** The whole surface the PWA's /settings reads (W3). Superseded rows are
    *  excluded by `nodes()` itself. Session-only: not in EXEMPT. */
-  app.get('/api/updates', async (req, reply) => {
+  app.get('/api/updates', async (_req, reply) => {
     if (!deps.coord) return refuse(reply, { error: 'not-configured' });
-    await ensureInventory(req);
+    await ensureInventory(inventory);
     // D-6916: each node's box settings, from the watcher's held reads and the request's clock. No watcher, no field.
     const held = watcher?.boxSettingsHeld();
     const nowS = Math.floor(Date.now() / 1000);
@@ -671,48 +542,18 @@ export function registerUpdateRoutes(
     if (!deps.coord || !deps.updateIntentLog) return refuse(reply, { error: 'not-configured' });
     const parsed = parseIntentBody(req.body);
     if (!parsed.ok) return refuse(reply, { error: parsed.error, field: parsed.field });
-    if (parsed.patch.auto !== undefined && parsed.patch.auto !== 'off') {
-      // EXCEPTION to `reproject`'s "a write route must not wait out a whole
-      // sweep's agent reads" (below): the auto gate must be measured, not
-      // stale, before it lets `auto` through, so this ONE write path — unlike
-      // every other write in this file — awaits `ensureInventory`'s full
-      // single-flight sweep on a box with no `server` row yet (fix round 1,
-      // finding 7). It still costs nothing when the row exists, which it does
-      // after the first tick.
-      await ensureInventory(req);
-      const blockers = autoGateBlockers(parsed.scope,
-        deps.coord.nodes().map((n) => ({ nodeId: n.nodeId, caps: n.caps })));
-      if (blockers.length > 0) return refuse(reply, { error: 'auto-needs-rollback-gate', nodes: blockers });
-    }
-    const written = deps.coord.setIntent(parsed.scope, parsed.patch, deps.updateIntentLog, Date.now());
-    if (!written.ok) {
-      // The raw fs error (which may embed the server's own ~/.ccrc path) is
-      // logged here, server-side only — `intentRefusal` never sees it (fix
-      // round 1, finding 1). `console.warn`, not `req.log.warn`: this server
-      // runs `Fastify({ logger: false })`, so `req.log.*` is a silent noop
-      // (fix round 2, finding 1) — `console.warn` in the house form
-      // (`server.ts`'s `/api/notify` refusal) is the only line that reaches
-      // an operator.
-      if (written.why === 'journal-unreadable' || written.why === 'journal-unwritable') {
-        console.warn(`ccrc-server: update: the intent journal failed (${written.why}): ${written.detail}`);
-      }
-      const body = intentRefusal(written);
-      return refuse(reply, body);
-    }
-    await reproject(req);
-    // A request is not the only write that makes a node dispatchable: an `auto` write does
-    // too, once the resolution above has stored its `desiredTag` (spec §10's triggers).
-    watcher?.triggerDispatch();
-    // The epoch RE-MEASURED after the write, the `POST /api/pools/accounts/:id`
-    // idiom: the answer reports the store, not the write's own return value.
-    const answer: IntentWriteAnswer = { ok: true, intent: toIntentWire(written.row), epoch: deps.coord.updateEpoch().epoch };
+    // The auto gate, the write, its refusals, the re-projection and the dispatch trigger are `applyUpdateIntent`'s, which the
+    // settings writers run too; the epoch in the answer is re-measured there, after the write.
+    const done = await applyUpdateIntent({ ...inventory, coord: deps.coord, updateIntentLog: deps.updateIntentLog }, parsed, Date.now());
+    if (!done.ok) return refuse(reply, done.refusal);
+    const answer: IntentWriteAnswer = { ok: true, intent: toIntentWire(done.row), epoch: done.epoch };
     return answer;
   });
 
   /** THE on-demand poll (the refresh route's path, shared with apply's D-7681 arm): the interval door against the
    *  poller's own `lastRequestAt()` — `rate-limited` with the seconds to wait inside it — else ONE poll, the
    *  re-projection, and the release push. */
-  const pollCatalogueNow = async (req: FastifyRequest, catalogue: CataloguePoller, now: number):
+  const pollCatalogueNow = async (catalogue: CataloguePoller, now: number):
     Promise<{ ok: true; state: CatalogueState } | { ok: false; retryAfterS: number }> => {
     const last = catalogue.lastRequestAt();
     if (last !== null) {
@@ -722,7 +563,7 @@ export function registerUpdateRoutes(
       }
     }
     const state: CatalogueState = await catalogue.poll(now);
-    await reproject(req);
+    await reproject(inventory);
     // Plan W3 Task 3: *Check now* polls here, outside `tick()`, so a release this poll listed is decided in this
     // request rather than a minute later on the inventory run. Synchronous and never throws; the answer is the
     // catalogue state whatever it decides (with no watcher — a test's `open()` — there is nothing to decide).
@@ -746,9 +587,9 @@ export function registerUpdateRoutes(
    * `lastRequestAt` in the FUTURE (the clock stepped back) does not lock the
    * door: only an elapsed time in `[0, REFRESH_MIN_INTERVAL_MS)` refuses.
    */
-  app.post('/api/updates/refresh', async (req, reply) => {
+  app.post('/api/updates/refresh', async (_req, reply) => {
     if (!deps.coord || !deps.catalogue) return refuse(reply, { error: 'not-configured' });
-    const polled = await pollCatalogueNow(req, deps.catalogue, Date.now());
+    const polled = await pollCatalogueNow(deps.catalogue, Date.now());
     if (!polled.ok) {
       reply.header('retry-after', String(polled.retryAfterS));
       return refuse(reply, { error: 'rate-limited', retryAfterS: polled.retryAfterS });
@@ -772,7 +613,7 @@ export function registerUpdateRoutes(
       if (acked.why === 'superseded') return refuse(reply, { error: 'superseded', detail: acked.supersededBy });
       return refuse(reply, { error: 'busy', detail: acked.state });
     }
-    await reproject(req);
+    await reproject(inventory);
     const row = deps.coord.node(body.nodeId);
     if (row === null) return refuse(reply, { error: 'unknown-node' });
     const answer: AckAnswer = { ok: true, node: toNodeWire(row) };
@@ -801,7 +642,7 @@ export function registerUpdateRoutes(
     // `unknown-tag` answers, so the operator's tap is judged on what the catalogue lists now. Inside the interval
     // nothing is sent, and the stored rows answer as before.
     if (parsed.tag !== null && deps.catalogue && !installableTag(deps.coord, parsed.tag)) {
-      await pollCatalogueNow(req, deps.catalogue, Date.now());
+      await pollCatalogueNow(deps.catalogue, Date.now());
     }
     const now = Date.now();
     if ('all' in parsed.target) {
