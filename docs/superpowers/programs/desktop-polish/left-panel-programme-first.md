@@ -48,7 +48,22 @@ coordinator's second one), and its Project mode stays by repository.
 
 - **D-9831** (call 5802; defined in the plan's Deviations found). The spec's sketch put a stalled programme in Needs you.
   A stall is not a question to the operator, so a stalled programme ranks first in Programmes instead, and a stored
-  Programmes fold never hides one (`programmesKept`).
+  Programmes fold never hides one (`programmesKept`), in either skin (fix round 1, call 5885). A paused fleet hiding a
+  programme behind a closed fold is intended: a pause is the operator's own act, and the programme reads paused.
+- **D-9833** (call 5886; defined in the plan's Deviations found). The waves readout reads waves done of declared waves from
+  the programmes read, not the programme's plan, so there is no count of what has landed, and a programme with no declared
+  total gets a count and no bar. It narrows completion plan Task 6q, for the reason call 5803 gives.
+- **Task 5's interface as built** (review A2). The read lives in `pwa/src/screens/FleetProgrammesRead.tsx`, and
+  `pwa/src/fleet/FleetProgrammes.tsx` holds only the provider (`{ answer, cards }`, pure) and its readers
+  (`useFleetProgramme`, `useFleetProgrammeCards`), so that no `fleet/` file imports from `screens/` (ARCH-05). `CardProgramme`
+  moved into `pwa/src/fleet/programmePanel.ts`, and `pwa/src/screens/usePrograms.ts`, which no task listed, re-exports it.
+- **`footerWords(tray)` and the view hold as built** (review A6). Task 4 named `footerWords(b, tray)`; once it counted what
+  the tray draws, the view went unused and was dropped (`788bbdfea1`). Task 6's view hold is scroll anchoring
+  (`useHoldView`) and never freezes order, so its case pins the key, not an order held until release; the plan now says so.
+- **The lead styles' place** (review A5). The `.fleet-lead*` and `.fleet-lone*` rules live in
+  `pwa/src/fleet/programmeBox.css`, which `FleetCards` imports, not in `fleet.css` as Task 6 named: `fleet.css` was at its
+  growth cap, and a stylesheet of their own would have joined the contrast audit's closed list of app sheets. `fleet.css`
+  is main's.
 - **How Refined draws a dead coordinator's workers changed.** Before, a gone coordinator's workers sat in its project
   card. Now the programme row draws its gone head and the head's own-card subtree; far members are drawn only for a live
   box, so a far worker of a dead head stays in the quiet group, drawn once.
@@ -79,8 +94,16 @@ Red first for every new rule; the red line of each task:
 | 4b, Status draws every programme | `7e2d879001` | 5 failed | 42 in the file; Status suites 23 + 34 unchanged |
 | 6.2, the kicker | `653aa2cb0a` | 6 failed of 74 | 74 |
 | 6.3, Refined's list | `12f340afe4` | 16 failed of 20 (the 4 that passed are the "today's list" pins) | 20 |
-| 6.3 fixes | `ea102ab3aa`, `3d6c044b1c`, `281950ca63`, `a53582bc52` | the fleet-to-screens guard and the Archived-reader guard red | both green |
+| 6.3 fixes | `ea102ab3aa`, `3d6c044b1c`, `281950ca63` | the fleet-to-screens guard and the Archived-reader guard red | both green |
+| 6.3, a led programme's tray survives a frame | `a53582bc52` (a case only) | none: the case passed on first run, so no code changed | green |
 | 7, browser | `4ce6135d63`, `eb1d922134` | the wrap case red at 1280 in both skins on the old style | 71/71 |
+| fix 1, the boxes' wakes pinned first | `634d59c55d` | (characterization: 5 cases, green on the old code) | 65 in the box file |
+| fix 1, F1, a stall wake per programme | `ee31ba4327` | 5 boundary cases (`not a function`) and 2 list wake cases (`expected [] to deeply equal [ 'docs-sweep' ]`) | 103 |
+| fix 1, F2, Instrument's closed group keeps | `ff796bf516` | the `statusKept` case (`not a function`) and 2 Instrument cases (`expected [] …`) | 215 in 6 files |
+| fix 1, A1, an older server's open runs | `c5b01f3e47` | (a pin: green on the current code, the read answering 404 and runs without the newer fields) | 26 |
+| fix 1, A3, the group words' one owner | `d494c1505e` | (a refactor: 155 cases in 5 files unchanged) | 155 |
+| fix 1, A9, a released coordinator | `c66b7afb0b` | (the property holds over 400 seeds with it; a coverage check that a seed makes one an orphan fires) | 47 |
+| fix 1, a landed row with nothing done | `846e8f4157` | (a pin: `0 of 8 waves done`, share 0, green on the current code; the docstring narrowed) | 71 |
 
 Existing cases the new layout moved were updated in their own commits (`743f16b9ef` to `d18da6383c`), each naming why. Cases
 about a project card's own behaviour open the quiet group, or render the cards' list where the programme above is
@@ -90,31 +113,64 @@ The first whole pwa suite after the build: 837 of 839 files passed. Red: the bro
 did not serve the shared build by the guarded form) and a timing bound in the mockup policy suite, which passed alone (load);
 the typecheck also found an unused constant in that browser file. Fixed in `bac1f50625`.
 
+Two server guards were red on this branch for a stretch, and the pwa suite cannot see them: the hibernation census from
+`50be0297e0` (Task 1 moved the box step's dead comparison and its presence read out of `statusGroups.ts`) and the rings
+table from `ea102ab3aa` (`screens/FleetProgrammesRead.tsx` was in no row). The PR's first fast run at `8ea5ec245d` found
+both, with the growth cap on `fleet.css` and the placeholder guard; all four were fixed in `6855b4c2bf`, `dd0c68c782` and
+`a9a9dec50d`. The server guards' evidence for each push is given beside the pwa evidence below.
+
 ### Mutants
 
 Each mutant was applied with the file tools to one file, the files holding its cases were run, and the file was restored
 and its sha256 checked against the value taken before (the coordinator's mutation runner mutates Python modules, not
-TypeScript). 39 mutants, the plan's list split where one rule lives in two places, plus one for the coordinator words' wrap:
+TypeScript). The build round counted 39: 38 in TypeScript (M1 to M31 with the splits below; M24 was never assigned),
+of which 37 were killed and one, M13b, is equivalent, and one in CSS, B1, killed in the browser. The fix round adds its
+own below the table. The case named is the one the runner printed red ("and others" where more went red); "model" is the
+panel model's suite, "list" the list's, "box" the programme box's.
 
-| Rule | Mutant | Went red |
-|---|---|---|
-| a stalled programme is in Programmes, not Needs you | M1 | `a stalled programme shows through a closed Programmes fold`, the model's case |
-| `programmesKept`: its stalled arm, its open-session arm | M2, M3 | `kept through a closed fold` (both), and the list's closed-fold case (M2) |
-| a gone head's subtree goes with its head | M7 | `a dead coordinator's asking worker makes its programme need you` and others |
-| the panel's one needs rule, not `fleetBoxes`' state | M8 | `a dead coordinator's asking worker…`, `every asking row shows once…` |
-| an asking worker counted once | M9 | `group order`, and others |
-| the footer counts far members | M10 (carried by the panel's fold now that `footerWords` takes the tray) | `the footer counts far members`, `the tray folds as a card does` |
-| the order: no title tie, unknown moves, oldest known first | M11a, M11a2, M11d, M11b, M11c | `two boxes with no known move keep card order`, `equal programmes keep input order`, the view hold case |
-| the no-box kicker's move | M12 | `the no-box kicker's move`, the led kicker case |
-| no far members for a dead head | M13a (at `fleetBoxes`) | the gone-box cases, the Status view's dead-claimant cases |
-| the rest's facts rebuilt; abroad subtracted (live head, rest cards) | M14, M15a, M15b | `a far worker is drawn once`, `a dead head's far run is drawn once`, `a card the panel did not touch…` |
-| orphan and second rows; no needs of their own | M16, M17, M18 | `an orphaned programme has a row` (both skins), `a second programme draws…`, `a second or orphan programme needs nothing by itself` |
-| "coordinator gone" only on a verdict or a measured absence | M19, M20 | `a missing coordinator is not gone`, `a server verdict of gone reads gone` |
-| the needs-lone lift; `restHeld` and its Released and Archived arms | M21, M22, M23, M23b, M23c | `an asking row is in Needs you`, `the open session holds the quiet group open`, `restHeld` |
-| progress: the row arm, the ending, an empty row, the clamp; the repositories' order | M25 to M29 | `row: 3 of 8 waves done`, `ended row`, `empty row`, `the clamp`, the repositories cases |
-| the projects lead; the quiet group starts closed; Instrument's project mode | M4, M5, M6 | `lead="projects" over a fleet with an open programme…`, `the quiet group starts closed and remembers`, `Instrument project mode stays by project` |
-| one programmes read, re-read on its key | M30, M31 | the re-read cases, `one call on mount, never one per programme` |
-| the coordinator words wrap | B1 (browser) | `docs-sweep's coordinator words are drawn whole` at 1280, both skins |
+| Id | File | Mutation | Went red |
+|---|---|---|---|
+| M1 | `programmePanel.ts` | Needs you takes stalled programmes, and Programmes drops them | model `stalled is a programme, not Needs you`; list `stalled is a programme, not Needs you`, `a stalled programme shows through a closed Programmes fold` |
+| M2 | `programmePanel.ts` | `programmesKept`'s stalled arm removed | model `kept through a closed fold`; list `a stalled programme shows through a closed Programmes fold` |
+| M3 | `programmePanel.ts` | `programmesKept`'s open-session arm removed | model `kept through a closed fold` |
+| M4 | `FleetCards.tsx` | the `lead === 'projects'` guard removed | list `lead="projects" over a fleet with an open programme is today's list…` (after `d8de349e07`), `Instrument project mode stays by project` |
+| M5 | `FleetCards.tsx` | the quiet group starts open | list `the quiet group starts closed and remembers`, and others |
+| M6 | `FleetTable.tsx` | Instrument's project mode given `lead="programmes"` | list `Instrument project mode stays by project` |
+| M7 | `programmePanel.ts` | a gone head's subtree left in the rest | model `a dead coordinator's asking worker makes its programme need you`, `a dead coordinator's spawn goes with its head`, and others |
+| M8 | `programmePanel.ts` | the led state read from `fleetBoxes` instead of the panel's needs rule | model `a dead coordinator's asking worker…`, `every asking row shows once under Needs you` |
+| M9 | `programmePanel.ts` | an asking worker counted in a programme and in `needsLone` | list `group order: Needs you, Programmes, then the quiet group`, and others |
+| M10 | `programmePanel.ts` | the footer counts the box's own rows only (far rows drawn after the fold) | model `the footer counts far members`, `the tray folds as a card does` |
+| M11a | `programmeBoxes.ts` | `boxOrder` given an ascending title tie | model `equal programmes keep input order` (after `326f875fe4`) |
+| M11a2 | `programmeBoxes.ts` | `boxOrder` given a descending title tie | model `equal programmes keep input order` (after `326f875fe4`) |
+| M11b | `programmeBoxes.ts` | `programmeOrder` reads an unknown move as 0 | model `equal programmes keep input order` |
+| M11c | `programmeBoxes.ts` | `programmeOrder`'s oldest-known-first tie removed | list `the view hold: the key carries the lead segment only when programmes lead, and moves with what they draw`, and others |
+| M11d | `programmePanel.ts` | the panel's sort given a descending title tie | model `equal programmes keep input order` (after `326f875fe4`) |
+| M12 | `programmePanel.ts` | the no-box kicker's move dropped | model `the no-box kicker's move`, `a led programme's kicker move is the row's move…` |
+| M13a | `programmePanel.ts` | `fleetBoxes` gives a gone head its members | model `a coordinator measured dead is a gone box with no members…`, and the Status view's dead-claimant cases |
+| M13b | `programmePanel.ts` | the panel's `box.gone ? [] :` guard dropped | none: equivalent (below) |
+| M14 | `programmePanel.ts` | the rest cards' facts not rebuilt | list `a far worker is drawn once`; model `a card emptied by the panel goes to the no-sessions section`, and others |
+| M15a | `programmePanel.ts` | a live head's abroad not less its drawn workers | model `a dead head's far run is drawn once` |
+| M15b | `programmePanel.ts` | a rest card's `cardAbroad` subtraction dropped | model `a card the panel did not touch is the tree's own card`, `a dead head's far run is drawn once` |
+| M16 | `programmePanel.ts` | the orphan kind dropped | list `an orphaned programme has a row`, `an orphaned programme draws in the Status view`, and others |
+| M17 | `programmePanel.ts` | the second kind dropped | list `a second programme draws in the Status view beside its box`; model `a second programme has a row`, and others |
+| M18 | `programmePanel.ts` | a needs arm for a programme that draws no row | model `a second or orphan programme needs nothing by itself` |
+| M19 | `programmePanel.ts` | "coordinator gone" for any missing coordinator | model `a missing coordinator is not gone`; list `an orphaned programme has a row`, `an orphaned programme draws in the Status view` |
+| M20 | `programmePanel.ts` | the server's gone verdict ignored | model `a server verdict of gone reads gone`; list `an orphaned programme has a row` |
+| M21 | `programmePanel.ts` | the needs-lone lift removed | list `an asking row is in Needs you`, `group order…`, and others |
+| M22 | `programmePanel.ts` | `restHeld` always false | model `restHeld: the open session is a rest row, or in a rest card's Released or Archived fold`; list `the open session holds the quiet group open` |
+| M23 | `rollup.ts` | `selectionHolder`'s Released and Archived arms dropped | model `restHeld…`; list `the open session holds the quiet group open` |
+| M23b | `rollup.ts` | `selectionHolder`'s Archived arm dropped | model `restHeld…` |
+| M23c | `rollup.ts` | `selectionHolder`'s Released arm dropped | model `restHeld…`; list `the open session holds the quiet group open` |
+| M25 | `programmeBoxes.ts` | `programmeProgress`'s row arm removed | box `row: 3 of 8 waves done`, `row with a failure…`, `the clamp…`, and the kicker's 38% case |
+| M26 | `programmeBoxes.ts` | the ending check removed | box `ended row: frame waves` |
+| M27 | `programmeBoxes.ts` | the empty-row check removed (`done >= 0`) | box `empty row: frame waves` |
+| M28 | `programmeBoxes.ts` | the clamp removed | box `the clamp: more done than declared fills the bar and no more` |
+| M29 | `programmeBoxes.ts` | `reposOf`'s order reversed | box `lists the box's own project first, then the others`, `names the distinct projects…` |
+| M30 | `usePrograms.ts` | the programmes read's standing key made a constant | the read's `a run's state change reads once`, `a failed read after a good one keeps the good rows` |
+| M31 | `FleetCards.tsx` | a second read mounted inside the programme-led list | list `Refined: one call on mount, never one per programme` |
+| M32 (fix round 1, F1) | `useRollupClock.ts` | the programme boundary dropped from the clock (`null` in its place) | list, both wake cases (a second programme crossing its threshold while its lead keeps moving; a claimant-less orphan crossing its own): `expected [] to deeply equal [ 'docs-sweep' ]` |
+| M33 (fix round 1, F2) | `FleetTable.tsx` | a closed Programmes group draws nothing again | list, both Instrument closed-group cases: `expected [] to deeply equal ['docs-sweep','search-index']` and the open-session case |
+| B1 | `programmeBox.css` | the coordinator line's wrap removed | browser, at 1280 in both skins: `docs-sweep's coordinator words are drawn whole` (an assertion inside `at 1280: Needs you, Programmes, then the quiet group…` in Refined and `at 1280: Needs you and Programmes hold the four programmes…` in Instrument) |
 
 The first pass left four alive. Three were one gap: the order cases' programmes all carried the fixture's one title, so a
 title tie added to the box order or to the panel's sort could not move them; the cases now use three titles in neither
