@@ -327,4 +327,7 @@ comment says so.
 
 ## Deviations found
 
-None yet.
+- **D-9850** (Task 3, Step 1): the mutants ran in a scratch clone, one exact edit at a time, because the shared mutation
+  runner mutates Python modules only and cannot edit `shared/framesReduce.ts` (precedent: the scratch-clone mutants of
+  `docs/superpowers/programs/desktop-polish/box-frames-recipe.md`). The same 21 mutants and the same named cases; the
+  task note holds the table.

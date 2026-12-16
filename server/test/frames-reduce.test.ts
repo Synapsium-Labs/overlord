@@ -1553,7 +1553,7 @@ describe('rule 10, and the receiver\'s check', () => {
     // The nine probes after the eighteen of round 2, wave 197's eleven and wave 203's fifteen, each drawn in its box: a
     // change in what the reducer does with any of them moves the version. None has an answer that depends on the engine.
     const answers = JSON.parse(reducerFingerprint()) as { kind: string; refusal?: string; text?: string; replaced?: Record<string, number> }[];
-    expect(answers).toHaveLength(61);
+    expect(answers).toHaveLength(68);
     expect(answers[18]).toMatchObject({ kind: 'reduced' });
     expect(answers[18]!.text).toContain('› stashed');
     // 27 U6 (a token row, then U+3000, then the tail), 28 U8's token-row arm, 29 its full-row arm, 30 the mark table's
@@ -1599,6 +1599,15 @@ describe('rule 10, and the receiver\'s check', () => {
     // 56 a field name across the break, its value a character past it (F4); 57 a path's head at a card row's border, its
     // tail in the next card row (the path rule's card arm, F6).
     expect(answers.slice(55, 58)).toEqual([{ kind: 'refused', refusal: 'masked' }, { kind: 'refused', refusal: 'masked' }, { kind: 'refused', refusal: 'private-shape' }]);
+    // Wave 258, one probe per changed rule, each kept by the reducer before the heavy bar was read as a join and refused
+    // now, none asking the engine: 58 the heavy card arm (a key wrapped inside a card drawn with the heavy bar, masked);
+    // 59 the chain's join readings (a model word split at the edge, the next row led by the heavy bar); 60 the straddle's
+    // join loop (a model row's path head at a heavy card's border, its tail in the next card row); 61 the wrap rule's join
+    // mode (a box string wrapped across a heavy bar); 62 the edge test's next row (a wide character behind the heavy bar);
+    // 63 the token-row test's next row (the same, after a token row); 64 `pathTail`'s join half (a path's tail behind the
+    // heavy bar). `endsInToken`'s join half answers only on the server's check, so a case holds it, not this table.
+    expect(answers.slice(58, 59)).toEqual([{ kind: 'refused', refusal: 'masked' }]);
+    for (const i of [59, 60, 61, 62, 63, 64]) expect(answers[i], String(i)).toEqual({ kind: 'refused', refusal: 'private-shape' });
   });
 });
 

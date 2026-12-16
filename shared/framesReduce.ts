@@ -478,8 +478,10 @@ function firstCells(content: string): number {
   return frameCellWidth(cps[0]);
 }
 
-/** THE ONE READER OF THE NEXT ROW (the coordinator's ruling on review 4133's F1): its content after the leading
- *  decoration (`spans`), which both the straddle test and the tail are read from, so the two cannot disagree. */
+/** THE READER OF THE NEXT ROW AS MAIN READS IT (the coordinator's ruling on review 4133's F1): its content after the
+ *  leading decoration (`spans`). `pathOffTheEdge`'s tail and full-row arm and the token-row arm's slash test read it alone;
+ *  the two straddle tests read it beside the join reading (`nextRowContents`, wave 258). The join content is a substring
+ *  of this one, so a tail or a `/` found in it is found here too, and the readers that take the tail cannot disagree. */
 const nextRowContent = (next: string): string => spans(next).content;
 
 /** The next row's content read both ways, for the two straddle tests only (wave 258): main's (`nextRowContent`) and the
@@ -490,8 +492,9 @@ const nextRowContents = (next: string): string[] => [...new Set([nextRowContent(
 
 /** Whether a row's text runs to its last column (review 4086's F-B, review 4109's R1): measured in screen cells AFTER its
  *  trailing spaces are dropped, its last character is neither the decoration nor a rule's `─`, and it either fills the
- *  pane's width, or it ends ONE CELL SHORT and the next row's content (after its leading decoration, the one reader)
- *  begins with a two-cell character. That is a STRADDLE: a wide character that does not fit in the last cell is wrapped
+ *  pane's width, or it ends ONE CELL SHORT and the next row's content (after its leading decoration, read both ways by
+ *  `nextRowContents`: as `nextRowContent` reads it, and with the heavy bar stripped too, the straddle test's one reader of
+ *  the next row) begins with a two-cell character. That is a STRADDLE: a wide character that does not fit in the last cell is wrapped
  *  whole to the next row, and the last cell is left blank, which a read of the pane may give as a trailing space or as
  *  nothing (ruling 3). Measured on the row as drawn, a row that keeps that blank cell as a space would read as full but
  *  ending in a space, and the rule would keep the path it continues: the wrong direction. */
@@ -526,7 +529,7 @@ function pathOffTheEdge(a: string, b: string, pane: FramesPane): boolean {
  *  drawn, SGR removed and its trailing spaces KEPT (trimmed, every token row would read short): its last code point is
  *  not a decoration character other than the two spaces (a border closes the row), and its width in screen cells is at
  *  least the pane's, or one cell short with the next row's first character two cells (the straddle, as `runsToTheEdge`
- *  reads it). A row whose source had trailing spaces drawn out to the edge reads as at the edge too: that only refuses,
+ *  reads it: the next row's content both ways, `nextRowContents`). Its last-character test keeps main's reading (`DECOR`). A row whose source had trailing spaces drawn out to the edge reads as at the edge too: that only refuses,
  *  and the recorded cost is 0 of 147. */
 const SPACES = new Set([' ', String.fromCodePoint(0xa0)]);
 function tokenRowAtTheEdge(a: string, b: string, pane: FramesPane): boolean {
@@ -980,6 +983,20 @@ export function reducerFingerprint(): string {
     'x'.repeat(29) + ' opus 4 eyJ\n' + 'hbGciOiJIUzI1NiJ9abc'.padEnd(40, 'q') + '\n.eyJzdWIiOiIxIn0.sig',
     'x'.repeat(21) + ' opus 4 "access_tok\nen": "Zq9opaq" rest',
     '│ ' + 'opus 4 /home/'.padStart(20) + ' │\n│ ' + 'annlee rest'.padEnd(20) + ' │',
+    // Wave 258 (the heavy bar read where decoration joins rows), one probe per changed rule, none asking the engine, each
+    // kept before the change: the heavy card arm (a key wrapped inside a heavy card, refused masked); the chain's join
+    // readings (a model word split at the edge, the next row led by the bar); the straddle's join loop (a model row's path
+    // head at a heavy card's border, its tail in the next card row); the wrap rule's join mode (a box string wrapped across
+    // the bar); the edge test's next row (a wide character behind the bar); the token-row test's next row (the same, after
+    // a token row); and `pathTail`'s join half (a path's tail behind the bar). `endsInToken`'s join half answers only on
+    // the server's check of a received text, so a case holds it, not this table.
+    `${HEAVY_BAR} key sk-ant-ap ${HEAVY_BAR}\n${HEAVY_BAR} i03-abcdefgh  ${HEAVY_BAR}`,
+    'x'.repeat(36) + ` Son\n${HEAVY_BAR}net 4 here`,
+    `${HEAVY_BAR} ` + 'opus 4 /home/'.padStart(20) + ` ${HEAVY_BAR}\n${HEAVY_BAR} ` + 'annlee rest'.padEnd(20) + ` ${HEAVY_BAR}`,
+    `seen Ann ${HEAVY_BAR}\n${HEAVY_BAR} Lee here`,
+    'x'.repeat(35) + ` /pr\n${HEAVY_BAR}` + String.fromCodePoint(0x6F22) + 'ject rest',
+    'Haiku 9' + ' '.repeat(32) + `\n${HEAVY_BAR}` + String.fromCodePoint(0x6F22) + 'ne Doe/pro rest',
+    `Haiku 9 here\n${HEAVY_BAR} /x tail`,
   ];
   // Each probe drawn as a box draws it: between two rules, the capture's status row under the lower one (rule 8). And the
   // status rule's own probes: no rule, another status text, the text twice.

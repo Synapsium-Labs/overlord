@@ -38,7 +38,8 @@ describe('the recipes\' FNV-1a', () => {
     expect(fnv1a('x', 0xffffffff + 1)).toBe(fnv1a('x', 0));
   });
   it('the two recipe versions are what they were (a moved hash changes neither)', () => {
-    expect(FRAMES_RECIPE_VERSION).toBe('f8fec5d143bee0ed');
+    // Moved once by wave 258's seven heavy-bar probes (it was f8fec5d143bee0ed); the shape version did not move.
+    expect(FRAMES_RECIPE_VERSION).toBe('398707bad9712e6e');
     expect(ownListsRecipeVersion).toBe('74b15f0dd20f7cc1');
   });
 });
