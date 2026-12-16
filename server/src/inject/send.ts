@@ -445,24 +445,28 @@ type AfterEnter =
 /**
  * THE ONE READING of a capture taken after our Enter, for `watchSubmit` and for `enterIgnored`'s final read (D-9843).
  *
- * A capture with a MENU up (`hasMenu` on the SGR-stripped capture) reads `gone`. Claude Code draws a dialog in place of
- * the input box only while a turn runs, and the read before our Enter showed the box free and holding our text, so the
- * dialog belongs to a turn: the one our Enter started (an ask, a permission), or a running turn our message was queued
+ * THE BOX IS READ FIRST. A capture that failed is `failed`. A capture whose box reads present is the caller's own
+ * `classify` of that box, whatever else the capture shows: a box that still holds our text reads `ours` (or
+ * `maybe-restored` on the stash path), so the retry Enter stands as it always did, and a box that does not hold our text
+ * reads `gone` through `classify`. A menu-shaped capture whose box still holds our text is judged by the box. Such
+ * captures exist: a quoted "Enter to select" in scrollback with the statusline row hidden, a past numbered-cursor turn in
+ * scrollback, or our own message shaped like a menu on a pane with no statusline (the menu's text arms scan the whole
+ * capture unless the statusline row sits under the box). The stash path reads through this same function, so a false
+ * `gone` can no longer reach `verifyRestore` while the box holds our text.
+ *
+ * ONLY WHEN THE BOX READS ABSENT does a menu up (`hasMenu` on the SGR-stripped capture) read `gone` (D-9843). Claude Code
+ * draws a dialog in place of the input box only while a turn runs, and the permission menu and the ask menu both read the
+ * box absent, so the dialog belongs to a turn: the one our Enter started, or a running turn our message was queued
  * behind. Any further key would answer the dialog, so no caller presses a retry Enter after it: the plain submit answers
  * `ok`, and the stash paths take their `gone` arm (`verifyRestore`, whose reads refuse a menu and press nothing while it
- * is up). That is main's answer wherever main read the cursor row as the box (the ask menu); where main read a past turn
- * of ours above an indented cursor (the permission menu), main pressed a second Enter into the dialog, and that residual
- * closes here.
- *
- * A capture that failed is `failed`; one with no box (`draftOfMeasured` absent) is `blind`, never proof of departure
- * (see `watchSubmit`). Any other capture is the caller's own `classify` of the box it holds.
+ * is up). With no menu either, the capture is `blind`, never proof of departure (see `watchSubmit`).
  */
 function readAfterEnter(pane: string | null, classify: (pane: string, draft: string) => SubmitSeen): AfterEnter {
   if (pane === null) return { read: 'failed' };
-  if (hasMenu(stripSgr(pane))) return { read: 'seen', seen: 'gone', pane, draft: '' };
   const read = draftOfMeasured(pane);
-  if (read.box === 'absent') return { read: 'blind' };
-  return { read: 'seen', seen: classify(pane, read.draft), pane, draft: read.draft };
+  if (read.box === 'present') return { read: 'seen', seen: classify(pane, read.draft), pane, draft: read.draft };
+  if (hasMenu(stripSgr(pane))) return { read: 'seen', seen: 'gone', pane, draft: '' };
+  return { read: 'blind' };
 }
 
 /**
@@ -514,7 +518,8 @@ async function watchSubmit(
     last = after.pane;
     failedSinceRead = false;
     absentSinceRead = false;
-    // D-9843: `readAfterEnter` reads a menu as `gone`, so the first capture with a dialog up ends the watch here.
+    // D-9843: `readAfterEnter` reads a menu as `gone` only when the box reads absent, so the first capture with a dialog
+    // in place of the box ends the watch here; a box that still holds our text is judged by the box.
     if (after.seen === 'gone') return { seen: after.seen, pane: after.pane, unseenAfterRead: false };
     if (after.seen === 'maybe-restored') maybe = true;
   }
@@ -612,7 +617,8 @@ async function enterIgnored(
   judge: { classify: (pane: string, draft: string) => SubmitSeen; onGone: () => Promise<SendResult> },
 ): Promise<SendResult> {
   const stuck = await d.tmux.capture(id);
-  // The one post-Enter reading (`readAfterEnter`, D-9843): a menu up reads `gone`, so no key is pressed into a dialog.
+  // The one post-Enter reading (`readAfterEnter`, D-9843): the box is read first, and a menu reads `gone` only with the
+  // box absent, so no key is pressed into a dialog.
   const last = readAfterEnter(await d.tmux.captureAnsi(id), judge.classify);
   if (last.read === 'seen' && last.seen === 'gone') return judge.onGone();
   if (last.read === 'seen' && last.seen === 'maybe-restored') return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
