@@ -323,9 +323,9 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'programme_events', 'programme_picks', 'continuity_timer_refusals',
   'overlord_invariant_findings', 'overlord_readiness', 'overlord_readiness_items', 'overlord_account_holds',
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
-  'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'flow_pin_moves', 'work_state_entries',
+  'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'flow_pin_moves', 'flow_hidden_templates', 'work_state_entries',
   'run_tip_seen', 'coord_plan_acts', 'coord_unattended_episodes', 'coord_unattended_programmes', 'coord_unattended_step_words',
-  'coord_start_scopes'] as const;
+  'coord_start_scopes', 'continuity_degrade_stays'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -539,6 +539,8 @@ describe(TABLES_PIN, () => {
       flow_outcomes: ['server/src/flows/flowsStore.ts#recordFlowOutcome'],
       // Kit wave 17: the operator's moves of a programme's flow pin, one INSERT, never updated or deleted.
       flow_pin_moves: ['server/src/flows/flowsStore.ts#recordFlowMoveInTx'],
+      // Kit wave 18 (D-9801): the operator's hidden templates, one INSERT OR IGNORE on hide and one DELETE on show.
+      flow_hidden_templates: ['server/src/flows/flowsStore.ts#setTemplateHidden'],
       // Collaboration section 3 (plan 2026-12-05 Task 2): a session's work state entries, appended once by one writer.
       work_state_entries: ['server/src/continuity/workStateStore.ts#appendWorkStateEntry'],
       // The produced clock's tip row (collaboration 6.1 A, D-9387): one writer, the stall lane's, through `CoordStore.noteRunTip`.
@@ -555,6 +557,8 @@ describe(TABLES_PIN, () => {
       // The start scope record (coordinator unattended work M2-3, spec §13): one writer, idempotent on its key, which the renewal
       // lane's `startScopesOf` calls at a coordinator's mint and at each compaction end it first reads.
       coord_start_scopes: ['server/src/coord/unattendedStore.ts#noteStartScope'],
+      // A degraded renewal's stays (D-9771): the act's note, and the clear a live step that proves a conversation makes.
+      continuity_degrade_stays: ['noteDegradeStay', 'stepGeneration'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
     });
   });
 

@@ -12,7 +12,7 @@ import type { ProgrammeRow, RunSummary } from '../../../shared/api';
 import type { ItemView } from '../../../shared/ledgers';
 import { isActiveRun } from '../fleet/runWords';
 import { lifecycleOf, lifecycleWord } from '../screens/programmeLifecycleWords';
-import { isBlockingItem, openRunsOf } from './ledgerWords';
+import { openRunsOf, programmeBlocks } from './ledgerWords';
 
 export const NO_FRAME = '—';
 
@@ -43,9 +43,6 @@ export interface CounterFacts {
   readonly items: readonly ItemView[];
   readonly isStuck: (run: RunSummary) => boolean;
 }
-
-/** Whether an open item of this programme blocks: the waiting counter's danger tone, which the Waiting tab reads. */
-const programmeBlocks = (slug: string, items: readonly ItemView[]): boolean => items.some((i) => i.program === slug && isBlockingItem(i));
 
 function activeTitle(mine: number, cap: number | null, fleet: number): string {
   const head = `${mine} of this programme's runs ${mine === 1 ? 'is' : 'are'} active`;
@@ -78,6 +75,59 @@ export interface PickerRow {
   /** The lifecycle's word, or null for a row that carries none (an older server). */
   readonly state: string | null;
   readonly current: boolean;
+  /** Items and questions waiting on the operator, or null when unknown (programme console C1, design §5.2). */
+  readonly waiting?: number | null;
+  /** Whether one of its open runs is stalled (the stuck band's own predicate). */
+  readonly stalled?: boolean;
+}
+
+/** One group of the picker: a project's programmes (its name), or the programmes in none (`label` null: "Unassigned"). */
+export interface PickerGroup {
+  readonly key: string;
+  readonly label: string | null;
+  readonly rows: readonly PickerRow[];
+}
+
+/** The picker (programme console C1; design 2026-12-15 §5.2): every programme that has not ended, grouped by project, the groups
+ *  and their rows in the one ranking's order; then, folded below, the ended ones. "All programmes" leads it (the screen draws it). */
+export interface PickerModel {
+  readonly groups: readonly PickerGroup[];
+  readonly ended: readonly PickerRow[];
+}
+
+/** The picker's model from the ranked index (`consoleIndex`'s programmes, already ranked). With no index yet (the products read
+ *  has not answered, or an older server), one group of `programmePickerRows`' rows, so the picker always lists what it did. The
+ *  open programme is always listed. */
+export function programmePicker(f: {
+  readonly index: readonly { readonly slug: string; readonly title: string; readonly ended: boolean; readonly product: { readonly id: number; readonly name: string } | null }[];
+  readonly rows: readonly ProgrammeRow[] | null;
+  readonly current: string;
+  readonly waitingOf: (slug: string) => number | null;
+  readonly stalledOf: (slug: string) => boolean;
+}): PickerModel {
+  const rowOf = new Map((f.rows ?? []).map((r) => [r.slug, r] as const));
+  const word = (slug: string): string | null => { const l = lifecycleOf(rowOf.get(slug)); return l === null ? null : lifecycleWord(l); };
+  const pick = (slug: string, title: string): PickerRow => ({
+    slug, title, state: word(slug), current: slug === f.current, waiting: f.waitingOf(slug), stalled: f.stalledOf(slug),
+  });
+  if (f.index.length === 0) {
+    return { groups: [{ key: 'all', label: null, rows: programmePickerRows(f.rows, f.current).map((r) => pick(r.slug, r.title)) }], ended: [] };
+  }
+  const groups = new Map<string, { label: string | null; rows: PickerRow[] }>();
+  const ended: PickerRow[] = [];
+  for (const p of f.index) {
+    if (p.ended && p.slug !== f.current) { ended.push(pick(p.slug, p.title)); continue; }
+    const key = p.product === null ? 'unassigned' : `product:${p.product.id}`;
+    const g = groups.get(key) ?? { label: p.product?.name ?? null, rows: [] };
+    g.rows.push(pick(p.slug, p.title));
+    groups.set(key, g);
+  }
+  if (!f.index.some((p) => p.slug === f.current)) {
+    const g = groups.get('unassigned') ?? { label: null, rows: [] };
+    g.rows.unshift(pick(f.current, f.current));
+    groups.set('unassigned', g);
+  }
+  return { groups: [...groups].map(([key, g]) => ({ key, label: g.label, rows: g.rows })), ended };
 }
 
 /** The picker's rows: every programme the programmes read lists, by title, the open one first; the open one is listed even

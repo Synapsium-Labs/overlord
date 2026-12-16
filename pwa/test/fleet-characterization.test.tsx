@@ -101,8 +101,9 @@ const BASE_PICTURE: Readonly<Record<'phone' | 'desk', FleetPicture>> = {
     "doors": [
       "go-settings|Settings|",
       "new-session|New session|",
-      "go-fleet|Fleet|page",
+      "go-projects|Projects|", // first since programme console C1 (design 2026-12-15 §6 call 11), Waiting next, then the Fleet
       "go-waiting|Waiting|",
+      "go-fleet|Fleet|page",
       "go-inbox|Inbox, 1 waiting for you|",
       "go-runs|Runs|",
       "go-accounts|Accounts|",
@@ -114,13 +115,14 @@ const BASE_PICTURE: Readonly<Record<'phone' | 'desk', FleetPicture>> = {
   desk: {
     "view": "fleet",
     "headers": [
-      ">Overlord_Waiting on youInbox 1RunsFlowsAccountsDocs⌘KSettings+New sessionchecking accounts…"
+      ">Overlord_ProjectsWaiting on youInbox 1RunsFlowsAccountsDocs⌘KSettings+New sessionchecking accounts…"
     ],
     "column": "2 sessions · 1 waitingRuns · —AutomaticNeeds you1Idle1▾held open: a question here is waiting on youproject-a2 sessionsclaude●+●firstwaitingneeds you···○secondidle···",
     "rows": [
       "▾held open: a question here is waiting on youproject-a2 sessionsclaude●+●firstwaitingneeds you···○secondidle···"
     ],
     "doors": [
+      "go-projects|Projects|", // the desk's first place since programme console C1
       "go-waiting|Waiting on you|",
       "go-inbox|Inbox, 1 waiting for you|",
       "go-runs|Runs|",

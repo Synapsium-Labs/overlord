@@ -434,7 +434,7 @@ export class PlanSync {
       if (given !== undefined && typeof given !== 'string') return undefined;
       const found = this.ticketOfRun(runId);
       if (found === null || found.run.kind !== 'work' || found.run.sessionId !== null) return undefined;
-      if (this.deps.coord.linkingOf(found.ticket.project).mode !== 'private') return undefined;
+      if (this.deps.coord.linkingFor(found.ticket.project, found.run.program).mode !== 'private') return undefined;
       const { identifier } = await this.ensureTicketBound(runId, PLAN_SYNC_DISPATCH_WAIT_MS);
       return identifier === null ? undefined : slugForTicket(identifier, given, found.ticket.title);
     } catch { return undefined; }
@@ -466,12 +466,13 @@ export class PlanSync {
     const bound = this.deps.plan.bindingsOf(slug).find((b) => b.localKind === 'ticket' && b.localId === t.id);
     if (bound !== undefined) return bound.workspaceId;
     const store = await this.deps.readLinearStore().catch((): LinearStoreRead => ({ kind: 'unreadable', code: 'unreadable' }));
-    return this.workspaceOfProject(t.project, store.kind === 'listed' ? routableSlots(store) : []);
+    return this.workspaceOfProject(t.project, store.kind === 'listed' ? routableSlots(store) : [], slug.startsWith(UPKEEP_DUE_PREFIX) ? null : slug);
   }
 
-  /** The workspace a project's linked team routes to (`routeProjectTeam`), null when it has no team or no slot serves it. */
-  private workspaceOfProject(project: string, listed: TeamRoutes['slots']): string | null {
-    const l = this.deps.coord.linkingOf(project);
+  /** The workspace a project's linked team routes to (`routeProjectTeam`), null when it has no team or no slot serves it. The
+   *  team is the one the programme's project keeps (Projects P2, D-9814); `programme` null (an Upkeep key) is the repository's. */
+  private workspaceOfProject(project: string, listed: TeamRoutes['slots'], programme: string | null): string | null {
+    const l = this.deps.coord.linkingFor(project, programme);
     const route = l.teamKey === null ? null : routeProjectTeam(listed, { teamKey: l.teamKey, workspaceId: l.teamWorkspace ?? null });
     return route !== null && route.kind === 'slot' ? route.slot.workspaceId : null;
   }
@@ -598,12 +599,15 @@ export class PlanSync {
     const routes = measuredTeamRoutes(store);
     const listed = routes?.slots ?? [];
     const projectNames = [...new Set(stored.epics.flatMap((e) => [e.project, ...e.tickets.map((t) => t.project)]))];
+    // Projects P2 (D-9814): each repository's team, its workspace and the initiatives switch as the programme's project keeps
+    // them (an Upkeep key has no programme, so its repository's own); the mode and the done-ticket word stay the repository's.
+    const programme = upkeep ? null : slug;
     const projects: SyncSnapshot['projects'] = projectNames.map((project) => {
-      const l = coord.linkingOf(project);
+      const l = coord.linkingFor(project, programme);
       const settings = plan.hierarchySettingsOf(project);
       return {
-        project, teamKey: l.teamKey, workspaceId: this.workspaceOfProject(project, listed),
-        mode: l.mode, initiatives: settings.initiatives, ticketDone: settings.ticketDone,
+        project, teamKey: l.teamKey, workspaceId: this.workspaceOfProject(project, listed, programme),
+        mode: l.mode, initiatives: l.initiatives, ticketDone: settings.ticketDone,
       };
     });
     const waiting: string[] = [];

@@ -2,7 +2,7 @@
 // WebSocket streams; every WRITE goes through here. Each function throws
 // ApiError { status, body } on non-2xx — callers branch on status/body
 // (e.g. 409 { error: 'draft-present', draft } from prompt).
-import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowMoveSeen, FlowParse, FlowProblem, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows';
+import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowMoveSeen, FlowParse, FlowProblem, FlowProgrammeRow, FlowTemplateHiddenAnswer, FlowsListAnswer } from '../../../shared/flows';
 import type { AccountAuthCancelBody, AccountAuthCodeBody, AccountAuthStartAnswer, AccountAuthStartBody, AccountAuthStatusAnswer, AccountSetBody, AccountSignOutAnswer } from '../../../shared/api';
 import type { AccountAddAnswer, AccountAddBody, AccountCheckAnswer, AccountCredentialAnswer, AccountCredentialBody, AccountRemoveAnswer, AccountRemoveBody, AccountRemoveCheckAnswer, AccountRevokeAckBody, AccountsResponse, AccountSwitchAnswer, AckAnswer, ApplyUpdateBody, CatalogueState, CatchUp, ClaimSummary, ClaimsListAnswer, CollectLaneRequest, CollectLaneView, CoordCapsView, FleetHealth, FleetSession, IntentWriteAnswer, LifecycleQueryResult, LoginRequest, MoveRequestAnswer, NotifyEvent, PaneHistoryReply, PasskeyAssertFinish, PasskeyAssertStart, PasskeyListResponse, PasskeyRegisterFinish, PasskeyRegisterStart, ProjectPoolWire, ProjectRow, PrView, ProgrammesAnswer, ReapResult, ReviewCapLiftAnswer, ReviewCapView, RollbackUpdateBody, RouteField, RunFindAnswer, RunFindQuery, RunRecordAnswer, RunSignals, RunSpend, RunSummary, SlashCommand, StagedClip, StallWatchRequest, StallWatchView, StepUpAnswer, StepUpStart, UpdatesView, WorkItemState, WsAudit } from '../../../shared/api';
 import type { CoordCapsWrite } from '../../../shared/runCap';
@@ -68,6 +68,7 @@ import type { RenewalMode, RenewalModeView } from '../../../shared/continuity';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../../shared/testbox-admin';
 import type { ProjectAddAnswer, ProjectAddBody } from '../../../shared/projectAdd';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking';
+import type { ProductAnswer, ProductMergeBody, ProductSourcesBody, ProductsAnswer, ProgrammeProductAnswer } from '../../../shared/products';
 import type { DesignateBody, DesignationView, OverlordModelClass, RebindSaw } from '../../../shared/overlord-designation';
 import type { ConsentAnswer, ConsentDoorBody, StartNowConsent } from '../../../shared/overlord-consent';
 import type { PoolSet } from '../../../shared/poolset';
@@ -757,6 +758,18 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  clears each). The answer is the stored row, read back after the write, and is what the card shows. */
     saveLinking: (project: string, body: LinkingWriteBody) =>
       postJson<{ ok: true; linking: ProjectLinkingWire }>(`/api/projects/${encodeURIComponent(project)}/linking`, body),
+    /** The operator's projects (Projects P1): the list read, and its five writes. Each write answers the project it left (the
+     *  assign answers the programme and its project); a refusal rejects with the server's word in the `ApiError`'s body. */
+    products: () => getJson<ProductsAnswer>('/api/products'),
+    createProduct: (name: string, repositories: readonly string[] = []) =>
+      postJson<ProductAnswer>('/api/products', { name, repositories }),
+    renameProduct: (id: number, name: string) => postJson<ProductAnswer>(`/api/products/${id}/name`, { name }),
+    setProductRepository: (id: number, repository: string, member: boolean) =>
+      postJson<ProductAnswer>(`/api/products/${id}/repositories`, { repository, member }),
+    mergeProduct: (id: number, body: ProductMergeBody) => postJson<ProductAnswer>(`/api/products/${id}/merge`, body),
+    setProductSources: (id: number, body: ProductSourcesBody) => postJson<ProductAnswer>(`/api/products/${id}/sources`, body),
+    assignProgrammeProduct: (slug: string, product: number) =>
+      postJson<ProgrammeProductAnswer>(`/api/programmes/${encodeURIComponent(slug)}/product`, { product }),
     /** The hierarchy settings (D-8184): `GET /api/hierarchy`, `POST /api/projects/:project/hierarchy` (the stored settings), and
      *  `POST /api/hierarchy/owner` (one coordinator for every project). */
     hierarchy: () => getJson<HierarchyAnswer>('/api/hierarchy'),
@@ -1233,6 +1246,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     setDefaultFlow: async (flowId: number | null): Promise<{ ok: true; defaultFlowId: number | null }> => (await request('/api/flows/default', {
       method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ flowId }),
     })).json() as Promise<{ ok: true; defaultFlowId: number | null }>,
+    /** Kit wave 18: hide a template from the Flows list, or show it again. Answers the ids now hidden; a refusal rejects with `ApiError`. */
+    setFlowTemplateHidden: async (template: string, hidden: boolean): Promise<FlowTemplateHiddenAnswer> => (await request('/api/flows/templates/hidden', {
+      method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ template, hidden }),
+    })).json() as Promise<FlowTemplateHiddenAnswer>,
     getFace: () => getJson<FaceAnswer>('/api/face'),
     /** `POST /api/face` `{ character }`: answers the row; a refusal (400 `bad-request`) rejects with `ApiError`. */
     setFace: (character: CharacterName) => postJson<FaceAnswer>('/api/face', { character }),

@@ -12,13 +12,18 @@
 // Tickets bar, its folded "Done when" the goals panel's definition of done.
 //
 // The links are given, as they were to the card: `runHref` and `itemHref` are functions of an id, `epicHref` the epic's page.
+//
+// PROGRAMME CONSOLE C5 (spec 2026-12-15 §5.3, §5.3a). With `onOpenRun`, a ticket's current run is a live chip (its run state, its
+// worker's state and its last move, `chips`) that opens the run drawer; with `onOpenBrief`, a ticket's name opens the ticket (its
+// Linear issue, else its brief). A ticket, a checkpoint and an epic each carry a badge per open operator item that blocks it or a
+// node under it (`blockingItemsOf`). Every decision is `liveChipWords.ts`'.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Button, TextInput, TextLink, cn, useNow } from '@overlord/ui';
+import { Button, TEXT_LINK, TextInput, TextLink, cn, useNow } from '@overlord/ui';
 import type { WorkItemView, WorkMapView } from '../../../shared/plan';
 import { inAppClick } from '../fleet/settingsText';
 import {
   CHECKPOINT_KIND_WORD, LAST_RUN_FAILED, NOTES, NOT_IN_PHASE_WORD, OPEN_EPIC, OPEN_IN_LINEAR, beforePlanLine, carriedTargetsOf,
-  carriedWords, doneOnWords, evidenceWord, foldLabel, headline, initiativeNote, itemLinkWord, movedWords, outstandingLine,
+  carriedWords, doneOnWords, evidenceWord, foldLabel, headline, initiativeNote, movedWords, outstandingLine,
   phaseHeading, phaseLine, readFailedNote, runLinkWord, sourceLine, statusWord, unreadableNote, untitledWords, wholeEpicLine, WORK_TITLE,
 } from './workMapWords';
 import {
@@ -33,6 +38,12 @@ import {
 import { foldsFor, rememberFold } from './workTreeFolds';
 import { doneWhenSourceOf, heldViewOf, type DoneWhenSource, type WorkMapRead } from './workRead';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
+import { openExternal } from '../lib/markdown';
+import type { BriefTarget } from './BriefDrawer';
+import type { DrawerTicket } from './RunDrawer';
+import {
+  blockingBadgeWords, blockingItemsOf, chipLabel, chipParts, ticketNameLabel, ticketTargetOf, WORKER_STATE_TONE, type LiveChip,
+} from './liveChipWords';
 import './programmeWork.css';
 
 /** What the goals panel needs from the work map: its two figures, the definition of done, the project count and, for the no-plan
@@ -57,6 +68,12 @@ export interface WorkMapTabProps {
   /** The key documents panel (`ProgrammeDocsPanel`, wave 239), drawn by the screen, which holds its read; the slot stays hidden
    *  and empty without it. */
   documents?: ReactNode;
+  /** Programme console C5: the live chip of each run the runs frame holds (`liveChipOf`), by run id. */
+  chips?: ReadonlyMap<number, LiveChip>;
+  /** Opens the run drawer from a ticket's chip; absent, the run pill links the run page as before. */
+  onOpenRun?: (runId: number, ticket: DrawerTicket | null) => void;
+  /** Opens a ticket's brief from its name when no Linear issue can be opened; absent, the name is text. */
+  onOpenBrief?: (target: BriefTarget) => void;
 }
 
 const NO_FILTER: TreeFilter = { state: 'all', text: '' };
@@ -81,6 +98,48 @@ interface Ctx {
   readonly itemHref: WorkMapTabProps['itemHref'];
   readonly epicHref: WorkMapTabProps['epicHref'];
   readonly carriedTo: (phaseKey: string) => readonly number[];
+  readonly chips: ReadonlyMap<number, LiveChip>;
+  readonly onOpenRun: WorkMapTabProps['onOpenRun'];
+  readonly onOpenBrief: WorkMapTabProps['onOpenBrief'];
+}
+
+const NO_CHIPS: ReadonlyMap<number, LiveChip> = new Map();
+
+/** One badge per open operator item, each linking to its item where the page can open it (C5). */
+function Badges({ ids, ctx }: { ids: readonly number[]; ctx: Ctx }): ReactNode {
+  if (ids.length === 0) return null;
+  return (
+    <span className="pw-pills pw-badges" data-blocking={ids.join(' ')}>
+      {ids.map((id) => {
+        const href = ctx.itemHref(id);
+        const label = <span className="pw-run-label" data-tone="warning">{blockingBadgeWords(id)}</span>;
+        return href === null
+          ? <span key={id} className="pw-badge">{label}</span>
+          : <a key={id} href={href} onClick={inAppClick(href)} className={cn(GHOST_ANCHOR, 'pw-run pw-badge')}>{label}</a>;
+      })}
+    </span>
+  );
+}
+/** The items under a group: each ticket's own. */
+const itemsOfTickets = (tickets: readonly TreeTicket[]): number[][] => tickets.map((t) => t.item.itemIds);
+
+/** A ticket's name (C5): the Linear issue in a new tab, or a control that opens its brief; text when the screen gave no opener. */
+function TicketName({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
+  const it = t.item;
+  const title = it.title ?? untitledWords(it);
+  if (ctx.onOpenBrief === undefined) return <span className="wk-ticket-title">{title}</span>;
+  const open = ctx.onOpenBrief;
+  const target = ticketTargetOf(t.ticket);
+  if (target.kind === 'linear') {
+    const url = target.url;
+    return <TextLink href={url} onClick={(e) => openExternal(e, url)} className="wk-ticket-link" aria-label={ticketNameLabel(it.key, target)}>{title}</TextLink>;
+  }
+  return (
+    <button type="button" className={cn(TEXT_LINK, 'wk-ticket-name')} aria-label={ticketNameLabel(it.key, target)}
+      onClick={() => open({
+        key: it.key, title, epic: it.epic?.title ?? null, checkpoint: t.ticket?.checkpoint ?? null, runId: it.runId, note: target.note,
+      })}>{title}</button>
+  );
 }
 
 /** The fold control of a row: the whole head is one button (44 px tall), with the state the row's region is in. `aria-controls`
@@ -112,11 +171,9 @@ function TicketFacts({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
       {t.carriedOut && <Fact>{carriedWords.now(it.status)}</Fact>}
       {it.reason !== null && it.reason !== '' && <Fact>{it.reason}</Fact>}
       {here?.carriedFrom.map((f) => <Fact key={f.key}>{carriedWords.from(f)}</Fact>)}
-      {typeof it.lastMoveAt === 'number' && it.runId !== null && <Fact>{movedWords(it.lastMoveAt, ctx.now)}</Fact>}
-      {it.itemIds.map((id) => {
-        const href = ctx.itemHref(id);
-        return <Fact key={id}>{href === null ? itemLinkWord(id) : <Link href={href}>{itemLinkWord(id)}</Link>}</Fact>;
-      })}
+      {/* C5: the live chip says the last move when it holds one, so the fact is not said twice. */}
+      {typeof it.lastMoveAt === 'number' && it.runId !== null && !(ctx.onOpenRun !== undefined && typeof ctx.chips.get(it.runId)?.lastMoveAt === 'number')
+        && <Fact>{movedWords(it.lastMoveAt, ctx.now)}</Fact>}
       {it.status === 'done' && it.doneAt !== null && <Fact>{doneOnWords(it.doneAt)}</Fact>}
     </span>
   );
@@ -133,7 +190,7 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
       <span className="wk-status"><StatePill word={word} label={t.carriedOut ? carriedWords.status : statusWord(it.status)} /></span>
       <span className="wk-what">
         <span className="pw-key">{it.key}</span>
-        <span className="wk-ticket-title">{it.title ?? untitledWords(it)}</span>
+        <TicketName t={t} ctx={ctx} />
         {running && <span className="pw-running">{RUNNING_MARK}</span>}
         {t.ticket !== null && t.ticket.project !== '' && <span className="pw-project">{t.ticket.project}</span>}
         {t.ticket?.identifier != null && (t.ticket.url !== null
@@ -142,9 +199,25 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
         {sync !== null && <span className="pw-sync">{sync}</span>}
       </span>
       <TicketFacts t={t} ctx={ctx} />
+      <Badges ids={blockingItemsOf(it.itemIds, [])} ctx={ctx} />
       {t.pills.length > 0 && (
         <span className="pw-pills">
           {t.pills.map((p) => {
+            // C5: the ticket's current run is its live chip, opening the run drawer, when the screen gave a drawer.
+            const chip = ctx.chips.get(p.runId);
+            const openRun = ctx.onOpenRun;
+            if (openRun !== undefined && p.runId === it.runId) {
+              const parts = chip === undefined ? [pillWords(p)] : chipParts(chip, ctx.now);
+              return (
+                <Button key={p.runId} variant="ghost" size="fit" className="pw-chip" data-chip={p.runId}
+                  aria-label={chipLabel(p.runId, parts)}
+                  onClick={() => openRun(p.runId, { key: it.key, title: it.title ?? untitledWords(it), state: t.ticket?.state ?? null })}>
+                  <span data-tone={toneOf(chip?.state ?? p.state ?? 'unknown')} className="pw-run-label">{parts[0]}</span>
+                  {chip !== undefined && <span data-tone={toneOf(WORKER_STATE_TONE[chip.worker])} className="pw-run-label" data-worker={chip.worker}>{parts[1]}</span>}
+                  {chip !== undefined && parts[2] !== undefined && <span className="pw-run-label">{parts[2]}</span>}
+                </Button>
+              );
+            }
             // A run pill is a stand-alone control, so it is built as the Waiting card's ghost anchors are (`GHOST_ANCHOR`): the
             // ghost button's tap floor, focus ring and hover, never an inline text link (review 4952 F5).
             const href = ctx.runHref(p.runId);
@@ -228,6 +301,7 @@ function GroupRow({ g, ctx, showOther }: { g: TreeGroup; ctx: Ctx; showOther: bo
           <span className="pw-right" title={exactWhen(cp.metAt)}>{metAgoWords(cp.metAt, ctx.now)}</span>
         )}
         {cp !== null && cp.url !== null && <TextLink href={cp.url} className="pw-aside">{OPEN_IN_LINEAR}</TextLink>}
+        {cp !== null && <Badges ids={blockingItemsOf(cp.itemId === undefined ? [] : [cp.itemId], itemsOfTickets(g.tickets))} ctx={ctx} />}
       </div>
       {cp !== null && <Evidence g={g} ctx={ctx} />}
       {open && <div id={regionId}><Tickets tickets={g.tickets} ctx={ctx} foldKey={`done:${g.rowKey}`} /></div>}
@@ -259,6 +333,7 @@ function EpicRow({ e, ctx }: { e: TreeEpic; ctx: Ctx }): ReactNode {
           <span className="pw-minibar" aria-hidden="true"><span className="pw-minifill" style={{ inlineSize: `${total === 0 ? 0 : (100 * done) / total}%` }} /></span>
           <span className="pw-figures">{epicFigures(done, total)}</span>
         </span>
+        <Badges ids={blockingItemsOf([], e.groups.flatMap((g) => [...(g.checkpoint?.itemId === undefined ? [] : [[g.checkpoint.itemId]]), ...itemsOfTickets(g.tickets)]))} ctx={ctx} />
       </div>
       <p className="pw-sub">
         {e.plan !== null && e.plan.project !== '' && <span className="pw-project">{e.plan.project}</span>}
@@ -418,9 +493,9 @@ function useFolds(slug: string): { stored: ReadonlyMap<string, boolean>; toggle:
   return { stored, toggle };
 }
 
-function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref }: {
+function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref, chips, onOpenRun, onOpenBrief }: {
   slug: string; view: WorkMapView; plan: Parameters<typeof workTreeOf>[1]; readAt: number;
-} & Pick<WorkMapTabProps, 'runs' | 'runHref' | 'itemHref' | 'epicHref'>): ReactNode {
+} & Pick<WorkMapTabProps, 'runs' | 'runHref' | 'itemHref' | 'epicHref' | 'chips' | 'onOpenRun' | 'onOpenBrief'>): ReactNode {
   const now = useNow(30_000);
   const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
   const tree = useMemo(() => workTreeOf(view, plan, runs), [view, plan, runs]);
@@ -435,6 +510,7 @@ function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref }: {
     toggle: (k) => toggle(k, isOpenRow(k, initial, stored)),
     runHref, itemHref, epicHref,
     carriedTo: (k) => carried.get(k) ?? [],
+    chips: chips ?? NO_CHIPS, onOpenRun, onOpenBrief,
   };
   // The first started ticket is scrolled into view once on arrival (per programme), never again on a re-read.
   const scrolled = useRef<string | null>(null);
@@ -486,7 +562,7 @@ export function goalsFiguresOf(view: WorkMapView, plan: Parameters<typeof projec
   return { progress: progressOf(view), doneWhen: view.doneWhen, projects: projectCountOf(plan), runsHeadline: view.source === 'runs' ? headline(view) : null };
 }
 
-export function WorkMapTab({ slug, read, runs, runHref, itemHref, epicHref, goals, documents }: WorkMapTabProps): ReactNode {
+export function WorkMapTab({ slug, read, runs, runHref, itemHref, epicHref, goals, documents, chips, onOpenRun, onOpenBrief }: WorkMapTabProps): ReactNode {
   const card = read.state === 'card' ? read : null;
   // `{ unreadable }` is the server's word, `{ readFailed }` the page's: each draws the note over the last view the page holds.
   const work = card?.answer ?? null;
@@ -504,7 +580,8 @@ export function WorkMapTab({ slug, read, runs, runHref, itemHref, epicHref, goal
       {read.state === 'absent' && <p className="wk-note">{WORK_MAP_NEEDS_SERVER}</p>}
       {note !== null && <p className="wk-note wk-unreadable" role="alert">{note}</p>}
       {view !== null && card !== null && (
-        <Body slug={slug} view={view} plan={plan} readAt={card.readAt} runs={runs} runHref={runHref} itemHref={itemHref} epicHref={epicHref} />
+        <Body slug={slug} view={view} plan={plan} readAt={card.readAt} runs={runs} runHref={runHref} itemHref={itemHref} epicHref={epicHref}
+          chips={chips} onOpenRun={onOpenRun} onOpenBrief={onOpenBrief} />
       )}
     </div>
   );

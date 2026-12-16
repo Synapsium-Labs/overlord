@@ -5750,10 +5750,10 @@ export type ProgramSlugShape =
 /** Shape every HTTP programme ingress once before it can reach {@link ledgerPath}. */
 export const shapeProgramSlug = (raw: string): ProgramSlugShape => {
   const slug = raw.trim();
-  if (!/^[A-Za-z0-9_-]+$/.test(slug)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(slug) || slug === 'all') {   // `all` is the console's every-programme scope (design 2026-12-15 §5.6)
     return {
       ok: false,
-      detail: 'program must contain only letters, numbers, underscores, and hyphens',
+      detail: slug === 'all' ? "program must not be 'all', the console's every-programme scope" : 'program must contain only letters, numbers, underscores, and hyphens',
     };
   }
   if (slug.length > PROGRAM_SLUG_MAX_CHARS) {
@@ -7331,7 +7331,7 @@ export interface RunRecordEvent {
 
 /** `GET /api/runs/:id/record`'s answer (D-8071, §11.5). `events` are newest first, at most 200; `olderEvents` counts the
  *  rest. `reviewedBy` is the runs that review this one. */
-export interface RunRecordAnswer {
+export interface RunRecordAnswer extends RunRecordMailFacts {   // programme console C5: `brief` and `lastReport` (shared/runWorker.ts)
   ok: true;
   run: RunSummary;
   events: RunRecordEvent[];
@@ -7341,7 +7341,7 @@ export interface RunRecordAnswer {
   calls?: CallView[];
 }
 
-export interface RunSummary {
+export interface RunSummary extends RunStallEscalationField {   // programme console C5: `stallEscalation` (shared/runWorker.ts)
   id: number;
   program: string;              // slug
   programTitle: string;
@@ -7596,13 +7596,7 @@ export interface RunSummary {
   workerLastTurn?: RunWorkerTurn;
 }
 
-/** D-8285: a run worker's last turn, from its turn marker: `working` (a turn open since `startedAt`), `done` (its last Stop
- *  at `endedAt`) or `failed` (a turn that ended on a StopFailure at `endedAt`). Either time is null when the marker has none. */
-export interface RunWorkerTurn {
-  readonly state: 'working' | 'done' | 'failed';
-  readonly startedAt: number | null;
-  readonly endedAt: number | null;
-}
+// `RunWorkerTurn` (D-8285) moved to `shared/runWorker.ts` with the other facts of a run's worker (programme console C5).
 
 /** `GET /api/runs`'s paged answer: `nextBefore` asks for the next page of older terminal runs and is absent when none remain. */
 export interface RunsPageAnswer { runs: RunSummary[]; nextBefore?: number }
@@ -14733,6 +14727,7 @@ export interface CallRecordAnswer { ok: true; id: number; class: CoordCallClass;
 // ── the test box connect routes (test box connect spec §2.1, §2.6, §2.10; plan TC12, D-8166) ───────────────────────────
 import type { TestboxAct, TestboxActOutcome, TestboxAdminCode, TestboxAdminStatus, TestboxSettingChange } from './testbox-admin.js';
 import type { TeamCandidateWire, TeamLinkWire } from './linking.js';
+import type { RunRecordMailFacts, RunStallEscalationField, RunWorkerTurn } from './runWorker.js';
 
 /** The cap word `ccd caps` prints when THIS copy of ccd carries the test box connect surface (the `testbox-admin` verb's
  *  host). The two routes ask the account gate for it; a fleet that does not print it answers `unsupported`. */

@@ -279,6 +279,21 @@ export function linkingOf(db: DatabaseSync, project: string): ProjectLinkingWire
   return wireOf(row);
 }
 
+/** THE ONE RESOLVER OF A PROGRAMME'S TRACKER FACTS (Projects P2, call P-b; D-9814): `project`'s facts with the tracker facts
+ *  (the Linear team, its workspace, how the team was linked and the candidates, the initiatives switch, the Linear owner and
+ *  team ownership) taken from `trackerRepository`, the repository whose Linear team the programme's project keeps. The
+ *  repository's own facts (its override, visibility, slug, template, and so the mode) stay `project`'s. A null tracker
+ *  repository, or `project` itself, is `linkingOf`, byte for byte. Callers ask `CoordStore#linkingFor` with a programme. */
+export function linkingFor(db: DatabaseSync, project: string, trackerRepository: string | null): ProjectLinkingWire {
+  const own = linkingOf(db, project);
+  if (trackerRepository === null || trackerRepository === project) return own;
+  const t = linkingOf(db, trackerRepository);
+  return {
+    ...own, teamKey: t.teamKey, initiatives: t.initiatives, linearOwner: t.linearOwner, ownsTeam: t.ownsTeam,
+    teamLink: t.teamLink ?? null, teamCandidates: t.teamCandidates ?? [], teamWorkspace: t.teamWorkspace ?? null,
+  };
+}
+
 /** Every stored project's facts in one query. */
 export function linkingAll(db: DatabaseSync): Map<string, ProjectLinkingWire> {
   const rows = db.prepare(`SELECT ${COLUMNS} FROM project_linking`).all() as unknown as Row[];

@@ -4,15 +4,18 @@
 // every control at the tap floor on both axes, and the header row only where the panel is wide enough for the table. A second
 // case times the tab with 200 runs (12 live, 4 of them reviews, and 188 closed over four `find` pages): the mount, opening
 // Finished and each Show more, with a long-task observer. A third presses Show more with the keyboard past every page boundary and
-// follows the focus (review 5045 F5). Names are neutral.
+// follows the focus (review 5045 F5). A fourth lays the panel out at a window wide enough for its wide branch, which none of the
+// three widths reaches (desktop polish completion plan task 6b). Names are neutral.
 //
 //   CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/programme-runs-tab.browser.test.ts
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import path from 'node:path';
 import { chromium, type Browser, type BrowserContext } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@overlord/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type DistServer } from './app';
 import { expectStampedTheme } from './stampedTheme';
+import { RUN_COLUMNS } from '../src/ledgers/runsClaimsWords';
 
 const NOW = Date.now();
 const MIN = 60_000;
@@ -265,6 +268,98 @@ for (const width of [1280, 390] as const) {
       }
     });
   });
+}
+
+// THE WIDE BRANCH (desktop polish completion plan task 6b). The header row and the grid of columns are drawn only once the Runs
+// panel is at least 64rem wide (a container query on the panel, not the window), and the window widths above never give the panel
+// that much room beside the console's own rail, so the wide branch was never laid out in a case. This window is chosen to cross the
+// threshold, and the case first proves that it does, so it can never pass on the stacked branch. It then measures what the branch
+// is for: the header row drawn with its nine column names, one track per column in every row's cells, each row's cells starting
+// where the header's columns start, no stacked label shown, and nothing scrolling sideways. A nested review is checked only for
+// its indent (greater than zero), not for the alignment of its columns. `CCRC_SHOTS=<a directory>` keeps one picture per skin and palette of the panel with Finished open.
+const WIDE = 1600;
+for (const skin of SKINS) {
+  for (const theme of THEMES) {
+    describe(`the Runs panel's wide layout, ${skin} ${theme} at ${WIDE}px`, () => {
+      it('crosses the panel threshold and lines every row\'s cells up under the header row\'s nine columns', async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin, theme, width: WIDE }, FIXTURE);
+        try {
+          await routeTab(ctx);
+          await page.clock.setFixedTime(NOW);
+          await page.goto(`${server!.origin}/programmes/prog-a`);
+          await expectStampedTheme(page, theme);
+          await page.getByRole('tab', { name: /^Runs & claims/ }).click();
+          await page.locator('[data-testid="programme-runs"] li.prc-row').first().waitFor({ timeout: 30_000 });
+          await page.locator('[data-testid="programme-runs"] .prc-fold').click();
+          await page.locator('.prc-fold-body li.prc-row').first().waitFor({ timeout: 30_000 });
+          const m = await page.evaluate(() => {
+            const runs = document.querySelector<HTMLElement>('[data-testid="programme-runs"]')!;
+            const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize);
+            const lefts = (el: Element): number[] => [...el.children].map((c) => Math.round(c.getBoundingClientRect().left));
+            const headers = [...runs.querySelectorAll<HTMLElement>('.prc-header')];
+            const rows = [...runs.querySelectorAll<HTMLElement>('li.prc-row')].map((li) => {
+              const cells = li.querySelector<HTMLElement>('.prc-cells')!;
+              const box = li.getBoundingClientRect();
+              return {
+                run: li.dataset['run'], nested: li.dataset['nested'] === 'true',
+                indent: Math.round(box.left - li.parentElement!.getBoundingClientRect().left),
+                tracks: getComputedStyle(cells).gridTemplateColumns.split(' ').length,
+                lefts: lefts(cells), cols: [...cells.children].map((c) => (c as HTMLElement).dataset['col']),
+                overflow: li.scrollWidth - li.clientWidth, right: box.right,
+                labels: [...li.querySelectorAll<HTMLElement>('.prc-label')].filter((l) => getComputedStyle(l).display !== 'none').length,
+              };
+            });
+            return {
+              vw: innerWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              panel: runs.getBoundingClientRect().width, threshold: 64 * remPx,
+              headers: headers.map((h) => ({
+                shown: getComputedStyle(h).display !== 'none', tracks: getComputedStyle(h).gridTemplateColumns.split(' ').length,
+                lefts: lefts(h), words: [...h.children].map((c) => c.textContent), cols: [...h.children].map((c) => (c as HTMLElement).dataset['col']),
+              })),
+              rows,
+            };
+          });
+          const shots = process.env['CCRC_SHOTS'];
+          if (shots) {
+            // After the measurement: a window tall enough for the whole panel, so the console's sticky bar never lies across it.
+            await page.setViewportSize({ width: WIDE, height: 3_200 });
+            await page.locator('[data-testid="programme-runs"]').screenshot({ path: path.join(shots, `runs-wide-${skin}-${theme}-${WIDE}.png`) });
+          }
+          expect(m.panel, 'the Runs panel crosses its own 64rem threshold at this window').toBeGreaterThanOrEqual(m.threshold);
+          expect(m.page, 'no sideways page scroll').toBeLessThanOrEqual(0);
+          expect(m.headers.length, 'a header row over the live rows and one over Finished').toBe(2);
+          const columns = Object.values(RUN_COLUMNS);
+          for (const h of m.headers) {
+            expect(h.shown, 'the header row is drawn').toBe(true);
+            expect(h.tracks, 'the header row lays its names out on nine tracks').toBe(columns.length);
+            expect(h.words, 'the header names every column, in order').toEqual(columns);
+          }
+          const header = m.headers[0]!;
+          // The header carries no border and the rows a 1px one, so a cell may start a pixel or two past its column's name.
+          const nearly = (a: number, b: number): boolean => Math.abs(a - b) <= 2;
+          expect(m.rows.length, 'live rows and the first Finished rows are drawn').toBeGreaterThan(20);
+          expect(m.rows.some((r) => r.nested), 'a review nested under its work run is among them').toBe(true);
+          for (const r of m.rows) {
+            expect(r.tracks, `run ${r.run}: nine tracks`).toBe(columns.length);
+            expect(r.cols, `run ${r.run}: the cells in the header's order`).toEqual(header.cols);
+            expect(r.labels, `run ${r.run}: no stacked label shown`).toBe(0);
+            expect(r.overflow, `run ${r.run}: fits its box`).toBeLessThanOrEqual(1);
+            expect(r.right, `run ${r.run}: ends inside the window`).toBeLessThanOrEqual(m.vw + 1);
+            if (r.nested) {
+              expect(r.indent, `run ${r.run}: a nested review is indented`).toBeGreaterThan(0);
+              continue;
+            }
+            r.lefts.forEach((left, i) => {
+              expect(nearly(left, header.lefts[i]!), `run ${r.run}: the ${r.cols[i]} cell starts under its column (${left} against ${header.lefts[i]})`).toBe(true);
+            });
+          }
+          expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      });
+    });
+  }
 }
 
 // Show more with the keyboard (review 5045 F5): Enter on the focused button draws the next rows; across each `find` page boundary

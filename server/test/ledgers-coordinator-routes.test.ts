@@ -203,7 +203,7 @@ describe('POST /api/programmes/:slug/items (plan PL3)', () => {
     const r = await rig(['lane-a']);
     const id = await raise(r, { neededBy: 'blocking', soonLabel: null, runId: r.runA });
     expect(r.sent).toHaveLength(1);
-    const soon = await raise(r, { runId: r.runA });
+    const soon = await raise(r, { runId: r.runA, title: 'Turn on the other setting' });
     expect((await post(r, `/api/items/${soon}/blocking`, { ...as(), blocking: true })).statusCode).toBe(200);
     expect(r.sent.map((p) => p.tag)).toEqual([`item-${id}`, `item-${soon}`]);
     // The feed record is a `coord` notice with no session (review 1332 F4), not a `run` one.
@@ -250,7 +250,7 @@ describe('POST /api/programmes/:slug/items (plan PL3)', () => {
   it('accepts a decide item with two to six options, and a secret item with a slot', async () => {
     const r = await rig();
     const d = await raise(r, { kind: 'decide', options: ['yes', 'no'], ...RECOMMEND });
-    const s = await raise(r, { kind: 'secret', secretSlot: 'npm-token' });
+    const s = await raise(r, { kind: 'secret', secretSlot: 'npm-token', title: 'Paste the token' });
     expect(r.coord.itemById(d)).toMatchObject({ kind: 'decide', options: ['yes', 'no'] });
     expect(r.coord.itemById(s)).toMatchObject({ kind: 'secret', secretSlot: 'npm-token', options: null });
   });
@@ -366,7 +366,7 @@ describe('a decide item names the option its raiser recommends, and why (plan PL
     const r = await rig();
     const id = await raise(r, { ...DECIDE, recommended: 0, recommendedWhy: 'x'.repeat(RECOMMEND_WHY_MAX) });
     expect(r.coord.itemById(id)?.recommendedWhy).toBe('x'.repeat(RECOMMEND_WHY_MAX));
-    const trimmed = await raise(r, { ...DECIDE, recommended: 1, recommendedWhy: '  Keeping the order is cheaper.  ' });
+    const trimmed = await raise(r, { ...DECIDE, title: 'Order the wave again', recommended: 1, recommendedWhy: '  Keeping the order is cheaper.  ' });
     expect(r.coord.itemById(trimmed)?.recommendedWhy).toBe('Keeping the order is cheaper.');
   });
 
@@ -376,12 +376,26 @@ describe('a decide item names the option its raiser recommends, and why (plan PL
     expect(r.coord.itemById(id)).toMatchObject({ recommended: null, recommendedWhy: null });
   });
 
+  // D-9769: a decide item that leaves its recommendation out is refused by the raise's decider, with its own word and a remedy
+  // (`itemRaisePolicy.ts`, rule 1); a malformed one is still `bad-request`, below.
   it.each([
     ['a decide item without a recommendation', {}],
     ['a decide item with reasons and no option named', { recommendedWhy: 'Because.' }],
     ['a decide item naming an option and no reasons', { recommended: 0 }],
     ['a decide item with blank reasons', { recommended: 0, recommendedWhy: '   ' }],
     ['a decide item with null for both', { recommended: null, recommendedWhy: null }],
+  ])('refuses %s with decide-needs-recommendation and writes nothing', async (_name, over) => {
+    const r = await rig();
+    const res = await post(r, '/api/programmes/prog-a/items', { ...as(), ...RAISE, ...DECIDE, ...over });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toMatchObject({
+      ok: false, error: 'decide-needs-recommendation', detail: expect.stringMatching(/recommend/), remedy: expect.stringMatching(/calls record/),
+    });
+    expect(r.coord.itemsFor('prog-a', Date.now()).open).toEqual([]);
+    expect(r.waiting()).toBe(0);
+  });
+
+  it.each([
     ['a recommendation naming no listed option (one past the last)', { recommended: 3, recommendedWhy: 'Because.' }],
     ['a recommendation naming no listed option (negative)', { recommended: -1, recommendedWhy: 'Because.' }],
     ['a recommendation that is not a whole number', { recommended: 1.5, recommendedWhy: 'Because.' }],
@@ -1032,7 +1046,7 @@ describe('the class a raise states (the ask list, Task 4)', () => {
     const r = await rig();
     expect(classOf(r, await raise(r, { ...DECIDE, operatorClass: 'O3' }))).toEqual({ operatorClass: 'O3', classProof: null });
     r.coord.setLaneArm('ask-class', 'live', 2);
-    expect(classOf(r, await raise(r, { ...DECIDE, operatorClass: 'O1' }))).toEqual({ operatorClass: 'O1', classProof: null });
+    expect(classOf(r, await raise(r, { ...DECIDE, title: 'Publish the release', operatorClass: 'O1' }))).toEqual({ operatorClass: 'O1', classProof: null });
   });
 
   it('R4: O8 with no reservedBy is refused needs-reservation, in shadow too', async () => {
@@ -1166,5 +1180,67 @@ describe('the class a raise states (the ask list, Task 4)', () => {
       const r = await rig();
       await refused(r, { kind: 'secret', secretSlot: 'npm-token-c', operatorClass: 'none', effect: 'pick-option' }, 'bad-class');
     });
+  });
+});
+
+// D-9769: the raise refuses an ask the operator does not need (the operator ruled "refuse" on 2026-12-15), through the door:
+// each refusal answers its word, a detail and a remedy, and writes and emits nothing. The decider's own cases are in
+// `item-raise-policy.test.ts`.
+describe('the raise refuses an ask the operator does not need (D-9769)', () => {
+  const SPEC = 'docs/superpowers/specs/2026-10-31-x-design.md';
+  const pin = async (r: Rig): Promise<void> => {
+    const res = await post(r, '/api/programmes/prog-a/spec', {
+      ...as(), specPath: SPEC, inShort: 'Ship the reader to every box.', doneWhen: ['Every box answers a search within two seconds.', 'It survives a restart.'],
+    });
+    expect(res.statusCode, res.body).toBe(200);
+  };
+  const refusedWith = async (r: Rig, over: Record<string, unknown>, error: string, status = 400) => {
+    const before = r.waiting();
+    const open = r.coord.itemsFor('prog-a', Date.now()).open.length;
+    const res = await post(r, '/api/programmes/prog-a/items', { ...as(), ...RAISE, ...over });
+    expect(res.statusCode, res.body).toBe(status);
+    expect(res.json()).toMatchObject({ ok: false, error, detail: expect.stringMatching(/\S/), remedy: expect.stringMatching(/\S/) });
+    expect(r.coord.itemsFor('prog-a', Date.now()).open).toHaveLength(open);
+    expect(r.waiting()).toBe(before);
+    return res.json() as { detail: string; remedy: string; id?: number };
+  };
+
+  it('an O3 item on a pinned programme cites a line of its goals, or is refused o3-needs-done-when', async () => {
+    const r = await rig();
+    await pin(r);
+    const { remedy } = await refusedWith(r, { operatorClass: 'O3', title: 'Amend the spec' }, 'o3-needs-done-when');
+    expect(remedy).toMatch(/big call recorded with ccrc-api calls record/);
+    await refusedWith(r, { operatorClass: 'O3', title: 'Amend the spec', doneWhenLine: 3 }, 'o3-needs-done-when');
+    const byLine = await raise(r, { operatorClass: 'O3', title: 'Drop the second goal', doneWhenLine: 2 });
+    const byQuote = await raise(r, { operatorClass: 'O3', title: 'Widen the reach', doneWhenLine: 'reader to every box' });
+    expect([r.coord.itemById(byLine)?.operatorClass, r.coord.itemById(byQuote)?.operatorClass]).toEqual(['O3', 'O3']);
+  });
+
+  it('doneWhenLine on another class, or in another shape, is bad-request', async () => {
+    const r = await rig();
+    for (const over of [{ operatorClass: 'O1', doneWhenLine: 1 }, { operatorClass: 'O3', doneWhenLine: 0 }, { doneWhenLine: 1 }]) {
+      const res = await post(r, '/api/programmes/prog-a/items', { ...as(), ...RAISE, ...over });
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.json()).toMatchObject({ error: 'bad-request', detail: expect.stringMatching(/doneWhenLine/) });
+    }
+  });
+
+  it('an item that says nothing is needed yet is refused nothing-needed-yet, unless it is O1, O2 or O4', async () => {
+    const r = await rig();
+    await refusedWith(r, { why: 'The wave landed. No action needed yet.' }, 'nothing-needed-yet');
+    await refusedWith(r, { title: 'FYI: the wave landed', operatorClass: 'O5' }, 'nothing-needed-yet');
+    const id = await raise(r, { why: 'No action needed yet; the release goes out at noon.', operatorClass: 'O1' });
+    expect(stateOf(r, id)).toBe('open');
+  });
+
+  it('a second item with the title of an open one is refused duplicate-item, naming it; so is one withdrawn today', async () => {
+    const r = await rig();
+    const first = await raise(r);
+    const dup = await refusedWith(r, { title: '  turn ON the setting!' }, 'duplicate-item', 409);
+    expect(dup.id).toBe(first);
+    expect(dup.remedy).toContain(`ccrc-api items withdraw ${first}`);
+    expect((await post(r, `/api/items/${first}/withdraw`, as())).statusCode).toBe(200);
+    expect((await refusedWith(r, {}, 'duplicate-item', 409)).id).toBe(first);
+    await raise(r, { title: 'Turn on the other setting' });
   });
 });

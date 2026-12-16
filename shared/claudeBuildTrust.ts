@@ -9,6 +9,7 @@
 // with, never a guess. The same file holds the queue's two pure choices (`unrecordedBuilds`, `nextCaptureJob`) and the
 // capture answer's one reader (`readBuildCaptureResult`), so the lane decides nothing of its own.
 import { compareClaudeVersions, isClaudeVersion } from './claudeVersion.js';
+import type { FleetRole } from './fleetRoles.js';
 import type { DeliveryBuildView } from './deliveryResult.js';
 
 // ── the record ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -330,9 +331,12 @@ export interface BuildCaptureJob {
   readonly build: string;
   /** Absent: a build-trust capture. `delivery`: one part of the paste delivery recipe (Desktop polish wave 178), named by
    *  `part`; its result is never a verdict and never touches a trust row. `frames` (Desktop polish wave 187): one part of the
-   *  box frames recipe, named the same way, its result never a verdict either. Additive: a job without either is a trust job. */
-  readonly recipe?: 'delivery' | 'frames';
+   *  box frames recipe, named the same way, its result never a verdict either. `own-lists` (Overlord own lists W2): one
+   *  surfaced role's lists capture, named by `role`, its result never a verdict either. `role` travels exactly with
+   *  `own-lists` and `part` exactly with `delivery` or `frames`. Additive: a job without a recipe is a trust job. */
+  readonly recipe?: 'delivery' | 'frames' | 'own-lists';
   readonly part?: number;
+  readonly role?: FleetRole;
 }
 
 /** A capture's answer as the box-side runner states it: the build, whether the replay tests passed, whether they proved

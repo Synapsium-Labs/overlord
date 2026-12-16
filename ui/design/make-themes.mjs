@@ -79,6 +79,8 @@ const toLch = (rgb) => {
   return [L, Math.hypot(a, b), Math.atan2(b, a)];
 };
 const fromLch = ([L, C, h]) => oklabToRgb([L, C * Math.cos(h), C * Math.sin(h)]);
+/** Euclidean distance in OKLab between two sRGB triples: about 0.02 is the least a reader notices, 0.1 is plainly another colour. */
+const oklabDistance = (a, b) => Math.hypot(...rgbToOklab(a).map((v, i) => v - rgbToOklab(b)[i]));
 const inGamut = (rgb) => rgb.every((v) => v >= -0.5 && v <= 255.5);
 
 /** Composite a translucent wash over a ground — so a "12% dead over surface"
@@ -108,7 +110,7 @@ const UNREACHABLE = [];
  *
  *  `hint` is the direction tried first, so a result stays on the side of the
  *  seed a reader expects when both sides work. */
-function fit(label, seedHex, groundHexes, floor, hint, margin = 0.15, fades = [], fadeGroundHexes = null) {
+function fit(label, seedHex, groundHexes, floor, hint, margin = 0.15, fades = [], fadeGroundHexes = null, apart = []) {
   const seed = hexToRgb(seedHex);
   const grounds = groundHexes.map(hexToRgb);
   // THE FADED CHECK HAS ITS OWN GROUNDS, because a faded mark is not rendered
@@ -132,8 +134,13 @@ function fit(label, seedHex, groundHexes, floor, hint, margin = 0.15, fades = []
   // Phosphor's own hand-tuned light theme sits at 3.18 here — inside the floor,
   // outside this margin — so a generator stricter than the gate would reject
   // the very palette the system shipped. Fades are held to the FLOOR.
+  // `apart` is a list of [hex, minimum OKLab distance] a result must also keep from colours already chosen (the step kinds,
+  // Kit wave 18: two kinds fitted from near seeds must not land on one colour). The distance is measured on the colour as it
+  // will ship, the candidate rounded to its hex, so a pair the fit calls 0.07 apart is 0.07 apart in the file (a pair once
+  // read 0.0698 there). The contrast checks stay on the unrounded colour, as they decide every other token.
   const ok = (rgb) =>
     grounds.every((g) => ratio(rgb, g) >= target)
+    && apart.every(([hex, d]) => oklabDistance(hexToRgb(rgbToHex(rgb)), hexToRgb(hex)) >= d)
     && fadeGrounds.every((g) =>
       fades.every((a) => ratio(g.map((c, i) => rgb[i] * a + c * (1 - a)), g) >= floor));
   if (ok(seed)) return rgbToHex(seed);
@@ -430,6 +437,22 @@ const SEEDS = [
 ];
 
 // ── derive one theme ────────────────────────────────────────────────────────
+/** Which seed hue each step kind draws from (Kit wave 18, D-9800). `:root` and `[data-theme='light']` are hand-tuned in the
+ *  same families, and pwa/design/contrast-check.mjs measures every palette's two pairs per kind. */
+const KIND_HUE = { instruction: 'blue', skill: 'violet', gate: 'attention', protocol: 'idle' };
+
+/** The least OKLab distance, on the shipped hex, between a kind's colour and any other kind's or any account's in a generated
+ *  palette. The test (pwa/test/kind-tokens.test.ts) holds the same floor. */
+const KIND_APART = 0.07;
+
+/** The distance a kind is kept from every hex `--status-*` value of its palette, tried first and stepped down by
+ *  KIND_STATUS_STEP to the largest that fits while the kind keeps its 3:1 on both grounds and its KIND_APART from accounts and
+ *  earlier kinds; never below KIND_STATUS_LEAST, and never an equal value. A palette that lands below KIND_STATUS_APART is
+ *  printed in the derivation notes (D-9805). */
+const KIND_STATUS_APART = 0.06;
+const KIND_STATUS_STEP = 0.005;
+const KIND_STATUS_LEAST = 0.03;
+
 function build(seed) {
   const { name, dark, page, surface, raised, sheet, well, ink, accent, hues } = seed;
   const up = dark ? 'up' : 'down';          // where legibility lies for INK
@@ -618,6 +641,53 @@ function build(seed) {
     const tint = over(hues[k], dark ? 0.18 : 0.16, surface);
     t[`--acct-${k}-tint`] = tint;
     t[`--acct-${k}`] = fit(`${name} acct-${k}`, hues[k], [tint, surface, page, ...ROW], 4.5, up, 0.3);
+  }
+
+  // Step kinds (Kit wave 18, D-9800): the flow diagram's swatch before a step's kind word. A non-text mark, so 3:1 on the
+  // two card grounds a step is drawn on. The hue is a seed hue of this palette, but the token is its own: a kind never takes
+  // an account's colour (each is fitted at least KIND_APART from every --acct-* of this palette), and never a status colour
+  // either (D-9805): gate and protocol draw from the attention and idle families by design (D-9800, plan Decision 5), so their
+  // seeds sit on those status hues, and the fit moves them off by lightness (then chroma). The kind word beside the swatch
+  // stays the primary cue.
+  // Each kind is also fitted at least KIND_APART from the kinds before it: two seeds close together (a palette whose blue and
+  // idle are one colour, or two near greys) once fitted to the very same hex, and a swatch that cannot tell two kinds apart
+  // is no swatch.
+  // Every distance here is measured on the shipped hex (fit rounds before it measures).
+  // THE STATUS VALUES are every `--status-*` of this palette that is a six-digit hex, the dots and the texts and the solid
+  // tints. `--status-dead-tint` is a color-mix(), a wash over whatever it sits on, not a colour a swatch can be confused with
+  // on its own, so it is skipped. They are asked for at KIND_STATUS_APART first; a palette that cannot give a kind that and
+  // its 3:1 steps down (see KIND_STATUS_APART). "Cannot" is read from the returned hex itself, never from fit's notes: fit
+  // answers its seed when nothing fits, so a trial's notes and refusals are dropped and the answer re-measured.
+  const acctColours = ['cyan', 'violet', 'blue', 'magenta', 'amber', 'green'].map((k) => t[`--acct-${k}`]);
+  const statusColours = Object.entries(t)
+    .filter(([token, value]) => token.startsWith('--status-') && /^#[0-9A-F]{6}$/.test(value));
+  const chosen = [];
+  for (const k of Object.keys(KIND_HUE)) {
+    const keep = [...chosen, ...acctColours].map((hex) => [hex, KIND_APART]);
+    let picked = null;
+    for (let d = KIND_STATUS_APART; d >= KIND_STATUS_LEAST - 1e-9 && !picked; d -= KIND_STATUS_STEP) {
+      const notes = NOTES.length, refusals = UNREACHABLE.length;
+      const hex = fit(`${name} kind-${k}`, hues[KIND_HUE[k]], [surface, raised], 3, up, 0.1, [], null,
+        [...keep, ...statusColours.map(([, hexOf]) => [hexOf, d])]);
+      const rgb = hexToRgb(hex);
+      const holds = [surface, raised].every((g) => ratio(rgb, hexToRgb(g)) >= 3)
+        && keep.every(([other, least]) => oklabDistance(rgb, hexToRgb(other)) >= least)
+        && statusColours.every(([, other]) => oklabDistance(rgb, hexToRgb(other)) >= d);
+      if (holds) picked = hex;
+      else { NOTES.length = notes; UNREACHABLE.length = refusals; }
+    }
+    if (!picked) {
+      UNREACHABLE.push(`${name} kind-${k}: no colour of ${hues[KIND_HUE[k]]}'s hue holds 3:1, ${KIND_APART} from the accounts and earlier kinds and ${KIND_STATUS_LEAST} from every status value`);
+      picked = hues[KIND_HUE[k]];
+    }
+    t[`--kind-${k}`] = picked;
+    chosen.push(picked);
+    for (const [token, hexOf] of statusColours) {
+      const gap = oklabDistance(hexToRgb(picked), hexToRgb(hexOf));
+      if (gap < KIND_STATUS_APART) {
+        NOTES.push(`${name} kind-${k} ${picked} / ${token} ${hexOf}: ${gap.toFixed(4)} apart, under ${KIND_STATUS_APART} (D-9805)`);
+      }
+    }
   }
 
   t['--limit-track'] = edge(0.03);

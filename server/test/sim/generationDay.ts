@@ -260,7 +260,8 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
       };
       // `run(id)` hydrates a run with its health (mail and review reads), which the lane never reads: each pass asks the
       // coordinator's two newest runs for their kind, state and programme only. Only the day writes `runs` (a wave's end,
-      // below, clears this), so a read is kept until then, and a seed costs about what it did before the acts.
+      // below, clears this), so a read is kept until then and adds nothing to a seed's cost. What a seed costs now, measured, is
+      // with `SEED_MS` in `generation-day.test.ts` (review 6070 F5).
       const runMemo = new Map<number, ReturnType<CoordStore['run']>>();
       // Wave 356: the Overlord's stand-in mints (below) run where the lane's own mints do, at step TWO's first read of the
       // cursor, after step ONE advanced the accumulators and before the walk; the beat arms this once a pass. Only the

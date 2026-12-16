@@ -193,6 +193,7 @@ import { readyListFor, unattendedBoundOf, unattendedCountOnlyStep, unattendedFil
 import { verdictsReadOf } from './coord/workMap.js';
 import { producedPass } from './coord/producedLane.js';
 import { createWorkerSeen, workerSeenOf, type WorkerSeen, type WorkerSeenBoard } from './coord/workerSeen.js';
+import { createStallEscalations, stallEscalationsOf, withStallEscalation, type StallEscalationBoard } from './coord/stallEscalation.js';
 import { runStuckPass } from './coord/runStuckPass.js';
 import { isUntoldNotice, untoldPass } from './coord/untold.js';
 import { casesPass } from './coord/casesLane.js';
@@ -1490,6 +1491,9 @@ export class FleetWatcher {
   /** D-8285: the worker heartbeat (`coord/workerSeen.ts`). The stall sweep's own marker read is its one writer; the run
    *  answers `withVerdicts` stamps read it (`withWorkerSeen`). */
   readonly workerSeen: WorkerSeenBoard = createWorkerSeen();
+  /** Programme console C5: the stall watch's escalations to the operator (`coord/stallEscalation.ts`), filled by the stall
+   *  sweep from the notices it already reads, stamped beside the heartbeat (`withStallEscalation`). */
+  readonly stallEscalations: StallEscalationBoard = createStallEscalations();
   private deadCoordinatorState = new Map<string, DeadCoordinatorEntry>();
   private deadCoordinatorBreakerState: DeadCoordinatorBreaker = { tripped: false };
   /** The breaker's memory: the members it holds with every first-dead instant they have carried, released only on evidence
@@ -3443,7 +3447,7 @@ export class FleetWatcher {
       // D-7334: each run's last move, in one read for the frame; a failed read leaves the field off (`withLastMoves`).
       // D-8071: the stuck verdict's fields, from the one in-memory reader (`withVerdicts`); an empty reader stamps nothing.
       // D-8285: the worker heartbeat, from the stall sweep's board (`withWorkerSeen`); an empty board stamps nothing.
-      runs = withWorkerSeen(this.workerSeen, withVerdicts(this.runVerdicts, withLastMoves(coord, withChildIds(coord, read.runs.map(toRunSummary), incarnationsOfSessions(coord, sessions), (c, d) => console.warn(`ccrc-server: emitRuns could not read the series of ${c} (${d}) — childIds absent for its runs`)), (d) => console.warn(`ccrc-server: emitRuns could not read the runs' last moves (${d}) — lastMoveAt absent this tick`))));
+      runs = withStallEscalation(this.stallEscalations, withWorkerSeen(this.workerSeen, withVerdicts(this.runVerdicts, withLastMoves(coord, withChildIds(coord, read.runs.map(toRunSummary), incarnationsOfSessions(coord, sessions), (c, d) => console.warn(`ccrc-server: emitRuns could not read the series of ${c} (${d}) — childIds absent for its runs`)), (d) => console.warn(`ccrc-server: emitRuns could not read the runs' last moves (${d}) — lastMoveAt absent this tick`)))));
     }
     catch (err) {
       console.warn(`ccrc-server: emitRuns failed (${err instanceof Error ? err.message : String(err)}) — one bad read must not kill the poll`);
@@ -7427,7 +7431,7 @@ export class FleetWatcher {
       const arming: StallArming = { ...r.arming, ...stallBusyClock(r.arming.mailMode, this.lastApplied, this.busySince) };
       // D-8285: a disabled watch reads no marker, so the heartbeat is cleared rather than left to age into a false quiet.
       this.providerRetry.begin(arming, r.levelSource);
-      if (arming.disabled) { this.workerSeen.replace(new Map()); return; }
+      if (arming.disabled) { this.workerSeen.replace(new Map()); this.stallEscalations.replace(new Map()); return; }
       const paused = names.includes(COORDINATOR_PAUSE_MARKER);
       let candidates: ReturnType<WatcherCoordPort['stallCandidates']>;
       try {
@@ -7470,6 +7474,7 @@ export class FleetWatcher {
         }
       }
       this.workerSeen.replace(seen);
+      this.stallEscalations.replace(stallEscalationsOf(uj.runs));
       for (const c of [...coordinators, ...ballOnly]) {
         try {
           await this.judgeStallCoordinator(store, c, sessions, tick, arming, paused, now, uj);

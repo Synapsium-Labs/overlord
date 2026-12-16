@@ -50,10 +50,12 @@ type LandingAnyWrite = LandingAuthorityWrite | LandingPauseWrite | LandingWithdr
 import type { LandingJournalPort, LandingJournalSnapshot } from './landingJournalPort.js';
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
-import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
+import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
+import { productOfProgramme, trackerRepositoryOf } from './productsStore.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
 import * as framesStore from './claudeBuildFramesStore.js';
+import * as ownListsStore from './claudeBuildOwnListsStore.js';
 import * as limitSamples from './limitSamplesStore.js';
 import * as namePool from './namePoolStore.js';
 import * as runTip from './runTipStore.js';
@@ -66,17 +68,18 @@ import type { DeliveryCaptureResult, DeliveryNotSent } from '../../../shared/del
 import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
+import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
 import type { CaseDue } from './practiceCases.js';
 import {
   advanceCursor, advanceObserved, answerRenewCall, appendNote, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
-  generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
+  degradeStaysOf, noteDegradeStay, generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
   putCheckpoint, putHandover, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, firstStartSince, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
   type CardReadInsert, type CardReadRead, type CursorAdvance, type CursorRead, type DueWrite, type SnapshotInsert,
   type GenExpect, type GenerationsRead, type MintInput, type MintResult, type StartInsert, type StartInsertResult, type StartRead, type StartsRead,
   type HandoverRead, type NoteByIdRead, type NoteInsert, type NotesRead, type StartLoadsInsertResult, type NewestStartLoadsRead, type StartLoadsReport,
-  type CheckpointInsert, type CheckpointRead, type CheckpointedEntryRead, type RenewCallKey, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
+  type CheckpointInsert, type CheckpointRead, type CheckpointedEntryRead, type DegradeStayRow, type DegradeStaysRead, type RenewCallKey, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
 } from '../continuity/continuityStore.js';
 import * as timers from '../continuity/continuityStore.js';
 import * as probes from '../continuity/continuityStore.js';
@@ -4737,6 +4740,9 @@ export class CoordStore {
   deleteFlow(id: number): ReturnType<typeof flows.deleteFlow> { return flows.deleteFlow(this.db, id); }
   readDefaultFlow(): number | null { return flows.readDefaultFlow(this.db); }
   setDefaultFlow(id: number | null): ReturnType<typeof flows.setDefaultFlow> { return flows.setDefaultFlow(this.db, id); }
+  // Kit wave 18 (D-9801): the hidden templates list, sorted ids; `flowsStore.ts#setTemplateHidden` is its one writer.
+  readHiddenTemplates(): flows.FlowsRead<string[]> { return flows.readHiddenTemplates(this.db); }
+  setTemplateHidden(template: string, hidden: boolean, at: number): flows.FlowsRead<string[]> { return flows.setTemplateHidden(this.db, template, hidden, at); }
   flowPinnedBy(id: number): number { return flows.flowPinnedBy(this.db, id); }
   readProgrammeFlowPin(slug: string): flows.FlowPin | null { return flows.readProgrammeFlowPin(this.db, slug); }
   recordFlowOutcome(r: Omit<flows.FlowOutcomeRow, 'id'>): number { return flows.recordFlowOutcome(this.db, r); }
@@ -5700,6 +5706,22 @@ export class CoordStore {
     ).all(runId) as { at: number; fromState: string; toState: string; causedBy: string; detail: string | null }[];
   }
 
+  /** Programme console C5: the run record's two mail facts. `brief`: the newest wave brief sent on the run (`WAVE_BRIEF_SUBJECT`,
+   *  whoever sent it, as the brief watch reads a taken brief). `lastReport`: the newest mail the run's current worker sent on
+   *  it. Each null for none. A read; the route masks the text before it leaves. */
+  runRecordMail(runId: number): { brief: { at: number; body: string } | null; lastReport: { at: number; subject: string } | null } {
+    const brief = this.db.prepare('SELECT at, body FROM mail WHERE runId = ? AND subject = ? ORDER BY id DESC LIMIT 1')
+      .get(runId, WAVE_BRIEF_SUBJECT) as { at: number; body: string } | undefined;
+    const report = this.db.prepare(
+      'SELECT m.at AS at, m.subject AS subject FROM mail m JOIN runs r ON r.id = m.runId ' +
+      'WHERE m.runId = ? AND m.fromId = r.sessionId ORDER BY m.id DESC LIMIT 1',
+    ).get(runId) as { at: number; subject: string } | undefined;
+    return {
+      brief: brief === undefined ? null : { at: Number(brief.at), body: brief.body },
+      lastReport: report === undefined ? null : { at: Number(report.at), subject: report.subject },
+    };
+  }
+
   /** Routing spec 2026-09-14 §6 "Arms" — this run's OWN event trail, parsed
    *  into the writer's `arm:`/`route:` vocabulary (`parseArmEventDetail`/
    *  `parseRouteEventDetail`, `shared/api.ts`). Read-only, callable on its
@@ -6189,6 +6211,10 @@ export class CoordStore {
   answerRenewCall(k: RenewCallKey, answer: string): ReturnType<typeof answerRenewCall> { return answerRenewCall(this.db, k, answer); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
   renewEpisodeBefore(generationId: number, episode: number): RenewEpisodeRead { return renewEpisodeBefore(this.db, generationId, episode); }
+  /** D-9771: a degraded generation's stay, noted once (the session's notice is claimed by a generation's first), and the
+   *  session's uncleared stays, the streak the operator's item waits for (`continuityStore.ts`). */
+  noteDegradeStay(s: Omit<DegradeStayRow, 'clearedAt'>): ReturnType<typeof noteDegradeStay> { return noteDegradeStay(this.db, s); }
+  degradeStaysOf(sessionId: string): DegradeStaysRead { return degradeStaysOf(this.db, sessionId); }
   checkpointedEntryOf(generationId: number): CheckpointedEntryRead { return checkpointedEntryOf(this.db, generationId); }
   rulingRowsOf(sessionId: string, limit: number): RulingsRead { return rulingRowsOf(this.db, sessionId, limit); }
   /** Overlord §3.3.5 C41 (the probes piece, `continuityStore.ts`): the lane's round writer, the probe door's answer writer, the
@@ -6287,6 +6313,18 @@ export class CoordStore {
   /** D-8147: one project's linking facts; a project with no row reads unmeasured. */
   linkingOf(project: string): ProjectLinkingWire {
     return linkingOf(this.db, project);
+  }
+
+  /** Projects P2 (D-9814): one repository's linking facts as a programme reads them, the tracker facts taken from the
+   *  programme's project's `trackerOf` repository when it keeps one. `programme` null is `linkingOf`. */
+  linkingFor(project: string, programme: string | null): ProjectLinkingWire {
+    return linkingFor(this.db, project, programme === null ? null : trackerRepositoryOf(this.db, programme));
+  }
+
+  /** Projects P2 (call P-d): a programme's project id, which its dispatch passes to ccd as the session's project; null when
+   *  it has none. */
+  productOfProgramme(slug: string): number | null {
+    return productOfProgramme(this.db, slug);
   }
 
   /** D-8147: every stored project's linking facts in one query. */
@@ -7184,6 +7222,18 @@ export class CoordStore {
   }
   /** The status read's text-free rows of `builds` only, with their shapes (wave 198). Throws when the table cannot be read. */
   claudeBuildFrameShapes(builds: readonly string[]): FramesShapeRow[] { return framesStore.claudeBuildFrameShapes(this.db, builds); }
+
+  // ── the own-lists capture's results (Overlord own lists W2; `coord/claudeBuildOwnListsStore.ts`) ──
+
+  /** Every `claude_build_own_lists` row, newest build first, by digest. Throws when the table cannot be read. */
+  claudeBuildOwnListRows(): OwnListsRow[] { return ownListsStore.claudeBuildOwnListRows(this.db); }
+  /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `fault` (the lane's,
+   *  decided by `ownListsTryIsFault`) says a sent try was a box fault the retry bound counts. */
+  markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, fault = false): boolean {
+    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried, version, fault);
+  }
+  /** One current result, replacing an older version's; attempts and the retry clock stay. */
+  recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }
 
   // ── stall watch settings (design 2026-10-05 §8, §11) ───────────────────────
 
@@ -12497,6 +12547,8 @@ export class CoordStore {
   itemById(id: number): ItemRow | null { return ledgers.itemById(this.db, id); }
   /** The items still waiting and those cleared inside the 7-day window; `program === null` means every programme. */
   itemsFor(program: string | null, now: number): { open: ItemRow[]; cleared: ItemRow[] } { return ledgers.itemsFor(this.db, program, now); }
+  /** A raise's duplicate candidates: live items and ones withdrawn since then (`ledgersStore.ts#raiseNeighbours`, D-9769). */
+  raiseNeighbours(program: string, withdrawnSince: number): ReturnType<typeof ledgers.raiseNeighbours> { return ledgers.raiseNeighbours(this.db, program, withdrawnSince); }
   /** A raiser's items on a programme by title prefix, in any state and held or not (`ledgersStore.ts#itemsTitledFrom`). */
   itemsTitledFrom(program: string, raisedBy: string, prefix: string): ReturnType<typeof ledgers.itemsTitledFrom> { return ledgers.itemsTitledFrom(this.db, program, raisedBy, prefix); }
   /** One move of one item, atomic with its event; the decider is `nextItemState`. */

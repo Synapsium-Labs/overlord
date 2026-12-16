@@ -51,6 +51,8 @@ export const EDITS: ReadonlyArray<{ name: string; edit: (rows: Row[]) => (Row | 
   { name: 'two skill listings, the newest is the answer', edit: (rows) => { const i = lastAt(rows, 'skill_listing'); rows.splice(i, 0, listing(['stale-skill'])); return rows; } },
   { name: 'two initial deltas, the last is the answer', edit: (rows) => { const i = lastAt(rows, 'agent_listing_delta'); rows.splice(i, 0, delta({ addedTypes: ['stale-agent'], removedTypes: [], builtInTypes: ['StaleBuiltIn'], builtInPluginTypes: [], isInitial: true })); return rows; } },
   { name: 'skill names unsorted with a duplicate', edit: (rows) => { const i = lastAt(rows, 'skill_listing'); rows[i]!.attachment.names = ['zeta', 'alpha', 'zeta', 'Beta', '\u{1F600}', 'Ａ']; return rows; } },
+  { name: 'skill names across the BMP and the astral plane', edit: (rows) => { const i = lastAt(rows, 'skill_listing'); rows[i]!.attachment.names = ['\u{1F600}a', '\u{E000}a', 'a']; return rows; } },
+  { name: 'a plugin agent type on a delta before the newest initial one', edit: (rows) => { const i = rows.findIndex((r) => isAtt(r, 'agent_listing_delta')); rows.splice(i, 0, delta({ addedTypes: [], removedTypes: [], builtInTypes: [], builtInPluginTypes: [PLUGIN_AGENT_TYPE], isInitial: false })); return rows; } },
   { name: 'unparseable, non-object and empty lines', edit: (rows) => [ '{not json', '[1,2]', '42', '', ...rows.slice(0, 3), 'garbage {', ...rows.slice(3) ] },
 ];
 

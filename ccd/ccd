@@ -7620,7 +7620,7 @@ _ws_lane_cannot_spawn() {   # wrapper -> 0 iff the NEWEST spawn on any row of th
   (( best_at >= 0 && best_bad == 1 ))
 }
 
-_ws_least_loaded() {   # [project] [class] -> the home-able account with the most headroom, or "" if none is placeable
+_ws_least_loaded() {   # [project] [class] [state] -> the home-able account with the most headroom, or "" if none is placeable
   # UNKNOWN IS NOT ZERO. This used to read `[[ -z "$sc" ]] && sc=0`, so an
   # account _limit_score knows nothing about — no ~/.cc-limits/<w>.json at all —
   # scored 0 and beat every account that had honestly reported its pressure.
@@ -7805,7 +7805,9 @@ _ws_least_loaded() {   # [project] [class] -> the home-able account with the mos
   # a lane in that case (see the tiers at the end of the loop). Both meanings ""
   # does carry are things a human declared or must repair; a health verdict is a
   # measurement that can be wrong.
-  local pps; pps=$(_project_pool_state "${1-}")
+  # A non-empty `state` is the pool word the caller already read for this decision (a session's side, or a project's pool:
+  # Projects P2), passed so one decision reads one fact; empty, the project's tag is read here as before.
+  local pps; if [[ -n "${3-}" ]]; then pps="$3"; else pps=$(_project_pool_state "${1-}"); fi
   local cls="${2:-}"
   local best="" bs=1000 first="" firstm="" condemned="" w sc failing
   # TWICE AT MOST: without the lanes whose provider is failing (`_provfail`), and again with them only when that walk found no
@@ -7953,10 +7955,12 @@ _ws_disk_free_gb() {   # dir -> whole GiB available on the filesystem holding it
 #
 # THE ANSWER IS A GLOBAL, NOT STDOUT, as `PLACE_DEGRADED_TO` and `POOL_OK_STATE` are: the chain reads `POOL_OK_STATE`
 # right after `_pool_ok` sets it, and a `$( )` would put that in a subshell for no gain.
-_ws_pool_read() {   # project -> WS_PPS (the state word), WS_PPN (the pool name, "" unless tagged), WS_TAG_WHY ("tag:<state> <file>" when the tag is undecidable, else "")
-  WS_PPS=$(_project_pool_state "$1"); WS_PPN=""; WS_TAG_WHY=""
+_ws_pool_read() {   # project [state source] -> WS_PPS (the state word), WS_PPN (the pool name, "" unless tagged), WS_TAG_WHY ("tag:<state> <file>" when the tag is undecidable, else "")
+  # A non-empty `state` is the word the caller already read for this decision (a project's pool, Projects P2) and `source`
+  # the repository whose tag it is, so the refusal names the file that decided; empty, the project's tag is read as before.
+  if [[ -n "${2-}" ]]; then WS_PPS="$2"; else WS_PPS=$(_project_pool_state "$1"); fi; WS_PPN=""; WS_TAG_WHY=""
   case "$WS_PPS" in "named "*) WS_PPN=${WS_PPS#named } ;; esac
-  if [[ "$WS_PPS" != untagged && -z "$WS_PPN" ]]; then WS_TAG_WHY="tag:$WS_PPS $POOLS_DIR/$1"; fi
+  if [[ "$WS_PPS" != untagged && -z "$WS_PPN" ]]; then WS_TAG_WHY="tag:$WS_PPS $POOLS_DIR/${3:-$1}"; fi
   return 0
 }
 
@@ -8036,7 +8040,7 @@ _ws_lane_why() {   # wrapper pool-state class -> WS_LANE_WHY = "<w>:<first faili
   return 0
 }
 
-_ws_wrapper_why() {   # project wrapper class -> WS_LANE_WHY = why the NAMED lane may not take a workspace of this project, or "" when it may. Always rc 0.
+_ws_wrapper_why() {   # project wrapper class [state source] -> WS_LANE_WHY = why the NAMED lane may not take a workspace of this project, or "" when it may. Always rc 0.
   # `ws-add --wrapper`'s whole decision, asked twice: once at the pre-flight and once more after the worktree exists
   # (the re-take, where it is RE-VALIDATED against the fresh roster instead of re-picked). In this order, each arm
   # naming the lane's own condition:
@@ -8051,7 +8055,7 @@ _ws_wrapper_why() {   # project wrapper class -> WS_LANE_WHY = why the NAMED lan
   WS_LANE_WHY=""
   _is_home_able "$w" || { WS_LANE_WHY="$w:not-home-able"; return 0; }
   _authdead "$w" && { WS_LANE_WHY="$w:auth-dead"; return 0; }
-  _ws_pool_read "$project"
+  _ws_pool_read "$project" "${4-}" "${5-}"
   [[ -z "$WS_TAG_WHY" ]] || { WS_LANE_WHY="$WS_TAG_WHY"; return 0; }
   _ws_lane_why "$w" "$WS_PPS" "$cls"
 }
@@ -8096,6 +8100,9 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
   # records, because `cmd_pr_open`, the archive, `_pr_bind_facts`, the reap, `ws-audit` and the server all read that
   # file as a ref name; the start point is journalled only, as `meas.startpoint`. `lc_gb` is givenness, as `lc_gt` is.
   local lc_base='' lc_gb=0 lc_sp=() lc_start=''
+  # THE SESSION'S PROJECT (`--product <id>`, Projects P2 call P-d): the spawner's project id, written once to `$REG/<id>.product`
+  # below and read by `_session_pool_side` alone. `lc_gp` is givenness, as `lc_gb` is.
+  local lc_product='' lc_gp=0
   while (( $# )); do
     case "$1" in
       --no-rc)     norc=1; shift ;;
@@ -8145,6 +8152,10 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
       # refused by the value check below, so this arm checks arity only.
       --base)      [[ $# -ge 2 ]] && (( ! lc_gb )) || die "usage: ccd ws-add [--no-rc] [--child <runId>] [--base <commit>] [--surface <word>] [--actor <text>] [--title <text>] [--wrapper <lane>] [--route <field>=<value>]... <project> [slug]"; lc_gb=1; lc_base="$2"; shift 2 ;;
       --base=*)    (( ! lc_gb )) || die "usage: ccd ws-add [--no-rc] [--child <runId>] [--base <commit>] [--surface <word>] [--actor <text>] [--title <text>] [--wrapper <lane>] [--route <field>=<value>]... <project> [slug]"; lc_gb=1; lc_base="${1#--base=}"; shift ;;
+      # ONE LINE EACH, as `--base`'s are: `ccd-product-pool.test.ts` strips exactly these two to build an older ccd, which binds a
+      # leading `--product` as the project and refuses (D-6164). The value is checked below, above everything this verb creates.
+      --product)   [[ $# -ge 2 ]] && (( ! lc_gp )) || die "usage: ccd ws-add [--no-rc] [--child <runId>] [--base <commit>] [--surface <word>] [--actor <text>] [--title <text>] [--wrapper <lane>] [--route <field>=<value>]... <project> [slug]"; lc_gp=1; lc_product="$2"; shift 2 ;;
+      --product=*) (( ! lc_gp )) || die "usage: ccd ws-add [--no-rc] [--child <runId>] [--base <commit>] [--surface <word>] [--actor <text>] [--title <text>] [--wrapper <lane>] [--route <field>=<value>]... <project> [slug]"; lc_gp=1; lc_product="${1#--product=}"; shift ;;
       *)           lc_args+=("$1"); shift ;;
     esac
   done
@@ -8201,6 +8212,7 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
   # the box exactly as it found it (spec §5.3).
   (( ${#lc_route[@]} )) && ROUTE_ARGV_MINT="ws-add" ROUTE_ARGV_LANE=${lc_wrapper:-} _route_argv_check "${lc_route[@]}"   # the lane --wrapper chose, apart from the user's pairs (A3.3); the mint, the one caller that may name `kit`
   (( lc_gc )) && ! _child_runid_valid "$lc_child" && die "--child needs a run id (a positive integer), got: $lc_child"
+  (( lc_gp )) && ! _product_id_valid "$lc_product" && die "--product needs a project id (a positive integer, no leading zero, at most 16 digits), got: $lc_product"
   # `--base` IS A CHILD'S ONLY, and 40 or 64 lowercase hex: the SHAPE of a full id of either object format. Which length
   # this repository's ids have, and that the value names a commit object itself, are asked of git below. The class is
   # spelled out, not a range, so no locale's collation can widen it (D-2522's shape). Above the project.
@@ -8275,14 +8287,23 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
   # lane at its ceiling for it is still the lane the operator picked.
   local wcls=""
   (( strict )) && wcls="$cls"
+  # THE PROJECT'S POOL (Projects P2, call P-a): with `--product`, and a products projection naming the project, placement
+  # reads the project's source repository's tag, once, and passes the word down; otherwise `lc_pps` stays empty and every
+  # read below is today's, argument for argument. A fall-back is noted once the row's id exists, never refused.
+  local lc_pps='' lc_psrc="$project" lc_pnote=''
+  if (( lc_gp )); then
+    _product_pool_source "$lc_product"
+    if [[ -z "$PRODUCT_POOL_WHY" ]]; then lc_psrc="$PRODUCT_POOL_SRC"; lc_pps="$PRODUCT_POOL_STATE"
+    else lc_pnote="project $lc_product $PRODUCT_POOL_WHY"; fi
+  fi
   local hw
   if (( lc_gw )); then
-    _ws_wrapper_why "$project" "$lc_wrapper" "$wcls"
+    _ws_wrapper_why "$project" "$lc_wrapper" "$wcls" "$lc_pps" "$lc_psrc"
     [[ -z "$WS_LANE_WHY" ]] \
       || die "--wrapper refused — $WS_LANE_WHY; the account was named, so ccd will not place this workspace on another — pick a different account, or leave --wrapper off to let ccd place it — nothing was touched"
     hw="$lc_wrapper"
   else
-    hw=$(_place_for_class "$project" "$cls" "$strict")
+    hw=$(_place_for_class "$project" "$cls" "$strict" "$lc_pps")
   fi
   if [[ -z "$hw" ]]; then
     # TWO EMPTIES, TOLD APART HERE (spec §6). `_ws_least_loaded` answers "" for
@@ -8303,7 +8324,7 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
     # refusing either way — the second read only picks the WORDING of a
     # refusal that has already happened, never whether one happens.
     local w why="" pps ppn=""
-    _ws_pool_read "$project"; pps=$WS_PPS; ppn=$WS_PPN
+    _ws_pool_read "$project" "$lc_pps" "$lc_psrc"; pps=$WS_PPS; ppn=$WS_PPN
     if [[ -n "$WS_TAG_WHY" ]]; then
       why=" $WS_TAG_WHY"
     else
@@ -8322,7 +8343,7 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
     # already tagged. The declared step is kept (it is still the edit that
     # starts the chain) with the step that ends it said after it.
     _ccd_names
-    die "no account available for placement${ppn:+ in pool $ppn} —${why}; enable one (rm $REG/<w>-disabled)${ppn:+, tag an account into pool $ppn in ~/.ccrc/accounts.json and redeploy the agent lane, then let the projection ($REG/pool-epoch) carry the same edge — that is what decides — or untag the project ($CN_CCD project-pool --project $project --clear)} and retry — nothing was touched"
+    die "no account available for placement${ppn:+ in pool $ppn} —${why}; enable one (rm $REG/<w>-disabled)${ppn:+, tag an account into pool $ppn in ~/.ccrc/accounts.json and redeploy the agent lane, then let the projection ($REG/pool-epoch) carry the same edge — that is what decides — or untag the project ($CN_CCD project-pool --project $lc_psrc --clear)} and retry — nothing was touched"
   fi
 
   # PER PROJECT, and it spans slug selection through the last registry write —
@@ -8529,11 +8550,11 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
     # nothing when it does not. THREE LINES, because the reason is a third fact a subshell's variable would lose: the
     # lane, the (empty) rung, then why the lane no longer qualifies.
     if (( lc_gw )); then
-      _ws_wrapper_why "$project" "$lc_wrapper" "$wcls"
+      _ws_wrapper_why "$project" "$lc_wrapper" "$wcls" "$lc_pps" "$lc_psrc"
       [[ -z "$WS_LANE_WHY" ]] && printf '%s' "$lc_wrapper"
       printf '\n\n%s' "$WS_LANE_WHY"
     else
-      _place_for_class "$project" "$cls" "$strict" || true
+      _place_for_class "$project" "$cls" "$strict" "$lc_pps" || true
       printf '\n%s' "$PLACE_DEGRADED_TO"
     fi
   ) || fresh_rc=$?
@@ -8566,6 +8587,8 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
   # reap via _reg_purge's shape match. Absent = follow the box (D-99's
   # fail-safe direction, per session).
   (( norc )) && _reg_set "$id" rc off
+  (( lc_gp )) && { _reg_set "$id" product "$lc_product" || echo "ccd: warn: could not write $REG/$id.product — $id is placed by its repository's pool, as a session with no project is" >&2; }
+  [[ -n "$lc_pnote" ]] && _product_note "$id" "$project" "$lc_pnote"
   (( lc_gc )) && { _reg_set "$id" child "$lc_child" || echo "ccd: warn: could not write $REG/$id.child — $id is NOT a child of run $lc_child and nothing will ever reclaim it as one" >&2; }
   # THE CHILD'S TEMP ROOT, MINTED AT THE CREATE ACT (temp-root cleanup spec 2026-12-02 §5.1): `~/.cc-tmp/<id>+<inc>`,
   # made here by `_ws_tmproot_mint`, and `$REG/<id>.tmpinc` written ONCE, here, its one writer, never rewritten while
@@ -9952,6 +9975,7 @@ EOF
   echo lease-mark-v1; echo ws-lease-mark; echo lease-audit-v1; echo ws-lease-audit; echo lease-mark-lock-v1   # delegation broker wave 5: the lease carrier's one writer (PR1), its read-only audit (PR2), and the mark's orphan lock (PR6, D-8037), ccd/lib/delegation-lease.sh
   echo alias-launch-v1   # the model-class Anthropic arm's launch marker (`$REG/<id>.aliaslaunch`, D-8744): a spawn marks a fresh alias launch and the tick fills it, ccd/lib/model-aliases.sh
   echo ws-add-base-v1   # delegation broker wave 5 (PR3): `ws-add --child <run> --base <commit>`, a start point only (D-7827)
+  echo product-argv-v1  # Projects P2 (call P-d): `ws-add --product <id>` writes `$REG/<id>.product`, and placement reads the project's pool
   echo orphan-lease-v1   # delegation broker wave 5 PR4: the orphan ladder's lease rung (`_dl_orphan_rung`, ccd/lib/delegation-lease.sh)
   echo docs-v1; echo delegation-events-v1   # delegation broker wave 3: the spool grammar and ccd-made spool directories (`_delegation_spool_dir`); the hook's registration is the doctor's to measure, not this token's
   echo docs-sections-v2   # native Docs reader W5b (rich-docs spec G1): SECTIONS in the Docs helper holds vision and promise; the server names either only behind this word
@@ -22197,7 +22221,7 @@ _auto_swap_check() {   # id — called each supervise tick. HOME-account affinit
   if [[ "$ctrc" -eq 1 && "$pps" != "set "* ]]; then
     _pool_ok "$home" "$pps"; prc=$?
     if [[ "$prc" -eq 1 ]]; then
-      new=$(_ws_least_loaded "$project")
+      new=$(_ws_least_loaded "$project" "" "$pps")
       if [[ -n "$new" && "$new" != "$home" ]]; then
         _reg_set "$id" home "$new"
         _lc_done rehome "$id" "" meas.from "$home" meas.home "$new" \
@@ -23190,7 +23214,7 @@ _route_argv_class() {   # k=v... -> stdout the class= value among them, or nothi
   return 0
 }
 
-_place_for_class() {   # project class strict -> stdout the lane; PLACE_DEGRADED_TO=<rung> when placed one rung down; "" when nothing places.
+_place_for_class() {   # project class strict [state] -> stdout the lane; PLACE_DEGRADED_TO=<rung> when placed one rung down; "" when nothing places.
   # THE FIRST PRODUCTION CALLER THAT ASKS PLACEMENT WITH A CLASS. Slice 3 gave
   # `_ws_least_loaded` the class positional and left every call site passing
   # none; this is the site, and it adds exactly two things on top of it.
@@ -23208,11 +23232,11 @@ _place_for_class() {   # project class strict -> stdout the lane; PLACE_DEGRADED
   # coordinator row's class — nobody typed it — so when no rung places, today's
   # class-blind rule decides and a gpt-only pool keeps placing operator spawns
   # exactly where it placed them yesterday.
-  local project="$1" cls="${2:-}" strict="${3:-1}" hw below w unserv=0 pps
+  local project="$1" cls="${2:-}" strict="${3:-1}" hw below w unserv=0 pps st="${4-}"
   PLACE_DEGRADED_TO=""
-  hw=$(_ws_least_loaded "$project" "$cls")
+  hw=$(_ws_least_loaded "$project" "$cls" "$st")
   if [[ -n "$hw" || -z "$cls" || "$cls" == default ]]; then printf '%s' "$hw"; return 0; fi
-  pps=$(_project_pool_state "$project")
+  if [[ -n "$st" ]]; then pps="$st"; else pps=$(_project_pool_state "$project"); fi
   for w in "${CCRC_HOME_ABLE[@]}"; do
     _account_ok "$w" && _pool_ok "$w" "$pps" || continue
     _class_gate "$w" "$cls"; [[ $? -eq 1 ]] && unserv=$((unserv + 1))
@@ -23220,7 +23244,7 @@ _place_for_class() {   # project class strict -> stdout the lane; PLACE_DEGRADED
   if (( unserv > 0 )); then
     below=$(_class_below "$cls")
     if [[ -n "$below" ]]; then
-      hw=$(_ws_least_loaded "$project" "$below")
+      hw=$(_ws_least_loaded "$project" "$below" "$st")
       [[ -n "$hw" ]] && { PLACE_DEGRADED_TO="$below"; printf '%s' "$hw"; return 0; }
     fi
   fi
@@ -23230,7 +23254,7 @@ _place_for_class() {   # project class strict -> stdout the lane; PLACE_DEGRADED
   # shape: a caller that does not wrap this in `$( )` (the `fresh` re-pick in
   # `cmd_ws_add`, which prints a SECOND line after it) must not be able to tell
   # which arm answered by the bytes it gets.
-  hw=$(_ws_least_loaded "$project")
+  hw=$(_ws_least_loaded "$project" "" "$st")
   printf '%s' "$hw"
 }
 _route_reject_note() {   # id field len — journal an unrecognised value: the FIELD and the

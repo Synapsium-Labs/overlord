@@ -269,6 +269,18 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The sign-in URL card\'s Open ↗ (accounts plan Task A22, D-7849): the primary at ≥900 (52px, '
     + '`acct-open-primary`) and the ghost below 900 (`GHOST_ANCHOR`). An anchor, not a button, because it opens the '
     + 'sign-in page in a new tab; the styling is the button\'s, whose base carries `min-h-tap`.',
+  'ledgers/PortfolioBar.tsx <a> (computed)':
+    'VARIANT buttonVariants. The portfolio bar\'s "stalled" and "waiting on you" links (programme console C1): `GHOST_ANCHOR`, the ghost '
+    + 'button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectScreen.tsx <a> (computed)':
+    'VARIANT buttonVariants. A project page\'s links (programme console C1): Settings › Projects, a programme card\'s title and an other '
+    + 'session\'s name: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectTreePanel.tsx <a> (computed)':
+    'VARIANT buttonVariants. The side panel tree\'s project and programme names (programme console C1): `GHOST_ANCHOR`, the ghost button '
+    + 'on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectsLandingRoute.tsx <a> (computed)':
+    'VARIANT buttonVariants. The landing\'s list of projects (programme console C1): `GHOST_ANCHOR`, the ghost button on an anchor, '
+    + 'whose `min-h-tap` this census checks.',
   'fleet/CollectLaneSection.tsx <a> (computed)':
     'VARIANT buttonVariants. The paused Cleanup pause card\'s one resume door, '
     + 'a link to Runs that stands alone in the card foot, so it wears the ghost '
@@ -442,6 +454,17 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The Work map\'s run pills (desktop polish wave 234, review 4952 F5): one per run a ticket names, each '
     + 'opening that run: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
     + 'because it navigates; it stands alone beside the row\'s facts, so it is no in-sentence TextLink.',
+  'ledgers/RunDrawer.tsx <a> (computed)':
+    'VARIANT buttonVariants. The run drawer\'s links (programme console C5): the run page, the Inbox and the run\'s claims: '
+    + '`GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. Anchors, not buttons, because they '
+    + 'navigate; each stands alone on the drawer\'s link row, so none is an in-sentence TextLink.',
+  'ledgers/WorkMapTab.tsx <button> (computed)':
+    'SELECTOR .wk-ticket-name. A ticket\'s name on the work map when it opens the ticket\'s brief (programme console C5): the '
+    + 'design system\'s text-link look (`TEXT_LINK`) on a button, because it opens a drawer rather than navigating; the cited rule '
+    + 'declares the floor.',
+  'ledgers/EpicBody.tsx <button> (computed)':
+    'SELECTOR .wk-ticket-name. A ticket\'s name on the epic page when it opens the ticket\'s brief (programme console C5), as on the '
+    + 'work map, wearing the same rule, which declares the floor.',
   'ledgers/RunsPanel.tsx <a> (computed)':
     'VARIANT buttonVariants. The Runs & claims tab\'s run rows (desktop polish wave 235): the row\'s run, the run a review reviews, '
     + 'its tickets\' epics and the run it waits on: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census '

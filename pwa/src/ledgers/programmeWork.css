@@ -194,3 +194,26 @@
   text-align: start; line-height: var(--lh-tight); overflow-wrap: anywhere; }
 .pw-map .pw-docs-all { justify-self: start; font-size: var(--fs-meta); }
 .pw-map .pw-docs-note { margin: 0; font-size: var(--fs-meta); color: var(--ink-secondary); overflow-wrap: anywhere; }
+
+/* Programme console C5: the run drawer's and the brief drawer's layout (`RunDrawer.tsx`, `BriefDrawer.tsx`), on the sheet's own
+   ground and ink, so they paint nothing; a ticket's name as a control (`.wk-ticket-name`, on the work map and the epic page) and the live chip
+   (`.pw-chip`) hold the tap floor; the brief's text wraps, never scrolls sideways. */
+.run-drawer,
+.brief-drawer { display: grid; gap: var(--sp-2); min-width: 0; }
+.run-drawer .rdw-facts,
+.brief-drawer .rdw-facts { display: grid; gap: var(--sp-1); margin: 0; }
+.run-drawer .rdw-fact,
+.brief-drawer .rdw-fact { display: grid; grid-template-columns: minmax(0, 8rem) minmax(0, 1fr); gap: var(--sp-2); }
+.run-drawer .rdw-fact dd,
+.brief-drawer .rdw-fact dd { margin: 0; overflow-wrap: anywhere; }
+.run-drawer .rdw-links,
+.run-drawer .rdw-fallback { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin: 0; }
+.run-drawer .rdw-link,
+.run-drawer .rdw-claims,
+.run-drawer .rdw-abandon,
+.run-drawer .rdw-reclaim,
+.pw-map .pw-chip { width: auto; min-width: var(--tap-min); min-height: var(--tap-min); padding-inline: var(--sp-2); }
+.brief-drawer .brief-title { margin: 0; overflow-wrap: anywhere; }
+.brief-drawer .brief-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-sm) var(--family-mono); }
+.wk-ticket-name { min-width: 0; overflow-wrap: anywhere; text-align: start; min-height: var(--tap-min); }
+.wk-ticket-link { min-width: 0; overflow-wrap: anywhere; }

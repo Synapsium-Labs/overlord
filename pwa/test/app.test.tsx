@@ -92,7 +92,7 @@ describe('App /archive route', () => {
 describe('the Fleet keeps a path of its own (Overlord W1 home)', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('/fleet draws the fleet column and the placeholder, and / replaces itself with /fleet and draws the same', async () => {
+  it('/fleet draws the fleet column and the placeholder, and / replaces itself with the home, Projects, beside the same column', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
     act(() => useFleetStore.setState({ conn: 'open', sessions: [s({ id: 'a', status: 'idle', lifecycle: undefined, archivedAt: null, archivedBytes: null })] }));
     navigate('/fleet');
@@ -101,15 +101,17 @@ describe('the Fleet keeps a path of its own (Overlord W1 home)', () => {
     expect(screen.getByText('Select a session')).toBeInTheDocument();
     const column = document.querySelector('.shell-nav')!.textContent;
     expect(column).toContain('1 session');
+    const list = document.querySelector('.shell-nav .fleet-list')!.textContent;
     cleanup();
     const before = history.length;
     navigate('/');
     render(<App />);
-    await waitFor(() => expect(location.pathname).toBe('/fleet'));
+    // Programme console C1: with no Overlord to open on, the home is Projects, a page of the detail pane.
+    await waitFor(() => expect(location.pathname).toBe('/projects'));
     expect(history.length).toBe(before + 1);
-    expect(document.querySelector('.app-shell')).toHaveAttribute('data-view', 'fleet');
-    expect(screen.getByText('Select a session')).toBeInTheDocument();
-    expect(document.querySelector('.shell-nav')!.textContent).toBe(column);
+    expect(document.querySelector('.app-shell')).toHaveAttribute('data-view', 'session');
+    // The same sessions beside it (the column's floating New session belongs to the fleet view alone).
+    expect(document.querySelector('.shell-nav .fleet-list')!.textContent).toBe(list);
   });
 });
 
@@ -452,7 +454,7 @@ describe('ROUTES and the ladder, both ways', () => {
     // Settings' nine pages and the catch-all (D-5504). The Overlord's (home C) draws the index without `overlord-v1`, which
     // is still the Settings frame, its own screen. Edit as JSON (settings S1) comes just before Debug (polish wave 214), the last.
     '/settings/updates', '/settings/appearance', '/settings/notifications', '/settings/automation',
-    '/settings/security', '/settings/integrations', '/settings/overlord', '/settings/edit-as-json', '/settings/debug', '/settings/bogus', '/settings/a/b', '/settings/measure-highlighting',
+    '/settings/security', '/settings/projects', '/settings/integrations', '/settings/overlord', '/settings/edit-as-json', '/settings/debug', '/settings/bogus', '/settings/a/b', '/settings/measure-highlighting',
     // The reader lab (the reader lab plan, Task 10).
     '/settings/reader-lab',
     // The Kit place (Kit W1 B1).
@@ -463,6 +465,10 @@ describe('ROUTES and the ladder, both ways', () => {
     '/flows', '/flows/', '/flows/3', '/flows/3/', '/flows/0', '/flows/x', '/flowsx',
     // The first-run steps (effortless install wave 10) and its near miss.
     '/setup', '/setup/', '/setupx',
+    // Programme console C1 (design 2026-12-15 §5.6): the landing, a project's page, a programme's tab and the every-programme
+    // scope, and the near misses that name no route (`all` is no programme, a project id is canonical digits).
+    '/projects', '/projects/', '/projects/3', '/projects/03', '/programmes/prog-a/runs', '/programmes/prog-a/waiting/',
+    '/programmes/prog-a/nope', '/programmes/all/waiting', '/programmes/all/runs', '/programmes/all',
   ];
   const placeholder = (): Element | null => document.querySelector('.shell-placeholder');
 
@@ -470,7 +476,7 @@ describe('ROUTES and the ladder, both ways', () => {
   // taking one (the programme row without its `accepts`, M12) is red here too, not only in its own case (review 1437 A3).
   const OUTSIDE = new Set([
     '/fleetx', '/nope', '/docsearch', '/docs-x', '/s/', '/runsx', '/mail/x', '/waiting/x', '/waiting/7/y', '/waitingx',
-    '/programmes', '/programmes/a/b', '/programmesx', '/programmes/a.b', '/programmes/%zz', '/s/%zz', '/settings/%zz', '/settings/a/b',
+    '/programmes/a/b', '/programmesx', '/projects/03', '/programmes/prog-a/nope', '/programmes/all', '/programmes/a.b', '/programmes/%zz', '/s/%zz', '/settings/%zz', '/settings/a/b',
     '/runs/0', '/runs/007', '/runs/99999999999999999999', '/runs/x', '/flows/0', '/flows/x', '/flowsx', '/setupx',
     '/programmes/prog-a/epics', '/programmes/a.b/epics/e-1', '/programmes/prog-a/epics/%zz', '/projects/project-a', '/projects/a/b/upkeep',
   ]);

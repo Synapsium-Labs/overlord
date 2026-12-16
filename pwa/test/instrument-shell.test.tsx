@@ -308,7 +308,7 @@ const { deskDoorsFor, DOOR_WORDS_QUERY, HOME_DOOR_NAME } = await import('../src/
 const { deskPlacesFor } = await import('../src/lib/places');
 const { useOverlordStore } = await import('../src/stores/overlord');
 /** The desk doors with no Overlord (Overlord W1 home): the places every desk bar draws before `overlord-v1`. */
-const DESK_DOORS = deskDoorsFor(deskPlacesFor(false, { kind: 'none' }, { place: 'fleet', why: 'none' }, 'not-served'));
+const DESK_DOORS = deskDoorsFor(deskPlacesFor(false, { kind: 'none' }, 'not-served'));
 const { fleetSummary } = await import('../src/fleet/fleetSummary');
 const { ack, FEED_ACK_KEY, resetAcks } = await import('../src/lib/seen');
 const { ShellFrame } = await import('../src/skins/frame');
@@ -438,7 +438,7 @@ describe('the desk doors, characterized', () => {
       mount(at, countedFleet());
       expect(deskDoors().map((d) => d.getAttribute('aria-label')), at).toEqual([
         // The Docs door is a link at a desk (desktop polish wave 174) that moves this tab, so its name is its word alone.
-        'Waiting on you, 4 waiting on you', 'Inbox, 3 waiting for you', 'Runs, 2 needs you', 'Flows', 'Accounts', 'Archive', 'Docs', 'Settings',
+        'Projects', 'Waiting on you, 4 waiting on you', 'Inbox, 3 waiting for you', 'Runs, 2 needs you', 'Flows', 'Accounts', 'Archive', 'Docs', 'Settings',
       ]);
       cleanup();
     }
@@ -475,6 +475,7 @@ const ROUTE_PATHS: Record<string, string> = {
   session: `/s/${S.id}`, 'settings-section': '/settings/nope', digest: '/digest', item: '/waiting/1',
   programme: '/programmes/prog-a', run: '/runs/410', 'runs-advanced': '/runs/advanced',
   epic: epicPath('prog-a', 'e1'), upkeep: upkeepPath('project-a'), flow: '/flows/1',
+  project: '/projects/1', 'programme-tab': '/programmes/prog-a/runs',
 };
 
 describe('the desk top bar (desk-nav Task A)', () => {
@@ -482,15 +483,15 @@ describe('the desk top bar (desk-nav Task A)', () => {
     stubAt(1280);
     mount('/fleet');
     const order = barControls().map((el) => el.getAttribute('data-command') ?? '(bell)');
-    expect(order.slice(0, 12)).toEqual([
-      'go-home', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs', 'open-palette', '(bell)', 'go-settings',
-      'new-session',
+    expect(order.slice(0, 13)).toEqual([
+      'go-home', 'go-projects', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs', 'open-palette', '(bell)',
+      'go-settings', 'new-session',
     ]);
-    // The twelve are the bar's line (Flows joined the desk places, flows design 2026-11-19 §9), and every control after them
-    // is the lanes row's, under the line.
-    for (const el of barControls().slice(0, 12)) expect(barLine().contains(el), el.outerHTML.slice(0, 60)).toBe(true);
+    // The thirteen are the bar's line (Flows joined the desk places, flows design 2026-11-19 §9; Projects leads them since
+    // programme console C1), and every control after them is the lanes row's, under the line.
+    for (const el of barControls().slice(0, 13)) expect(barLine().contains(el), el.outerHTML.slice(0, 60)).toBe(true);
     const strip = topBar().querySelector('.accounts-strip')!;
-    for (const el of barControls().slice(12)) expect(strip.contains(el), el.outerHTML.slice(0, 60)).toBe(true);
+    for (const el of barControls().slice(13)) expect(strip.contains(el), el.outerHTML.slice(0, 60)).toBe(true);
     // The bar is the frame's first chrome after the skip link, and no other landmark sits before the list column.
     const frame = document.querySelector('.app-shell')!;
     const kids = [...frame.children].map((c) => c.tagName.toLowerCase() + (c.getAttribute('aria-label') ? `:${c.getAttribute('aria-label')}` : ''));
@@ -503,7 +504,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
     const nav = primary();
     expect(nav.closest('.ins-topbar')).not.toBeNull();
     expect([...nav.children].map((c) => c.getAttribute('data-command')))
-      .toEqual(['go-home', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+      .toEqual(['go-home', 'go-projects', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
     // Activity is held in the registry, reserved, and draws nothing: no control that does nothing ships.
     expect(DESK_DOORS.find((i) => i.id === 'activity')).toEqual({ id: 'activity', reserved: 'F4, W4' });
     expect(within(nav).queryByRole('button', { name: /activity/i })).toBeNull();
@@ -543,13 +544,14 @@ describe('the desk top bar (desk-nav Task A)', () => {
     }
     mount('/runs');
     fireEvent.click(homeDoor());
-    expect(window.location.pathname).toBe('/fleet');
+    // Programme console C1: the home with no Overlord to open on is Projects.
+    expect(window.location.pathname).toBe('/projects');
   });
 
   // Overlord W1 home, Task 3 (ruled F5, plan question 14): with the Overlord designated and the home the Overlord, the bar draws
   // the Overlord's door and the Fleet's; the Fleet door is current on /fleet and on a session, the wordmark nowhere, so every
   // path marks at most one door. With the rung off the home is the Fleet again: no Fleet door, and the wordmark is current.
-  it('with the Overlord: /fleet marks the Fleet door alone, and the wordmark runs go-home to the place', () => {
+  it('with the Overlord: the Throne Room door follows Projects, /fleet marks the wordmark alone, and the wordmark runs go-home to the place', () => {
     stubAt(1280);
     const at = 1_700_000_000_000;
     const row = {
@@ -566,8 +568,9 @@ describe('the desk top bar (desk-nav Task A)', () => {
       withRung('chat');
       mount(where);
       expect([...primary().children].map((c) => c.getAttribute('data-command')), where)
-        .toEqual(['go-home', 'go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
-      expect(currents(), where).toEqual(['go-fleet']);
+        .toEqual(['go-home', 'go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+      // Programme console C1 retires F5's desk Fleet door: the wordmark is current on the Fleet and on a session again.
+      expect(currents(), where).toEqual(['go-home']);
       cleanup();
     }
     withRung('chat');
@@ -579,14 +582,14 @@ describe('the desk top bar (desk-nav Task A)', () => {
     withRung('off');
     mount('/fleet');
     expect([...primary().children].map((c) => c.getAttribute('data-command')))
-      .toEqual(['go-home', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+      .toEqual(['go-home', 'go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
     expect(currents()).toEqual(['go-home']);
     act(() => useOverlordStore.setState({ caps: { state: 'loading' }, designation: { state: 'loading' }, ladder: { state: 'loading' } }));
   });
 
   // Auto-start PR 4 (spec §4, "Its door"): with the start consent on and nothing bound, the Overlord's door is drawn and the
   // home is the Throne Room, so the desk gains its Fleet door and the wordmark leads to the place.
-  it('with the start consent on and nothing bound: the Overlord and Fleet doors are drawn and the wordmark leads to the place', () => {
+  it('with the start consent on and nothing bound: the Overlord door is drawn and the wordmark leads to the place', () => {
     stubAt(1280);
     const at = 1_700_000_000_000;
     const consent = {
@@ -598,7 +601,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
     }));
     mount('/fleet');
     expect([...primary().children].map((c) => c.getAttribute('data-command')))
-      .toEqual(['go-home', 'go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+      .toEqual(['go-home', 'go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
     fireEvent.click(homeDoor());
     expect(window.location.pathname).toBe('/overlord');
     cleanup();
@@ -822,7 +825,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
     mount('/runs');
     const runsDoor = placeDoors().find((d) => d.getAttribute('data-command') === 'go-runs')!;
     // `r` runs last, from `/`, so it moves the page: from `/runs` itself `g r` would change nothing (review 1646 A3; Task C14, D-8110).
-    for (const [key, where] of [['i', '/mail'], ['a', '/accounts'], ['s', '/settings'], ['f', '/fleet'], ['h', '/fleet'], ['r', '/runs']] as const) {
+    for (const [key, where] of [['i', '/mail'], ['a', '/accounts'], ['s', '/settings'], ['f', '/fleet'], ['h', '/projects'], ['r', '/runs']] as const) {
       act(() => { runsDoor.focus(); });
       expect(document.activeElement, key).toBe(runsDoor);
       fireEvent.keyDown(runsDoor, { key: 'g' });
@@ -832,7 +835,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
     cleanup();
     mount('/runs');
     fireEvent.click(homeDoor());
-    expect(window.location.pathname).toBe('/fleet');
+    expect(window.location.pathname).toBe('/projects');
   });
 
   it('the command field opens the palette, and is not a text field', () => {
@@ -1139,7 +1142,7 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
     stubAt(899);
     mount('/fleet');
     expect(doorCounts(), '899px').toEqual({ wordmark: 1, docs: 1, accounts: 1, settings: 1, inbox: 1, mail: 0, waiting: 0, bell: 1 });
-    expect(document.querySelectorAll('.shell-phone-nav [data-command]'), '899px: the bottom bar').toHaveLength(7);
+    expect(document.querySelectorAll('.shell-phone-nav [data-command]'), '899px: the bottom bar').toHaveLength(8);
     expect(document.querySelector('.shell-nav .fleet-head [data-wordmark]')).not.toBeNull();
   });
 

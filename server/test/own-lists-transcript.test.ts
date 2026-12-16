@@ -25,9 +25,9 @@ describe('ownListsOfTranscript', () => {
 
   it('reads everything unmeasured when the transcript has no main-thread marker', () => {
     expect(ownListsOfTranscript(edited('the marker removed'))).toEqual({
-      skills: U, agents: U, builtInTypes: U, pluginSkills: [], pluginAgentTypes: U,
+      skills: U, agents: U, builtInTypes: U, pluginSkills: U, pluginAgentTypes: U,
     });
-    expect(ownListsOfTranscript('')).toEqual({ skills: U, agents: U, builtInTypes: U, pluginSkills: [], pluginAgentTypes: U });
+    expect(ownListsOfTranscript('')).toEqual({ skills: U, agents: U, builtInTypes: U, pluginSkills: U, pluginAgentTypes: U });
   });
 
   it('takes the first main-thread marker: a sidechain or other-source request is not one', () => {
@@ -39,7 +39,7 @@ describe('ownListsOfTranscript', () => {
   it('reads a skill_listing whose names is a string as unmeasured skills, and one with a non-string element too', () => {
     const r = ownListsOfTranscript(edited('skill names that are a string'));
     expect(r.skills).toBe(U);
-    expect(r.pluginSkills).toEqual([]);
+    expect(r.pluginSkills).toBe(U);
     expect(r.agents).toEqual(AGENTS);
     expect(ownListsOfTranscript(edited('skill names with a non-string element')).skills).toBe(U);
   });
@@ -114,6 +114,39 @@ describe('ownListsOfTranscript', () => {
     expect(r.agents).toBe(U);
     expect(r.builtInTypes).toBe(U);
     expect(r.skills).toEqual(SKILLS);
+  });
+
+  it('pluginSkills is unmeasured exactly when skills is, over every fixture and every edited transcript', () => {
+    const texts = [...FIXTURE_NAMES.map((f) => fixtureText(f)), ...EDITED_TRANSCRIPTS.map((e) => e.text), ''];
+    let unmeasuredSeen = 0;
+    for (const t of texts) {
+      const r = ownListsOfTranscript(t);
+      expect(r.pluginSkills === U, t.slice(0, 40)).toBe(r.skills === U);
+      if (r.skills === U) unmeasuredSeen++;
+    }
+    expect(unmeasuredSeen).toBeGreaterThanOrEqual(3);
+  });
+
+  it('reads pluginAgentTypes over every delta: a plugin type on a delta before the newest initial one is still reported', () => {
+    const r = ownListsOfTranscript(edited('a plugin agent type on a delta before the newest initial one'));
+    expect(r.pluginAgentTypes).toEqual([PLUGIN_AGENT_TYPE]);
+    expect(r.agents).toEqual(AGENTS);
+    expect(r.builtInTypes).toEqual(BUILT_IN);
+  });
+
+  it('sorts a name above the BMP after one in U+E000..U+FFFF, as jq does', () => {
+    expect(ownListsOfTranscript(edited('skill names across the BMP and the astral plane')).skills).toEqual(['a', '\u{E000}a', '\u{1F600}a']);
+  });
+
+  // The jq side reads a lone surrogate escape as U+FFFD (slug `lone-surrogate-read-differs`, W1b note): this reader keeps the
+  // code unit and orders it by its own value, so it is not in the parity suite.
+  it('keeps a lone surrogate escape as the code unit and orders it by its value', () => {
+    const rows = fixtureText('transcript-2.1.325-startup.jsonl').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const i = rows.map((r, k) => (r.attachment?.type === 'skill_listing' ? k : -1)).filter((k) => k >= 0).pop()!;
+    rows[i].attachment.names = ['\u{E000}a', '\ud800a', 'a'];
+    const text = rows.map((r) => JSON.stringify(r)).join('\n');
+    expect(text).toContain('\\ud800a');
+    expect(ownListsOfTranscript(text).skills).toEqual(['a', '\ud800a', '\u{E000}a']);
   });
 
   it('reads pluginAgentTypes unmeasured when there is no agent delta at all', () => {

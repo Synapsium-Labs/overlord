@@ -61,6 +61,9 @@ export const showMoreWords = (n: number): string => `Show ${n} more`;
 export const READING_MORE = 'Reading more finished runs…';
 export const moreShownWords = (n: number): string => `${n} more finished ${n === 1 ? 'run' : 'runs'} shown`;
 export const CLOSED_FAILED = 'Could not load closed waves. Try again.';
+/** A re-read of the first page failed while closed runs were held: the Finished rows stay drawn and this follows them
+ *  (desktop polish Task 6s; review 5978 F8). */
+export const CLOSED_REREAD_FAILED = 'Could not load closed waves again; showing the ones loaded before. Try again.';
 
 export const openRunLabel = (runId: number): string => `Open run ${runId}`;
 /** A work run's kind word, where a review row names the run it reviews. */
@@ -88,6 +91,13 @@ export function breakSentence(c: { heldBy: string; paths: readonly string[]; run
 export const claimBrokenWords = (claimId: number): string => `Claim #${claimId} broken`;
 export const breakMaybeLandedWords = (claimId: number): string =>
   `The break of claim #${claimId} may have landed; the list is read again.`;
+
+/** A refusal that came back after its sheet was closed (or open on another claim): the panel's polite status says it, with the
+ *  claim's number, since the sheet that would have shown the sentence is gone. */
+export const breakRefusedWords = (claimId: number, sentence: string): string => `Break of claim #${claimId}: ${sentence}`;
+
+/** Two outcomes said in one status read as two sentences: the held one first, ended with a full stop when it has none. */
+export const saidTogether = (held: string, own: string): string => `${/[.!?]$/.test(held) ? held : `${held}.`} ${own}`;
 
 /** One sentence per refusal (plan §4). `claim-terminal` reads by the row's state; `ended` is its arm for any other state or
  *  none; `unsent` is no answer, or a word this build does not hold. */

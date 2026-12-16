@@ -98,6 +98,9 @@ const DECISION_MODEL_SRC = read('server/src/coord/decisionModelRoutes.ts');
 /** The label card doors (Overlord W2, the label queue): a routes file of its own with NO box-token lane. The read and the answer are
  *  the operator's, behind the account gate: `LABEL_DOORS`. */
 const LABEL_SRC = read('server/src/coord/labelCardRoutes.ts');
+/** The operator's project doors (Projects P1): a routes file of its own with NO box-token lane. Its six, the list read and five
+ *  writes, are the operator's and session-gated: `PRODUCT_DOORS`. */
+const PRODUCTS_SRC = read('server/src/coord/productsRoutes.ts');
 const GATE_SRC = read('server/src/auth/gate.ts');
 const README = read(MANUAL_PATH);
 const CLAUDE_MD = read('CLAUDE.md');
@@ -343,6 +346,13 @@ const LABEL_DOORS = ['/api/labels', '/api/labels/:id'];
  *  registrations less its one lane, the read, in both directions below. It consults no box token and sits in no EXEMPT row. */
 const ACT_DOORS = ['/api/acts/:id/seen'];
 
+/** The operator's project doors (Projects P1), registered from `coord/productsRoutes.ts`, which no harvest above can see: the list,
+ *  create, rename, a repository's add or remove, merge, and a programme's assign. Hand-kept for the NAMES only (one path is
+ *  registered twice, `GET` and `POST /api/products`, so listed once per registration), compared with the file's registrations
+ *  in both directions below. None consults the box token or sits in EXEMPT. */
+const PRODUCT_DOORS = ['/api/products', '/api/products', '/api/products/:id/name', '/api/products/:id/repositories',
+  '/api/products/:id/merge', '/api/products/:id/sources', '/api/programmes/:slug/product'];
+
 /** The operator's request doors (Overlord W2, plan `w2-operator-request-doors.md` §6, OD11), registered from `coord/requestRoutes.ts`
  *  beside the coordinator's four box-token lanes: the requests read and the five taps, behind the session gate (the taps behind the
  *  account gate, hand back with its step-up), no box token, in no EXEMPT row. Hand-kept for the NAMES only, beside
@@ -354,7 +364,7 @@ const OVERLORD_REQUEST_DOORS = ['/api/requests', '/api/requests/:id/answer', '/a
 const SESSION_ONLY_ALL = [...SESSION_ONLY_DOORS, KICKOFF, ARCHIVE, DIGEST_CORRECT, PROMPT, ...LEDGER_OPERATOR_DOORS, ...UPDATE_DOORS, ...TOKEN_DOORS,
   ...CONTINUITY_SESSION_DOORS, ...OVERLORD_OPERATOR_DOORS, ...NAME_LIST_DOORS, ...QUIZ_SESSION_DOORS,
   ...DECISION_MODEL_DOORS, ...DELEGATION_BACKFILL_DOORS, ...MODELS_DOORS,...APPROVAL_CENSUS_DOORS, ...LABEL_DOORS, ...ACT_DOORS,
-  ...OVERLORD_REQUEST_DOORS];
+  ...OVERLORD_REQUEST_DOORS, ...PRODUCT_DOORS];
 
 /** Number words, index-addressed. Starts the SCAN at `two` for the same reason
  *  `coord-pause-route.test.ts`'s `CARD_RE` does: `one` and `zero` are ordinary
@@ -863,6 +873,25 @@ describe('the box-token surface is derived, and no prose site under-claims it', 
       .toEqual([...DECISION_MODEL_DOORS].sort());
     expect(lanesIn(DECISION_MODEL_SRC), 'a decision-model door consults the box token — all are the operator\'s').toEqual([]);
     for (const key of keys) expect(GATE_SRC, `${key} is EXEMPT — the operator's doors sit behind the auth gate`).not.toContain(`  ['${key}',`);
+  });
+
+  it('PRODUCT_DOORS is exactly what the project doors\' file registers, in both directions; none is a lane or EXEMPT (Projects P1)', () => {
+    const keys = registrationsIn(PRODUCTS_SRC).map((r) => r.key);
+    expect(keys.map((k) => k.slice(k.indexOf(' ') + 1)).sort(),
+      'productsRoutes.ts and PRODUCT_DOORS disagree — a door was registered, or a name listed, on one side only')
+      .toEqual([...PRODUCT_DOORS].sort());
+    expect(lanesIn(PRODUCTS_SRC), 'a project door consults the box token — all are the operator\'s').toEqual([]);
+    for (const key of keys) expect(GATE_SRC, `${key} is EXEMPT — the operator's doors sit behind the auth gate`).not.toContain(`  ['${key}',`);
+    for (const door of PRODUCT_DOORS) {
+      expect(ALL_LANES.map((k) => k.slice(k.indexOf(' ') + 1)), `${door} consults the box token — it is the operator's door`).not.toContain(door);
+    }
+  });
+
+  it('a box-token call planted in the project doors\' file is SEEN — the lane source is live (the control)', () => {
+    const LINE = "app.post('/api/products/:id/merge', async (req, reply) => {";
+    expect(PRODUCTS_SRC, 'the registration line moved — re-point this control at it').toContain(LINE);
+    const planted = PRODUCTS_SRC.replace(LINE, `${LINE}\n    requireMailToken(req, reply);`);
+    expect(lanesIn(planted), 'a planted requireMailToken went unseen').toEqual(['POST /api/products/:id/merge']);
   });
 
   it('LABEL_DOORS is exactly what the label card file registers, in both directions; none is a lane or EXEMPT (the label queue)', () => {
@@ -2272,7 +2301,7 @@ describe('the console sign-in doors: six session-only doors, no box token (Kit W
 
 // ── the Flows doors (flows design 2026-11-19 §8, waves 1, 2 and 3a) ──────────────────────────────────────────────────
 //
-// `server/src/flows/routes.ts` registers ten routes: the operator's flow definitions, read and edited from the console.
+// `server/src/flows/routes.ts` registers eleven routes: the operator's flow definitions, read and edited from the console.
 // They are session-only and never a box token: a session never writes a flow (spec §8), and the engine waves read flows in
 // process, not over a door. So the census is the kit surface's: every registration is a door in `FLOW_DOORS`, in both
 // directions; no file under `server/src/flows/` consults the box token but wave 3b's outcome door (`outcomeRoute.ts`, a
@@ -2284,15 +2313,17 @@ describe('the console sign-in doors: six session-only doors, no box token (Kit W
 // (publish and a default that names a flow with the step-up): the same nine doors, the same counts, and CLAUDE.md's
 // sentence says so, held below against the source's gate calls. Kit wave 17 adds the tenth, `POST
 // /api/flows/:id/programmes/:slug/move` (the operator's Move to vN, a preview then the move, behind the account gate; applying
-// it takes the step-up and its preview none): a sixth write, two gate asks in the source, a third step-up.
-describe('the Flows doors: ten session-only doors, no box token (flows design 2026-11-19 §8, waves 2, 3a and Kit wave 17)', () => {
+// it takes the step-up and its preview none): a sixth write, two gate asks in the source, a third step-up. Kit wave 18 adds
+// the eleventh, `PUT /api/flows/templates/hidden` (hide or show a template in the Flows list, behind the account gate with no
+// step-up): a seventh write, a ninth gate ask in the source, the step-ups still three.
+describe('the Flows doors: eleven session-only doors, no box token (flows design 2026-11-19 §8, waves 2, 3a, Kit waves 17 and 18)', () => {
   const FLOWS_SRC = read('server/src/flows/routes.ts');
   /** Every source file of the flows directory, by listing it, so a file added there is read without an edit here. */
   const FLOWS_FILES = readdirSync(path.join(REPO, 'server', 'src', 'flows'))
     .filter((f) => f.endsWith('.ts')).sort().map((f) => `server/src/flows/${f}`);
   const FLOW_DOORS = ['GET /api/flows', 'GET /api/flows/:id', 'GET /api/flows/:id/versions/:version', 'POST /api/flows',
     'PUT /api/flows/:id/draft', 'POST /api/flows/:id/publish', 'DELETE /api/flows/:id', 'PUT /api/flows/default',
-    'GET /api/flows/:id/programmes', 'POST /api/flows/:id/programmes/:slug/move'];
+    'GET /api/flows/:id/programmes', 'POST /api/flows/:id/programmes/:slug/move', 'PUT /api/flows/templates/hidden'];
   const REGISTERED = registrationsIn(FLOWS_SRC).map((r) => r.key);
   const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
 
@@ -2320,15 +2351,15 @@ describe('the Flows doors: ten session-only doors, no box token (flows design 20
       '- **Box token gates every coordination WRITE**', '\n- **');
     const at = bullet.indexOf('The Flows doors (flows design 2026-11-19 §8)');
     expect(at, 'the Flows sentence moved out of the box-token bullet').toBeGreaterThan(-1);
-    const flows = bullet.slice(at, bullet.indexOf('All ten register from', at)).replace(/\s+/g, ' ');
+    const flows = bullet.slice(at, bullet.indexOf('All eleven register from', at)).replace(/\s+/g, ' ');
     expect(flows).not.toContain('ask no account gate yet');
-    expect(flows).toContain('each of the six writes asks it first');
+    expect(flows).toContain('each of the seven writes asks it first');
     expect(flows).toContain('Publish, setting the default to a flow and applying a move take the step-up');
-    expect(flows).toContain("a move's preview, a new flow, a draft, a delete and clearing the default take none");
-    // The source: eight asks, one per write, the default's second and the move's second, three of them with the step-up
+    expect(flows).toContain("a move's preview, a new flow, a draft, a delete, clearing the default and hiding or showing a template take none");
+    // The source: nine asks, one per write, the default's second and the move's second, three of them with the step-up
     // (publish, a named default, applying a move).
     const asks = FLOWS_SRC.match(/opts\.gate\(req, reply, \{ cap: null, stepUp: (?:true|false) \}\)/g) ?? [];
-    expect(asks.length, 'a Flows write lost or gained an account-gate ask').toBe(8);
+    expect(asks.length, 'a Flows write lost or gained an account-gate ask').toBe(9);
     expect(asks.filter((a) => a.includes('stepUp: true')).length, 'a Flows step-up was added or dropped').toBe(3);
   });
 

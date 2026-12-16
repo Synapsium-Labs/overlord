@@ -5,6 +5,8 @@
 // here decides: the door (`routes.ts`) validates, the lane's deciders decide, and this file records and measures.
 // The renewal readings' section (W1, PR A) reads the closed-book spot probes by class and keeps the daily backstop's row,
 // `renewal_backstop_settings`, whose one writer is `setBackstop`, called only by its door.
+// `continuity_degrade_stays` (D-9771) is written by `noteDegradeStay` (the renewal act's) and cleared by `stepGeneration` on a
+// live step that proves a conversation; `degradeStaysOf` reads it.
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import {
   GENERATION_STATES, HOLD_OFF_MS, STATE_DEADLINE_S, isBookState, isGenerationOutcome, isGenerationState, isNoteKeyKind, isNoteKind,
@@ -762,6 +764,12 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
         + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt)${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
+      // D-9771: a live step that proves a conversation ends the session's degrade streak, in this transaction, so the streak and
+      // the proof never disagree: every stay of the session still uncleared is cleared (`degradeStaysOf` no longer reads it).
+      if (w.changed && mode === 'live' && provesConversation(current, next.state)) {
+        stmt(db, 'UPDATE continuity_degrade_stays SET clearedAt = ? WHERE clearedAt IS NULL AND sessionId = '
+          + '(SELECT sessionId FROM continuity_generations WHERE id = ?)').run(now, id);
+      }
       // A live step that proves the generation's conversation runs `onProven` LAST, in this transaction (the caller's rebind of
       // the session's programme, D-9495), so the binding moves with the go-live or not at all.
       if (w.changed && mode === 'live' && onProven !== null && provesConversation(current, next.state)) onProven();
@@ -1530,6 +1538,53 @@ export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: strin
     return { ok: true, recorded: Number(res.changes) === 1 };
   } catch {
     return { ok: false };
+  }
+}
+
+/** One stay of a generation in `degraded` (D-9771, `continuity_degrade_stays`): the generation, the time it entered the state,
+ *  its session and number, when the renewal act noted it, why it degraded, and when a later proof of the session cleared it. */
+export interface DegradeStayRow {
+  readonly genId: number; readonly stayAt: number; readonly sessionId: string; readonly n: number; readonly at: number;
+  readonly why: string; readonly clearedAt: number | null;
+}
+export type DegradeStaysRead = { ok: true; rows: DegradeStayRow[] } | { ok: false; detail: string };
+
+/** Notes one stay of a generation in `degraded` (D-9771), once: `noted: true` for the one caller that inserted the row, and
+ *  `first: true` when it was also the generation's first stay, which is the claim of the session's one notice for that
+ *  generation (claimed BEFORE the notice is sent, as a renew call is, so a retry or a restart never sends a second one). A
+ *  stay already noted answers `noted: false, first: false`. A statement that fails is `ok: false`, kept apart from both. */
+export function noteDegradeStay(db: DatabaseSync, s: Omit<DegradeStayRow, 'clearedAt'>):
+  { ok: true; noted: boolean; first: boolean } | { ok: false } {
+  try {
+    return tx(db, () => {
+      const res = stmt(db, 'INSERT OR IGNORE INTO continuity_degrade_stays (genId, stayAt, sessionId, n, at, why, clearedAt) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+        .run(s.genId, s.stayAt, s.sessionId, s.n, s.at, s.why);
+      if (Number(res.changes) !== 1) return { ok: true as const, noted: false, first: false };
+      const rows = stmt(db, 'SELECT count(*) AS c FROM continuity_degrade_stays WHERE genId = ?').get(s.genId) as { c: number };
+      return { ok: true as const, noted: true, first: Number(rows.c) === 1 };
+    });
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** A session's stays in `degraded` that no proof has cleared since (D-9771), oldest first: the streak
+ *  `renewalFeed.ts#degradeStreakOf` measures. A row this build cannot read fails the read naming it, never a shorter streak. */
+export function degradeStaysOf(db: DatabaseSync, sessionId: string): DegradeStaysRead {
+  try {
+    const raws = stmt(db, 'SELECT genId, stayAt, sessionId, n, at, why, clearedAt FROM continuity_degrade_stays '
+      + 'WHERE sessionId = ? AND clearedAt IS NULL ORDER BY at, genId, stayAt').all(sessionId) as Record<string, unknown>[];
+    const rows: DegradeStayRow[] = [];
+    for (const r of raws) {
+      const whole = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+      if (!whole(r.genId) || !whole(r.stayAt) || !whole(r.n) || !whole(r.at) || typeof r.sessionId !== 'string' || typeof r.why !== 'string') {
+        return { ok: false, detail: `continuity_degrade_stays row of generation ${String(r.genId)}: not a stay this build can read` };
+      }
+      rows.push({ genId: r.genId, stayAt: r.stayAt, sessionId: r.sessionId, n: r.n, at: r.at, why: r.why, clearedAt: null });
+    }
+    return { ok: true, rows };
+  } catch (e) {
+    return { ok: false, detail: `continuity_degrade_stays read failed: ${e instanceof Error ? e.message : String(e)}` };
   }
 }
 

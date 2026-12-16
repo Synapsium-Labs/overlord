@@ -32,9 +32,8 @@ const { useOverlordStore } = await import('../src/stores/overlord');
 
 /** No Overlord: the places every bar draws before `overlord-v1` (Overlord W1 home). */
 const NONE = { kind: 'none' } as const;
-const HOME_NONE = { place: 'fleet', why: 'none' } as const;
 const PLACES = placesFor(false, NONE, 'not-served');
-const DESK_PLACES = deskPlacesFor(false, NONE, HOME_NONE, 'not-served');
+const DESK_PLACES = deskPlacesFor(false, NONE, 'not-served');
 const DESK_DOORS = deskDoorsFor(DESK_PLACES);
 const { setSkin } = await import('../src/lib/skin');
 const { useFleetStore } = await import('../src/stores/fleet');
@@ -56,8 +55,11 @@ function atWidth(width: number): void {
 
 const SESSION = fleetSession({ id: 'lane-a-quiet', bucket: 'idle' });
 /** The places as the operator steers them, written out here rather than read back from `PLACES`. */
-const PHONE_DOORS = ['go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
-const DESK_TABS = ['go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-docs'];
+/** Programme console C1 (design 2026-12-15 §6 call 11): Projects first, then Waiting, the Fleet and today's others. */
+const PHONE_DOORS = ['go-projects', 'go-waiting', 'go-fleet', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
+/** With the Overlord's door: the Throne Room after Waiting, before the Fleet. */
+const PHONE_DOOR_DOORS = ['go-projects', 'go-waiting', 'go-overlord', 'go-fleet', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
+const DESK_TABS = ['go-projects', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-docs'];
 
 const phoneBar = (): HTMLElement | null => document.querySelector<HTMLElement>('nav.shell-phone-nav');
 const doorsOf = (el: Element): string[] => [...el.querySelectorAll('[data-command]')].map((d) => d.getAttribute('data-command')!);
@@ -100,7 +102,7 @@ function withOverlord(words: readonly string[] = ['overlord-v1']): void {
 }
 
 describe('the one list of places', () => {
-  it('every place is a top route, in the operator\'s order, fleet first; the desk list is the same less the fleet', () => {
+  it('every place is a top route, in the operator\'s order, Projects first; the desk list is the same less the fleet', () => {
     // Flows is a desk place only (`phone: false`, flows design 2026-11-19 §9): `placesFor` leaves it out of the phone's list,
     // and the desk list carries it.
     expect(PLACES.map((p) => `go-${p.id}`)).toEqual(PHONE_DOORS.slice(0, -1));
@@ -163,12 +165,13 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
 
     // Overlord W1 home, Task 3 (plan question 13): the Overlord's door is first while one is designated, under its word only;
     // a door keeps the width its word needs (`PHONE_DOOR_FIT_PX`), so the bar sheds places from the end, reached through Search.
-    it('with overlord-v1 and an Overlord the Overlord door is first; narrower bars shed Docs, then Accounts, to Search', () => {
+    it('with overlord-v1 and an Overlord the Overlord door follows Waiting; narrower bars shed Docs, then Accounts, then Runs, to Search', () => {
+      const shed = (...ids: string[]): string[] => PHONE_DOOR_DOORS.filter((d) => !ids.includes(d));
       const cases: ReadonlyArray<readonly [number, readonly string[]]> = [
-        [412, ['go-overlord', ...PHONE_DOORS]],
-        [390, ['go-overlord', ...PHONE_DOORS.filter((d) => d !== 'go-docs')]],
-        [360, ['go-overlord', ...PHONE_DOORS.filter((d) => d !== 'go-docs')]],
-        [320, ['go-overlord', ...PHONE_DOORS.filter((d) => d !== 'go-docs' && d !== 'go-accounts')]],
+        [412, shed('go-docs')],
+        [390, shed('go-docs', 'go-accounts')],
+        [360, shed('go-docs', 'go-accounts')],
+        [320, shed('go-docs', 'go-accounts', 'go-runs')],
       ];
       for (const [width, doors] of cases) {
         atWidth(width);
@@ -181,7 +184,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
     });
 
     // Auto-start PR 4 (spec §4, "Its door"): the door is drawn with nothing bound while the start consent is on.
-    it('with the start consent on and nothing bound the Overlord door is first; with it off, or not served, it is not', () => {
+    it('with the start consent on and nothing bound the Overlord door is drawn; with it off, or not served, it is not', () => {
       const at = 1_700_000_000_000;
       const values = { model: 'opus', accountPools: { pools: ['pool-a'], untagged: false }, lanes: [] } as const;
       const consents = [
@@ -199,17 +202,17 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
           ladder: { state: 'answered', value: { operatorRung: 'chat' } as never, at }, consent,
         }));
         mount('/fleet');
-        expect(doorsOf(phoneBar()!), `${skin} ${consent?.read.word}`).toEqual(door ? ['go-overlord', ...PHONE_DOORS] : PHONE_DOORS);
+        expect(doorsOf(phoneBar()!), `${skin} ${consent?.read.word}`).toEqual(door ? PHONE_DOOR_DOORS.filter((d) => d !== 'go-docs') : PHONE_DOORS);
         cleanup();
       }
     });
 
-    it('without overlord-v1 no Overlord door is drawn, whatever the designation reads; today\'s seven at 360 px', () => {
+    it('without overlord-v1 no Overlord door is drawn, whatever the designation reads; six places at 360 px, Docs shed', () => {
       atWidth(360);
       vi.stubGlobal('innerWidth', 360);
       withOverlord(['continuity-v1']);
       mount('/fleet');
-      expect(doorsOf(phoneBar()!)).toEqual(PHONE_DOORS);
+      expect(doorsOf(phoneBar()!)).toEqual(PHONE_DOORS.filter((d) => d !== 'go-docs'));
     });
 
     // Review 1643 F5 (desktop-polish Task C14, D-8110): no contract change. At 100 or more the pill prints "99+" and the name
@@ -327,7 +330,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
 
     // Desk-nav Task A (D-8100): Instrument's wordmark is the desk's one way home, a door that runs go-home since Overlord W1 home
     // (it lands on the Fleet while no Overlord is designated); no place door goes to the Fleet at a desk (D25).
-    it('the desk bar shows no fleet place, and the phone bar shows it first', () => {
+    it('the desk bar shows no fleet place, and the phone bar shows Projects first', () => {
       atWidth(1280);
       mount('/waiting');
       const primary = document.querySelector('nav[aria-label="Primary"]')!;
@@ -340,7 +343,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
       cleanup();
       atWidth(390);
       mount('/waiting');
-      expect(doorsOf(phoneBar()!)[0]).toBe('go-fleet');
+      expect(doorsOf(phoneBar()!)[0]).toBe('go-projects');
     });
 
     // Named for what it checks (review 1466 F19): nothing of the bar reaches an open session, at either width.
@@ -374,7 +377,7 @@ describe('the fleet reserves the bar once', () => {
 describe("Instrument's desk doors read the one list", () => {
   it('they are the desk places with Archive after Accounts', () => {
     const ids = DESK_DOORS.filter((i) => !('reserved' in i)).map((i) => i.id);
-    expect(ids).toEqual(['waiting', 'inbox', 'runs', 'flows', 'accounts', 'archive', 'docs']);
+    expect(ids).toEqual(['projects', 'waiting', 'inbox', 'runs', 'flows', 'accounts', 'archive', 'docs']);
   });
 });
 
@@ -390,10 +393,13 @@ describe("Refined's desk tabs with the Overlord's and the Fleet's", () => {
   const tabs = (): HTMLElement => document.querySelector<HTMLElement>('header .ref-tabs')!;
   const current = (): string[] => [...document.querySelectorAll('header [aria-current="page"]')].map((d) => d.getAttribute('data-command')!);
 
-  it('the Fleet tab is current on /fleet and on a session, in both skins, and on no other place', () => {
+  // Programme console C1 retires the desk Fleet tab (F5): with the Overlord's door, /fleet and a session mark no tab (Instrument's
+  // wordmark is current there), a programme marks Projects, and every other place marks its own.
+  it('no tab is current on /fleet or a session; Projects is current on a programme; every other place on its own', () => {
     for (const skin of [REFINED, INSTRUMENT]) {
       setSkin(skin);
-      for (const [where, want] of [['/fleet', ['go-fleet']], [`/s/${SESSION.id}`, ['go-fleet']], ['/waiting', ['go-waiting']]] as const) {
+      const home = skin === INSTRUMENT ? ['go-home'] : [];
+      for (const [where, want] of [['/fleet', home], [`/s/${SESSION.id}`, home], ['/waiting', ['go-waiting']], ['/programmes/prog-a', ['go-projects']]] as const) {
         atWidth(1280);
         withOverlord();
         mount(where);
@@ -412,7 +418,8 @@ describe("Refined's desk tabs with the Overlord's and the Fleet's", () => {
         newName: fresh.getAttribute('aria-label') ?? fresh.textContent,
       };
     };
-    for (const [width, words, crowded] of [[1100, ['overlord-v1'], true], [1199, ['overlord-v1'], true], [1200, ['overlord-v1'], false], [1100, [], false], [1200, [], false]] as const) {
+    // With Projects first (programme console C1) the default bar draws six tabs below 1200, so it sheds its words there too.
+    for (const [width, words, crowded] of [[1100, ['overlord-v1'], true], [1199, ['overlord-v1'], true], [1200, ['overlord-v1'], false], [1100, [], true], [1200, [], false]] as const) {
       atWidth(width);
       withOverlord(words);
       mount('/fleet');

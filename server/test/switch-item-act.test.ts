@@ -62,7 +62,9 @@ async function rig(o: { armed?: boolean } = {}): Promise<Rig> {
 const signedIn = (r: Rig): Record<string, string> => (r.cookie === null ? {} : { cookie: r.cookie });
 
 const raiseBody = (o: { who?: string; kind?: string; laneArm?: unknown }) => ({
-  ...as(o.who ?? 'lane-a'), kind: o.kind ?? 'do', neededBy: 'soon', title: 'Set the row', why: 'The lane is ready.', how: [],
+  ...as(o.who ?? 'lane-a'), kind: o.kind ?? 'do', neededBy: 'soon',
+  // A title per row (D-9769: the raise refuses a second open item with the same title as `duplicate-item`).
+  title: `Set the row${typeof o.laneArm === 'object' && o.laneArm !== null && 'lane' in o.laneArm ? ` ${String(o.laneArm.lane)}` : ''}`, why: 'The lane is ready.', how: [],
   ...(o.kind === 'decide' ? { options: ['a', 'b'], recommended: 0, recommendedWhy: 'a is better' } : {}),
   ...(o.laneArm === undefined ? {} : { laneArm: o.laneArm }),
 });

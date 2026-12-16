@@ -273,6 +273,17 @@ export function itemsFor(db: DatabaseSync, program: string | null, now: number):
   return { open: open.map(itemRowOf), cleared: cleared.map(itemRowOf) };
 }
 
+/** The items a coordinator's raise is measured against for a duplicate (D-9769, `itemRaisePolicy.ts#decideItemRaise`): this
+ *  programme's live items (`OPEN_ITEM_STATES`), held or not, and the ones withdrawn at or after `withdrawnSince`, whoever raised
+ *  them. Unlike `itemsFor`, a held item counts: the coordinator raised it, so a second one is a second ask all the same. */
+export function raiseNeighbours(db: DatabaseSync, program: string, withdrawnSince: number):
+  { id: number; title: string; state: ItemState; closedAt: number | null }[] {
+  const openStates = OPEN_ITEM_STATES.map((st) => `'${st}'`).join(', ');
+  return db.prepare(`SELECT id, title, state, closedAt FROM operator_items WHERE program = ? AND (state IN (${openStates}) `
+    + "OR (state = 'withdrawn' AND closedAt >= ?)) ORDER BY raisedAt, id")
+    .all(program, withdrawnSince) as { id: number; title: string; state: ItemState; closedAt: number | null }[];
+}
+
 /** Whether the operator was ever shown an item (D-8194), the hold rule `itemsFor` filters by, for one row read by its id: an
  *  item still held (`heldUntil` in the future) is not, nor is one its coordinator settled inside the hold (closed before
  *  `heldUntil`); every other item is, whatever its state and however long ago it closed. The rule is

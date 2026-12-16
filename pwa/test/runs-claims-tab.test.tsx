@@ -670,13 +670,36 @@ describe('the Runs panel', () => {
     });
   });
 
-  it('a stuck row carries Abandon on the row beside its run link', () => {
+  // Programme console C5 (the operator's rulings of 2026-12-15): Abandon is a fallback, on a row only once the stall watch has
+  // escalated its run to the operator; a stuck verdict alone no longer offers it. Reclaim joins it when the claimant reads gone.
+  it('an escalated row carries Abandon beside its run link; a stuck row the watch has not escalated carries none', () => {
     const stuck = { reason: 'overtaken', cause: null, since: NOW - 86_400_000, closes: null };
-    render(<RunsPanel {...panel({ open: [live(10, { stuck } as never), live(11)] })} />);
+    const stallEscalation = { arm: 'quiet', rung: 3, at: NOW - HOUR };
+    render(<RunsPanel {...panel({ open: [live(10, { stallEscalation } as never), live(11, { stuck } as never)] })} />);
     const row = document.querySelector<HTMLElement>('li[data-run="10"]')!;
     expect(within(row).getByRole('button', { name: 'Abandon run 10' })).toBeTruthy();
     expect(within(row).getByRole('link', { name: 'Open run 10' })).toBeTruthy();
+    expect(within(row).queryByRole('button', { name: 'Reclaim' })).toBeNull();
     expect(within(document.querySelector<HTMLElement>('li[data-run="11"]')!).queryByRole('button', { name: /Abandon/ })).toBeNull();
+  });
+
+  it('an escalated row whose claimant reads gone offers Reclaim too, at the resume sheet\'s hand-over', () => {
+    const stallEscalation = { arm: 'quiet', rung: 3, at: NOW - HOUR };
+    render(<RunsPanel {...panel({ open: [live(10, { stallEscalation, coordinatorGone: true, claimedBy: 'lane-a-coord' } as never)] })} />);
+    const row = document.querySelector<HTMLElement>('li[data-run="10"]')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Reclaim' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('the abandon sheet names the run\'s ticket and what the abandon does to it', () => {
+    const stallEscalation = { arm: 'quiet', rung: 3, at: NOW - HOUR };
+    const plan = { program: 'prog-a', planned: true, initiatives: [], doneWhen: [], epics: [{ key: 'e1', title: 'Epic one', summary: '', project: 'project-a',
+      waves: [1], state: 'active', url: null, sync: 'none', syncWord: null, checkpoints: [], tickets: [{ key: 't7', kind: 'work', title: 'Ticket seven',
+        project: 'project-a', checkpoint: null, source: 'plan', state: 'started', runId: 10, identifier: null, url: null, sync: 'none', syncWord: null }] }] };
+    render(<RunsPanel {...panel({ open: [live(10, { stallEscalation } as never)] })} plan={plan as never} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Abandon run 10' }));
+    expect(screen.getByText('Ticket t7: Ticket seven')).toBeTruthy();
+    expect(screen.getByText(/Its ticket t7 goes back to open with no run/)).toBeTruthy();
   });
 });
 
@@ -724,7 +747,7 @@ describe('the tab', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Break' }));
     await waitFor(() => expect(document.querySelector('li[data-claim="87"]')).toBeNull());
     expect(claims).toHaveBeenCalledTimes(2);
-    expect(claimsStatus().textContent).toBe('Claim #87 broken');
+    await waitFor(() => expect(claimsStatus().textContent).toBe('Claim #87 broken'));
     await waitFor(() => expect(document.activeElement).toBe(claimsHeading()));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(document.activeElement).toBe(claimsHeading());
@@ -740,7 +763,7 @@ describe('the tab', () => {
     fireEvent.click(opener);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Break' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(claimsStatus().textContent).toBe(breakMaybeLandedWords(87));
+    await waitFor(() => expect(claimsStatus().textContent).toBe(breakMaybeLandedWords(87)));
     await waitFor(() => expect(claims).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('button', { name: 'Break claim 87' })).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(claimsHeading()));

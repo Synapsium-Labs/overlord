@@ -42,7 +42,7 @@ import { buildAgreement, defaultCachePath, inventoryBuildAgreement, inventoryBui
 // include list and the ESM-emit invariant honest.
 import { generateAccountsSh } from '../../shared/generate.mjs';
 import { bodyDigest } from '../../shared/mark.mjs';
-import { ACTOR_FLAGS_CAP, BROWSER_ROUTE_CAP, CCD_ARGV, POOLS_CAP, ROUTE_APPLY_CAP, ROUTE_ARGV_CAP, SWAP_BUSY_CAP, WS_TITLE_CAP, WS_WRAPPER_CAP,
+import { ACTOR_FLAGS_CAP, BROWSER_ROUTE_CAP, CCD_ARGV, POOLS_CAP, PRODUCT_ARGV_CAP, ROUTE_APPLY_CAP, ROUTE_ARGV_CAP, SWAP_BUSY_CAP, WS_TITLE_CAP, WS_WRAPPER_CAP,
          capSupported, deviceActor,
          stopSurfaceSupported, verbSupported, type ActorFlags, type CcdArgv } from './ccdargv.js';
 import { isFullLine, parsePrLines, prView, sweepFailureReason, unknownView } from './prstate.js';
@@ -134,6 +134,8 @@ import { registerTokenRoutes } from './token/routes.js';
 import { registerLaneModelsRoutes } from './laneModelsRoutes.js';
 import { registerApprovalCensusRoutes } from './coord/approvalCensusRoutes.js';
 import { registerDelegationBackfillRoutes } from './coord/delegationBackfillRoutes.js';
+import { registerProductsRoutes } from './coord/productsRoutes.js';
+import { productPoolSources, productsStoreOver } from './coord/productsStore.js';
 import { overridesViewNow } from './overridesRead.js';
 import { readLaneModels } from './laneModels.js';
 import { registerLinearRoutes, registerLinearWorkspaceRoutes } from './linear/routes.js';
@@ -211,7 +213,7 @@ import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
-import { classifyAddFailure, planCreate, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
+import { classifyAddFailure, planCreate, planCreateProduct, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
 import type { LinkingMode } from '../../shared/linking.js';
 import { classifyProjectAddFailure, planProjectAdd } from './projectAdd.js';
 import type { ProjectAddAnswer } from '../../shared/projectAdd.js';
@@ -222,6 +224,7 @@ import { actHeadRecordedOf, newestActHeadAtOrBefore } from './coord/overlordActH
 import type { DigestActHead } from '../../shared/actJournalHead.js';
 import { toRunSummary, type CoordStore } from './coord/store.js';
 import { incarnationsOfSessions, withChildIds, withLastMoves, withVerdicts, withWorkerSeen } from './coord/runWire.js';
+import { withStallEscalation } from './coord/stallEscalation.js';
 import { AuthSecretUnusable, readAuthSecret, verifyPassphrase, type AuthSecret } from './auth/secret.js';
 import { ABSOLUTE_TTL_MS, SessionStore } from './auth/sessions.js';
 import { LoginRateLimiter, PASSKEY_MAX_FAILURES } from './auth/ratelimit.js';
@@ -362,6 +365,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/approvals/:id', '/api/coord/review-cap/:id',
   // Programme lifecycle W2: a programme's story carries every act's why, written by the operator, a coordinator or the Overlord.
   '/api/programmes/:slug/history',
+  // The operator's projects (Projects P1): programme titles a coordinator wrote.
+  '/api/products',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',
@@ -2007,7 +2012,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
             const withIds = sessions === null ? summaries : withChildIds(deps.coord, summaries, incarnationsOfSessions(deps.coord, sessions), (c, d) => console.warn(`ccrc-server: /ws/fleet cold-start could not read the series of ${c} (${d}) — childIds absent for its runs`));
             // D-8071: the stuck verdict's fields, from the watcher's one reader (`withVerdicts`); no watcher or an empty reader stamps nothing.
             // D-8285: and the worker heartbeat, from the stall sweep's board (`withWorkerSeen`), on the same terms.
-            onRuns(watcher === undefined ? withIds : withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, withIds)));
+            // Programme console C5: and the stall watch's escalation, from its board (`withStallEscalation`), on the same terms.
+            onRuns(watcher === undefined ? withIds : withStallEscalation(watcher.stallEscalations, withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, withIds))));
           }
         }
         catch (err) {
@@ -2380,6 +2386,11 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The approval census's read (approvals plan 2026-11-18, Task 1.4): session-gated, no box token, registered from its own
   // file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`APPROVAL_CENSUS_DOORS`) read by name.
   registerApprovalCensusRoutes(app, { sources: (fromMs, toMs) => questions.censusSources(fromMs, toMs), wall: () => deps.time.clock.wall() });
+  // The operator's project doors (Projects P1): session-gated, no box token, registered from their own file, which
+  // `auth-gate.test.ts`'s `ROUTES` and the box-token census (`PRODUCT_DOORS`) read by name.
+  registerProductsRoutes(app, {
+    store: () => (deps.coord === undefined ? undefined : productsStoreOver(deps.coord.db)), now: () => deps.time.clock.wall(),
+  });
   // The one-time pass over the delegation broker's unmeasured records (session helpers S2, D-8874): its dry run, pass and undo, session-gated,
   // no box token, registered from its own file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`DELEGATION_BACKFILL_DOORS`) read.
   registerDelegationBackfillRoutes(app, {
@@ -3946,9 +3957,15 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
 
   app.post('/api/projects/:project/workspaces', async (req, reply) => {
     const { project } = req.params as { project: string };
-    const body = (req.body ?? {}) as { route?: unknown; name?: unknown; wrapper?: unknown };
+    const body = (req.body ?? {}) as { route?: unknown; name?: unknown; wrapper?: unknown; product?: unknown };
     const routed = parseOperatorRoute(reply, body.route);
     if (routed.reply !== null) return routed.reply;
+    // THE SESSION'S PROJECT (Projects P2, call P-d; D-9815): a start from a project names it, decided by `planCreateProduct`
+    // (L1) before any argv; a project the store does not hold is refused here, so ccd is never handed one.
+    const productPlan = planCreateProduct(body, capSupported(deps.fleetState, PRODUCT_ARGV_CAP));
+    if (productPlan.kind === 'refuse') return refuseRoute(reply, productPlan.refusal.error, productPlan.refusal.extra);
+    const product = productPlan.kind === 'product' ? productPlan.product : null;
+    if (product !== null && (deps.coord === undefined || !productsStoreOver(deps.coord.db).exists(product))) return refuseRoute(reply, 'unknown-product');
     // NAMED WORKSPACES (S5): what to do with `name`/`wrapper` is `planCreate`'s (L1, `workspaceCreate.ts`), decided
     // before any argv exists; this handler only acts on it. `plain` is today's create, below, untouched.
     const plan = planCreate(project, body, {
@@ -3961,7 +3978,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // `--actor operator`.
     // Kit W3: every console create is minted with the plain role's kit (`routeWithKit` rules whether it rides).
     const route = routeWithKit(deps.coord, deps.fleetState, 'plain', project, routed.route);
-    if (plan.kind === 'plain') return runCcdOr502(reply, CCD_ARGV.wsAdd(project, route, pwaDec(req)));
+    if (plan.kind === 'plain') return runCcdOr502(reply, CCD_ARGV.wsAdd(project, route, pwaDec(req), product));
 
     // The title is resolved HERE, at the create, with the preview's own `resolveTitle`, so the one the board shows is
     // the one the sheet showed whenever Linear answers; every failure arm degrades to the offline title and the create
@@ -3990,7 +4007,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
         slug = bare.slug;
       }
     }
-    const res = await deps.runCcd(CCD_ARGV.wsAddNamed(project, slug, { title, wrapper: plan.wrapper }, route, pwaDec(req)));
+    const res = await deps.runCcd(CCD_ARGV.wsAddNamed(project, slug, { title, wrapper: plan.wrapper }, route, pwaDec(req), product));
     if (res.ok) return { ok: true, id: workspaceId(project, slug), slug, title };
     const failure = classifyAddFailure(res);
     switch (failure.kind) {
@@ -4289,11 +4306,21 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // but a badly drifted box is a silent input to §5.8's dial that nothing
     // here measures or reports.
     const nowS = Math.floor(Date.now() / 1000);
+    // THE PRODUCTS (Projects P2, call P-a; D-9812, D-9813): each operator's project, the repository whose tag is its pool
+    // (`poolOf`) and its repositories, ADDITIVE: an older `ccd-pool-sync` reads `accounts` only and ignores this key, and the
+    // newer one writes it to `$REG/product-pools`, never into the account document. A read that throws omits the key rather
+    // than failing the route: the account document must never be held hostage by the projects, and a fleet box with no
+    // products projection places every session by its repository, as before projects.
+    let products: ReturnType<typeof productPoolSources> | undefined;
+    try { products = productPoolSources(deps.coord.db); } catch (e) {
+      console.warn(`ccrc-server: pools/epoch: the projects could not be read, so the answer carries none: ${String(e)}`);
+    }
     return {
       epoch,
       issuedAt: Math.floor(issuedAt / 1000),
       leaseUntil: nowS + Math.floor(POOL_LEASE_MS / 1000),
       accounts,
+      ...(products === undefined ? {} : { products }),
     };
   });
   // The operator's runway read (serviceability PR B; the home plan's question 6): session-gated, masked, read-only.

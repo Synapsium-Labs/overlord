@@ -1,0 +1,8 @@
+{
+  "file": "ccd/lib/pool-set.sh",
+  "maxDelta": 63,
+  "d": "D-9821",
+  "reason": "Projects P2: the session pool side's project arm lives in the pool-set library beside _session_pool_side, its one reader (the .product field reader, the products projection reader, the once-per-reason fallback note and the arm itself), so ccd/ccd grows by its ws-add flag and call sites only; measured +63 net code lines against the merge-base, and the ccd program row +76, which this entry raises (limit 40 + 63 = 103)",
+  "added": "2026-12-16",
+  "createdAt": "2026-12-16"
+}

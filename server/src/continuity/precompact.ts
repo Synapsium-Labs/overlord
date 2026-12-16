@@ -23,8 +23,15 @@ import { RENEWAL_ROWS } from './renewalDue.js';
  *  a coordinator is `allow` at any count, so it compacts first. */
 export type PrecompactField = 'refuse' | 'allow';
 export function precompactField(role: FleetRole, softRenewalsInWindow: number): PrecompactField {
-  if (!RENEWAL_ROWS[role].includes('compaction-refused')) return 'allow';
+  if (!precompactFieldReadsCount(role)) return 'allow';
   return Number.isInteger(softRenewalsInWindow) && softRenewalsInWindow >= 0 && softRenewalsInWindow < SOFT_BUDGET.count ? 'refuse' : 'allow';
+}
+
+/** Does `precompactField`'s answer for this role read the soft budget's count? Only for a role that may be refused; every
+ *  other role is `allow` whatever the count reads. The generations lane asks it before it asks for a count it could read, so a
+ *  coordinator's old `refuse` is planned back to `allow` when the count is unreadable (review 6070 F1). */
+export function precompactFieldReadsCount(role: FleetRole): boolean {
+  return RENEWAL_ROWS[role].includes('compaction-refused');
 }
 
 /** One registry row as the retraction reads it: its id, and its `precompact` field (null: not set; `unread`: not read). */

@@ -46,8 +46,14 @@ export const isCurrentDelivery = (r: DeliveryRow): boolean => r.version === DELI
 /** The newest build whose capture passed, or null when none has: the one build the delivery lane works on
  *  ({@link nextDeliveryJob}) and the one the test box status read's standing names (`deliveryStandingAnswerOf`), decided once. */
 export function newestTrustedBuild(records: readonly ClaudeBuildRecord[]): string | null {
-  return records.filter((r) => r.capture === 'pass' && isClaudeVersion(r.build)).map((r) => r.build)
-    .sort((a, b) => compareClaudeVersions(b, a))[0] ?? null;
+  return trustedBuildsNewestFirst(records)[0] ?? null;
+}
+
+/** Every build whose capture passed, once each, newest first: the ONE owner of the trust predicate, which
+ *  {@link newestTrustedBuild} and the own-lists lane (`ownListsLane.ts#nextOwnListsJob`) both read. */
+export function trustedBuildsNewestFirst(records: readonly ClaudeBuildRecord[]): string[] {
+  return [...new Set(records.filter((r) => r.capture === 'pass' && isClaudeVersion(r.build)).map((r) => r.build))]
+    .sort((a, b) => compareClaudeVersions(b, a));
 }
 
 /** The delivery job to send next, or null: only the NEWEST build whose capture passed, never an older one (no back-fill),

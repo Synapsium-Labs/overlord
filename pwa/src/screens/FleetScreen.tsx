@@ -31,6 +31,7 @@ import { ConflictChip } from '../fleet/ConflictChip';
 import { HotFilesStrip } from '../fleet/HotFilesStrip';
 import { FleetCards } from '../fleet/FleetCards';
 import { FleetProgrammesRead } from './FleetProgrammesRead';
+import { SidePanelList } from '../ledgers/SidePanelList';
 import { BucketBar } from '../fleet/BucketBar';
 import { FleetHead } from '../fleet/FleetHead';
 import { NewProjectDoor } from '../fleet/NewProjectDoor';
@@ -394,11 +395,17 @@ export function FleetScreen({
 
           {/* The list itself: the skin's own (Instrument's status-grouped table, W2 Task S10, D-5473), or the shared
               project cards (`FleetCards`), which that table also places in its project mode. */}
-          {/* The board's programmes read, once for the list in either skin and mode (left-panel-programme-first, Task 5): the
-              boxes' bars read it through a context of its own, and neither `FleetCards` nor `FleetTable` mounts another. */}
-          <FleetProgrammesRead store={store}>
-            {FleetList === null ? <FleetCards selectedId={selectedId} onOpen={open} /> : <FleetList />}
-          </FleetProgrammesRead>
+          {/* Programme console C1 (D-9811): the project tree in its place while the console index answers, with a switch back. */}
+          {/* The board's programmes read, once for the list in either skin and mode (left-panel-programme-first, Task 5), mounted
+              with the list it serves, inside the side panel's fallback: the boxes' bars read it through a context of its own, and
+              neither `FleetCards` nor `FleetTable` mounts another. */}
+          <SidePanelList selectedId={selectedId} onOpen={open}
+            fallback={(
+              <FleetProgrammesRead store={store}>
+                {FleetList === null ? <FleetCards selectedId={selectedId} onOpen={open} /> : <FleetList />}
+              </FleetProgrammesRead>
+            )} />
+
           {archiveDoor.length > 0 && (
             /* Folded, never hidden — and never a place that DELETES anything:
                this routes to a list, and every removal still goes through the

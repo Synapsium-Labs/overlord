@@ -677,6 +677,22 @@ describe('a failed read answers unmeasured, never a throw and never a reading (F
     expect(r.logs.filter((l) => l.includes('was not judged'))).toEqual([]);
   });
 
+  // Review 6070 F3: each failed read is logged with its reason, through the logger the deps pass.
+  it('both readers fail: the logger the deps pass receives one line for each, naming what was read and why', async () => {
+    const fail = new Set<string>();
+    const r = await rig({ fail });
+    fail.add('firstMoveSince');
+    fail.add('outstandingMailFor');
+    const before = r.logs.length;
+    const f = factsNow(r);
+    expect(f?.programmes.map((p) => p.moved)).toEqual(['unmeasured']);
+    expect(f?.queued).toBe('unmeasured');
+    expect(r.logs.slice(before)).toEqual([
+      `ccrc-server: generations: ${COORD}'s wake read ${PROG}'s moves as unmeasured: fixture: firstMoveSince failed`,
+      `ccrc-server: generations: ${COORD}'s wake read its deliveries as unmeasured: fixture: outstandingMailFor failed`,
+    ]);
+  });
+
   it('CONTROL: with no read failing, the same rig reads both measured and types one nudge', async () => {
     const r = await rig({ fail: new Set() });
     const f = factsNow(r);

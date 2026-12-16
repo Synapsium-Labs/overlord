@@ -20,8 +20,10 @@
 // A role with no compaction column, an unmeasured window, a percent under the floor, or a window where the clamp to the
 // variable's range would fire Claude Code before the compact point answers `null`. The band where a point is written, per
 // role (`LONG_LIVED_COMPACTION`): the Overlord's +10, 85,000 to 6,900,000 tokens; a coordinator's -10, 56,667 to 1,315,789
-// (the floor ends it), where Claude Code fires at or below the hard cap but for 68,001 to 131,999, which the variable's
-// 100,000-token floor lifts above it (there the hard cap renews first). For a role that has a compaction column, the lane
+// (the floor ends it), where Claude Code fires at or below the hard cap but for 67,001 to 132,999, which the variable's
+// 100,000-token floor lifts above it (there the hard cap renews first). That span is Claude Code's measured buffer's (33,500
+// tokens, the oracle's `BUFFER_MEASURED_MAX` in `sim/launchProfileSets.ts`, as the spec and the cases pin it), not this file's
+// rounded-up `AUTO_COMPACT_BUFFER_TOKENS` (review 6070 F6). For a role that has a compaction column, the lane
 // then writes no compaction field and leaves the route's earlier ones (review 2031 F4).
 import { createHash } from 'node:crypto';
 import type { FleetRole, LaunchProfile } from '../../../shared/fleetRoles.js';

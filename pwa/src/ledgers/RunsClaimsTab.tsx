@@ -58,7 +58,7 @@ export function RunsClaimsTab({ view, work, sessions, fleetFrameSeen, runsHeard,
     <div className="prc-tab">
       <RunsPanel open={view.open} closed={view.closed} retryClosed={view.retryClosed} moreClosed={view.moreClosed} sessions={sessions}
         fleetFrameSeen={fleetFrameSeen} runsHeard={runsHeard} quietMs={quietMs} tickets={tickets} epicHref={epicHref} epoch={epoch}
-        onReload={view.reload} {...(readers.signals === undefined ? {} : { readSignals: readers.signals })} />
+        onReload={view.reload} plan={work.state === 'card' ? work.plan : null} {...(readers.signals === undefined ? {} : { readSignals: readers.signals })} />
       <ClaimsPanel claims={claims} sessionIds={sessionIds} onReload={reloadClaims}
         {...(readers.breakClaim === undefined ? {} : { call: readers.breakClaim })} />
       {children}

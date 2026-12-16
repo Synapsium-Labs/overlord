@@ -47,6 +47,7 @@ import { ARCHIVE_REFUSALS, LEASE_DOOR_REFUSALS, SWAP_REFUSALS, type LeaseDoorRef
 import type { LinkingRefusal } from './linking.js';
 import { DELEGATION_ADOPT_REFUSALS, type DelegationAdoptRefusal } from './delegation-adopt.js';
 import { PROGRAMME_DOOR_REFUSALS, type ProgrammeDoorRefusal } from './programmeLifecycle.js';
+import { PRODUCT_DOOR_REFUSALS, type ProductDoorRefusal } from './products.js';
 import { DELEGATION_BACKFILL_REFUSALS, type DelegationBackfillRefusal } from './delegationBackfill.js';
 import type { DispatchAbandonRefusal } from './dispatch-abandon.js';
 import type { RunCloseRefusal } from './run-close.js';
@@ -217,6 +218,16 @@ export const isReviewRoundsRefusal = (word: string): word is ReviewRoundsRefusal
  *  `run-closed`. Box-facing, so the console has no sentence for them. */
 export const END_REQUEST_REFUSALS = { notYours: 'not-yours', alreadyAsked: 'already-asked', recentlyAsked: 'recently-asked' } as const;
 export type EndRequestRefusal = (typeof END_REQUEST_REFUSALS)[keyof typeof END_REQUEST_REFUSALS];
+/** The item raise's refusals of an ask the operator does not need (D-9769; the operator ruled "refuse" on 2026-12-15, not shadow
+ *  or downgrade), decided by `server/src/coord/itemRaisePolicy.ts#decideItemRaise`: a `decide` item that names no recommended
+ *  option, an O3 item that cites no line of the programme's pinned goals, an item that says nothing is needed yet, and a
+ *  duplicate of an open item or one withdrawn in the last 24 hours. Box-facing (a coordinator's raise), so the console has no
+ *  sentence for them. */
+export const ITEM_RAISE_REFUSALS = {
+  decideNeedsRecommendation: 'decide-needs-recommendation', o3NeedsDoneWhen: 'o3-needs-done-when',
+  nothingNeededYet: 'nothing-needed-yet', duplicateItem: 'duplicate-item',
+} as const;
+export type ItemRaiseRefusal = (typeof ITEM_RAISE_REFUSALS)[keyof typeof ITEM_RAISE_REFUSALS];
 /** The card door's own word (Overlord W1a, the card piece; spec Table 13.2 `card-changed`): a later page names a card hash that
  *  no longer matches the current render, and the caller starts again at page 1. Box-facing, so the console has no sentence
  *  for it. */
@@ -528,8 +539,12 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   | ReviewRoundsRefusal
   // The end-request route (D-8076): its three words of its own.
   | EndRequestRefusal
+  // The item raise's ask refusals (D-9769): its four words of its own.
+  | ItemRaiseRefusal
   // The programme lifecycle's doors (W2): their words, each with its status in `PROGRAMME_DOOR_REFUSALS`.
   | ProgrammeDoorRefusal
+  // The operator's project doors (Projects P1): their words, each with its status in `PRODUCT_DOOR_REFUSALS`.
+  | ProductDoorRefusal
   // The card door (Overlord W1a): its one word of its own.
   | CardRefusal
   // The replay quiz's record door: its one word of its own.
@@ -694,6 +709,8 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   ...PAGE_MEMORY_REFUSALS,
   // The programme lifecycle's doors (W2): CHOSEN, each status declared once in `PROGRAMME_DOOR_REFUSALS`.
   ...PROGRAMME_DOOR_REFUSALS,
+  // The operator's project doors (Projects P1): CHOSEN, each status declared once in `PRODUCT_DOOR_REFUSALS`.
+  ...PRODUCT_DOOR_REFUSALS,
   // The linking standard (D-8147): CHOSEN, not measured, new words. 400 for what the operator can retype (a team key or an
   // override the grammar refuses), 404 for a project the box does not know, 409 for a request the project's state refuses
   // now (the repository is public, nothing is measured yet, the template is there, no key is set, a tracker id or a
@@ -874,6 +891,10 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   // The end-request route (D-8076): CHOSEN, not measured. 403 for a session that is no party to the run (the family of
   // `not-owner`); 409 for a request already open and for one repeated inside the 24 hours (the family of `duplicate`).
   [END_REQUEST_REFUSALS.notYours]: 403, [END_REQUEST_REFUSALS.alreadyAsked]: 409, [END_REQUEST_REFUSALS.recentlyAsked]: 409,
+  // The item raise's ask refusals (D-9769): CHOSEN, not measured. 400 for an item the coordinator can fix or rule itself (the
+  // family of `needs-reason`); 409 for a duplicate, a state of the list (the family of `switch-item-open`).
+  [ITEM_RAISE_REFUSALS.decideNeedsRecommendation]: 400, [ITEM_RAISE_REFUSALS.o3NeedsDoneWhen]: 400,
+  [ITEM_RAISE_REFUSALS.nothingNeededYet]: 400, [ITEM_RAISE_REFUSALS.duplicateItem]: 409,
   // The card door (Overlord W1a): CHOSEN, not measured. 409: the card the caller pages through was superseded by a newer render.
   [CARD_REFUSALS.cardChanged]: 409,
   // The replay quiz's record door: CHOSEN, not measured. 409, as `timer-cap`: the cap is a state of the box, not a fault in the

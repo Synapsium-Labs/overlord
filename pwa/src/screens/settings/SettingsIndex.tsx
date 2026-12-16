@@ -34,6 +34,8 @@ export const SECTION_ICON: Readonly<Record<SettingsSectionId, IconName>> = {
   automation: 'bot',
   security: 'shield',
   integrations: 'network',
+  // Projects P1: the operator's projects.
+  projects: 'folder-code',
   // The Overlord place's own door icon, so the section and the place are drawn alike (one definition).
   overlord: OVERLORD_PLACE.icon,
   'edit-as-json': 'file-text',

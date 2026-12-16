@@ -64,6 +64,7 @@ import { callViewOf } from './coordCalls.js';
 import { actsInOf, callsFor, operatorActsSince } from './callsFor.js';
 import { insertSystemMailTx } from './rundefsTx.js';
 import { programmeRequestVerdict } from './requestMail.js';
+import { WITHDRAWN_DUPLICATE_WINDOW_MS, decideItemRaise, readDoneWhenLine } from './itemRaisePolicy.js';
 import type { PlanStorePort } from './planStore.js';
 import type { PlanEndOutcome } from '../../../shared/plan.js';
 import { parseRankWrite, type PortfolioView } from '../../../shared/portfolio.js';
@@ -304,18 +305,21 @@ function parseRaise(b: Body):
   }
   // The recommendation (plan PL9, spec §3.2, D24): a decide item names the option its raiser recommends, by its 0-based index
   // among the options, and why it beats each alternative. Both are required of a decide item; a null is "not given", so on
-  // any other kind null is the same as leaving them out, and anything else is refused.
+  // any other kind null is the same as leaving them out, and anything else is refused. A decide item that leaves either out
+  // (absent, null, or blank reasons) reads null here and is refused `decide-needs-recommendation` by the raise's decider
+  // (D-9769, `itemRaisePolicy.ts`); one that gives a malformed value is refused here, `bad-request`.
   const given = (v: unknown): boolean => v !== undefined && v !== null;
   let recommended: number | null = null;
   let recommendedWhy: string | null = null;
   if (kind === 'decide') {
     const index = b['recommended'];
-    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= (options as string[]).length) {
+    if (given(index) && (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= (options as string[]).length)) {
       return no(`a decide item names the option it recommends: recommended is the 0-based index of one of its ${(options as string[]).length} options`);
     }
-    recommended = index;
-    recommendedWhy = text(b['recommendedWhy'], RECOMMEND_WHY_MAX);
-    if (recommendedWhy === null) return no(`a decide item says why it recommends that option: recommendedWhy is 1 to ${RECOMMEND_WHY_MAX} characters`);
+    recommended = given(index) ? index as number : null;
+    const reasons = optionalText(b['recommendedWhy'], RECOMMEND_WHY_MAX);
+    if (!reasons.ok) return no(`a decide item says why it recommends that option: recommendedWhy is 1 to ${RECOMMEND_WHY_MAX} characters`);
+    recommendedWhy = reasons.text;
   } else if (given(b['recommended']) || given(b['recommendedWhy'])) {
     return no('only a decide item carries a recommendation (recommended and recommendedWhy)');
   }
@@ -422,6 +426,9 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
     // here, before any write, in shadow as in live.
     const stateEffect = readStatedEffect({ effect: b['effect'] }, parsed.v.kind, stated.stated);
     if (!stateEffect.ok) return refuseRoute(reply, stateEffect.why, { detail: stateEffect.detail });
+    // The line of the goals an O3 item changes (D-9769): read with the class it goes with, before any write.
+    const cite = readDoneWhenLine(b['doneWhenLine'], stated.stated?.cls ?? null);
+    if (!cite.ok) return bad(reply, cite.detail);
     // A link to a document is its repository path, which the console opens in the Docs reader (desktop-polish PL10, D-7952;
     // spec D28): an artifact page or an outside document server in any field the operator reads is refused before any write.
     const outside = outsideDocLink([parsed.v.title, parsed.v.why, ...parsed.v.how, ...(parsed.v.options ?? []),
@@ -453,11 +460,19 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
       }
       action = laneArmItemAction(laneArm.lane, laneArm.target);
     }
+    // An ask the operator does not need (D-9769; the operator ruled "refuse" on 2026-12-15): `decideItemRaise` (L1) over the
+    // pinned goals and the items a duplicate is measured against, read here, after a switch item's own
+    // checks, so a second switch item for one row keeps its `switch-item-open`. No await from these reads to the raise.
+    const now = deps.now();
+    const verdict = decideItemRaise({ ...v, cls: stated.stated?.cls ?? null, doneWhenLine: cite.cite }, coord.goalsFor(slug),
+      coord.raiseNeighbours(slug, now - WITHDRAWN_DUPLICATE_WINDOW_MS), now);
+    if (!verdict.ok) {
+      return refuseRoute(reply, verdict.why, { detail: verdict.detail, remedy: verdict.remedy, ...(verdict.id === undefined ? {} : { id: verdict.id }) });
+    }
     // The class to store: none stated is `class-required` while the `ask-class` row is live, and `unclassed` while it is shadow
     // (§4.5, D-9318). No await from this read to the raise.
     const store = classToStore(stated.stated, laneArmRowViewOf(ASK_CLASS_LANE, coord.laneArmSetting(ASK_CLASS_LANE)).live);
     if (!store.ok) return refuseRoute(reply, store.why, { detail: store.detail });
-    const now = deps.now();
     const input = {
       program: slug, raisedBy: who.byId, ...fields, ...(action === null ? {} : { action }),
       operatorClass: store.cls, classProof: store.proof, effect: stateEffect.effect,

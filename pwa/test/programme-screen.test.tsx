@@ -469,7 +469,8 @@ describe('the Goals page: no list of its own, a link to the filtered list', () =
   it('draws no link while nothing waits on the operator: the waits-on sentence says why instead', () => {
     render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items: [items[2]!, items[3]!] }) })} />);
     toTab('Waiting on you');
-    expect(screen.queryByRole('link', { name: /waiting on you/ })).toBeNull();
+    // The card's own links: the portfolio bar above the header (programme console C1) links the All programmes scope.
+    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).queryByRole('link', { name: /waiting on you/ })).toBeNull();
     expect(screen.getByText(`Nothing needs you. Waiting on: ${WAITS_ON_WORDS.work}`)).toBeTruthy();
   });
 });
@@ -709,10 +710,13 @@ describe('the programme page: Runs', () => {
     expect(rows).toEqual(['11', '  12', '10']);
   });
 
-  it('a stuck row carries its Abandon, and a healthy row none', async () => {
+  // Programme console C5 (the operator's rulings of 2026-12-15): Abandon is a fallback on a run the stall watch escalated to the
+  // operator; a stuck verdict alone no longer offers it.
+  it('an escalated row carries its Abandon, and a stuck row the watch has not escalated none', async () => {
     const { readers } = readersOf([answerRow()]);
     const stuck = { reason: 'overtaken', cause: null, since: Date.now() - 86_400_000, closes: null };
-    render(<ProgrammeScreen slug="prog-a" store={heard({ runs: runs({ id: 10, wave: 1, stuck }, { id: 11, wave: 2 }) })} readers={readers} />);
+    const stallEscalation = { arm: 'quiet', rung: 3, at: Date.now() - 60_000 };
+    render(<ProgrammeScreen slug="prog-a" store={heard({ runs: runs({ id: 10, wave: 1, stallEscalation }, { id: 11, wave: 2, stuck }) })} readers={readers} />);
     await screen.findByTestId('programme-facts');
     toTab('Runs & claims');
     expect(screen.getByRole('button', { name: 'Abandon run 10' })).toBeTruthy();
@@ -994,10 +998,11 @@ describe('the programme page: Runs', () => {
       expect(view.container.querySelector('.run-resume')).toBeNull();
       expect(within(screen.getByTestId('programme-runs')).queryByRole('button', { name: /resume/i })).toBeNull();
     });
-    it('an owner-gone row carries Abandon and never Resume', async () => {
+    it('an escalated owner-gone row carries Abandon and never Resume', async () => {
       const { readers } = readersOf([answerRow({ coordinatorGone: true })]);
       const stuck = { reason: 'owner-gone', cause: null, since: Date.now() - 86_400_000, closes: null };
-      render(<ProgrammeScreen slug="prog-a" store={heard({ runs: runs({ id: 10, stuck, coordinatorGone: true }), sessions: [gone] })} readers={readers} />);
+      const stallEscalation = { arm: 'quiet', rung: 3, at: Date.now() - 60_000 };
+      render(<ProgrammeScreen slug="prog-a" store={heard({ runs: runs({ id: 10, stuck, stallEscalation, coordinatorGone: true }), sessions: [gone] })} readers={readers} />);
       await waitFor(() => expect(resumeButtons().length).toBe(1));
       toTab('Runs & claims');
       const rows = within(screen.getByTestId('programme-runs'));
@@ -1441,18 +1446,24 @@ describe('the programme page: the Work card (WM4)', () => {
     answers(workView());
     render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items: [itemView({ id: 7 })] }) })} />);
     await mapDrawn();
-    // The run is a pill (no fact of run 12 in the frame, so its number alone); the epic row links its page.
-    expect(within(card()).getByRole('link', { name: '#12' }).getAttribute('href')).toBe(runPath(12));
-    expect(within(card()).getByRole('link', { name: 'Item #7' }).getAttribute('href')).toBe(itemPath(7, { at: 'waiting', programme: 'prog-a', back: 'goals' }));
+    // The run is a live chip (programme console C5: no fact of run 12 in the frame, so its number alone) that opens the run
+    // drawer rather than leaving the page; the item is the ticket's blocking badge; the epic row links its page.
+    // The ticket's badge, and its epic's (the item blocks a node under it), each link the item.
+    for (const a of within(card()).getAllByRole('link', { name: 'Waiting on you · #7' })) {
+      expect(a.getAttribute('href')).toBe(itemPath(7, { at: 'waiting', programme: 'prog-a', back: 'goals' }));
+    }
     expect(within(card()).getByRole('link', { name: 'Open the epic' }).getAttribute('href')).toBe(epicPath('prog-a', 'epic-a'));
+    fireEvent.click(within(card()).getByRole('button', { name: 'Open run 12: #12' }));
+    expect(await screen.findByRole('dialog', { name: 'Run 12' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open the run page' }).getAttribute('href')).toBe(runPath(12));
   });
 
   it('an item the page does not hold is drawn as its number, with no link', async () => {
     answers(workView());
     render(<ProgrammeScreen slug="prog-a" store={heard()} />);
     await mapDrawn();
-    expect(within(card()).queryByRole('link', { name: 'Item #7' })).toBeNull();
-    expect(within(card()).getByText('Item #7')).toBeTruthy();
+    expect(within(card()).queryByRole('link', { name: 'Waiting on you · #7' })).toBeNull();
+    expect(within(card()).getAllByText('Waiting on you · #7').length).toBeGreaterThan(0);
   });
 
   it('the map writes neither Programme nor coordinator (the goals panel above it quotes the spec, which may)', async () => {

@@ -68,10 +68,99 @@ _session_pool_side() {   # id [project] -> "set <spelling>" | set-unreadable | s
     _poolset_parse "$v" >/dev/null && echo "set $v" || echo set-malformed
     return 0
   fi
-  (( $# >= 2 )) && { _project_pool_state "$2"; return 0; }
-  _reg_read_to p "$1" project; prc=$?
-  (( prc == 2 )) && ! _pool_untaggable && { echo unreadable; return 0; }
+  if (( $# >= 2 )); then p="$2"
+  else
+    _reg_read_to p "$1" project; prc=$?
+    (( prc == 2 )) && ! _pool_untaggable && { echo unreadable; return 0; }
+  fi
+  # THE PROJECT ARM (Projects P2, call P-a; plan `docs/superpowers/plans/2026-12-16-projects-p2.md`). A session that carries
+  # a project (`$REG/<id>.product`, written once by `ws-add --product`, and read only here) is placed by its project's pool,
+  # which is its source repository's tag (D-9813), when the products projection names the project. Anything else (no
+  # projection, a stale, torn or unreadable one, a project it does not name, a project that keeps no repository's pool, a
+  # field that cannot be read) places the session by its own repository exactly as before P2, with one note per reason, and
+  # never refuses: a late sync is no reason to stop placement. A session with no field takes no branch below.
+  if [[ -e "$REG/$1.product" || -L "$REG/$1.product" ]]; then
+    _product_field_read "$1"
+    if [[ -n "$PRODUCT_FIELD_WHY" ]]; then _product_note "$1" "$p" "its project field is $PRODUCT_FIELD_WHY"
+    else
+      _product_pool_source "$PRODUCT_FIELD_ID"
+      [[ -z "$PRODUCT_POOL_WHY" ]] && { echo "$PRODUCT_POOL_STATE"; return 0; }
+      _product_note "$1" "$p" "project $PRODUCT_FIELD_ID $PRODUCT_POOL_WHY"
+    fi
+  fi
   _project_pool_state "$p"
+}
+# ── A SESSION'S PROJECT AND ITS PROJECT'S POOL (Projects P2: calls P-a and P-d, D-9812, D-9813) ──────────────────────────
+# A project id is the server's row id: a positive integer, no leading zero, at most 16 digits (bash's arithmetic never sees
+# it; the bound only keeps a runaway field small). Spelled once here; `cmd_ws_add` checks its `--product` against it.
+PRODUCT_ID_RE='^[1-9][0-9]{0,15}$'
+# The products projection's name under `$REG`, spelled once here (ccd-pool-sync, its writer, spells it once too). A variable,
+# not a literal path, so the account projection's filename scans (`pool-name-parity.test.ts`) keep counting that file alone.
+PRODUCT_POOLS_NAME=product-pools
+_product_id_valid() { local LC_ALL=C; [[ "${1-}" =~ $PRODUCT_ID_RE ]]; }   # word -> 0 iff a project id
+_product_field_read() {   # id -> PRODUCT_FIELD_ID (the project id) or PRODUCT_FIELD_WHY (`unreadable` | `malformed`); call it bare
+  # THE ONE READER OF `$REG/<id>.product`. The poolset entry's tests: a link, a non-regular or an unreadable file is
+  # `unreadable`; the read is bounded and a NUL, a cap hit or bytes off the id grammar (a trailing newline included, since
+  # `ws-add` writes the bare id) are `malformed`. Neither is ever a refusal: the caller places by the repository.
+  local LC_ALL=C f="$REG/$1.product" pid=""
+  PRODUCT_FIELD_ID=''; PRODUCT_FIELD_WHY=''
+  [[ -L "$f" || ! -f "$f" || ! -r "$f" ]] && { PRODUCT_FIELD_WHY=unreadable; return 0; }
+  if { IFS= read -r -d '' -n 17 pid; } 2>/dev/null < "$f"; then pid=""; fi
+  if _product_id_valid "$pid"; then PRODUCT_FIELD_ID="$pid"; else PRODUCT_FIELD_WHY=malformed; fi
+  return 0
+}
+_product_pool_source() {   # project-id -> PRODUCT_POOL_SRC (the repository whose tag is the project's pool) and PRODUCT_POOL_STATE (that tag's word), or PRODUCT_POOL_WHY; call it bare
+  # THE ONE READER OF `$REG/product-pools`, the products projection `ccd-pool-sync` writes from the same pull as
+  # `$REG/pool-epoch` (D-9812: a sibling file, because every reader of `pool-epoch` refuses a line it does not know):
+  #   epoch <n> / issued <n> / lease <n> / prod <id> <repository|-> ... / end
+  # `_acct_pool_state`'s discipline, with the opposite consequence: every defect here (absent, unreadable, torn, off the
+  # grammar, a repeated row or field, past its lease) is a reason WHY on the variable, and the caller places by the
+  # session's own repository, as before P2 (call P-a). A positive answer needs a whole, fresh document naming the project
+  # with a repository: `-` is a project that keeps no repository's pool. Bounded and fork-free: it runs on the tick.
+  local LC_ALL=C f="$REG/$PRODUCT_POOLS_NAME" body="" line k v id src found="" lease="" now sEpoch="" sIssued="" sLease="" sEnd=""
+  local prodNumRe='^(0|[1-9][0-9]{0,17})$' srcRe='^([A-Za-z0-9_][A-Za-z0-9._-]{0,127}|-)$' bad="is in a malformed products projection"
+  local -A prod_seen=()
+  PRODUCT_POOL_SRC=''; PRODUCT_POOL_STATE=''; PRODUCT_POOL_WHY=''
+  [[ ! -e "$f" && ! -L "$f" ]] && { PRODUCT_POOL_WHY="has no products projection ($f absent)"; return 0; }
+  [[ -f "$f" && -r "$f" ]] || { PRODUCT_POOL_WHY="is in an unreadable products projection"; return 0; }
+  if { IFS= read -r -d '' -n 65536 body; } 2>/dev/null < "$f"; then PRODUCT_POOL_WHY="$bad"; return 0; fi
+  line="${body%$'\n'}"
+  [[ "${line##*$'\n'}" == end ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "$line" ]] && continue
+    k=${line%% *}; v=${line#* }
+    case "$k" in
+      epoch)  [[ -z "$sEpoch" && "$v" =~ $prodNumRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sEpoch=1 ;;
+      issued) [[ -z "$sIssued" && "$v" =~ $prodNumRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sIssued=1 ;;
+      lease)  [[ -z "$sLease" && "$v" =~ $prodNumRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sLease=1; lease="$v" ;;
+      prod)   [[ "$v" == *' '* ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }
+              id=${v%% *}; src=${v#* }
+              _product_id_valid "$id" && [[ "$src" =~ $srcRe && -z "${prod_seen[$id]+x}" ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }
+              prod_seen[$id]=1
+              [[ "$id" == "$1" ]] && found="$src" ;;
+      end)    [[ -z "$sEnd" && "$line" == end ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sEnd=1 ;;
+      *)      PRODUCT_POOL_WHY="$bad"; return 0 ;;
+    esac
+  done <<< "$body"
+  [[ -n "$sEpoch" && -n "$sIssued" && -n "$sLease" ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }
+  _now_s_to now
+  (( now > 10#$lease )) && { PRODUCT_POOL_WHY="is in a stale products projection"; return 0; }
+  [[ -n "$found" ]] || { PRODUCT_POOL_WHY="is not in the products projection"; return 0; }
+  [[ "$found" == - ]] && { PRODUCT_POOL_WHY="keeps no repository's pool"; return 0; }
+  # The source's tag through the one reader of a repository's tag, its four words unchanged: an unreadable or malformed
+  # source tag stays undecidable, as that repository's own sessions read it.
+  PRODUCT_POOL_SRC="$found"; PRODUCT_POOL_STATE=$(_project_pool_state "$found")
+}
+_product_note() {   # id repository reason -> one stderr line when this session has not logged this reason yet; rc 0
+  # ONE LINE PER SESSION PER REASON (call P-a's "one log line"): the reason last logged is kept in `$REG/<id>.productnote`,
+  # purged with the row, so the tick's reads stay quiet and a new reason is said once more. A note that cannot be written
+  # is said again at the next read; nothing decides on it.
+  local LC_ALL=C f="$REG/$1.productnote" old=""
+  if [[ -f "$f" && ! -L "$f" && -r "$f" ]]; then { IFS= read -r -d '' -n 512 old; } 2>/dev/null < "$f" || :; fi
+  [[ "$old" == "$3" ]] && return 0
+  _reg_set "$1" productnote "$3" || :
+  printf "ccd: note: %s: placed by its repository's pool (%s) — %s\n" "$1" "$2" "$3" >&2
+  return 0
 }
 _pool_ok_set() {   # account-id side-word -> 0 serve | 1 mismatch | 2 undecidable; sets POOL_OK_SIDE/POOL_OK_STATE, so call it bare
   # `_pool_ok`'s set case, the rule's one membership test for a set (Review Focus 3; `shared/poolrule.ts#poolRule`'s set arm,

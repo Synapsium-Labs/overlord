@@ -642,14 +642,15 @@ describe('a door runs its command, through this layer', () => {
   it("the palette's Go-to list offers Settings › Updates and the others, and not settings-section (D-5504)", () => {
     render(<CommandLayer openNewSession={vi.fn()} />);
     fireEvent.change(openPalette(), { target: { value: 'go to settings' } });
-    for (const name of ['Updates', 'Appearance', 'Notifications', 'Automation', 'Security', 'Integrations', 'Edit as JSON', 'Debug']) {
+    for (const name of ['Projects', 'Updates', 'Appearance', 'Notifications', 'Automation', 'Security', 'Integrations', 'Edit as JSON', 'Debug']) {
       expect(screen.getByRole('option', { name: new RegExp(`^Go to Settings › ${name}`) })).toBeTruthy();
     }
     expect(screen.getByRole('option', { name: /^Go to Settings › Measure highlighting/ })).toBeTruthy();
     expect(screen.getByRole('option', { name: /^Go to Settings › Reader lab/ })).toBeTruthy();
     // Settings itself, its eight pages (Edit as JSON, settings S1, and Debug, polish wave 214, the last), R19's measurement
     // page and the reader lab: nothing for the catch-all row.
-    expect(screen.getAllByRole('option', { name: /^Go to Settings/ })).toHaveLength(11);
+    // Twelve since Projects P1 (Settings › Projects).
+    expect(screen.getAllByRole('option', { name: /^Go to Settings/ })).toHaveLength(12);
   });
 
   it('a Go to door navigates as the palette would, and carries its id as data-command', () => {

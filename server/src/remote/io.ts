@@ -10,6 +10,7 @@ import { readHeadroomBytes, readHostMachine, readHostPsi, readScopeStalls } from
 import { readBackupRead } from '../../../shared/backup.js';
 import type { FleetIO, MeasuredDirectoryRead, ReadFailure } from '../io.js';
 import type { ModelClass } from '../../../shared/models.js';
+import type { FleetRole } from '../../../shared/fleetRoles.js';
 import { readOverlordHistoryAnswer } from '../../../shared/overlordHistory.js';
 import type { FleetClient } from './client.js';
 import { AgentOpError, LinkNotSentError } from './errors.js';
@@ -64,6 +65,9 @@ export const DELIVERY_BAD_REQUEST_DETAIL = 'the fleet agent answered bad-request
 
 /** The frames twin of {@link DELIVERY_BAD_REQUEST_DETAIL}: the detail of the `not-taken` a frames job's `bad-request` answers. */
 export const FRAMES_BAD_REQUEST_DETAIL = 'the fleet agent answered bad-request to a frames job (likely an agent older than the recipe\'s fields)';
+
+/** The own-lists twin of {@link FRAMES_BAD_REQUEST_DETAIL}: the detail of the `not-taken` an own-lists job's `bad-request` answers. */
+export const OWN_LISTS_BAD_REQUEST_DETAIL = 'the fleet agent answered bad-request to an own-lists job (likely an agent older than the recipe\'s fields)';
 
 /** The `readdir` answer's names, exactly as `readdirMeasured` has always read them (one reader; the times arm reuses it). */
 function readdirAnswer(res: unknown): { read: MeasuredDirectoryRead } {
@@ -375,21 +379,29 @@ export function createIo(client: FleetClient): FleetIO {
      *  and models ops keep them: no job went out (fix round 1, F3). Any other fault after the send, the deadline or a reply
      *  `readTestboxCaptureReply` refuses for this build is `unanswered`: a job may have gone out. The one exception is a
      *  DELIVERY job the agent answers `bad-request` (most likely an agent older than the recipe fields): `not-taken`, with one
-     *  log line saying what was measured. */
-    async testboxCapture(build: string, recipe?: 'delivery' | 'frames', part?: number) {
+     *  log line saying what was measured. A frames job's and an own-lists job's `bad-request` answer the same, each with its
+     *  own detail; an own-lists job sends its `role` and no `part`, and its reply is read for that role. */
+    async testboxCapture(build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) {
       if (!(client.state.agentOps ?? []).includes(TESTBOX_CAPTURE_OP)) return { ok: false, reason: 'no-op' };
-      // `recipe` and `part` travel only for a delivery job, and together (Desktop polish wave 178); a delivery ask with no
-      // part, which the member's arguments leave only an untyped caller, is never sent: `not-started`, no job went out.
-      if (recipe !== undefined && part === undefined) return { ok: false, reason: 'not-started' };
+      // `recipe` and its third argument travel together: the part for a delivery or frames job (Desktop polish wave 178), the
+      // role for an own-lists job (Overlord own lists W2). An ask with none, which the member's arguments leave only an
+      // untyped caller, is never sent: `not-started`, no job went out.
+      if (recipe !== undefined && third === undefined) return { ok: false, reason: 'not-started' };
+      const part = typeof third === 'number' ? third : undefined;
+      const role = typeof third === 'string' ? third : undefined;
       try {
         const req = recipe === undefined
           ? { t: 'req', op: TESTBOX_CAPTURE_OP, build } as const
-          : { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, part } as const;
+          : recipe === 'own-lists'
+            ? { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, role } as const
+            : { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, part } as const;
         const reply = recipe === undefined
           ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build)
           : recipe === 'delivery'
             ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'delivery', part)
-            : readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'frames', part);
+            : recipe === 'frames'
+              ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'frames', part)
+              : readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'own-lists', undefined, role);
         return reply === null ? { ok: false, reason: 'unanswered' } : { ok: true, reply };
       } catch (e) {
         if (e instanceof LinkNotSentError) return { ok: false, reason: 'not-started' };
@@ -398,6 +410,9 @@ export function createIo(client: FleetClient): FleetIO {
         // and part fields (review 3882 A1): that is the word an older test box's closed connection already gets,
         // `not-taken`, which the lane counts as no attempt, never an `unanswered` one every hour with no cause logged.
         // A frames job's `bad-request` answers the same, with its own detail. A build-trust job never carries the fields, so its `bad-request` stays `unanswered`.
+        if (recipe === 'own-lists' && e instanceof AgentOpError && e.code === 'bad-request') {
+          return { ok: true, reply: { outcome: 'not-taken', refusal: null, result: null, detail: OWN_LISTS_BAD_REQUEST_DETAIL, ownLists: null } };
+        }
         if (recipe === 'frames' && e instanceof AgentOpError && e.code === 'bad-request') {
           return { ok: true, reply: { outcome: 'not-taken', refusal: null, result: null, detail: FRAMES_BAD_REQUEST_DETAIL, frames: null } };
         }

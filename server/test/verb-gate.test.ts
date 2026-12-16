@@ -138,6 +138,8 @@ const CAP_GATED_VERBS: ReadonlySet<string> = new Set([
  */
 const PROBE_ARGS: Partial<Record<string, readonly unknown[]>> = {
   routeSet: ['x', { effort: 'x' }, null],
+  // Projects P2: `wsAdd`'s fourth parameter is a project id, refused unless a positive integer, so the default probe would throw.
+  wsAdd: ['x', null, null, null],
   // `wsTitle`'s second parameter is a `WsTitleChange` object, not a string (named workspaces S9).
   wsTitle: ['x', { title: 'x' }],
   // An orphaned tree travels as even-length lowercase hex; the builders refuse anything else (D-6630). The probe passes valid hex so the table loads.

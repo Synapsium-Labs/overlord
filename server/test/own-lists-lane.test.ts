@@ -1,0 +1,215 @@
+// The own-lists lane's deciders (Overlord own lists W2; `shared/ownListsLane.ts`): the next job, what a result stores, and the
+// views. Pure: no store, no transport.
+import { describe, expect, it } from 'vitest';
+import { BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_RETRY_MS } from '../../shared/claudeBuildTrust.js';
+import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
+import { FLEET_ROLES } from '../../shared/fleetRoles.js';
+import {
+  isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
+  type OwnListsCurrent, type OwnListsRow,
+} from '../../shared/ownListsLane.js';
+import { OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
+import { record } from './deliveryLaneHelpers.js';
+
+const AT = 10_000_000;
+const D1 = 'a'.repeat(64);
+const D2 = 'b'.repeat(64);
+const V1 = '0123456789abcdef';
+const V2 = 'fedcba9876543210';
+const CURRENT: OwnListsCurrent = { digests: { overlord: D1 }, version: V1 };
+
+const row = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow => ({
+  build, digest: D1, role: 'overlord', version: V1, word: 'listed', skills: ['s'], agents: ['a'], builtInTypes: ['t'], evidence: [],
+  at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null, faults: 0, faultVersion: null, ...o,
+});
+const attemptOnly = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow =>
+  row(build, { version: null, word: null, skills: null, agents: null, builtInTypes: null, evidence: null, at: null, ...o });
+
+const surface = FLEET_ROLES.overlord.launchProfile.surface;
+if (surface === null) throw new Error('the overlord has a surface');
+const ownSkill = surface.skills[0] as string;
+const ownReader = Object.keys(surface.readerTypes)[0] as string;
+
+const result = (o: Partial<OwnListsCaptureResult> = {}): OwnListsCaptureResult => ({
+  recipe: 'own-lists', version: V1, build: '2.1.320', role: 'overlord', digest: D1, word: 'listed',
+  skills: ['alpha', ownSkill, 'beta'], agents: ['gamma', ownReader], builtInTypes: ['general-purpose', 'Explore'],
+  evidence: [{ check: 'home-empty', clean: true, detail: null }], detail: null, ...o,
+});
+
+describe('trustedBuildsNewestFirst', () => {
+  it('names passed builds once each, newest first', () => {
+    expect(trustedBuildsNewestFirst([record('2.1.310', 'pass'), record('2.1.320', 'pass'), record('2.1.320', 'pass')])).toEqual(['2.1.320', '2.1.310']);
+  });
+});
+
+describe('nextOwnListsJob', () => {
+  // The builds the sessions run (K1): the decider is bounded to the newest trusted build and the builds a session runs.
+  const BOTH = ['2.1.310', '2.1.320'];
+  it('never names an untrusted build', () => {
+    const records = [record('2.1.330', 'queued'), record('2.1.325', 'fail')];
+    expect(nextOwnListsJob(records, [], AT, CURRENT, BOTH)).toBeNull();
+    expect(nextOwnListsJob([], [], AT, CURRENT, BOTH)).toBeNull();
+    const beside = [record('2.1.330', 'queued'), record('2.1.310', 'pass')];
+    expect(nextOwnListsJob(beside, [], AT, CURRENT, BOTH)).toEqual({ build: '2.1.310', role: OWN_LISTS_LANE_ROLE, digest: D1 });
+  });
+  it('picks the newer of two trusted builds with no rows', () => {
+    const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    expect(nextOwnListsJob(records, [], AT, CURRENT, BOTH)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+  });
+  it('moves to the older build a session runs once the newer is current', () => {
+    const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, BOTH)).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
+    expect(nextOwnListsJob(records, [row('2.1.320'), row('2.1.310')], AT, CURRENT, BOTH)).toBeNull();
+  });
+  it('waits within the retry spacing and does not skip to an older build; picks once past it', () => {
+    const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    const within = [attemptOnly('2.1.320', { lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS + 1 })];
+    expect(nextOwnListsJob(records, within, AT, CURRENT, BOTH)).toBeNull();
+    const past = [attemptOnly('2.1.320', { lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS })];
+    expect(nextOwnListsJob(records, past, AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+  });
+  it('asks again for a due refused row', () => {
+    const records = [record('2.1.320', 'pass')];
+    const refused = row('2.1.320', { word: 'unclean', skills: null, agents: null, builtInTypes: null, lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS });
+    expect(nextOwnListsJob(records, [refused], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+  });
+  describe('the retry bound (review 6098 F1)', () => {
+    const H = BUILD_CAPTURE_RETRY_MS;
+    const both = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    it('a candidate with the ceiling of faults under the current version is given up: skipped, the next candidate is the job', () => {
+      const given = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V1, lastAttemptAt: AT - 100 * H });
+      expect(nextOwnListsJob(both, [given], AT, CURRENT, BOTH)).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
+      expect(nextOwnListsJob([record('2.1.320', 'pass')], [given], AT, CURRENT, ['2.1.320'])).toBeNull();
+    });
+    it('the same faults under ANOTHER recipe version do not count: the build is the job (reset by version)', () => {
+      const old = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V2, lastAttemptAt: AT - H });
+      expect(nextOwnListsJob(both, [old], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+      const none = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: null, lastAttemptAt: AT - H });
+      expect(nextOwnListsJob(both, [none], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+    it('the spacing after two faults is two hours: not due at one, due at two', () => {
+      const two = (waited: number): OwnListsRow[] => [attemptOnly('2.1.320', { faults: 2, faultVersion: V1, lastAttemptAt: AT - waited })];
+      expect(nextOwnListsJob(both, two(H), AT, CURRENT, BOTH)).toBeNull();
+      expect(nextOwnListsJob(both, two(2 * H), AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+    it('ownListsGivenUp: the counted faults under the current version have reached the ceiling, and nothing else', () => {
+      const at = (faults: number, faultVersion: string | null): OwnListsRow => attemptOnly('2.1.320', { faults, faultVersion });
+      expect(ownListsGivenUp(undefined, V1)).toBe(false);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING - 1, V1), V1)).toBe(false);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, V1), V1)).toBe(true);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING + 1, V1), V1)).toBe(true);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, V2), V1)).toBe(false);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, null), V1)).toBe(false);
+    });
+    it('ownListsTryIsFault: only a try the box ended with no result is a box fault', () => {
+      expect(ownListsTryIsFault({ kind: 'unavailable', why: 'unanswered' })).toBe(true);
+      expect(ownListsTryIsFault({ kind: 'answered' })).toBe(false);
+      expect(ownListsTryIsFault({ kind: 'unavailable', why: 'busy' })).toBe(false);
+      expect(ownListsTryIsFault({ kind: 'unavailable', why: 'recipe-not-run' })).toBe(false);
+      expect(ownListsTryIsFault({ kind: 'unavailable' })).toBe(false);
+    });
+    it('a refused row with a stored result holds no faults and is due at one hour (F11)', () => {
+      const unclean = row('2.1.320', { word: 'unclean', skills: null, agents: null, builtInTypes: null, faults: 0, faultVersion: V1, lastAttemptAt: AT - H });
+      expect(nextOwnListsJob(both, [unclean], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+  });
+  it('asks again for a listed row of another recipe version when due', () => {
+    const records = [record('2.1.320', 'pass')];
+    const old = row('2.1.320', { version: V2, lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS });
+    expect(nextOwnListsJob(records, [old], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+  });
+  it('a row of another digest is not this digest\'s row: the build is queued again', () => {
+    const records = [record('2.1.320', 'pass')];
+    expect(nextOwnListsJob(records, [row('2.1.320', { digest: D2 })], AT, CURRENT, BOTH)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+  });
+  it('a current listed row of ANOTHER role for the same build and digest is not this role\'s row (M2)', () => {
+    const other = OWN_LISTS_ROLES.find((r) => r !== OWN_LISTS_LANE_ROLE);
+    expect(other).toBeDefined();
+    const records = [record('2.1.320', 'pass')];
+    expect(nextOwnListsJob(records, [row('2.1.320', { role: other as OwnListsRow['role'] })], AT, CURRENT, BOTH))
+      .toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+  });
+  it('names no job when the role has no current digest', () => {
+    expect(nextOwnListsJob([record('2.1.320', 'pass')], [], AT, { digests: {}, version: V1 }, BOTH)).toBeNull();
+  });
+
+  describe('bounded to the builds a session runs (K1)', () => {
+    const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    it('an older trusted build a session runs is a candidate once the newest is current', () => {
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, ['2.1.310'])).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
+    });
+    it('the newest trusted build is a candidate though no session runs it (a new profile is listed before any session moves)', () => {
+      expect(nextOwnListsJob(records, [], AT, CURRENT, ['2.1.310'])).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+    });
+    it('an older trusted build no session runs is never the job: no back-fill', () => {
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, ['2.1.320'])).toBeNull();
+    });
+    it.each([[null], [[]], [[null]]] as const)('the fallback for sessionBuilds %j is the newest trusted build only', (sessions) => {
+      expect(nextOwnListsJob(records, [], AT, CURRENT, sessions)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, sessions)).toBeNull();
+    });
+    it('a session build that is not trusted is never the job', () => {
+      const mixed = [record('2.1.320', 'pass'), record('2.1.300', 'queued'), record('2.1.290', 'fail')];
+      expect(nextOwnListsJob(mixed, [row('2.1.320')], AT, CURRENT, ['2.1.300', '2.1.290', '2.1.280'])).toBeNull();
+    });
+    it('a null in sessionBuilds adds nothing', () => {
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, [null, '2.1.320', null])).toBeNull();
+    });
+  });
+});
+
+describe('isCurrentOwnLists', () => {
+  it('needs the version, the listed word, both lists and a time', () => {
+    expect(isCurrentOwnLists(row('2.1.320'), V1)).toBe(true);
+    expect(isCurrentOwnLists(row('2.1.320'), V2)).toBe(false);
+    expect(isCurrentOwnLists(row('2.1.320', { word: 'unclean' }), V1)).toBe(false);
+    expect(isCurrentOwnLists(row('2.1.320', { skills: null }), V1)).toBe(false);
+    expect(isCurrentOwnLists(row('2.1.320', { agents: null }), V1)).toBe(false);
+    expect(isCurrentOwnLists(row('2.1.320', { at: null }), V1)).toBe(false);
+  });
+});
+
+describe('ownListsToStore', () => {
+  it('skips another recipe version', () => {
+    expect(ownListsToStore(result({ version: V2 }), CURRENT)).toEqual({ kind: 'skip', why: 'another-version' });
+  });
+  it('skips another digest, and a role with no current digest', () => {
+    expect(ownListsToStore(result({ digest: D2 }), CURRENT)).toEqual({ kind: 'skip', why: 'another-digest' });
+    expect(ownListsToStore(result(), { digests: {}, version: V1 })).toEqual({ kind: 'skip', why: 'another-digest' });
+  });
+  it('skips a role with no surface', () => {
+    const plain = (Object.keys(FLEET_ROLES) as (keyof typeof FLEET_ROLES)[]).find((r) => FLEET_ROLES[r].launchProfile.surface === null);
+    expect(plain).toBeDefined();
+    const role = plain as OwnListsCaptureResult['role'];
+    expect(ownListsToStore(result({ role }), { digests: { [role]: D1 }, version: V1 })).toEqual({ kind: 'skip', why: 'another-digest' });
+  });
+  it('stores a refusal with no lists', () => {
+    const d = ownListsToStore(result({ word: 'unclean', skills: null, agents: null, builtInTypes: null }), CURRENT);
+    expect(d).toMatchObject({ kind: 'store', row: { word: 'unclean', skills: null, agents: null, builtInTypes: null, build: '2.1.320', digest: D1, role: 'overlord', version: V1 } });
+  });
+  it('stores a refusal with no lists even when the result carried some', () => {
+    const d = ownListsToStore(result({ word: 'plugin-name' }), CURRENT);
+    expect(d).toMatchObject({ kind: 'store', row: { word: 'plugin-name', skills: null, agents: null, builtInTypes: null } });
+  });
+  it('stores a listed result with the profile\'s skills and reader types subtracted', () => {
+    const d = ownListsToStore(result(), CURRENT);
+    expect(d.kind).toBe('store');
+    if (d.kind !== 'store') return;
+    expect(d.row.skills).toEqual(['alpha', 'beta']);
+    expect(d.row.agents).toEqual(['gamma']);
+    expect(d.row.builtInTypes).toEqual(['general-purpose', 'Explore']);
+    expect(d.row.evidence).toEqual(result().evidence);
+  });
+});
+
+describe('ownListsViewsOf', () => {
+  it('filters by digest and role and orders newest build first', () => {
+    const rows = [
+      row('2.1.310'), row('2.1.330', { digest: D2 }), row('2.1.320', { word: 'unclean' }), row('2.1.340', { role: 'researcher' }),
+      row('not-a-build'),
+    ];
+    const views = ownListsViewsOf(rows, D1);
+    expect(views.map((v) => v.build)).toEqual(['2.1.320', '2.1.310']);
+    expect(views[0]).toEqual({ build: '2.1.320', word: 'unclean', version: V1, at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null });
+  });
+});

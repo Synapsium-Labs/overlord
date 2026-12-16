@@ -273,7 +273,12 @@ export function workMapOf(input: WorkMapInput): WorkMapView {
       done: keys.filter((k) => byKey.get(k)!.group === 'done').length,
       total: keys.filter((k) => COUNTED.has(byKey.get(k)!.group)).length,
       checkpointsMet: cps.filter((c) => c.state === 'met').length, checkpointsTotal: cps.length,
-      checkpoints: cps.map((c) => ({ key: c.key, title: c.title, kind: c.kind, state: c.state, metAt: c.metAt, evidence: c.evidence, url: c.url })),
+      // Programme console C5: an `operator-act` checkpoint's open item rides it, on `statusOf`'s terms (row 6), absent for none.
+      checkpoints: cps.map((c) => {
+        const itemId = c.kind === 'operator-act' ? input.checkpointItems.get(`${e.key}/${c.key}`) : undefined;
+        return { key: c.key, title: c.title, kind: c.kind, state: c.state, metAt: c.metAt, evidence: c.evidence, url: c.url,
+          ...(itemId === undefined ? {} : { itemId }) };
+      }),
       items: keys,
     }];
   });

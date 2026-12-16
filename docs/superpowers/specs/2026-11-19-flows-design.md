@@ -184,7 +184,11 @@ both. Wave 2 adds `flow_settings` (one row: `defaultFlowId`, the flow new progra
 `programs.flowId` and `programs.flowVersion`, written by the programme row's creator. Wave 3b adds the append-only
 `flow_outcomes (id, program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at)`, indexed by programme,
 flow and time. The programmes read selects the latest outcome per programme and flow. A deleted flow's outcomes remain
-as history; its auto-incremented ID is never reused. coord.db's snapshot carries all four tables.
+as history; its auto-incremented ID is never reused. coord.db's snapshot carries every Flows table (wave 17 added the pin
+history, `flow_pin_moves`; `plans/2026-12-15-kit-flows-move-vn.md`).
+*As built (`plans/2026-12-15-kit-flows-w5b.md`, Kit wave 18, D-9801):* the hidden templates list (§13 Q2) is one more table,
+`flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL)`, one row per hidden template id, so every version of
+a hidden template stays hidden. `flowsStore.ts#setTemplateHidden` is its one writer, and the list answer is its one reader.
 
 ## 8. Doors (all session-gated operator doors; no box token)
 
@@ -194,6 +198,9 @@ as history; its auto-incremented ID is never reused. coord.db's snapshot carries
 pins the flow, wave 2), `GET /api/flows/:id/versions/:v`, and `PUT /api/flows/default` (wave 2: `{ flowId }`, the flow new programmes pin, or
 null; refuses a flow with no published version).
 Registered from `server/src/flows/routes.ts`, a lane source the box-token census reads with a hand-kept `FLOW_DOORS`.
+*As built (`plans/2026-12-15-kit-flows-w5b.md`, Kit wave 18, D-9801):* `PUT /api/flows/templates/hidden` (`{ template, hidden }`)
+hides or shows one template in the Flows list. It asks the account gate with no step-up, so it refuses `auth-off` while
+sign-in is dark, and it changes no flow or programme. `GET /api/flows` answers the list as `hiddenTemplates`.
 
 ## 9. The PWA
 
@@ -207,6 +214,18 @@ door, so the default bar keeps its five uncrowded tabs, and a desk reaches Flows
 Wave 1's diagram takes no input — the outline selects — and kinds are told apart by label and shape; the canvas wave adds
 dragging, selection on the canvas, kind colour tokens (generated with the theme seeds, through the contrast gate; account
 hues stay accounts') and live positions (a breathing dot on a block).
+*As built (`plans/2026-12-15-kit-flows-w5b.md`, 5b):*
+- **Selection** on the canvas goes through the editor's one selection; the diagram keeps no copy.
+- **Connecting**: each outcome has a handle on its step's bottom edge. A drag from it to another step connects that outcome
+  there; so do Enter, Space or a click on the handle followed by a press on the step. Escape, or a second press on the
+  same handle, cancels, and the diagram's status line says each step. A release still on the handle (inside its hit
+  circle) is no drag, and the drop is where the pointer is.
+- **Kind colours**: each kind has a `--kind-*` token. The theme seeds generate it in ten palettes; the two hand-tuned
+  palettes, which have no seeds, carry hand values (D-9800). The contrast gate holds each at 3:1 on the surface and on the
+  raised surface, and no kind takes an account or a status colour of its own palette (kept apart by value, D-9805).
+- **Live positions**: a pinned flow's diagram draws a breathing dot where each programme stands, from the one programmes
+  read. A programme on `end` is a still dot, and one on a step the draft no longer has is listed but not drawn (D-9803).
+- **Hide a template** (§13 Q2): Hide on each template in the Flows list, and "Show hidden" brings it back.
 
 ## 10. Waves
 
@@ -231,6 +250,8 @@ hues stay accounts') and live positions (a breathing dot on a block).
    PR state are 4b (D-8897).
 5. **The canvas**: drag and drop, connect by dragging, live positions. *As built so far (`plans/2026-11-20-flows-w5a.md`, 5a):*
    moving a step by pointer or keyboard, with no library; connecting and live positions are 5b (D-8898).
+   *As built (`plans/2026-12-15-kit-flows-w5b.md`, 5b):* connecting by drag with its keyboard twin, selection on the
+   canvas, the kind colour tokens and live positions, still with no library (§9). The canvas wave is complete.
 6. **Plugins**: per-session loading, plugin templates, `requires` and the confirm-to-install screen (§14.3).
 7. **Harnesses** (§14.2), once the harness adapter seam exists: capability tables, derived support levels, the policy hook.
 8. **Managed flows** (§14.4): the managed door and read-only managed flows.
@@ -278,6 +299,10 @@ gate; editable protocol blocks; per-home plugin enablement.
 - Q2 (ruled by the operator 2026-11-25: yes). A Hide action on each template in the Flows list, with "Show hidden" to bring
   it back; one hidden list per installation, like flows. Hiding changes only the list: a flow copied from a hidden template
   keeps working and still gets its "template moved to vN" notice. Small; it fits any later wave (§10).
+  *As built (`plans/2026-12-15-kit-flows-w5b.md`, Kit wave 18):* Hide and Unhide on each template, and "Show hidden (N)".
+  The "template moved to vN" notice does not exist until `ccrc@2` ships (D-8893), so the rule is held by construction: the
+  hidden list's one reader is the list answer, the template catalogue never reads it, and a hidden template can still be
+  copied (D-9802).
 - Q3 (ruled by the operator 2026-11-19: anything may be added, with a notice that the source is unknown and an offer to
   trust it; once trusted, it is not asked again). The confirm screen marks a package from an unknown source and offers
   "Trust this source"; a trusted source is never asked about again, and the confirm screen still lists what each package

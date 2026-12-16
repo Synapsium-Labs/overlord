@@ -24,6 +24,7 @@ import {
   available, COMMAND_FIELD_WORDS, rankCommands, SEARCH_EMPTY, type CommandContext, type CommandPage,
 } from './registry';
 import { DOOR_EVENT } from './door';
+import { useConsoleIndex } from '../stores/projects';
 import { runEntries } from './runEntries';
 import { sessionEntries } from './sessionEntries';
 import { useShortcuts } from './useShortcuts';
@@ -155,6 +156,9 @@ export function CommandLayer({ openNewSession }: CommandLayerProps): ReactNode {
   const home = useHome();
   const overlordShown = useOverlordShown();
   const follow = useFollowLink();
+  // The console index, ranked (programme console C1): "Go to project…" and "Go to programme…" list it.
+  const consoleIdx = useConsoleIndex();
+  const index = useMemo(() => ({ products: consoleIdx.products, programmes: consoleIdx.programmes }), [consoleIdx.products, consoleIdx.programmes]);
   const ctx = useMemo<CommandContext>(() => ({
     path,
     sessions: ordered,
@@ -173,7 +177,8 @@ export function CommandLayer({ openNewSession }: CommandLayerProps): ReactNode {
     overview,
     home,
     overlordShown,
-  }), [path, ordered, runs, follow, openNewSession, openPalette, open, session, overview, home, overlordShown]);
+    index,
+  }), [path, ordered, runs, follow, openNewSession, openPalette, open, session, overview, home, overlordShown, index]);
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
 

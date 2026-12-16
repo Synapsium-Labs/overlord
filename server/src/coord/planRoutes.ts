@@ -160,13 +160,14 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
   };
 
   /** Each project's workspace id, from its team key and the Linear store: null where either is unknown. */
-  const workspaces = async (projects: ReadonlySet<string>): Promise<{ ws: Map<string, string | null>; routes: TeamRoutes | null }> => {
+  const workspaces = async (projects: ReadonlySet<string>, programme: string | null): Promise<{ ws: Map<string, string | null>; routes: TeamRoutes | null }> => {
     const out = new Map<string, string | null>();
     // The store is read whenever a coord store stands, even for no project: a readable store never answers `unreachable` (F10).
     if (opts.coord === undefined) return { ws: out, routes: null };
     const { routes } = await readTeamSnapshot();
     for (const p of projects) {
-      const l = opts.coord.linkingOf(p);
+      // Projects P2 (D-9814): a programme's door reads each repository's team as its project keeps it.
+      const l = opts.coord.linkingFor(p, programme);
       if (l.teamKey === null) { out.set(p, null); continue; }
       const r = measuredProjectTeam(routes, { teamKey: l.teamKey, workspaceId: l.teamWorkspace ?? null });
       out.set(p, r.kind === 'slot' ? r.slot.workspaceId : null);
@@ -196,12 +197,14 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
   /** D-8181 (design §4.3): the public-text check on every text a plan verb is about to store, each judged by its own
    *  project's linking mode and team key (a project with no reading is `unknown`, which is public). Runs before the write, so
    *  a refused text stores nothing. The detail names the class (and a tracker id's ids), never the text. */
-  const textRefusal = (coord: CoordStore, texts: ReadonlyArray<readonly [project: string | null, text: string | undefined, teamKey?: string]>): Refused | null => {
+  const textRefusal = (coord: CoordStore, texts: ReadonlyArray<readonly [project: string | null, text: string | undefined, teamKey?: string]>,
+    programme: string | null): Refused | null => {
     for (const [project, text, issueTeam] of texts) {
       if (text === undefined || text === '') continue;
       // no project to read a linking mode from (round 5 A5): the mode is `unknown`, which design §6.1 treats as public; the
       // issue's own team key stands for the project's
-      const l = textFactOfTeam(project === null ? null : coord.linkingOf(project), issueTeam ?? null);
+      // Projects P2 (D-9814): judged by the team the programme's project keeps, the repository's own mode.
+      const l = textFactOfTeam(project === null ? null : coord.linkingFor(project, programme), issueTeam ?? null);
       const v = publicTextVerdict(text, l.teamKey, l.mode, opts.privateTrackerKeys);
       if (!v.ok) return { refuse: v.word, detail: v.ids === undefined ? v.class : `${v.class}: ${v.ids.join(', ')}` };
     }
@@ -287,7 +290,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (!(await refuseOtherLane(reply, lane, id, opts.otherLaneReads))) return reply;
     if (slug === LINEAR_SYNC_PROGRAMME) return refuseRun(reply, 'reserved-programme');
     // The Linear store is read here, outside the mutex; the work below reads each project's workspace from it.
-    const { ws, routes } = await workspaces(projectsIn(req.body, plan.planOf(slug), coord.programHome(slug)));
+    const { ws, routes } = await workspaces(projectsIn(req.body, plan.planOf(slug), coord.programHome(slug)), slug);
     // The re-read of a stored inbound row's issue is made here, outside the mutex: it waits on the rate service (review 2457 F4).
     const rechecks = work.candidates === undefined ? new Map<string, InboundRecheck>() : await recheckRows(work.candidates({ coord, plan, slug, caller: id, body: req.body, ws, routes }));
     try {
@@ -316,7 +319,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const projects = new Set<string>(named === null ? [] : plan.planOf(named).epics.map((e) => e.project));
     // every holder of the key (D-8808, final review I1): a key two workspaces share is triaged in the workspace of the issue's row
     for (const holder of teamHolders(team, plan.hierarchyProjectsOf())) projects.add(holder.project);
-    const { ws, routes } = await workspaces(projects);
+    const { ws, routes } = await workspaces(projects, null);
     const rechecks = work.candidates === undefined ? new Map<string, InboundRecheck>() : await recheckRows(work.candidates({ coord, plan, team, caller: id, body: req.body, ws, routes }));
     try {
       return await opts.serial(async () => {
@@ -404,7 +407,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
         texts.push([tp, t.title], [tp, t.body]);
       }
     }
-    const unfit = textRefusal(coord, texts);
+    const unfit = textRefusal(coord, texts, slug);
     if (unfit !== null) return unfit;
     const put = maskPut(parsed.put);
     const d = diffPlan(stored, put, { home, doneWhenCount: (coord.goalsFor(slug).doneWhen ?? []).length, workspaceOfProject: (p) => ws.get(p) ?? null });
@@ -432,7 +435,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const cp = matches[0]!;
     if (cp.state === 'dropped') return { refuse: 'plan-bad-body', detail: `checkpoint ${checkpoint} was dropped` };
     const metUnfit = 'path' in evidence
-      ? textRefusal(coord, [[stored.epics.find((e) => e.checkpoints.some((c) => c.id === cp.id))!.project, evidence.path]]) : null;
+      ? textRefusal(coord, [[stored.epics.find((e) => e.checkpoints.some((c) => c.id === cp.id))!.project, evidence.path]], slug) : null;
     if (metUnfit !== null) return metUnfit;
     if (cp.state === 'open') plan.markCheckpointMet(cp.id, 'path' in evidence ? { path: mask(evidence.path) } : evidence, opts.now());
     return { ok: true, plan: readPlanView(plan, coord, slug) };
@@ -457,7 +460,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       return { refuse: 'unknown-checkpoint', detail: `no checkpoint ${ticket.checkpoint} in epic ${epicKey}` };
     }
     const project = ticket.project ?? epic.project;
-    const addUnfit = textRefusal(coord, [[project, ticket.title], [project, ticket.body]]);
+    const addUnfit = textRefusal(coord, [[project, ticket.title], [project, ticket.body]], slug);
     if (addUnfit !== null) return addUnfit;
     if (workspaceClash(ws, project, epic.project)) return { refuse: 'ticket-workspace-mismatch', detail: `ticket ${ticket.key} is in another workspace than epic ${epicKey}` };
     plan.insertTicket({
@@ -491,7 +494,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const movesStarted = ticket.state === 'started' && ticket.source === 'fleet' && m.drop === undefined;
     if (ticket.state !== 'open' && !movesStarted) return { refuse: 'plan-bad-body', detail: `ticket ${m.ticket} is ${ticket.state}: only an open ticket moves or drops` };
     if (m.drop !== undefined) {
-      const dropUnfit = textRefusal(coord, [[ticket.project, m.drop.why]]);
+      const dropUnfit = textRefusal(coord, [[ticket.project, m.drop.why]], slug);
       if (dropUnfit !== null) return dropUnfit;
       plan.updateTicket(ticket.id, { state: 'dropped', droppedWhy: mask(m.drop.why) }, opts.now());
       return { ok: true, plan: readPlanView(plan, coord, slug) };
@@ -509,7 +512,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (m.project !== undefined) {
       patch.project = m.project;
       // a move to another project re-judges the stored text by the target project (every plan verb refuses before it stores)
-      const moveUnfit = textRefusal(coord, [[m.project, ticket.title], [m.project, ticket.body]]);
+      const moveUnfit = textRefusal(coord, [[m.project, ticket.title], [m.project, ticket.body]], slug);
       if (moveUnfit !== null) return moveUnfit;
     }
     if (workspaceClash(ws, project, target.project)) return { refuse: 'ticket-workspace-mismatch', detail: `ticket ${m.ticket} would be in another workspace than epic ${target.key}` };
@@ -571,7 +574,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const epic = stored.epics.find((e) => e.key === parsed.drop.epic);
     if (epic === undefined) return { refuse: 'unknown-epic', detail: `no epic ${parsed.drop.epic}` };
     if (epic.state !== 'dropped') {
-      const epicUnfit = textRefusal(coord, [[epic.project, parsed.drop.why]]);
+      const epicUnfit = textRefusal(coord, [[epic.project, parsed.drop.why]], slug);
       if (epicUnfit !== null) return epicUnfit;
       const changes = NO_PLAN_CHANGES();
       const held = dropEpicInto(changes, epic, mask(parsed.drop.why));
@@ -614,7 +617,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     // a legacy row with no home has no project to judge by; its `why` is judged by the strictest reading of every project the
     // plan touches instead of being skipped
     const closeProjects = home === null ? [...new Set(plan.planOf(slug).epics.flatMap((e) => [e.project, ...e.tickets.map((t) => t.project)]))] : [home];
-    const closeUnfit = textRefusal(coord, closeProjects.map((p) => [p, parsed.close.why] as const));
+    const closeUnfit = textRefusal(coord, closeProjects.map((p) => [p, parsed.close.why] as const), slug);
     if (closeUnfit !== null) return closeUnfit;
     // Programme lifecycle W2 (spec §8, D-8987): the close no longer ends anything. It raises the end proposal, with the close's
     // own outcome, why and evidence, for the operator or the Overlord to confirm; nothing writes `planEnd` here.
@@ -628,8 +631,8 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
   // ── The inbound path (D-8183, design §7.5) ──
 
   /** The row's text as it is judged and stored on a ticket: shape-redacted for Linear, as every plan text is. */
-  const rowTextUnfit = (coord: CoordStore, project: string, row: InboundRow): Refused | null =>
-    textRefusal(coord, [[project, row.title], [project, row.body ?? '']]);
+  const rowTextUnfit = (coord: CoordStore, project: string, row: InboundRow, programme: string | null): Refused | null =>
+    textRefusal(coord, [[project, row.title], [project, row.body ?? '']], programme);
   /** An issue in another workspace than the destination project's cannot be bound there (the sync would fail it). */
   const wsClash = (ws: ReadonlyMap<string, string | null>, project: string, workspaceId: string): boolean => {
     const w = ws.get(project) ?? null;
@@ -640,8 +643,9 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
   });
 
   /** Guard the existing workspace of a Linear binding before it follows a ticket into an epic. */
-  const destinationRefusal = (coord: CoordStore, project: string, epic: string, issue: string, workspaceId: string, routes: TeamRoutes | null): Refused | null => {
-    const link = coord.linkingOf(project);
+  const destinationRefusal = (coord: CoordStore, project: string, epic: string, issue: string, workspaceId: string, routes: TeamRoutes | null,
+    programme: string | null): Refused | null => {
+    const link = coord.linkingFor(project, programme);
     if (link.teamKey === null) return null;
     const route = measuredProjectTeam(routes, { teamKey: link.teamKey, workspaceId: link.teamWorkspace ?? null });
     if (route.kind === 'unmeasured') return { refuse: 'unreachable', detail: `the workspace of epic ${epic} could not be measured` };
@@ -661,9 +665,9 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (epic === undefined) return { refuse: 'unknown-epic', detail: `no epic ${c.epic}` };
     const cp = c.checkpoint === undefined ? null : epic.checkpoints.find((x) => x.key === c.checkpoint && x.state !== 'dropped') ?? null;
     if (c.checkpoint !== undefined && cp === null) return { refuse: 'unknown-checkpoint', detail: `no checkpoint ${c.checkpoint} in epic ${c.epic}` };
-    const unfit = rowTextUnfit(c.coord, epic.project, c.row);
+    const unfit = rowTextUnfit(c.coord, epic.project, c.row, c.slug);
     if (unfit !== null) return unfit;
-    const destination = destinationRefusal(c.coord, epic.project, c.epic, c.row.identifier, c.row.workspaceId, c.routes);
+    const destination = destinationRefusal(c.coord, epic.project, c.epic, c.row.identifier, c.row.workspaceId, c.routes, c.slug);
     if (destination !== null) return destination;
     const done = c.plan.takeInboundIntoEpic({ linearId: c.row.linearId, program: c.slug, epicId: epic.id, checkpointId: cp?.id ?? null, project: epic.project, now: opts.now(), mask });
     return done.ok ? { ok: true, state: 'taken' } : { refuse: done.refused, detail: `issue ${c.row.identifier} is no longer inbound` };
@@ -711,7 +715,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
         return { ok: true, state: 'handed' };
       }
       case 'upkeep': {
-        const unfit = rowTextUnfit(coord, owner.project, row);
+        const unfit = rowTextUnfit(coord, owner.project, row, null);   // a team's triage: the repository's own team (no programme)
         if (unfit !== null) return unfit;
         if (wsClash(ws, owner.project, row.workspaceId)) return { refuse: 'ticket-workspace-mismatch', detail: `issue ${row.identifier} is in another workspace than project ${owner.project}` };
         const done = plan.placeInboundInUpkeep({ linearId: row.linearId, project: owner.project, now, mask });
@@ -719,7 +723,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       }
       case 'close': {
         const reason = t.reason!;
-        const unfit = textRefusal(coord, [[owner.project, reason]]);
+        const unfit = textRefusal(coord, [[owner.project, reason]], null);
         if (unfit !== null) return unfit;
         plan.setInboundState(row.linearId, { state: 'closed', reason: mask(reason) });
         return { ok: true, state: 'closed' };
@@ -816,11 +820,11 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       if (epic === undefined) return { refuse: 'unknown-epic', detail: `no epic ${t.epic}` };
       const cp = t.checkpoint === undefined ? null : epic.checkpoints.find((x) => x.key === t.checkpoint && x.state !== 'dropped') ?? null;
       if (t.checkpoint !== undefined && cp === null) return { refuse: 'unknown-checkpoint', detail: `no checkpoint ${t.checkpoint} in epic ${t.epic}` };
-      const unfit = textRefusal(coord, [[epic.project, upkeep!.title], [epic.project, upkeep!.body]]);
+      const unfit = textRefusal(coord, [[epic.project, upkeep!.title], [epic.project, upkeep!.body]], slug);
       if (unfit !== null) return unfit;
       const bound = plan.bindingsOf(`${UPKEEP_DUE_PREFIX}${upkeep!.project}`).find((b) => b.localKind === 'ticket' && b.localId === upkeep!.id);
       if (bound !== undefined) {
-        const destination = destinationRefusal(coord, epic.project, t.epic, t.issue, bound.workspaceId, routes);
+        const destination = destinationRefusal(coord, epic.project, t.epic, t.issue, bound.workspaceId, routes, slug);
         if (destination !== null) return destination;
       }
       plan.takeUpkeepTicket({ ticketId: upkeep!.id, program: slug, epicId: epic.id, checkpointId: cp?.id ?? null, now });
@@ -830,7 +834,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       // a handed issue's project is its team's owning project in the issue's own workspace (D-8808, final review I1)
       const project = upkeep?.project ?? (teamOwner?.kind === 'owner' ? teamOwner.project : null);
       // a handed row's team that no project claims is judged as unknown, public (round 5 A5, review 2834 F1): never the programme home's mode
-      const unfit = textRefusal(coord, [[project, t.close.why, handed?.teamKey]]);
+      const unfit = textRefusal(coord, [[project, t.close.why, handed?.teamKey]], slug);
       if (unfit !== null) return unfit;
       if (handed !== null) plan.setInboundState(handed.linearId, { state: 'closed', reason: mask(t.close.why) });
       else plan.updateTicket(upkeep!.id, { state: 'dropped', droppedWhy: mask(t.close.why) }, now);

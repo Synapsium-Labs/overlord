@@ -619,6 +619,9 @@ cmd_ws_add -> _lc_dec_ok
 cmd_ws_add -> _lc_done
 cmd_ws_add -> _lc_surface_norm
 cmd_ws_add -> _place_for_class
+cmd_ws_add -> _product_id_valid
+cmd_ws_add -> _product_note
+cmd_ws_add -> _product_pool_source
 cmd_ws_add -> _reg_claim
 cmd_ws_add -> _reg_generation_init
 cmd_ws_add -> _reg_id_cap

@@ -29,7 +29,9 @@
 // `carded`'s nudge point gives a second chance; the first prompt re-reads its generation first and is typed only while that
 // generation is still the live `carded` one, and not after the designation's own start typed it, wave 357), the handover ask and the spot-probe notice are system mail that the mail
 // store keeps from being queued twice while one is outstanding (the start round's notice too, which is also sent once a round
-// in this process, its memo), and the degraded item is raised once per stay: the
+// in this process, its memo), and the degraded item is raised once per stay. D-9771: every degrade is noted and told to the
+// session once a generation (`noticeDegrade`), and a plain degrade's operator item waits for the session's streak
+// (`raiseStreakItem`), one a run; what follows is the per-stay rule a degrade after exit 6 and exit 6's own item keep: the
 // lane plans it on every pass while the generation stays degraded and no item stands for this stay (review 2149 F3), and it
 // is raised only while `renewalItemStanding` (L1) still answers none: no item for the generation was raised in this stay, in
 // any state, and none of an earlier stay is still open or was closed during this one. So an item the operator ticked or
@@ -45,7 +47,9 @@ import type { ActTarget, PlannedAct } from './generationsLane.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
   handoverInRenewal,
-  itemAboutOf, itemWordsOf, itemsToSettle, renewAnswerEvent, itemProgrammeOf, renewalItemHead, renewalItemPrefix, renewalItemStanding,
+  itemAboutOf, itemWordsOf, renewAnswerEvent, itemProgrammeOf, renewalItemHead, renewalItemStanding,
+  degradeItemOwed, degradeItemStands, degradeNoticeBody, degradeNoticeSubject, degradeStreakOf, degradeTakesStreak, degradedItemsToSettle,
+  renewalItemKindOf, renewalSessionPrefix,
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
@@ -62,7 +66,7 @@ export const degradedItemTitle = (sessionId: string, n: number, why: string, ite
 /** The store members the acts reach, declared by this consumer. */
 export type RenewalActsCoord = Pick<CoordStore, 'liveGenerations' | 'stepGeneration' | 'setHoldOff' | 'claimRenewCall'
   | 'answerRenewCall' | 'renewCallsOf' | 'putCheckpoint' | 'liveNotes' | 'handoverOf' | 'checkpointedEntryOf' | 'renewEpisodeBefore' | 'rulingRowsOf' | 'itemsTitledFrom' | 'raiseItem'
-  | 'moveItem' | 'bindingRunsOf' | 'run'>;
+  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf'>;
 
 /** The renew act's turns (wave 360), declared by this consumer: the wiring builds them from the coordination serialiser and the
  *  session's queue, and decides nothing (which role's call keeps the serialiser is `renewCallHoldsSerialiser`'s). */
@@ -461,25 +465,69 @@ function settleDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalA
   const program = itemProgrammeOf(deps.coord, t);
   if (program === undefined) { r.skipped += 1; say('it proved itself late; it claims no programme that could be read, so no item was settled'); return; }
   let found = 0;
-  const prefix = renewalItemPrefix(t.sessionId, t.n);
+  // D-9771: the session's plain degrade items of every generation, so a later healthy renewal closes an earlier one's item.
+  const prefix = renewalSessionPrefix(t.sessionId);
   const now = deps.now();
-  for (const item of itemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix)) {
+  for (const item of degradedItemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), t.sessionId)) {
     found += 1;
     const res = deps.coord.moveItem(item.id, 'settle', 'ccrc', { note: a.why }, now, { programmeHasOpenRun: true });
     if (res.ok) { r.settled += 1; say(`it proved itself late, so item ${item.id} was settled`); }
     else { r.skipped += 1; say(`it proved itself late; item ${item.id} was not settled (${res.why})`); }
   }
-  if (found === 0) say(`it proved itself late; programme ${program} holds no open item titled "${prefix}…", so nothing was settled`);
+  if (found === 0 && a.quiet !== true) say(`it proved itself late; programme ${program} holds no open item titled "${prefix}…", so nothing was settled`);
+}
+
+/** D-9771: notes the stay (`noteDegradeStay`), and, when it is the generation's first, tells the session once, in the server log
+ *  and by system mail (the channel the handover ask uses): the note is the notice's claim, written BEFORE the mail as a renew call
+ *  is claimed before it is made, so a retry, a standing re-plan or a restart never sends a second notice for one generation. A
+ *  crash between the note and the mail loses that notice; the streak still counts the stay. */
+function noticeDegrade(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAct, { kind: 'raise-item' }>, stay: number, r: Counts,
+  say: (l: string) => void): void {
+  const noted = deps.coord.noteDegradeStay({ genId: t.genId, stayAt: stay, sessionId: t.sessionId, n: t.n, at: deps.now(), why: a.why });
+  if (!noted.ok) { r.failed += 1; say(`degraded (${a.why}); the degrade could not be noted, so the session was not told`); return; }
+  if (!noted.first) return;
+  say(`degraded (${a.why}); the session is told once for generation ${t.n}`);
+  mailOnce(deps, t, degradeNoticeSubject(t.n), degradeNoticeBody(t.role, t.n, a.why), r, say);
+}
+
+/** D-9771: a plain degrade's item, raised only once the session's streak owes it (`degradeItemOwed`, the role's `raiseAfter`),
+ *  on the role's item programme, and only while no item stands for the streak (`degradeItemStands`): at most one open plain
+ *  degrade item per session, and one a run. A role with no item home is told by the notice alone. */
+function raiseStreakItem(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAct, { kind: 'raise-item' }>, stay: number, r: Counts,
+  say: (l: string) => void): void {
+  const home = RENEWAL_ITEM_HOME[t.role];
+  if (home === null) { r.skipped += 1; return; }
+  const read = deps.coord.degradeStaysOf(t.sessionId);
+  if (!read.ok) { r.failed += 1; say(`degraded (${a.why}); its streak could not be read (${read.detail}), so no item was raised`); return; }
+  const streak = degradeStreakOf(read.rows, { genId: t.genId, stayAt: stay, at: deps.now() });
+  if (!degradeItemOwed(home.raiseAfter, streak)) { r.skipped += 1; return; }
+  const program = itemProgrammeOf(deps.coord, t);
+  if (program === undefined) {
+    r.skipped += 1;
+    const k = `none:${t.genId}`;
+    if (deps.memo?.has(k) !== true) { deps.memo?.add(k); say(`${a.why}; it claims no programme that could be read, so no item was raised`); }
+    return;
+  }
+  const prefix = renewalSessionPrefix(t.sessionId);
+  if (degradeItemStands(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), t.sessionId, streak.since)) { r.skipped += 1; return; }
+  const run = streak.stays === 1 ? '' : ` Its renewals have degraded ${streak.stays} times in a row since ${new Date(streak.since).toISOString()}, `
+    + 'with no fresh conversation proven between, and the session was told of each degraded generation.';
+  raiseRenewalItem(deps, t, a, home, program, deps.now(), run);
+  r.raised += 1;
+  say(`degraded ${streak.stays} time(s) in a row; the operator's item was raised on programme ${program}`);
 }
 
 /** One item of each head (`renewalItemHead`) per stay of a degraded generation, on the role's item programme (slug degraded-item-on-the-programme): an item
  *  that stands for the stay (`renewalItemStanding`), or one this process raised for it, is not raised again (the header). */
 function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAct, { kind: 'raise-item' }>, r: Counts, say: (l: string) => void): void {
   // The stay is the generation's entry into the state it holds now (a degrade written by this run's `renew` included). A
-  // generation gone or unread falls back to the target's episode alike: the stay only keys the memo, and the store check below
-  // asks the item rows themselves (F4: this caller takes both the same on purpose).
+  // generation gone or unread falls back to the target's episode alike: the stay only keys the memo and the note, and the store
+  // check below asks the item rows themselves (F4: this caller takes both the same on purpose).
   const held = reread(deps, t.genId);
   const stay = held.kind === 'live' ? held.g.enteredAt : t.episode;
+  // D-9771: every degrade is noted and told to the session once a generation; a plain one reaches the operator only on a streak.
+  if (renewalItemKindOf(a) === 'degrade') noticeDegrade(deps, t, a, stay, r, say);
+  if (degradeTakesStreak(a)) { raiseStreakItem(deps, t, a, stay, r, say); return; }
   // The head the item's title starts with keys both the memo and the store check (review 5833 F1): a degrade, a degrade after
   // exit 6 (the tail) and exit 6's own item each look for their own.
   const head = renewalItemHead(t.sessionId, t.n, a);
@@ -501,16 +549,23 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   // tailed head (review 5833 F1): an earlier stay's plain degrade item, still open, never hides exit 6.
   const prefix = head;
   if (renewalItemStanding(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix, stay)) { r.skipped += 1; return; }
+  raiseRenewalItem(deps, t, a, home, program, now, '');
+  deps.memo?.add(raisedKey);
+  r.raised += 1;
+}
+
+/** The one raise of a renewal item, whichever rule owed it (D-9771): its title, its words by the act (`itemWordsOf`), and `run`,
+ *  the streak's sentence when a run of degrades owed it ('' otherwise). */
+function raiseRenewalItem(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAct, { kind: 'raise-item' }>,
+  home: NonNullable<(typeof RENEWAL_ITEM_HOME)[keyof typeof RENEWAL_ITEM_HOME]>, program: string, now: number, run: string): void {
   const words = itemWordsOf(a, home);
   deps.coord.raiseItem({
     program, runId: null, raisedBy: t.sessionId, kind: 'do', title: degradedItemTitle(t.sessionId, t.n, a.why, a),
-    why: `The renewal of ${t.sessionId} did not complete (${a.why}). ${words.stands}`,
+    why: `The renewal of ${t.sessionId} did not complete (${a.why}).${run} ${words.stands}`,
     how: [...words.how],
     options: null, neededBy: 'soon', soonLabel: home.soonLabel, secretSlot: null,
     // The ask list (collaboration spec §4.3, D-9315): an item with no action names its class; whether the session works is a
     // fact only the operator can check.
     operatorClass: 'O5',
   }, now, 'ccrc');
-  deps.memo?.add(raisedKey);
-  r.raised += 1;
 }

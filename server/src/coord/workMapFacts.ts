@@ -21,7 +21,7 @@ import { doneEvidenceVerdict, type DoneEvidenceFacts, type EvidenceVerdict, type
 
 /** The consumer's port: exactly the `CoordStore` members the two bodies read, plus the members of the port `withLastMoves`
  *  itself declares, which `workMapFactsOf` passes the store to. */
-export type WorkMapFactsCoordPort = Pick<CoordStore, 'goalsFor' | 'linkingOf' | 'programmeWorkRuns' | 'itemsFor' | 'readLanding' | 'run'>
+export type WorkMapFactsCoordPort = Pick<CoordStore, 'goalsFor' | 'linkingFor' | 'programmeWorkRuns' | 'itemsFor' | 'readLanding' | 'run'>
   & Parameters<typeof withLastMoves>[0];
 
 // ── The view ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -92,7 +92,8 @@ export function planViewOf(
 
 /** One programme's `PlanView`, read from the stores: the body of the plan route's `viewOf`. */
 export function readPlanView(plan: PlanStorePort, coord: WorkMapFactsCoordPort, slug: string): PlanView {
-  return planViewOf(plan.planOf(slug), coord.goalsFor(slug).doneWhen ?? [], plan.bindingsOf(slug), (p) => coord.linkingOf(p).teamKey,
+  // Projects P2 (D-9814): each ticket's team as the programme's project keeps it.
+  return planViewOf(plan.planOf(slug), coord.goalsFor(slug).doneWhen ?? [], plan.bindingsOf(slug), (p) => coord.linkingFor(p, slug).teamKey,
     plan.phasesOf(slug));
 }
 

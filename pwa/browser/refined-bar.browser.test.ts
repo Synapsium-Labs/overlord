@@ -130,9 +130,9 @@ describe("Refined's app bar shows nothing cut, and every door is a finger's squa
         expect(faults).toEqual([]);
 
         if (view.touch !== true) { expect(errors).toEqual([]); return; }
-        // Five tabs below 1200 and six from 1200: Flows is a desk place (flows design 2026-11-19 §9) that Refined's bar draws only
-        // from 1200 (D-9209); the desk has no fleet tab (PL10).
-        const wantTabs = view.width >= 1200 ? 6 : 5;
+        // Six tabs below 1200 and seven from 1200: Flows is a desk place (flows design 2026-11-19 §9) that Refined's bar draws only
+        // from 1200 (D-9209); the desk has no fleet tab (PL10); Projects leads them (programme console C1).
+        const wantTabs = view.width >= 1200 ? 7 : 6;
         const small = await page.evaluate((want) => {
           if (!matchMedia('(pointer: coarse)').matches) return ['the coarse pointer was not emulated'];
           const doors = [...document.querySelectorAll<HTMLElement>('.ref-bar-doors button')];
@@ -187,14 +187,14 @@ const OVERLORD_VIEWS = [
   ...[900, 1000, 1100, 1199, 1200, 1280, 1920].map((width) => ['light', width] as const),
   [PHOSPHOR, 1100], [PHOSPHOR, 1280],
 ] as const;
-describe("Refined's app bar with the Overlord's and the Fleet's tabs", () => {
+describe("Refined's app bar with the Overlord's tab (programme console C1: Projects first, no Fleet tab)", () => {
   for (const [theme, width] of OVERLORD_VIEWS) {
-    it(`${theme}, ${width}px: the tabs, nothing cut, no sideways scroll, and /fleet marks the Fleet tab alone`, async () => {
+    it(`${theme}, ${width}px: the tabs, nothing cut, no sideways scroll, and /fleet marks no tab`, async () => {
       const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme, width }, FIXTURE_OVERLORD);
       try {
         await seedStripExpanded(ctx);
         await page.goto(server!.origin + '/fleet');
-        await page.waitForSelector('.ref-tabs [data-command="go-fleet"]', { timeout: 20_000 });
+        await page.waitForSelector('.ref-tabs [data-command="go-overlord"]', { timeout: 20_000 });
         await page.waitForTimeout(300);
         const m = await page.evaluate(() => {
           const line = document.querySelector<HTMLElement>('header.shell-accounts .ref-bar')!.getBoundingClientRect();
@@ -215,9 +215,9 @@ describe("Refined's app bar with the Overlord's and the Fleet's tabs", () => {
         // Under 1200 the bar leaves Flows off, as it does with no Overlord's door (`refinedDeskPlaces`, D-9209): eight tabs cut New
         // session at 900 to 1000.
         expect(m.tabs).toEqual(width < 1200
-          ? ['go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs']
-          : ['go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-docs']);
-        expect(m.current, '/fleet marks exactly one tab').toEqual(['go-fleet']);
+          ? ['go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs']
+          : ['go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-docs']);
+        expect(m.current, '/fleet marks no tab: the sessions are the column beside it').toEqual([]);
         expect(m.cut, 'nothing in the bar is cut').toEqual([]);
         expect(m.sideways, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
         // Under 1200 the crowded bar sheds words (`REF_ROOMY_QUERY`): New session is its "+", named, and Waiting its short word.

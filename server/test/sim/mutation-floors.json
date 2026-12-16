@@ -142,6 +142,7 @@
   "server/src/continuity/renewalFeed.ts#renewalHoldsMail": 1,
   "server/src/continuity/renewalFeed.ts#cardReadEventOf": 1,
   "server/src/continuity/renewalFeed.ts#hibernatedReadingOf": 1,
+  "server/src/continuity/renewalFeed.ts#degradeItemOwed": 1,
   "server/src/continuity/renewalOrder.ts#overlordFirst": 1,
   "server/src/continuity/renewalDrain.ts#drainVerdict": 1,
   "server/src/continuity/renewalActs.ts#raiseDegraded": 1,

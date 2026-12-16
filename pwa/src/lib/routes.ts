@@ -27,6 +27,9 @@ export interface Route {
  *  linking and GitHub, which sat on Security) comes before the Overlord's, which is drawn only under `overlord-v1`
  *  (Overlord W1 home C); Debug (polish wave 214) is the last, always drawn. */
 export const SETTINGS_SECTIONS = [
+  // Settings › Projects (Projects P1): the operator's projects, their repositories and programmes, first because a project is
+  // the console's top level (design 2026-12-15, goal 6). Its "Go to" is derived like the others'.
+  { id: 'projects', title: 'Projects' },
   { id: 'updates', title: 'Updates' },
   { id: 'appearance', title: 'Appearance' },
   { id: 'notifications', title: 'Notifications' },
@@ -46,12 +49,33 @@ export const SETTINGS_SECTIONS = [
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 
+/** A programme screen's tabs, in order (design 2026-12-15 §5.3): each is a path of its own, `/programmes/<slug>/<tab>`
+ *  (`programmeTabPath`), so the selected tab is read from the URL and a reload or a link keeps it. `work` is the default, and
+ *  its path is the programme's own. */
+export const PROGRAMME_TABS = ['work', 'runs', 'waiting'] as const;
+export type ProgrammeTab = (typeof PROGRAMME_TABS)[number];
+export const isProgrammeTab = (t: string): t is ProgrammeTab => (PROGRAMME_TABS as readonly string[]).includes(t);
+
 export const ROUTES: readonly Route[] = [
   // The console's root (Overlord W1 home, Task 2; plan question 1, slug `home-root-replaces-to-the-place`): not a place but the
   // home, whose screen asks `homePlace` and replaces the address with the answered place's path, so `/` never stays in history
   // and every reader of the path (`topRouteOf`, `shellViewOf`, `phoneBarShown`) keeps reading the path alone. Not `top`, so
   // "Go to" offers no row for it; "Go home" is its own command.
   { id: 'home', pattern: /^\/$/, title: 'Home', top: false, path: '/' },
+  // Projects (programme console C1; design 2026-12-15 §5.1): the console's top level, first in every bar. Its path is the landing
+  // choice (`ProjectsLanding`): the programme last opened on this device, else the project that most needs the operator.
+  { id: 'projects', pattern: /^\/projects\/?$/, title: 'Projects', top: true, path: '/projects' },
+  // One project's page (§5.1), by the project's id: a canonical positive safe integer (`isRunId`'s grammar, the one grammar of a
+  // positive row id), so `/projects/0` and `/projects/007` are outside the table and send no read. Not `top`: reached from the
+  // side panel, the picker and the palette, and `topRouteOf` places it under Projects.
+  { id: 'project', pattern: /^\/projects\/(\d+)\/?$/, title: 'Project', top: false, path: null, accepts: isRunId },
+  // `/programmes` (§5.6): the same landing choice as `/projects`.
+  { id: 'programmes', pattern: /^\/programmes\/?$/, title: 'Programmes', top: false, path: '/programmes' },
+  // The every-programme scope (§5.6, call 12): `all` is no programme (`shapeProgramSlug` refuses it), so these two rows can never
+  // shadow a programme. Each redirects: its Waiting tab to today's one Waiting on you list (C2 moves that list here), its runs to
+  // the Runs board.
+  { id: 'programmes-all-waiting', pattern: /^\/programmes\/all\/waiting\/?$/, title: 'Waiting on you', top: false, path: '/programmes/all/waiting' },
+  { id: 'programmes-all-runs', pattern: /^\/programmes\/all\/runs\/?$/, title: 'Runs', top: false, path: '/programmes/all/runs' },
   // The Overlord's place (spec 2026-11-09 §4, C8): drawn only while the server advertises `overlord-v1`; without the word the
   // route replaces to the Fleet (`OverlordRoute`).
   { id: 'overlord', pattern: /^\/overlord\/?$/, title: 'Throne Room', top: true, path: '/overlord' },
@@ -113,6 +137,9 @@ export const ROUTES: readonly Route[] = [
   // never a blank pane (carry C, D-7951; review 1388 F1). `top: false` and `path: null`: no current door (only `session` is
   // carried under Fleet, `topRouteOf`), no "Go to" row.
   { id: 'programme', pattern: /^\/programmes\/([^/]+)\/?$/, title: 'Programme', top: false, path: null, accepts: isProgrammeSlug },
+  // One tab of a programme (programme console C1; design §5.6): the slug is the owner's grammar, the tab one of `PROGRAMME_TABS`
+  // (the pattern is built from the list, so a tab added there is routed with no second edit). The tab rides `RouteMatch.rest`.
+  { id: 'programme-tab', pattern: new RegExp(`^/programmes/([^/]+)/(${PROGRAMME_TABS.join('|')})/?$`), title: 'Programme', top: false, path: null, accepts: isProgrammeSlug },
   // One epic of a programme's plan (Linear hierarchy §11.2, D-8184): the slug is the owner's grammar (`isProgrammeSlug`); the
   // epic key is the page's to judge, so a key the plan lacks says "No such epic in this programme", never the fleet. Two
   // captures: the second rides `RouteMatch.rest`.
@@ -211,6 +238,34 @@ export function sessionPath(id: string): string {
 export function programmePath(slug: string): string {
   return `/programmes/${encodeURIComponent(slug)}`;
 }
+
+/** The one builder of a programme tab's path (design §5.6): the programme's own path for `work`, the default, else
+ *  `/programmes/<slug>/<tab>`, which the `programme-tab` row parses. */
+export function programmeTabPath(slug: string, tab: ProgrammeTab): string {
+  return tab === 'work' ? programmePath(slug) : `${programmePath(slug)}/${tab}`;
+}
+
+/** The tab a programme route is on: the `programme-tab` row's second capture, else `work`. */
+export function programmeTabOf(at: RouteMatch | null): ProgrammeTab {
+  const t = at?.route.id === 'programme-tab' ? at.rest[0] : undefined;
+  return t !== undefined && isProgrammeTab(t) ? t : 'work';
+}
+
+/** The All programmes scope (design §5.6): the `programmes-all-waiting` row's path, read off the table. The picker's first row
+ *  and the portfolio bar's "waiting on you" link open it. */
+export const ALL_PROGRAMMES_PATH: string = ROUTES.find((r) => r.id === 'programmes-all-waiting')?.path ?? '/waiting';
+
+/** The one builder of a project's page path, `/projects/<id>`, which the `project` row parses. */
+export function projectPath(id: number): string {
+  return `/projects/${id}`;
+}
+
+/** The Runs board's one filter (programme console C1; design §6 call 12): `?show=stalled` shows the stalled runs alone, which is
+ *  where the portfolio bar's "stalled" link lands. It rides the URL, so a reload keeps it. */
+export const RUNS_SHOW_QUERY = 'show';
+export const RUNS_STALLED_PATH = `/runs?${new URLSearchParams({ [RUNS_SHOW_QUERY]: 'stalled' })}`;
+/** Whether a `location.search`-shaped string asks the board for its stalled runs alone. */
+export const runsShowsStalled = (search: string): boolean => new URLSearchParams(search).get(RUNS_SHOW_QUERY) === 'stalled';
 
 /** The Waiting on you list's one query, its side rail's filter (`?programme=`): a programme's slug, empty for the sessions in
  *  no programme, or absent for every programme. It rides the URL, so a reload, a shared link and the way back from an item keep it. */
@@ -403,6 +458,9 @@ export function shellViewOf(path: string): 'fleet' | 'session' {
   return id === null || id === 'fleet' || id === 'home' ? 'fleet' : 'session';
 }
 
+/** The rows whose pages sit under Projects: a project's page, the landing's alias and a programme's pages. */
+const UNDER_PROJECTS: ReadonlySet<string> = new Set(['project', 'programmes', 'programme', 'programme-tab', 'epic']);
+
 /** The top route a path is on or under: `/settings/updates` is under Settings, `/docs/a/b` is Docs, a session is
  *  under Fleet (Instrument's wordmark door is current there). Null for a path outside the table and for a route that is no
  *  place's page (the digest, the home). Read by the current door of Instrument's top bar doors and by the phone's bottom bar (W2 Task
@@ -414,5 +472,7 @@ export function topRouteOf(path: string): Route | null {
   if (at?.route.top === true) return at.route;
   if (at?.route.id === 'session') return ROUTES.find((r) => r.id === 'fleet') ?? null;
   if (at === null) return null;
+  // A project's page and a programme's pages sit under Projects (programme console C1, design §5.1).
+  if (UNDER_PROJECTS.has(at.route.id)) return ROUTES.find((r) => r.id === 'projects') ?? null;
   return ROUTES.find((r) => r.top && r.path !== null && r.path !== '/' && path.startsWith(`${r.path}/`)) ?? null;
 }

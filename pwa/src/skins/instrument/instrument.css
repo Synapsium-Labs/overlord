@@ -73,6 +73,9 @@
 
 .ins-topbar {
   display: flex;
+  /* At large text the line may not hold the doors with their words (programme console C1 added Projects, an eighth door): it
+     wraps onto a second line rather than push the page sideways. At the default text size it is one line, as before. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--tap-min);

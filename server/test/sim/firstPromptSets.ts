@@ -35,10 +35,10 @@ export const FIRST_PROMPT_SET: MutantSet<Feed> = {
 /** The two renewal mails' table (door process B1): each row swapped to the other role's bodies, and the Overlord's forms named
  *  back to `ccrc-api`. Its rule: the Overlord's forms name its doors, every other role's keep the `ccrc-api` form. */
 export const RENEWAL_MAIL_KEY = 'server/src/continuity/renewalFeed.ts#RENEWAL_MAIL_OF_ROLE';
-const OVERLORD_ROW = '{ handover: OVERLORD_HANDOVER_BODY, spotProbe: OVERLORD_SPOT_PROBE_BODY }';
-const OTHER_ROW = '{ handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY }';
+const OVERLORD_ROW = '{ handover: OVERLORD_HANDOVER_BODY, spotProbe: OVERLORD_SPOT_PROBE_BODY, degraded: OVERLORD_DEGRADED_NOTICE_ASK }';
+const OTHER_ROW = '{ handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK }';
 /** Coordinator unattended work M2-1: the coordinator's handover ask is its own (the turn-close check, and the act to take next). */
-const COORDINATOR_ROW = '{ handover: COORDINATOR_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY }';
+const COORDINATOR_ROW = '{ handover: COORDINATOR_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK }';
 const rowOf = (r: string): string => r === 'overlord' ? OVERLORD_ROW : r === 'coordinator' ? COORDINATOR_ROW : OTHER_ROW;
 export const RENEWAL_MAIL_SET: MutantSet<Feed> = {
   modulePath: FEED_TS,
@@ -47,19 +47,24 @@ export const RENEWAL_MAIL_SET: MutantSet<Feed> = {
     { id: 'M-coordinator-shared', old: `coordinator: ${COORDINATOR_ROW}`, new: `coordinator: ${OTHER_ROW}` },
     { id: 'M-handover-door', old: 'Write your handover note now with your note handover door.', new: 'Write your handover note now with `ccrc-api note handover`.' },
     { id: 'M-probe-door', old: 'Answer it with your probe door.', new: 'Answer it with `ccrc-api probe`.' },
+    // D-9771: the degrade notice's ask, by role.
+    { id: 'M-degraded-door', old: "'Read your card with your card door, then answer your probes with your probe door: that proves",
+      new: "'Read your card with `ccrc-api card`, then answer your probes with `ccrc-api probe`: that proves" },
   ],
   suite(m): Record<string, SuiteCase> {
     return Object.fromEntries(FLEET_ROLE_NAMES.map((r) => [`${r}'s renewal mails`, () => {
       const row = m.RENEWAL_MAIL_OF_ROLE[r];
       if (r === 'overlord') {
-        expect(`${row.handover}\n${row.spotProbe}`).not.toContain('ccrc-api');
+        expect(`${row.handover}\n${row.spotProbe}\n${row.degraded}`).not.toContain('ccrc-api');
         expect(row.handover).toContain('note handover door');
+        expect(row.degraded).toContain('card door');
         expect(row.spotProbe).toContain('probe door');
       } else if (r === 'coordinator') {
-        expect(row).toEqual({ handover: m.COORDINATOR_HANDOVER_BODY, spotProbe: m.SPOT_PROBE_BODY });
+        expect(row).toEqual({ handover: m.COORDINATOR_HANDOVER_BODY, spotProbe: m.SPOT_PROBE_BODY, degraded: m.DEGRADED_NOTICE_ASK });
         expect(row.handover).toContain('turn-close check');
       } else {
-        expect(row).toEqual({ handover: m.RENEWAL_HANDOVER_BODY, spotProbe: m.SPOT_PROBE_BODY });
+        expect(row).toEqual({ handover: m.RENEWAL_HANDOVER_BODY, spotProbe: m.SPOT_PROBE_BODY, degraded: m.DEGRADED_NOTICE_ASK });
+        expect(row.degraded).toContain('`ccrc-api card`');
       }
     }]));
   },

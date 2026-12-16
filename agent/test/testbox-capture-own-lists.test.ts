@@ -2,20 +2,30 @@
 // section 4.3, "The wire, every change additive"), the frames file's twin in `testbox-capture-op-frames.test.ts`'s idiom: the
 // agent's request check through a REAL agent over loopback, the op body against a fixture settings printer and an in-process
 // stand-in box, the box that predates the recipe, and the test service's gate and the desk's answer. The recipe names a ROLE,
-// never a part. In this wave no box runs it: the service refuses it at the frame, and a desk handed one refuses it `no-runner`.
+// never a part. Own lists W1c wires the runner: a desk whose runner runs the recipe passes the submission's role to it and
+// answers its result on `ownLists`; a service whose runner does not (an older wiring) still refuses the submission at the frame.
 import { afterEach, describe, expect, it } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket as WsSocket } from 'ws';
 import type { RunningAgent } from '../src/server.js';
 import { captureTestbox } from '../src/testboxOp.js';
-import { readTestboxCaptureReply, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
+import { readTestboxCaptureReply, TESTBOX_CAPTURE_DEADLINE_MS, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
 import type { CaptureAnswer, CaptureSubmit } from '../../shared/claudeBuildCapture.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
-import { OWN_LISTS_CHECKS } from '../../shared/ownListsResult.js';
+import { OWN_LISTS_CHECKS, OWN_LISTS_ROLES } from '../../shared/ownListsResult.js';
 import { readTestboxFrame, TESTBOX_PROTO, type StatusAnswer } from '../../shared/testbox.js';
-import type { BuildFileFacts } from '../src/testbox/capture.js';
+import {
+  CAPTURE_DEADLINE_MARGIN_MS, CAPTURE_LATE_DETAIL, CAPTURE_TIMINGS, captureEnv, capturePaths, captureSettings, captureWorstCaseMs, ownListsStartsLate, ownListsWorstCaseMs,
+  type BuildFileFacts,
+} from '../src/testbox/capture.js';
+import { composeOwnListsLaunch, recorderSettingsOf } from '../src/testbox/captureOwnLists.js';
+import { launchRowOf } from '../../shared/launchRow.js';
 import { CaptureDesk, type CaptureDeskDeps, type CaptureRunnerLike } from '../src/testbox/captureDesk.js';
+import { CaptureRunner, type CaptureRun } from '../src/testbox/captureRunner.js';
+import { captureDeskComposed, captureRecorder, captureRunnerFor, compiledRecorder } from '../src/testbox/main.js';
+import { nodeOwnListsFs } from '../src/testbox/captureOwnListsChecks.js';
+import type { TestboxConfig } from '../src/testbox/config.js';
 import type { MirrorOps } from '../src/testbox/mirror.js';
 import { TestboxService, type Conn, type ServiceSettings } from '../src/testbox/service.js';
 import type { SystemManager } from '../src/testbox/systemd.js';
@@ -274,15 +284,21 @@ class Sink {
 
 class Runner implements CaptureRunnerLike {
   readonly asked: string[] = [];
-  constructor(readonly ownLists?: boolean) {}
-  async run(_id: string, _build: string, recipe?: string): Promise<{ result: null; detail: string }> { this.asked.push(recipe ?? 'build-trust'); return { result: null, detail: 'x' }; }
+  /** Every call's arguments after the id and the build, as the desk passed them. */
+  readonly calls: { recipe: string | undefined; part: number | undefined; role: string | undefined }[] = [];
+  constructor(readonly ownLists?: boolean, private readonly answer: () => Promise<CaptureRun> = async () => ({ result: null, detail: 'x' })) {}
+  async run(_id: string, _build: string, recipe?: string, part?: number, role?: string): Promise<CaptureRun> {
+    this.asked.push(recipe ?? 'build-trust');
+    this.calls.push({ recipe, part, role });
+    return this.answer();
+  }
 }
 
 function desk(runner: CaptureRunnerLike | null, over: Partial<CaptureDeskDeps> = {}): CaptureDesk {
   return new CaptureDesk({ role: 'test-box', runner, root: '/srv/testbox', fleetDirs: () => [], realPath: (p) => p, tmuxBase: '/tmp', buildFacts: HERE, ...over });
 }
 
-describe('this wave: no box runs the own-lists recipe', () => {
+describe('the service\'s gate and the desk: a runner that runs the recipe lifts it, one that does not keeps it', () => {
   const SETTINGS: ServiceSettings = {
     root: '/srv/testbox', workers: 2, runTmpdir: '/tmp', toolsDir: '/srv/testbox/tools', envForward: [], runUserPrefix: 'ccrc-tb-',
     reportMaxBytes: 1024, serviceUser: 'svc', runs: 2, sessionRuns: 1, logTail: 5, retentionMs: 3_600_000, registryKeepMs: 86_400_000,
@@ -298,7 +314,7 @@ describe('this wave: no box runs the own-lists recipe', () => {
     refuse(reason: string): void { this.refusals.push(reason); }
   }
 
-  it('a desk\'s runner has no ownLists flag today: the desk says it does not run the recipe', () => {
+  it('the desk says it runs the recipe exactly when its runner carries the ownLists flag (a runner without it, or with it false, and no runner, do not)', () => {
     expect(desk(new Runner()).ownLists()).toBe(false);
     expect(desk(new Runner(false)).ownLists()).toBe(false);
     expect(desk(null).ownLists()).toBe(false);
@@ -330,18 +346,102 @@ describe('this wave: no box runs the own-lists recipe', () => {
     expect(runner.asked).toEqual(['build-trust']);
   });
 
-  it('a desk handed an own-lists submission directly refuses it no-runner, whatever its runner says, and never runs it', async () => {
-    for (const runner of [new Runner(), new Runner(true)]) {
+  it('a service whose runner runs the recipe takes the frame, hands the runner the role, and answers the result on ownLists', async () => {
+    const runner = new Runner(true, async () => ({ result: null, ownLists: RESULT as never, detail: null }));
+    const svc = service(desk(runner));
+    const wire = new Wire();
+    svc.capture(OWN(7, 'researcher'), wire as unknown as Conn);
+    await svc.idle();
+    expect(wire.refusals).toEqual([]);
+    expect(runner.calls).toEqual([{ recipe: 'own-lists', part: undefined, role: 'researcher' }]);
+    expect(wire.frames.at(-1)).toMatchObject({ state: 'ended', result: null, ownLists: { word: 'listed' } });
+  });
+
+  it('a desk handed an own-lists submission runs it: the runner is asked for recipe own-lists with the submission\'s role and no part, and its result rides ownLists, never result', async () => {
+    for (const role of ['overlord', 'researcher'] as const) {
+      const runner = new Runner(true, async () => ({ result: null, ownLists: resultOf(role) as never, detail: null }));
       const sink = new Sink();
       const d = desk(runner);
-      d.submit(OWN(3), sink);
+      d.submit(OWN(3, role), sink);
       await d.settled();
-      expect(sink.frames.map((f) => f.state), `ownLists ${String(runner.ownLists)}`).toEqual(['queued', 'refused']);
-      expect(sink.frames.at(-1)).toMatchObject({ refusal: 'no-runner', ownLists: null, result: null });
-      expect(sink.frames.every((f) => f.ownLists === null)).toBe(true);
-      expect(runner.asked).toEqual([]);
+      expect(runner.calls, role).toEqual([{ recipe: 'own-lists', part: undefined, role }]);
+      expect(sink.frames.map((f) => f.state)).toEqual(['queued', 'running', 'ended']);
+      expect(sink.frames.at(-1)).toMatchObject({ state: 'ended', result: null, detail: null, ownLists: { role, word: 'listed' } });
+      expect(sink.frames.slice(0, -1).every((f) => f.ownLists === null)).toBe(true);
       expect(d.idle()).toBe(true);
     }
+  });
+
+  it('a runner with no own-lists result answers its detail, and a runner that throws answers the runner-failed word; neither carries a result', async () => {
+    const none = new Runner(true, async () => ({ result: null, ownLists: null, detail: 'the box could not read the home' }));
+    const s1 = new Sink();
+    const d1 = desk(none);
+    d1.submit(OWN(5), s1);
+    await d1.settled();
+    expect(s1.frames.at(-1)).toMatchObject({ state: 'ended', result: null, ownLists: null, detail: 'the box could not read the home' });
+    const bad = new Runner(true, async () => { throw new Error('boom'); });
+    const s2 = new Sink();
+    const d2 = desk(bad);
+    d2.submit(OWN(6), s2);
+    await d2.settled();
+    expect(s2.frames.at(-1)).toMatchObject({ state: 'ended', result: null, ownLists: null, detail: 'the capture runner failed' });
+    expect(d2.idle()).toBe(true);
+  });
+
+  it('a build-trust capture is still asked with no recipe, no part and no role', async () => {
+    const runner = new Runner(true);
+    const d = desk(runner);
+    d.submit({ t: 'capture.submit', captureId: SID(8), build: BUILD }, new Sink());
+    await d.settled();
+    expect(runner.calls).toEqual([{ recipe: undefined, part: undefined, role: undefined }]);
+  });
+
+  it('an own-lists capture that waited too long is ended with no result and the late word, never run, on the own-lists worst case', async () => {
+    const clock = { now: 0 };
+    const gated = { release: (): void => undefined };
+    const runner = new Runner(true, () => new Promise<CaptureRun>((resolve) => { gated.release = () => resolve({ result: null, ownLists: null, detail: 'x' }); }));
+    const d = desk(runner, { now: () => clock.now });
+    const sink = new Sink();
+    d.submit(OWN(9), new Sink());
+    d.submit(OWN(10), sink);
+    await new Promise((r) => { setTimeout(r, 5); });
+    clock.now += TESTBOX_CAPTURE_DEADLINE_MS;
+    gated.release();
+    await d.settled();
+    expect(runner.calls).toHaveLength(1);
+    expect(sink.frames.map((f) => f.state)).toEqual(['queued', 'ended']);
+    expect(sink.frames.at(-1)).toMatchObject({ state: 'ended', result: null, ownLists: null, detail: CAPTURE_LATE_DETAIL });
+  });
+
+  it('the desk\'s late check for own lists is the own-lists one: it starts a capture that has waited what the own-lists worst case leaves, and one that has waited a millisecond more is late', async () => {
+    const waited = TESTBOX_CAPTURE_DEADLINE_MS - ownListsWorstCaseMs(CAPTURE_TIMINGS) - CAPTURE_DEADLINE_MARGIN_MS;
+    // Distinct from build trust's: the own-lists capture is shorter, so it starts where a build-trust capture would be late.
+    expect(waited).toBeGreaterThan(TESTBOX_CAPTURE_DEADLINE_MS - captureWorstCaseMs(CAPTURE_TIMINGS) - CAPTURE_DEADLINE_MARGIN_MS);
+    expect([ownListsStartsLate(waited, CAPTURE_TIMINGS), ownListsStartsLate(waited + 1, CAPTURE_TIMINGS)]).toEqual([false, true]);
+    const clock = { now: 0 };
+    const gated = { release: (): void => undefined };
+    const runner = new Runner(true, () => new Promise<CaptureRun>((resolve) => { gated.release = () => resolve({ result: null, ownLists: null, detail: 'x' }); }));
+    const d = desk(runner, { now: () => clock.now });
+    d.submit(OWN(11), new Sink());
+    d.submit(OWN(12), new Sink());
+    await new Promise((r) => { setTimeout(r, 5); });
+    clock.now += waited;
+    gated.release();
+    await new Promise((r) => { setTimeout(r, 5); });
+    expect(runner.calls).toHaveLength(2);
+    gated.release();
+    await d.settled();
+  });
+
+  it('a runner\'s ownLists flag is whether its own-lists reads are wired, and the entry point wires them', () => {
+    const dep = { root: '/srv/testbox', tmuxBase: '/tmp', recorder: ['/usr/bin/node', '/srv/rec.js'], toolsPath: () => null, launcher: { start: async () => { throw new Error('x'); } },
+      standIn: async () => { throw new Error('x'); }, stepTimeoutMs: 1, exitTimeoutMs: 1, pollMs: 1, stopWaitMs: 1, standInCloseMs: 1 };
+    expect(new CaptureRunner(dep).ownLists).toBe(false);
+    expect(new CaptureRunner({ ...dep, ownLists: { fs: nodeOwnListsFs(), processWaitMs: 1 } }).ownLists).toBe(true);
+    expect(captureRunnerFor('/srv/testbox', '/tmp', () => null).ownLists).toBe(true);
+    const cfg = { root: '/srv/testbox', lines: new Map([['A_BOX_LINE', { key: 'A_BOX_LINE', def: '', value: '/srv/testbox', from: 'file' }]]) } as unknown as TestboxConfig;
+    expect(captureDeskComposed(cfg, '/tmp', true).ownLists()).toBe(true);
+    expect(captureDeskComposed(cfg, '/tmp', false).ownLists()).toBe(false);
   });
 
   it('a desk with no runner at all refuses it no-runner at the submission', () => {
@@ -349,5 +449,38 @@ describe('this wave: no box runs the own-lists recipe', () => {
     desk(null).submit(OWN(4), sink);
     expect(sink.frames).toHaveLength(1);
     expect(sink.frames[0]).toMatchObject({ state: 'refused', refusal: 'no-runner', ownLists: null });
+  });
+});
+
+// ── the production recorder path ────────────────────────────────────────────────────────────────────────────────────
+
+describe('the production recorder\'s words compose into the own-lists launch', () => {
+  // The box root as the build copy accepts it (`ccd/testbox-build-copy`: letters, digits, `.`, `_`, `/` and `-`).
+  const ROOTS = ['/srv/testbox', '/srv/test-box_1.2/root'];
+
+  it.each(ROOTS)('main.ts\'s recorder words (the node binary and the compiled recorder\'s path) pass the recorder-word rule and compose for every role, on box root %s', (root) => {
+    const recorder = captureRecorder();
+    expect(recorder).toEqual([process.execPath, compiledRecorder()]);
+    expect(recorderSettingsOf(captureSettings(recorder), recorder)).not.toBeNull();
+    const p = capturePaths(root, SID(1), BUILD, '/tmp');
+    for (const role of OWN_LISTS_ROLES) {
+      const plan = composeOwnListsLaunch(launchRowOf(role), recorder, captureEnv(p, 1234, null));
+      expect(plan, role).toMatchObject({ ok: true });
+    }
+  });
+
+  it('a release tree\'s own paths pass: a tagged release directory and the system node', () => {
+    const recorder = ['/usr/bin/node', '/home/svc/ccrc-versions/v1.2.3/agent/dist/agent/src/testbox/captureRecord.js'];
+    expect(recorderSettingsOf(captureSettings(recorder), recorder)).not.toBeNull();
+    expect(composeOwnListsLaunch(launchRowOf('overlord'), recorder, captureEnv(capturePaths('/srv/testbox', SID(1), BUILD, '/tmp'), 1234, null))).toMatchObject({ ok: true });
+  });
+
+  it('a recorder path a double quote cannot hold as one word is a refusal here, so it is red in this file and never a silent refusal on the box', () => {
+    for (const bad of ['/home/svc/my release/captureRecord.js', '/home/svc/$HOME/captureRecord.js', '/home/svc/it\'s/captureRecord.js', '/home/svc/a"b/captureRecord.js']) {
+      const recorder = ['/usr/bin/node', bad];
+      expect(recorderSettingsOf(captureSettings(recorder), recorder), bad).toBeNull();
+      expect(composeOwnListsLaunch(launchRowOf('overlord'), recorder, captureEnv(capturePaths('/srv/testbox', SID(1), BUILD, '/tmp'), 1234, null)), bad)
+        .toMatchObject({ ok: false, detail: expect.stringMatching(/recorder/) });
+    }
   });
 });

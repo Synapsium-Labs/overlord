@@ -107,8 +107,11 @@ tok=$(grep -vE '^[[:space:]]*(#|$)' "$TOKEN_FILE" | head -n1 | tr -d '[:space:]'
 mkdir -p -- "$REG" || { say "could not create $REG"; exit 1; }
 body_tmp="$REG/.pool-epoch.$$.body.tmp"
 tmp="$REG/.pool-epoch.$$.tmp"
-trap 'rm -f -- "$body_tmp" "$tmp"' EXIT
-rm -f -- "$body_tmp" "$tmp"
+# The products projection (Projects P2): its name once, a variable so the account document's filename scans count that alone.
+PRODUCTS_NAME=product-pools
+ptmp="$REG/.$PRODUCTS_NAME.$$.tmp"
+trap 'rm -f -- "$body_tmp" "$tmp" "$ptmp"' EXIT
+rm -f -- "$body_tmp" "$tmp" "$ptmp"
 # `-K -` reads the header from stdin: never argv, never environ.
 status="$(printf 'header = "x-ccrc-mail-token: %s"\n' "$tok" \
   | curl -sS -K - -o "$body_tmp" -w '%{http_code}' --max-filesize 1048576 \
@@ -422,4 +425,49 @@ if [ ! -L "$REG/pool-epoch" ] && [ -d "$REG/pool-epoch" ]; then
 fi
 python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$tmp" "$REG/pool-epoch" \
   || { rm -f -- "$tmp"; say "could not install the projection"; exit 1; }
+
+# THE PRODUCTS PROJECTION (Projects P2, call P-a; D-9812), from the SAME answer, AFTER the account document is installed:
+# the operator's projects and the repository whose tag is each one's pool, for ccd's `_product_pool_source`
+# (ccd/lib/pool-set.sh), in a file of its own, `$REG/product-pools`, because every reader of `$REG/pool-epoch` refuses
+# a line it does not know. Its grammar is that reader's:
+#   epoch <n> / issued <n> / lease <n> / prod <id> <repository|-> ... / end
+# FAIL SAFE, NEVER SHUT, the opposite of the account document's rule and for the opposite reason: a session whose project
+# this file does not name is placed by its own repository's tag, which is exactly how it was placed before projects. So a
+# product row this script cannot render leaves the file as it was (it lapses at its lease), never touches the account
+# document above, and never fails the run. An answer with no `products` (an older control plane) writes nothing here.
+# A source repository off ccd's project grammar renders `-`: that project then places by each session's repository.
+prendered=$(LC_ALL=C.UTF-8 python3 -c '
+import json, re, sys
+PID = re.compile(r"^[1-9][0-9]{0,15}$")
+SRC = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+LINE = re.compile(r"^(?:(?:epoch|issued|lease) (?:0|[1-9][0-9]*)|prod [1-9][0-9]{0,15} (?:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|-)|end)$")
+try:
+    d = json.loads(sys.stdin.buffer.read(1048577))
+    if "products" not in d: sys.exit(3)
+    prods = d["products"]
+    if not isinstance(prods, dict): raise ValueError("products must be an object")
+    lines = ["epoch %d" % d["epoch"], "issued %d" % d["issuedAt"], "lease %d" % d["leaseUntil"]]
+    for k in sorted(prods, key=lambda x: (len(x), x)):
+        if not PID.fullmatch(k): raise ValueError("product id %r" % k[:40])
+        row = prods[k]
+        if not isinstance(row, dict): raise ValueError("product %s must be an object" % k)
+        src = row.get("poolOf")
+        lines.append("prod %s %s" % (k, src if isinstance(src, str) and SRC.fullmatch(src) else "-"))
+    lines.append("end")
+    doc = "\n".join(lines) + "\n"
+    if len(doc.encode("utf-8")) >= 65536: raise ValueError("the products document is over 65535 bytes")
+    for ln in doc.split("\n")[:-1]:
+        if not LINE.fullmatch(ln): raise ValueError("rendered line is off-grammar: %r" % ln[:80])
+    sys.stdout.write(doc)
+except SystemExit: raise
+except Exception as ex:
+    sys.stderr.write(str(ex)[:200] + "\n"); sys.exit(1)
+' < "$body_tmp"); prc=$?
+if [ "$prc" -eq 0 ]; then
+  if printf '%s\n' "$prendered" 2>/dev/null > "$ptmp" && { [ -L "$REG/$PRODUCTS_NAME" ] || [ ! -d "$REG/$PRODUCTS_NAME" ]; } \
+    && python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$ptmp" "$REG/$PRODUCTS_NAME"; then :
+  else rm -f -- "$ptmp"; say "WARN: could not install the products projection — $REG/$PRODUCTS_NAME is UNCHANGED"; fi
+elif [ "$prc" -ne 3 ]; then
+  say "WARN: the products in the answer are not renderable — $REG/$PRODUCTS_NAME is UNCHANGED; sessions with a project place by their repository's pool once it lapses"
+fi
 exit 0

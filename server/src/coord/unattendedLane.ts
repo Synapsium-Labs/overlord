@@ -46,7 +46,7 @@ export type UnattendedLaneCoord = Pick<WatcherCoordPort,
   | 'judgeUnattendedProgramme' | 'laneArmSetting' | 'liveGenerations' | 'liveProgrammeBlocksOf' | 'markUnattendedRungs' | 'openEdgesOf'
   | 'openUnattendedOf' | 'openUnattendedPrograms' | 'programmeLifecycleRow' | 'programmeReviewRuns' | 'programmeWorkRuns' | 'recordFeedEvent' | 'runTipSeenAt'
   | 'unattendedProgrammeOf'
-  | 'linkingOf' | 'readLanding' | 'run' | 'runLastMoves'
+  | 'linkingFor' | 'readLanding' | 'run' | 'runLastMoves'
   // The Live digest's own (`unattendedStore.ts#UnattendedMailCoord`): the handle `mailUnattendedDigest` opens its one transaction on,
   // and the mail writer's four. The lane names none of them itself; it hands the store over.
   | 'db' | 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;

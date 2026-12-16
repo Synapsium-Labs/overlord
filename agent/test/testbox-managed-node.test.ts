@@ -1526,7 +1526,7 @@ describe('a delivery capture through the entry point\'s composition carries the 
           launcher: {
             start: async (spec) => {
               recording = spec.env.find(([k]) => k === 'CCRC_CAPTURE_RECORDING')![1];
-              return { type: async (text) => { for (const e of hooks[text] ?? []) record(e); }, life: async () => 'alive', stop: async () => undefined };
+              return { type: async (text) => { for (const e of hooks[text] ?? []) record(e); }, pid: null, life: async () => 'alive', stop: async () => undefined };
             },
           },
           delivery: { driver: { drive: async () => ({ kind: 'sent', send: 'ok' }) }, tmuxConf: null },

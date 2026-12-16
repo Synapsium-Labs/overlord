@@ -242,6 +242,17 @@ const routeDefaultFlags = (routeDefault: boolean, r: RouteFields | null): string
 const childFlags = (child: number | null): string[] =>
   child === null ? [] : ['--child', String(child)];
 
+/** The session's project (Projects P2, call P-d): `--product <id>`, which ccd writes once to `$REG/<id>.product`, or
+ *  nothing. LEADING, before the project, for `--base`'s reason: an older ccd binds an unknown leading `--` token as the
+ *  project and refuses loudly (D-6164), where a trailing one could be dropped. Sent only behind `PRODUCT_ARGV_CAP`; `null`
+ *  (no project, or a box without the token) composes the argv each builder shipped before, token for token. A named helper
+ *  for `childFlags`' measured reason. A project id is a SQLite rowid: a positive safe integer, refused here otherwise. */
+const productFlags = (product: number | null): string[] => {
+  if (product === null) return [];
+  if (!Number.isSafeInteger(product) || product < 1) throw new Error('CCD_ARGV.wsAdd: a project id (--product) is a positive integer');
+  return ['--product', String(product)];
+};
+
 /**
  * The `--ref <R>` pair for `docs-tree` (native Docs reader, spec 2026-10-01
  * section 2 (a)), or nothing. `null` means exactly one thing: the request named
@@ -536,8 +547,8 @@ export const CCD_ARGV = {
    *  box whose ccd does not advertise `actor-flags-v1` — and `null` is the
    *  argv this builder shipped before, token for token, because an old
    *  `cmd_ws_add` bound a flag's first token as the slug (D-410). */
-  wsAdd:     (p: string, route: RouteFields | null = null, dec: ActorFlags | null = null) =>
-               argv(['ws-add', ...routeFlags(route), p, ...decFlags(dec)]),
+  wsAdd:     (p: string, route: RouteFields | null = null, dec: ActorFlags | null = null, product: number | null = null) =>
+               argv(['ws-add', ...productFlags(product), ...routeFlags(route), p, ...decFlags(dec)]),
   /** The operator's NAMED create (named workspaces S5, design 2026-10-20 §4.1-4.2): `ws-add` with a display `title`, the
    *  operator's own `slug`, and, from the new-session sheet, the `wrapper` (account) they picked. A NEW KEY, never a
    *  widened `wsAdd`: `whitelist-subset.test.ts`'s key equality fails on a new key and not on a widened optional, so
@@ -556,9 +567,9 @@ export const CCD_ARGV = {
    *  `deriveWorkspaceSlug`, so it starts with a letter or digit and can never be read as a flag; the caller never
    *  passes an empty one (`['ws-add','demo','']` draws a random slug and exits 0). */
   wsAddNamed: (p: string, slug: string, name: { title: string; wrapper: string | null },
-               route: RouteFields | null = null, dec: ActorFlags | null = null) =>
+               route: RouteFields | null = null, dec: ActorFlags | null = null, product: number | null = null) =>
                  argv(['ws-add', '--title', name.title, ...(name.wrapper === null ? [] : ['--wrapper', name.wrapper]),
-                   ...routeFlags(route), p, slug, ...decFlags(dec)]),
+                   ...productFlags(product), ...routeFlags(route), p, slug, ...decFlags(dec)]),
   /** The dispatch path's ws-add: a dispatched program worker spawns WITHOUT
    *  --remote-control (the 2026-08-13 ruling, task #37) — declared at
    *  creation, the only moment worker-ness is known (`hold` is written after
@@ -637,9 +648,9 @@ export const CCD_ARGV = {
    * composes the previous argv token for token.
    */
   wsAddWorker: (p: string, dec: ActorFlags | null, route: RouteFields | null = null, child: number | null = null,
-                slug: string | null = null, routeDefault = false) =>
-                 argv(['ws-add', '--no-rc', ...childFlags(child), ...routeFlags(route), ...routeDefaultFlags(routeDefault, route), p,
-                   ...(slug === null ? [] : [slug]), ...decFlags(dec)]),
+                slug: string | null = null, routeDefault = false, product: number | null = null) =>
+                 argv(['ws-add', '--no-rc', ...childFlags(child), ...productFlags(product), ...routeFlags(route),
+                   ...routeDefaultFlags(routeDefault, route), p, ...(slug === null ? [] : [slug]), ...decFlags(dec)]),
   /** A promoting dispatch's ws-add (delegation broker wave 5 PR3, spec §5.7): `wsAddWorker` with `--base <commit>`, the
    *  `git worktree add` start point and nothing else (`$REG/<id>.base`, the branch and the PR target are unchanged, D-7827).
    *  A NEW KEY, never a widened `wsAddWorker` (`wsAddNamed`'s rule). `--base` LEADS beside `--child`, which the verb requires,
@@ -647,8 +658,8 @@ export const CCD_ARGV = {
    *  Behind `WS_ADD_BASE_CAP`; its one composer is PR9's dispatch arm, which must call `markHadChild` before it sends this,
    *  as the fresh-spawn arm does (D-8068): `run-had-child.test.ts` reds on any composer until its row says so. */
   wsAddWorkerBase: (p: string, dec: ActorFlags | null, route: RouteFields | null, child: number, base: string,
-                    slug: string | null, routeDefault: boolean) =>
-                 argv(['ws-add', '--no-rc', ...childFlags(child), '--base', commitId(base), ...routeFlags(route),
+                    slug: string | null, routeDefault: boolean, product: number | null = null) =>
+                 argv(['ws-add', '--no-rc', ...childFlags(child), '--base', commitId(base), ...productFlags(product), ...routeFlags(route),
                    ...routeDefaultFlags(routeDefault, route), p, ...(slug === null ? [] : [slug]), ...decFlags(dec)]),
   prStateSession: (id: string) => argv(['pr-state', '--session', id]),
   prStateProject: (p: string)  => argv(['pr-state', '--project', p]),
@@ -1557,6 +1568,11 @@ export const LEASE_AUDIT_CAP = 'lease-audit-v1';
  *  a child workspace started at a given commit, a start point only. Spelled ONCE in `server/src`; ccd's `echo ws-add-base-v1` is
  *  the other. READ IT WITH `capSupported`/`ccdCan`, which refuse on no evidence: a box without it must never be sent the flag. */
 export const WS_ADD_BASE_CAP = 'ws-add-base-v1';
+/** The `ccd caps` token that says this box's `ws-add` takes `--product <id>` (Projects P2, call P-d): it writes the session's
+ *  project to `$REG/<id>.product` and places by the project's pool. Spelled ONCE in `server/src`; ccd's `echo product-argv-v1`
+ *  is the other. READ IT WITH `capSupported`, which refuses on no evidence: an older ccd binds the leading flag as the project
+ *  and refuses the whole create (D-6164). */
+export const PRODUCT_ARGV_CAP = 'product-argv-v1';
 /** The `ccd caps` token that says this box's ccd has the collector's LOOSE arm (fleet disk retention spec 2026-10-23
  *  section 2.4, D-6625): `ws-audit --collect-census`, `ws-audit --loose-hex <hex> --collect` and
  *  `ws-collect --expect <token> --loose-hex <hex>` — one ccd inode. Distinct from `COLLECT_CAP`: a box with

@@ -1663,3 +1663,32 @@ describe('Closed today, and the board\'s order (Task 20, spec §8.2 items 1 to 1
     expect(c).toBeTruthy();
   });
 });
+
+// Programme console C1 (design 2026-12-15 §6 call 12): the portfolio bar's "stalled" link lands on the board's Stalled filter,
+// `?show=stalled`, which draws the stuck runs alone, with the way back to every run.
+describe('the Stalled filter', () => {
+  it('draws the stuck runs alone and the way back; without the query the board is whole', () => {
+    stuckOpen();
+    const store = makeStore();
+    act(() => { store.setState({ runs: [r({ id: 3, stuck: STUCK_NOW }), r({ id: 4, program: 'prog-b', programTitle: 'Programme B' })], runsFrameSeen: true }); });
+    navigate('/runs?show=stalled');
+    render(<RunsScreen store={store} loadRuns={async () => ({ runs: [] })} loadCaps={NO_CAPS} />);
+    expect(screen.getByText('Showing the stalled runs only.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /abandon run 3/i })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Show every run' }).getAttribute('href')).toBe('/runs');
+    // The healthy run's programme is not drawn under the filter.
+    expect(screen.queryByText(/Programme B/)).toBeNull();
+    cleanup();
+    navigate('/runs');
+    render(<RunsScreen store={store} loadRuns={async () => ({ runs: [] })} loadCaps={NO_CAPS} />);
+    expect(screen.queryByText('Showing the stalled runs only.')).toBeNull();
+  });
+  it('says so when nothing is stalled', () => {
+    const store = makeStore();
+    act(() => { store.setState({ runs: [r({ id: 4 })], runsFrameSeen: true }); });
+    navigate('/runs?show=stalled');
+    render(<RunsScreen store={store} loadRuns={async () => ({ runs: [] })} loadCaps={NO_CAPS} />);
+    expect(screen.getByText('No run is stalled.')).toBeTruthy();
+    navigate('/runs');
+  });
+});

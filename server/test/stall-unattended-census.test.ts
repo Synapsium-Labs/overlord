@@ -138,6 +138,7 @@ interface Row { readonly file: string; readonly symbol: string }
 export const READY_COUNT_CONSUMERS: readonly Row[] = [
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },   // M2-3: the wake's standing work
   { file: 'server/src/coord/routes.ts', symbol: 'inboxReadyStepsOf' },   // R1-1: the inbox's additive readySteps
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'softInputsOf' },   // C2-1: the soft renewal's ready-unheld wait
 ];
 /** Consumers of moves: each names `firstMoveSince` and `startScopeOf` (the stored scope) and never `moveScopeOf`, so no consumer
  *  rebuilds a scope. U1 lands none; M2 adds `wakeFactsOf`, R1 `leadMoveOf`, A1 `turnEndCounts` and `fillFirstMoves`. */

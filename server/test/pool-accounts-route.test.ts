@@ -22,6 +22,7 @@ import { ccdRunner } from '../src/lifecycle.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
+import { createProduct, setSources } from '../src/coord/productsStore.js';
 import { PoolEdgeLog } from '../src/coord/pooledgelog.js';
 import { hashLine, type ScryptParams } from '../src/auth/secret.js';
 import { ACCOUNT_ID_RE } from '../../shared/roster.js';
@@ -297,6 +298,30 @@ describe('GET /api/pools/epoch', () => {
     expect(typeof r.json().issuedAt).toBe('number');
   });
 
+  it('carries each operator\'s project, its pool source and repositories, additively (Projects P2)', async () => {
+    app = await open();
+    const a = createProduct(coord!.db, 'product-a', ['repo-b', 'repo-a'], 1);
+    const b = createProduct(coord!.db, 'product-b', [], 1);
+    if (!a.ok || !b.ok) throw new Error('fixture');
+    setSources(coord!.db, a.product.id, { poolOf: 'repo-a' });
+    const r = (await get(app, { 'x-ccrc-mail-token': TOKEN })).json();
+    expect(r.products).toEqual({
+      [String(a.product.id)]: { poolOf: 'repo-a', repositories: ['repo-a', 'repo-b'] },
+      [String(b.product.id)]: { poolOf: null, repositories: [] },
+    });
+    expect(r.accounts, 'the account side is unchanged').toEqual({});
+  });
+
+  it('a projects read that throws omits the key and still serves the account document (never held hostage)', async () => {
+    app = await open();
+    coord!.db.exec('ALTER TABLE products RENAME TO products_gone');
+    const r = await get(app, { 'x-ccrc-mail-token': TOKEN });
+    expect(r.statusCode).toBe(200);
+    expect(Object.hasOwn(r.json(), 'products')).toBe(false);
+    expect(r.json().accounts).toEqual({});
+    coord!.db.exec('ALTER TABLE products_gone RENAME TO products');
+  });
+
   it('the epoch document is ALWAYS emitted, even with nothing tagged — empty is not absent', async () => {
     app = await open();
     const r = await get(app, { 'x-ccrc-mail-token': TOKEN });
@@ -425,6 +450,17 @@ const syncInto = (home: string, body: string): void => {
 describe('C1 — the writer\'s output through the REAL renderer and the REAL reader', () => {
   let h: CcdHarness | undefined;
   afterEach(() => { if (h) h.cleanup(); h = undefined; });
+
+  it('a project\'s pool source reaches ccd\'s products reader through the REAL renderer (Projects P2)', async () => {
+    app = await open();
+    const a = createProduct(coord!.db, 'product-a', ['repo-a'], 1);
+    if (!a.ok) throw new Error('fixture');
+    setSources(coord!.db, a.product.id, { poolOf: 'repo-a' });
+    const body = (await get(app, { 'x-ccrc-mail-token': TOKEN })).body;
+    h = makeCcdHarness('pools-cross-side-products');
+    syncInto(h.home, body);
+    expect(h.sh(`_product_pool_source ${a.product.id}; printf '%s|%s' "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY"`)).toBe('repo-a|');
+  });
 
   it('the LIVE writer\'s fresh output reads as current, not stale', async () => {
     app = await open();

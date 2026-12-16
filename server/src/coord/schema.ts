@@ -5796,6 +5796,104 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE operator_items ADD COLUMN subject TEXT;
   CREATE INDEX operator_items_subject ON operator_items (subject) WHERE subject IS NOT NULL;
   `,
+
+  // ── 182: user_version 181 -> 182 ──────────────────────────────────────────
+  // D-9771, a degraded renewal's notice and its streak (plan `docs/superpowers/plans/2026-12-15-renewal-degrade-notice.md`):
+  // one row a stay of a generation in `degraded` (its id and the time it entered the state), with its session, its number,
+  // when the act noted it and why it degraded; `clearedAt` is set when a later live step of the same session proves a
+  // conversation. The session is told once a generation (the first row of a generation is the notice's claim), and the
+  // operator's item is raised only for a run of uncleared rows (`renewalFeed.ts#degradeItemOwed`). ONE writer module,
+  // `continuityStore.ts` (`noteDegradeStay`, and `stepGeneration`'s clear). No CHECK. ONE NEW TABLE AND ITS INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead):
+  // whoever lands later renumbers; RE-MEASURE before merge (it must print 181 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE continuity_degrade_stays (
+    genId INTEGER NOT NULL, stayAt INTEGER NOT NULL, sessionId TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL,
+    why TEXT NOT NULL, clearedAt INTEGER, PRIMARY KEY (genId, stayAt));
+  CREATE INDEX continuity_degrade_stays_session ON continuity_degrade_stays (sessionId, clearedAt);
+  `,
+
+  // ── 183: user_version 182 -> 183 ──────────────────────────────────────────
+  // The own-lists capture (Overlord own lists W2; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
+  // section 4.3): `claude_build_own_lists`, one row per (build, profile digest), beside the trust, delivery and frames tables and
+  // never in them. ONE writer, the capture lane, through `coord/claudeBuildOwnListsStore.ts` (`CoordStore` keeps the delegates).
+  // `version`, `word`, the three name lists (JSON arrays, `listed` only), `evidence` (JSON) and `at` are set together, and null on
+  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the tries sent since the last
+  // stored result under recipe version `faultVersion` (the retry bound, review 6098 F1). A NEW TABLE only: an older build opening a file
+  // at this entry's version takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever lands
+  // later renumbers; RE-MEASURE before merge (it must print 182 before this entry is counted):
+  //     git fetch origin main
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE claude_build_own_lists (
+    build         TEXT    NOT NULL,
+    digest        TEXT    NOT NULL,
+    role          TEXT    NOT NULL,
+    version       TEXT,
+    word          TEXT,
+    skills        TEXT,
+    agents        TEXT,
+    builtInTypes  TEXT,
+    evidence      TEXT,
+    at            INTEGER,
+    attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    lastAttemptAt INTEGER,
+    notSent       TEXT,
+    faults        INTEGER NOT NULL DEFAULT 0 CHECK (faults >= 0),
+    faultVersion  TEXT,
+    PRIMARY KEY (build, digest)
+  );
+  `,
+
+  // ── 184: user_version 183 -> 184 ──────────────────────────────────────────
+  // Projects P1 (plan `docs/superpowers/plans/2026-12-16-projects-p1.md`; design `2026-12-15-programme-console-design.md` §5.0, pull
+  // request #5096): the operator's project, code name `product` (a `project` stays a repository everywhere). `products` (its
+  // name, and `poolOf`/`trackerOf`: the repository whose pool and Linear team the project keeps, recorded now and moved onto
+  // the project in P2), `product_repositories` (many-to-many: a repository may be in any number of products) and
+  // `programs.product` (NULL = unassigned, call P-e). THE ONE-TIME SEED is the INSERTs below: one product per repository
+  // coord.db knows (a programme's home, a run's repository, a linking row), named after it and holding it alone, and every
+  // programme with a home repository assigned that repository's product. A repository known only from the fleet box (an
+  // ad-hoc session, a pool file) is not here (D-9808): Settings › Projects offers it. A seeded product's `createdAt` is 0,
+  // because SQL never reads the clock (time ports, spec §11.5). After the seed the one writer of all three is
+  // `productsStore.ts`. `programs.product` has no REFERENCES clause and no index, so an undo can drop it; a merge moves
+  // programmes before it deletes its source. Two new tables and one column: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names them; its INSERT into programs names its own columns, so its rows
+  // read unassigned. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it
+  // must print 182 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, createdAt INTEGER NOT NULL, poolOf TEXT, trackerOf TEXT);
+  CREATE TABLE product_repositories (
+    product INTEGER NOT NULL REFERENCES products(id), repository TEXT NOT NULL, PRIMARY KEY (product, repository));
+  CREATE INDEX product_repositories_by_repository ON product_repositories (repository);
+  ALTER TABLE programs ADD COLUMN product INTEGER;
+  INSERT INTO products (name, createdAt, poolOf, trackerOf)
+    SELECT repo, 0, repo, repo FROM (
+      SELECT homeProject AS repo FROM programs WHERE homeProject IS NOT NULL AND trim(homeProject) != ''
+      UNION SELECT project FROM runs WHERE trim(project) != ''
+      UNION SELECT project FROM project_linking WHERE trim(project) != '')
+    ORDER BY repo;
+  INSERT INTO product_repositories (product, repository) SELECT id, name FROM products;
+  UPDATE programs SET product = (SELECT r.product FROM product_repositories r WHERE r.repository = programs.homeProject)
+    WHERE homeProject IS NOT NULL;
+  `,
+
+  // ── 185: user_version 184 -> 185 ──────────────────────────────────────────
+  // Kit wave 18, Flows W5b and Hide a template (plan `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`, Decision 7,
+  // D-9801): the operator's hidden templates list. One row per hidden template id, so hiding a template hides every
+  // version of it; a template shown again has its row deleted. Writer: `server/src/flows/flowsStore.ts#setTemplateHidden`
+  // alone (an INSERT OR IGNORE on hide, which keeps the first `at`, and a DELETE on show); the list is read by
+  // `readHiddenTemplates`. A hidden template changes no flow: a copy keeps its `sourceTemplate`.
+  // ONE TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it, so it lists
+  // every template as shown until the box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead):
+  // D-9770 landed first at 181, D-9771 at 182, the own-lists capture at 183 and Projects P1 at 184, so this entry moved to
+  // 185; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

@@ -37,6 +37,12 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [173, 'CREATE TABLE coord_unattended_episodes'],
   [175, 'CREATE TABLE coord_start_scopes'],
   [178, 'ALTER TABLE coordinator_calls ADD COLUMN ticketKey TEXT'],
+  [181, 'CREATE TABLE continuity_degrade_stays'],
+  // Projects P1: the products tables and programs.product.
+  [183, 'CREATE TABLE product_repositories'],
+  // The hidden templates list (Kit wave 18, D-9801), banner slot 185 (renumbered from 181 when D-9770, D-9771, the
+  // own-lists capture and then Projects P1 landed first).
+  [184, 'CREATE TABLE flow_hidden_templates'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

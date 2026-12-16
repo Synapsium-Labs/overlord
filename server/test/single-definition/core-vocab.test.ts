@@ -876,7 +876,8 @@ describe('Build 7 nouns', () => {
     // The one sequence (Overlord W1, §10.4): `overlordSequenceStore.ts` is `overlord_sequence`'s SQL, in the same idiom.
     // The box frames recipe (Desktop polish wave 187): `claudeBuildFramesStore.ts` is `claude_build_frames`' SQL, in the
     // delivery store's idiom, behind `CoordStore`'s delegates.
-    const HANDLE_HOLDERS = new Set(['claudeBuildFramesStore.ts','store.ts', 'rundefsTx.ts', 'routes.ts', 'db.ts', 'schema.ts', 'tx.ts', 'ledgersStore.ts', 'reviewCapStore.ts', 'linkingStore.ts', 'coordCallsStore.ts', 'practiceCasesStore.ts', 'planStore.ts', 'claudeBuildsStore.ts', 'claudeBuildDeliveriesStore.ts', 'pushOutboxStore.ts', 'portfolioStore.ts', 'answerMarkStore.ts', 'overlordAuthorityJournal.ts', 'overlordLadderStore.ts',
+    // The own-lists capture (Overlord own lists W2): `claudeBuildOwnListsStore.ts` is `claude_build_own_lists`' SQL, in the frames store's idiom.
+    const HANDLE_HOLDERS = new Set(['claudeBuildFramesStore.ts', 'claudeBuildOwnListsStore.ts', 'store.ts', 'rundefsTx.ts', 'routes.ts', 'db.ts', 'schema.ts', 'tx.ts', 'ledgersStore.ts', 'reviewCapStore.ts', 'linkingStore.ts', 'coordCallsStore.ts', 'practiceCasesStore.ts', 'planStore.ts', 'claudeBuildsStore.ts', 'claudeBuildDeliveriesStore.ts', 'pushOutboxStore.ts', 'portfolioStore.ts', 'answerMarkStore.ts', 'overlordAuthorityJournal.ts', 'overlordLadderStore.ts',
       'responsesStore.ts', 'claimCollisions.ts', 'programmePairsStore.ts', 'decisionModelStore.ts',
       'programmeFactsStore.ts', 'overlordDesignationStore.ts', 'approvalCensusStore.ts', 'overlordGateStore.ts', 'approvalParkStore.ts', 'admissionWakeTx.ts', 'skillRolloutTx.ts', 'overlordSequenceStore.ts',
       'overlordRestoreState.ts', 'lifecycleLaneRows.ts',
@@ -962,7 +963,11 @@ describe('Build 7 nouns', () => {
       'pageMemoryStore.ts',
       // The pair notice's write (Overlord W2 overlaps B, Task 5; review 5849 F2): `pairMailTx.ts` holds each new episode's mail
       // and the stamp of its row in ONE `tx(coord.db, …)`, in `turnReportTx.ts`' idiom, so the overlaps lane only calls it.
-      'pairMailTx.ts']);
+      'pairMailTx.ts',
+      // The operator's projects (Projects P1): `productsStore.ts` is the one writer of `products`, `product_repositories` and
+      // `programs.product` and their reads, in `programmeLifecycleStore.ts`' idiom: it takes the handle by argument and names it
+      // by `import type`; the doors reach it through the port the composition root binds (`productsStoreOver`).
+      'productsStore.ts']);
     const coordFiles = sources(coordDir);
 
     it('visits the whole directory — a moved directory must turn this red, not disarm it', () => {
@@ -1240,5 +1245,54 @@ describe('the Overlord gate words have one home (W1 gates B, Task 6)', () => {
     const t = "// refuseRoute(reply, 'card-unread')\n/** 'card-unread' */\nexport const x = 1;\n";
     expect(literalsIn(t).has('card-unread')).toBe(false);
     expect(literalsIn("export const y = 'card-unread';").has('card-unread')).toBe(true);
+  });
+});
+
+describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 2026-12-14 section 4.3)', () => {
+  const SRC = sources(path.join(ccrcRoot, 'server', 'src'));
+  const STORE = 'server/src/coord/claudeBuildOwnListsStore.ts';
+  const SCHEMA = 'server/src/coord/schema.ts';
+  const WRITE = /\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+claude_build_own_lists\b/;
+  const CREATE = /CREATE\s+TABLE\s+claude_build_own_lists(?![A-Za-z0-9_])/;
+  const callOf = (name: string): RegExp => new RegExp(`\\b${name}\\(`);
+  const LANE = 'server/src/buildCaptureLane.ts';
+  const COORD_STORE = 'server/src/coord/store.ts';
+  /** The files of the real sources (plus `planted`, path to text, the control's) whose text matches `re`. */
+  const holdersOfPattern = (re: RegExp, planted: Readonly<Record<string, string>> = {}): string[] => [
+    ...SRC.filter((f) => re.test(readFileSync(f, 'utf8'))).map(rel),
+    ...Object.entries(planted).filter(([, text]) => re.test(text)).map(([p]) => p),
+  ].sort();
+  const strayCallers = (name: string, planted: Readonly<Record<string, string>> = {}): string[] =>
+    holdersOfPattern(callOf(name), planted).filter((h) => h !== STORE && h !== COORD_STORE && h !== LANE);
+
+  it('its INSERT, UPDATE, DELETE and REPLACE statements are in the store file alone, and its CREATE TABLE in schema.ts', () => {
+    expect(SRC.map(rel)).toContain(STORE);
+    expect(holdersOfPattern(WRITE)).toEqual([STORE]);
+    expect(holdersOfPattern(CREATE)).toEqual([SCHEMA]);
+  });
+
+  it('its two writing methods are called from the capture lane and CoordStore alone (the store file defines them)', () => {
+    for (const name of ['markOwnListsAttempt', 'recordOwnLists']) expect(strayCallers(name), name).toEqual([]);
+  });
+
+  // CONTROLS: the same patterns over the real sources plus a planted text in another path must name the planted path, so a
+  // pattern that stops matching (a spelling it misses) turns these red, not the guards above silently green.
+  it('CONTROL: a planted write in any spelling is reported, in the store file or not', () => {
+    const spellings = [
+      'INSERT INTO claude_build_own_lists (build) VALUES (?)', 'INSERT OR REPLACE INTO claude_build_own_lists (build) VALUES (?)',
+      'UPDATE claude_build_own_lists SET attempts = 0', 'DELETE FROM claude_build_own_lists', 'REPLACE INTO claude_build_own_lists (build) VALUES (?)',
+      'INSERT\n    INTO   claude_build_own_lists (build) VALUES (?)',
+    ];
+    for (const sql of spellings) {
+      expect(holdersOfPattern(WRITE, { 'server/src/planted.ts': `db.exec(\`${sql}\`);` }), sql).toEqual(['server/src/planted.ts', STORE].sort());
+    }
+    expect(holdersOfPattern(CREATE, { 'server/src/planted.ts': 'CREATE TABLE claude_build_own_lists (a TEXT);' })).toEqual(['server/src/planted.ts', SCHEMA].sort());
+  });
+
+  it('CONTROL: a planted call of either writing method elsewhere is reported', () => {
+    for (const name of ['markOwnListsAttempt', 'recordOwnLists']) {
+      expect(strayCallers(name, { 'server/src/planted.ts': `coord.${name}(a, b);` }), name).toEqual(['server/src/planted.ts']);
+      expect(strayCallers(name, { [LANE]: `coord.${name}(a, b);` }), name).toEqual([]);
+    }
   });
 });

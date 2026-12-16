@@ -3829,6 +3829,16 @@ The operator answered the plan's last open questions: "Q7 don't lower, and rest 
 - **Decisions recorded since the last ledger PR:** call 5787 (open Tasks 6q and 6r as plan-first waves).
 - **Waves remaining:** 3 to 13: the earlier range, with Tasks 6q and 6r added, each of which may take a plan wave and a build wave.
 
+## 2026-12-15: waves 250 to 252 dispatched; the second writer slice is designed and split
+
+- **Ledger PR #5094 landed** through the merge queue from its head `539cebe1` and merged as `6591da4a`. Its landing entry (1485) was pinned before the enqueue.
+- **Waves 250 and 251 dispatched, plan first.** Run 6101 takes Task 6q (`left-panel-programme-first`) and run 6102 takes Task 6r (`programme-screen-ticket-run-history`). Each worker writes its plan and mails it before any source edit; an independent review of each plan comes before its go. The coordination store and its schema, which Task 6r may need, were held by other programmes' workers at dispatch, so its plan names any held file and the timing is settled before the go.
+- **Two more tickets are work to build, not carries (call 5799).** Task 6b (`runs-claims-review-round-2-carries`) was a written plan task never dispatched; wave 252, run 6103, takes it. The ticket `runs-claims-reread-follow-ups` carries the operator's ruling on item 1156 (2026-12-13) and had no plan task; it becomes Task 6s, which runs after wave 252 lands because both change the Runs & claims tab. The carries that go to the operator as one decision are now 36, listed by class and lineage in the task note [closeout-carries](desktop-polish/closeout-carries.md): 19 defects (two of them about losing or submitting a person's draft), 12 proof gaps, 3 watches, one hygiene and one wording row. Those rows were read from the ledger and the plan, not re-measured on main.
+- **The operator answered item 1260 (2026-12-15):** a second writer slice for the remaining run notices, with its own design, review and approval, then the rewrite of the Mail read plan. A source census of main found 20 producers that send a notice about one run. The first draft of the design covered them all. Its independent review found the half that already sends from a transaction with an observation row sound, and the rest not ready: several of those producers send in run states no observation arm admits, and three refusal doors dedupe on a constant subject that a permanent observation row would turn into a one-time send. Call 5797 split the slice: the [run notice provenance design](../specs/2026-12-15-run-notice-provenance-design.md) covers the stall watch, landing cue, checks and turn-report notices, and a further design covers the rest. The read plan, and run 5081 with it, waits for both. New tickets: `notice-provenance-second-slice` and `notice-provenance-remaining-design`.
+- **Item 1261 confirmed:** the renewal after the degraded one read its card in full and passed its probe.
+- **Decisions recorded since the last ledger PR:** calls 5797 (split the second writer slice) and 5799 (build Task 6b and the item 1156 follow-up).
+- **Waves remaining:** 5 to 20. Waves 250 to 252 are running, Tasks 6s and the second writer slice each take one or two waves, and the further writer design adds its own build.
+
 ## Current blockers
 
 | Task | Measured work state | What prevents progress | Next authorized action |
