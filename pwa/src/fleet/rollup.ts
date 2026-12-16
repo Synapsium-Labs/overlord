@@ -118,8 +118,9 @@ export function summaryParts(children: readonly WorkerRow[]): CountedPart[] {
 /** Rules 6 and 7 over one card's rows: each coordinator with `CHILD_FOLD_MIN` children or more gets one summary line;
  *  folded, only its operator-facing children and the open session stay under it.
  *
- *  The line is the worker counts (`summaryParts`). A delegation row is no child of a head (D-8782), so none folds. */
-function foldChildren(rows: readonly FleetRow[], open: ReadonlySet<string>, selectedId: string | null): RolledRow[] {
+ *  The line is the worker counts (`summaryParts`). A delegation row is no child of a head (D-8782), so none folds.
+ *  Exported (once `foldChildren`) so the left panel folds a programme's tray, its far members among the children, by this one rule. */
+export function foldRows(rows: readonly FleetRow[], open: ReadonlySet<string>, selectedId: string | null): RolledRow[] {
   const out: RolledRow[] = [];
   let i = 0;
   while (i < rows.length) {
@@ -158,7 +159,7 @@ export function rollupCard(g: FleetTreeGroup, prefs: RollupPrefs, now: number, s
   // may still roll it up, and toggleProject stores that because it departs from this default.
   const byDefault = cls === 'inactive' && !(selectedId !== null && live.some((s) => s.id === selectedId));
   const collapsed = pinnedOpen ? false : own !== undefined && own.cls === cls ? own.collapsed : byDefault;
-  return { cls, collapsed, byDefault, pinnedOpen, lastActive, rows: foldChildren(g.rows, new Set(prefs.openChildren), selectedId) };
+  return { cls, collapsed, byDefault, pinnedOpen, lastActive, rows: foldRows(g.rows, new Set(prefs.openChildren), selectedId) };
 }
 
 /** The whole fleet's rollup, by project. */
@@ -266,13 +267,22 @@ export function landedAdds(groups: readonly FleetTreeGroup[], awaitingRow: Reado
   return groups.filter((g) => awaitingRow.has(g.project) && (g.sessions.length > 0 || g.released.length > 0)).map((g) => g.project);
 }
 
+/** The words a held-open group head says to a screen reader (left-panel-programme-first, review A3): Needs you, held open
+ *  by a question, in Refined's list and Instrument's Status view; and the quiet group, held open by the session the operator
+ *  has open. The project card's own head (`ProjectCardHead`) predates them and keeps its own copy. */
+export const HELD_OPEN_QUESTION_WORD = 'held open: a question here is waiting on you';
+export const HELD_OPEN_SESSION_WORD = 'held open: the session you have open is here';
+
 /** The section's title: what it holds and how many, never a false number (review 4384 T1). `quiet` counts its cards that
- *  hold nothing live; `held`, the cards a hold keeps there although something live is on them. */
-export function noSessionsTitle(quiet: number, held = 0): string {
+ *  hold nothing live; `held`, the cards a hold keeps there although something live is on them. `other`: the section sits
+ *  inside the quiet group of a list led by programmes, where the sessions of the programmes are drawn above it, so a quiet
+ *  project there has "no other sessions" (left-panel-programme-first). */
+export function noSessionsTitle(quiet: number, held = 0, other = false): string {
   const n = (k: number): string => `${k} ${k === 1 ? 'project' : 'projects'}`;
-  if (held === 0) return `${n(quiet)} with no sessions`;
+  const none = other ? 'with no other sessions' : 'with no sessions';
+  if (held === 0) return `${n(quiet)} ${none}`;
   if (quiet === 0) return `${n(held)} in use`;
-  return `${n(quiet)} with no sessions, ${held} in use`;
+  return `${n(quiet)} ${none}, ${held} in use`;
 }
 
 /** The operator's ▾ on a project (rule 4): stored with the current class; a toggle back to the default removes the

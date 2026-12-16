@@ -211,7 +211,13 @@ describe.each(SKINS)('the programme box in %s', (skin) => {
           }
           const sideScroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           expect(sideScroll, 'sideways scroll').toBe(0);
-          const boxes = await page.evaluate(measureBoxes);
+          // Refined's list leads with programmes (left-panel-programme-first): the box that needs the operator is in Needs you,
+          // the others in Programmes, in the order the panel ranks them. Instrument's project mode draws them in their project
+          // cards, in the fixture's order. Either way the same three boxes, read here in the fixture's order.
+          const measured = await page.evaluate(measureBoxes);
+          const ORDER = ['Billing rework', 'Search index', 'Port the API'];
+          expect(measured.map((b) => b.title).sort()).toEqual([...ORDER].sort());
+          const boxes = ORDER.map((title) => measured.find((b) => b.title === title)!);
           expect(boxes.map((b) => [b.title, b.hue])).toEqual([
             ['Billing rework', 'cyan'], ['Search index', 'violet'], ['Port the API', 'blue'],
           ]);

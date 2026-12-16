@@ -25,26 +25,44 @@ import { BareRow } from '@overlord/ui';
 import { fleetTree, type FleetTreeGroup } from './fleetTree';
 import { ProjectCard } from './ProjectCard';
 import { isRunClosed } from './runWords';
-import { NO_SESSIONS_FOLD_KEY, useFolded, useRollupPrefs } from './foldState';
+import { NO_PROGRAMME_FOLD_KEY, NO_SESSIONS_FOLD_KEY, PROGRAMMES_FOLD_KEY, useFolded, useRollupPrefs } from './foldState';
 import { useHoldView } from './useHoldView';
 import { landingLineHoldPart, landingMarkerOf } from './landingLineView';
 import { useBoxClock } from './useBoxClock';
-import { cardBoxes, foldedCard } from './programmeBoxes';
+import { cardBoxes, fleetHues, foldedCard, rowRun, trayOf } from './programmeBoxes';
+import { cardRows, type CardRows } from './cardRows';
+import { ProgrammeBox, ProgrammeRowKicker } from './ProgrammeBox';
+import { fleetBoxes, programmePanel, type BoxClock, type PanelProgramme } from './programmePanel';
+import { fleetRowKey, type FleetRow } from './nestFleet';
+import { statusGroupLabel } from './statusGroups';
 import {
-  FIRST_DRAW, NO_HAND, landedAdds, noSessionsTitle, prunePrefs, rollupFleet, splitNoSessions, toggleChildren, toggleProject,
-  type LastDraw,
+  FIRST_DRAW, HELD_OPEN_QUESTION_WORD, HELD_OPEN_SESSION_WORD, NO_HAND, landedAdds, noSessionsTitle, prunePrefs, rollupFleet,
+  splitNoSessions, toggleChildren, toggleProject, type LastDraw,
 } from './rollup';
-import type { FleetSession } from '../../../shared/api';
+import { NO_PROGRAMME_WORD } from '../ledgers/ledgerWords';
+import type { FleetSession, RunSummary } from '../../../shared/api';
+import { useFleetProgrammeCards } from './FleetProgrammes';
 import { useProjectedHome } from './useProjectedHome';
 import { useFleetChrome } from './FleetChrome';
 import { useFleetFlows } from './FleetFlows';
 import { acksSnapshot, subscribeAcks } from '../lib/seen';
 import './fleet.css';
+import './programmeBox.css';
 
-export function FleetCards({ selectedId, onOpen }: {
+// THE LIST LED BY PROGRAMMES (left-panel-programme-first, wave 250; plan 2026-12-15, Task 6). With `lead === 'programmes'`
+// and an open programme, the list is three sections in this DOM order, which is also the keyboard's: Needs you (each
+// programme that needs the operator, then each row in no programme that asks), Programmes (the others, stalled first) and
+// the quiet group "Not in a programme", whose body is today's cards over what the programmes left (`programmePanel`, the
+// one model; this file decides nothing about which row is where). Without an open programme, or with `lead === 'projects'`
+// (Instrument's project mode, by repository on purpose), `programmePanel` answers the tree whole and the list is today's,
+// its markup and its view-hold key unchanged. The programmes read the boxes draw their bar from is the screen's one
+// provider (`FleetProgrammesProvider`, mounted by `FleetScreen`), never mounted here.
+export function FleetCards({ selectedId, onOpen, lead = 'programmes' }: {
   /** The open session, highlighted. */
   selectedId: string | null;
   onOpen: (id: string) => void;
+  /** 'projects': today's list, by project, whatever the fleet holds (Instrument's project mode). */
+  lead?: 'programmes' | 'projects';
 }): ReactNode {
   const chrome = useFleetChrome();
   const useStore = chrome.store;
@@ -88,8 +106,27 @@ export function FleetCards({ selectedId, onOpen }: {
   const tree = useMemo(
     () => fleetTree(sessions, projects.knownProjects, activeRuns, acks),
     [sessions, projects.knownProjects, activeRuns, acks]);
+  // Fleet-wide, by id: an orphan's coordinator is by construction NOT among its card's own sessions (D-3009).
+  const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s] as const)), [sessions]);
+  const coordOf = useCallback((id: string): FleetSession | null => byId.get(id) ?? null, [byId]);
+  // The programme-led list's model: one row per open programme (`openCards`, the board's own owner of that list) over the
+  // WHOLE tree, which it only lifts rows out of. With no open programme, or `lead="projects"`, it answers the tree whole
+  // (`lead: 'projects'`), so `drawn` below is the tree itself and everything after it is today's.
+  const boxClock = useMemo((): BoxClock => ({ now: boxNow, quietMs: stallQuietMs, paused: coordPaused }),
+    [boxNow, stallQuietMs, coordPaused]);
+  // The cards come from the screen's one read (`useFleetProgrammeCards`); with no provider, a list rendered alone, there are none.
+  const openProgrammes = useFleetProgrammeCards();
+  const panel = useMemo(() => {
+    const cards = lead === 'projects' || openProgrammes === undefined ? [] : openProgrammes;
+    const boxes = cards.length === 0 ? { boxes: [], drawn: new Set<string>() } : fleetBoxes(tree, coordOf, fleetFrameSeen, boxClock);
+    return programmePanel(cards, sessions, projects.knownProjects, acks, tree, boxes, coordOf, fleetFrameSeen, boxClock,
+      rollupPrefs, selectedId);
+  }, [lead, openProgrammes, sessions, projects.knownProjects, acks, tree, coordOf, fleetFrameSeen, boxClock, rollupPrefs, selectedId]);
+  const programmeLed = panel.lead === 'programmes';
+  /** What the quiet group draws: the cards the programmes left, or, in today's list, the whole tree. */
+  const drawn: readonly FleetTreeGroup[] = programmeLed ? panel.rest : tree;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `roll.next` stands for `roll.now`: it moves only at a boundary.
-  const rollup = useMemo(() => rollupFleet(tree, rollupPrefs, roll.now, selectedId), [tree, rollupPrefs, selectedId, roll.next]);
+  const rollup = useMemo(() => rollupFleet(drawn, rollupPrefs, roll.now, selectedId), [drawn, rollupPrefs, selectedId, roll.next]);
   // Landing order wave 5k (D-9108): every card project's landing line, one read each on the one poll primitive, which
   // the chrome holds since desktop polish wave 216, so the overview card's Landing section reads the same poll (wave 218,
   // plan wave E2). Never spelled `landing` alone (`rings/pwa-one-owner`).
@@ -104,16 +141,20 @@ export function FleetCards({ selectedId, onOpen }: {
   const hand = useCardHand(listRef);
   // Wave 216 (the coordinator's ruling 4): the card's landing marker counts as live, so a project with an entry and no
   // sessions stays out of the closed group; one reader decides whether the card draws it (`landingMarkerOf`).
-  const split = useMemo(() => splitNoSessions(tree, (p) => ({
+  const split = useMemo(() => splitNoSessions(drawn, (p) => ({
     landingLine: landingMarkerOf(landingLine.states.get(p)) !== null,
     adding: adding.has(p) || awaitingRow.has(p),
-  }), selectedId, lastDraw.current, hand), [tree, landingLine.states, adding, awaitingRow, selectedId, hand]);
+  }), selectedId, lastDraw.current, hand), [drawn, landingLine.states, adding, awaitingRow, selectedId, hand]);
   useEffect(() => {
     lastDraw.current = { selectedId, holder: split.holder, section: new Set(split.noSessions.map((g) => g.project)) };
   }, [split, selectedId]);
   // The add's bridge ends when its card first draws a live row (`landedAdds`).
   useEffect(() => { for (const p of landedAdds(tree, awaitingRow)) rowLanded(p); }, [tree, awaitingRow, rowLanded]);
   const noSessionsOpen = folded.has(NO_SESSIONS_FOLD_KEY);
+  // The programme-led list's folds: Programmes starts open (presence closes it), the quiet group starts closed (presence
+  // opens it) and is held open by the open session wherever it sits among the rows the programmes left.
+  const programmesOpen = !folded.has(PROGRAMMES_FOLD_KEY);
+  const restOpen = folded.has(NO_PROGRAMME_FOLD_KEY) || panel.restHeld;
   // Rule 4's reset: a stored ▾ made in the other activity class, or an open worker line whose coordinator left, is
   // dropped — from a FRESH frame only, never from a cached snapshot (`fleetFrameSeen`). `prunePrefs` answers null when
   // nothing changes, so this writes nothing on an ordinary frame.
@@ -132,7 +173,7 @@ export function FleetCards({ selectedId, onOpen }: {
   // what a BOUNDARY moves and nothing else: a frame that grows a kept box's tray, or the more-line from 0 to 1, with the
   // same kept count grows the folded card with the key unchanged, as it did before G1b (review 1253 F1, left as it was).
   const holdKey = useMemo(() => {
-    const groups = new Map(tree.map((g) => [g.project, g] as const));
+    const groups = new Map(drawn.map((g) => [g.project, g] as const));
     const kept = (p: string): number => {
       const g = groups.get(p);
       if (g === undefined) return 0;
@@ -150,8 +191,15 @@ export function FleetCards({ selectedId, onOpen }: {
     // no such project the key is today's, byte for byte.
     const section = split.noSessions.length === 0 ? ''
       : `|#no-sessions:${noSessionsOpen ? 'open' : 'closed'}:${split.noSessions.map((g) => g.project).join(',')}`;
-    return [...rollup.cards].map(([p, c]) => `${p}:${c.collapsed ? `-${kept(p)}` : c.rows.length}${line(p)}`).join('|') + section;
-  }, [tree, rollup, boxNow, stallQuietMs, coordPaused, landingLine.states, split, noSessionsOpen]);
+    // Left panel, programme first: a programme appearing, moving to Needs you or drawing another row moves every card
+    // below it, and so does a group's fold, so the sections and each programme's drawn row count join the key as one
+    // segment. With the projects lead there is none: the key is today's, byte for byte.
+    const slug = (p: PanelProgramme): string => `${p.card.row.slug}/${p.rows.length}`;
+    const led = !programmeLed ? ''
+      : `|#lead:needs=${panel.needs.map(slug).join(',')}+${panel.needsLone.length};programmes=${programmesOpen ? 'open' : 'closed'}:`
+        + `${(programmesOpen ? panel.programmes : panel.programmesKept).map(slug).join(',')};rest=${restOpen ? 'open' : 'closed'}`;
+    return [...rollup.cards].map(([p, c]) => `${p}:${c.collapsed ? `-${kept(p)}` : c.rows.length}${line(p)}`).join('|') + section + led;
+  }, [drawn, rollup, boxNow, stallQuietMs, coordPaused, landingLine.states, split, noSessionsOpen, programmeLed, panel, programmesOpen, restOpen]);
   useHoldView(listRef, holdKey);
   // "Archive all" in a card's Released fold (workspace lifecycle spec §5.1):
   // the cards read the loop's in-flight set, which the chrome holds (D-5468).
@@ -170,11 +218,10 @@ export function FleetCards({ selectedId, onOpen }: {
   }, [updateRollup, toggleFold]);
   const onToggleChildren = useCallback((id: string): void => updateRollup((p) => toggleChildren(p, id)), [updateRollup]);
   const onActions = useCallback((s: FleetSession): void => flows.openActions(s.id), [flows]);
-  // Fleet-wide, by id: an orphan's coordinator is by construction NOT among its card's own sessions (D-3009).
-  const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s] as const)), [sessions]);
-  const coordOf = useCallback((id: string): FleetSession | null => byId.get(id) ?? null, [byId]);
 
   const onToggleNoSessions = useCallback((): void => toggleFold(NO_SESSIONS_FOLD_KEY), [toggleFold]);
+  const onTogglePrograms = useCallback((): void => toggleFold(PROGRAMMES_FOLD_KEY), [toggleFold]);
+  const onToggleRest = useCallback((): void => toggleFold(NO_PROGRAMME_FOLD_KEY), [toggleFold]);
 
   // ONE spelling of a card, drawn in the list and in the section alike.
   const card = (g: FleetTreeGroup): ReactNode => (
@@ -260,23 +307,128 @@ export function FleetCards({ selectedId, onOpen }: {
         />
   );
 
+  /** The section of projects with no sessions: after every other card, one disclosure, closed by default. Its cards are the
+   *  list's own. Inside the quiet group (`other`) its title says "no other sessions". */
+  const noSessionsSection = (other: boolean): ReactNode => split.noSessions.length > 0 && (
+    /* Wave 206 */
+    <section className="fleet-no-sessions" data-open={noSessionsOpen || undefined}>
+      <BareRow className="fleet-no-sessions-toggle" aria-expanded={noSessionsOpen} onClick={onToggleNoSessions}>
+        <span className="proj-card-chevron" aria-hidden="true">{noSessionsOpen ? '▾' : '▸'}</span>
+        {noSessionsTitle(split.quiet, split.noSessions.length - split.quiet, other)}
+      </BareRow>
+      {noSessionsOpen && <div className="fleet-no-sessions-body">{split.noSessions.map(card)}</div>}
+    </section>
+  );
+
+  if (!programmeLed) {
+    return (
+      <div
+        className="fleet-list"
+        ref={listRef}
+        data-delegation={delegation === null ? 'unavailable' : 'measured'}
+      >
+        {split.listed.map(card)}
+        {noSessionsSection(false)}
+      </div>
+    );
+  }
+
+  // — the programme-led list —
+  // The rows a programme draws are the card's own (`cardRows`), built over the card its head is on, so a worker's door, pool,
+  // orphan marker and run door read what they read on the project card. Runs: the ones whose worker renders on that card
+  // and the ones a session there claims, the pair the box's own composition reads there (`fleetTree`'s `runs` and `claimed`).
+  const rowsFor = (g: FleetTreeGroup, runs: readonly RunSummary[]): CardRows => cardRows({
+    project: g.project, runs, live: g.sessions, coordOf, frameSeen: fleetFrameSeen, roster,
+    poolOf: (s) => projects.poolFor(s.project),
+    selectedId, onOpen: open, onActions, onToggleChildren, nowMs: undefined,
+  });
+  const hues = fleetHues(activeRuns);
+  const treeOf = new Map(tree.map((g) => [g.project, g] as const));
+  /** One programme: a led one is its box over the head's card and its tray (`trayOf`); a second or orphaned one has no row of
+   *  its own, so it is its kicker alone, in the box's frame. */
+  const programme = (p: PanelProgramme): ReactNode => {
+    const g = p.treeCard;
+    if (p.kind === 'led' && p.box !== null && g !== null) {
+      const rows = rowsFor(g, [...g.runs, ...g.claimed]);
+      const view = { ...p.box.view, abroad: p.abroad };
+      return (
+        <ProgrammeBox
+          key={`box:${view.coordinatorId}`}
+          view={view}
+          state={p.state}
+          tray={trayOf(p.rows, view.coordinatorId)}
+          drawRow={rows.nested}
+          drawAbroad={rows.abroadLine}
+          hueOf={(row: FleetRow) => hues.get(rowRun(row, activeRuns)?.program ?? '')}
+          onToggleChildren={onToggleChildren}
+          except={null}
+          repos={p.kicker.repos}
+        />
+      );
+    }
+    return <ProgrammeRowKicker key={`prog:${p.card.row.slug}`} programme={p} />;
+  };
+  /** A row in no programme that asks the operator, lifted alone, its project named. */
+  const lone = ({ project, row }: { project: string; row: FleetRow }): ReactNode => {
+    const g = treeOf.get(project);
+    if (g === undefined) return null;
+    return (
+      <div key={`lone:${fleetRowKey(row)}`} className="fleet-lone">
+        <div className="fleet-lone-project">{project}</div>
+        {rowsFor(g, g.runs).nested(row)}
+      </div>
+    );
+  };
+  /** A group's head: the chevron, the label and the count; `held` keeps it open (the fold's own tap ignored), and says why. */
+  const head = (label: string, count: number, open: boolean, onToggleGroup: () => void, held: string | null): ReactNode => (
+    <BareRow
+      className="fleet-lead-head"
+      aria-expanded={open}
+      aria-disabled={held === null ? undefined : true}
+      onClick={() => { if (held === null) onToggleGroup(); }}
+    >
+      <span className="proj-card-chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
+      <span className="fleet-lead-word">{label}</span>
+      <span className="fleet-lead-count"> · {count}</span>
+      {held !== null && <span className="sr-only">{held}</span>}
+    </BareRow>
+  );
+  const needsCount = panel.needs.length + panel.needsLone.length;
+  const shown = programmesOpen ? panel.programmes : panel.programmesKept;
+  const noop = (): void => {};
+
   return (
     <div
       className="fleet-list"
       ref={listRef}
       data-delegation={delegation === null ? 'unavailable' : 'measured'}
     >
-      {split.listed.map(card)}
-      {split.noSessions.length > 0 && (
-        /* Wave 206: after every other card, one disclosure, closed by default. Its cards are the list's own. */
-        <section className="fleet-no-sessions" data-open={noSessionsOpen || undefined}>
-          <BareRow className="fleet-no-sessions-toggle" aria-expanded={noSessionsOpen} onClick={onToggleNoSessions}>
-            <span className="proj-card-chevron" aria-hidden="true">{noSessionsOpen ? '▾' : '▸'}</span>
-            {noSessionsTitle(split.quiet, split.noSessions.length - split.quiet)}
-          </BareRow>
-          {noSessionsOpen && <div className="fleet-no-sessions-body">{split.noSessions.map(card)}</div>}
+      {needsCount > 0 && (
+        /* Held open while it draws anything: an operator-facing row is never rolled up (the rollup's rule 5, D-6088), and
+           its head says why in the words Instrument's Status view uses. */
+        <section className="fleet-lead" data-lead="attention">
+          {head(statusGroupLabel('attention'), needsCount, true, noop, HELD_OPEN_QUESTION_WORD)}
+          <div className="fleet-lead-body">
+            {panel.needs.map(programme)}
+            {panel.needsLone.map(lone)}
+          </div>
         </section>
       )}
+      {panel.programmes.length > 0 && (
+        <section className="fleet-lead" data-lead="programmes">
+          {head(statusGroupLabel('programmes'), panel.programmes.length, programmesOpen, onTogglePrograms, null)}
+          <div className="fleet-lead-body">{shown.map(programme)}</div>
+        </section>
+      )}
+      <section className="fleet-lead" data-lead="no-programme">
+        {head(NO_PROGRAMME_WORD, panel.restCount, restOpen, onToggleRest, panel.restHeld ? HELD_OPEN_SESSION_WORD : null)}
+        {restOpen && (
+          <div className="fleet-lead-body">
+            {split.listed.map(card)}
+            {noSessionsSection(true)}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
