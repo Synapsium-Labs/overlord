@@ -4,6 +4,8 @@
 import { isLaneIdentity } from '../../../shared/accounts.js';
 import { ORG_CLEAR_WORD, orgLabelVerdict } from '../../../shared/roster.js';
 import { FABLE_BILLINGS, type FableBilling, type RosterFactsChange } from '../../../shared/rosterFacts.js';
+import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
+import { documentValue } from '../../../shared/settingsDoc.js';
 
 /** Whether `b` names only `allowed` keys. A key a later wave owns (`limit`, `models`, …) is a bad request here. */
 export const onlyKeys = (b: Record<string, unknown>, allowed: readonly string[]): boolean =>
@@ -57,4 +59,62 @@ export function decideRosterFactsSet(b: Record<string, unknown> | null): RosterF
     ...(facts.org !== undefined ? { org: facts.org } : {}),
   };
   return { ok: true, facts, fields, stated: typeof b['stated'] === 'string' ? b['stated'] : undefined };
+}
+
+// ── the settings writers' decisions ────────────────────────────────────────────────────────────────────────────────
+
+/** The catalogue entries the account writers write: their paths and defaults, read by `documentValue`. */
+export const ACCOUNT_ENABLED_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.path === 'accounts.<id>.enabled')!;
+export const ACCOUNT_COSTLIEST_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.path === 'accounts.<id>.costliestClassIncluded')!;
+
+/** What the writers' decisions answer, for one change: the door's refusal, unchanged; a live state that could not be measured
+ *  `unmeasured`; a live state that is not the change's `from` (`null`, the document's default, read by `documentValue`) `moved`;
+ *  the live state again `unchanged`; else the write. The skew gate and the verb's own refusals are the act's. */
+export type AccountWriteDecision<W> =
+  | { readonly kind: 'refused'; readonly word: 'bad-request'; readonly detail: string }
+  | { readonly kind: 'unmeasured'; readonly why: string }
+  | { readonly kind: 'moved'; readonly detail: string }
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'write'; readonly write: W };
+
+/** An account's kill switch as the registry reads it now: on, off, or not measured (the registry did not list). */
+export type AccountEnabledNow = 'on' | 'off' | 'unmeasured';
+
+/** The switch's value: an account is on or off, so `to` must be a boolean, else `bad-request`. */
+export function decideAccountEnabledBody(to: unknown): { readonly ok: true; readonly enable: boolean } | { readonly ok: false; readonly word: 'bad-request'; readonly detail: string } {
+  return typeof to === 'boolean' ? { ok: true, enable: to }
+    : { ok: false, word: 'bad-request', detail: 'an account is on or off: the value is true or false' };
+}
+
+/** The switch's decision: the value's shape, then the moved check against the live state. */
+export function decideAccountEnabledWrite(from: unknown, to: unknown, live: AccountEnabledNow): AccountWriteDecision<{ readonly enable: boolean }> {
+  const b = decideAccountEnabledBody(to);
+  if (!b.ok) return { kind: 'refused', word: b.word, detail: b.detail };
+  if (live === 'unmeasured') return { kind: 'unmeasured', why: 'the registry could not be listed, so the account\'s kill switch is not measured' };
+  const now = live === 'on';
+  const was = documentValue(ACCOUNT_ENABLED_ENTRY, from);
+  if (was !== now) return { kind: 'moved', detail: `the account is ${live} now` };
+  return b.enable === now ? { kind: 'unchanged' } : { kind: 'write', write: { enable: b.enable } };
+}
+
+/** The costliest class's change as the set door's body (its check is `decideRosterFactsSet`, reused, never re-spelled), or the
+ *  refusal for a value that is not a boolean. */
+export function decideCostliestBody(to: unknown): { readonly ok: true; readonly body: { readonly fableBilling: FableBilling } } | { readonly ok: false; readonly detail: string } {
+  if (typeof to !== 'boolean') return { ok: false, detail: 'the costliest class is included or not: the value is true or false' };
+  return { ok: true, body: { fableBilling: fableBillingOf(to) } };
+}
+
+/** The costliest class's decision over the roster's own fact (`null` for a fact nobody set, which reads as the entry's default):
+ *  the body refusal, then the moved check, then the write's fields. */
+export function decideCostliestWrite(
+  from: unknown, to: unknown, live: FableBilling | null,
+): AccountWriteDecision<{ readonly fields: Readonly<Record<string, string>> }> {
+  const b = decideCostliestBody(to);
+  if (!b.ok) return { kind: 'refused', word: 'bad-request', detail: b.detail };
+  const d = decideRosterFactsSet(b.body);
+  if (!d.ok) return { kind: 'refused', word: 'bad-request', detail: d.word };
+  const now = documentValue(ACCOUNT_COSTLIEST_ENTRY, costliestClassOf(live));
+  const was = documentValue(ACCOUNT_COSTLIEST_ENTRY, from);
+  if (was !== now) return { kind: 'moved', detail: `the class is ${now ? 'included' : 'not included'} now` };
+  return to === now ? { kind: 'unchanged' } : { kind: 'write', write: { fields: d.fields } };
 }
