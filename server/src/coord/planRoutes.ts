@@ -28,8 +28,7 @@ import {
   type InboundState, type PlanPutBody, type PlanRefusal, type PlanView,
 } from '../../../shared/plan.js';
 import { programmeNameFromSlug } from '../../../shared/api.js';
-import { publicTextVerdict } from '../linking/policy.js';
-import { textFactOfTeam } from '../linear/planSyncPolicy.js';
+import { textFactsOfTeam, textVerdictOf } from '../linear/planSyncPolicy.js';
 import { MAIL_TOKEN_HEADER, checkMailToken, type BoxTokenHolder } from './token.js';
 import type { AttributionRead } from './openRun.js';
 import { evidenceLinksOf } from './planRunFacts.js';
@@ -204,8 +203,8 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       // no project to read a linking mode from (round 5 A5): the mode is `unknown`, which design §6.1 treats as public; the
       // issue's own team key stands for the project's
       // Projects P2 (D-9814): judged by the team the programme's project keeps, the repository's own mode.
-      const l = textFactOfTeam(project === null ? null : coord.linkingFor(project, programme), issueTeam ?? null);
-      const v = publicTextVerdict(text, l.teamKey, l.mode, opts.privateTrackerKeys);
+      // D-9886: every team key that speaks for the issue is asked (the project's and the issue's own).
+      const v = textVerdictOf([text], textFactsOfTeam(project === null ? null : coord.linkingFor(project, programme), issueTeam ?? null), opts.privateTrackerKeys ?? []);
       if (!v.ok) return { refuse: v.word, detail: v.ids === undefined ? v.class : `${v.class}: ${v.ids.join(', ')}` };
     }
     return null;

@@ -272,38 +272,53 @@ export interface PlannedOwned { bindingId: number; kind: DriftKind; local: Local
 /** The public-text check of one write's texts (§6.1), the ONE place a sync step's text is judged: the class that refused it, or null.
  *  Every project fact that speaks for the object is asked, a `public` or `unknown` one with its team key. The sync's steps and the
  *  drift restore's comment (review 2457 F3) both come here. */
-export function textRefusalOf(texts: readonly string[], facts: readonly { teamKey: string | null; mode: LinkingMode }[], privateKeys: readonly string[]): string | null {
+export function textVerdictOf(texts: readonly string[], facts: readonly TextFact[], privateKeys: readonly string[]): ReturnType<typeof publicTextVerdict> {
   const text = texts.join('\n');
   for (const f of facts) {
     const v = publicTextVerdict(text, f.teamKey, f.mode, privateKeys);
-    if (!v.ok) return v.class;
+    if (!v.ok) return v;
   }
-  return null;
+  return { ok: true };
 }
+
+/** The class that refused it, or null: `textVerdictOf`'s answer, the one rule. */
+export function textRefusalOf(texts: readonly string[], facts: readonly TextFact[], privateKeys: readonly string[]): string | null {
+  const v = textVerdictOf(texts, facts, privateKeys);
+  return v.ok ? null : v.class;
+}
+
+/** One project fact the public-text check reads: a team key and the linking mode that judges a text against it. */
+export type TextFact = { teamKey: string | null; mode: LinkingMode };
 
 /** Review 2834 F1, the ONE writer of "a team no project claims is judged as `unknown`, public" (design §6.1): the project fact
  *  `textRefusalOf` reads for one issue's text. `owner` is the owning project's linking reading (its team key and mode), or null
  *  when no project claims the issue's team; then the fact is the issue's own team with mode `unknown`, which is public. The plan
  *  routes' door, the inbound lane's act-time check and the sync's per-binding facts (`textFactsOf`, review 2874 A5) all come
- *  here, so they never disagree on an unowned team. */
-export function textFactOfTeam(owner: { teamKey: string | null; mode: LinkingMode } | null, issueTeam: string | null): { teamKey: string | null; mode: LinkingMode } {
-  return owner ?? { teamKey: issueTeam, mode: 'unknown' };
+ *  here, so they never disagree on an unowned team.
+ *
+ *  D-9886: every distinct team key that speaks for the issue is asked. An issue's own team may differ from its owner's (a
+ *  project that keeps another repository's team, or a binding held in the team it was made in), and a text naming either team's
+ *  ids is public text. The issue's team is judged with the owner's mode; two spellings of one key speak once. */
+export function textFactsOfTeam(owner: TextFact | null, issueTeam: string | null): TextFact[] {
+  if (owner === null) return [{ teamKey: issueTeam, mode: 'unknown' }];
+  if (issueTeam === null || issueTeam.toLowerCase() === owner.teamKey?.toLowerCase()) return [owner];
+  return [owner, { teamKey: issueTeam, mode: owner.mode }];
 }
 
 /** The project facts that speak for a binding's text (review 2457 F3): a ticket's and an epic's own project; an initiative's, every
  *  epic's of the plan (the strictest reading: the one fact set `planSyncSteps` picks per workspace is a subset of it); a checkpoint's
  *  epic's. A project the snapshot does not describe is judged as `unknown`, public (§6.1), with the binding's own team, through
- *  `textFactOfTeam`. */
-export function textFactsOf(s: Pick<SyncSnapshot, 'plan' | 'projects'>, b: Pick<BindingRow, 'localKind' | 'localId' | 'teamKey'>): { teamKey: string | null; mode: LinkingMode }[] {
-  const factOf = (project: string): { teamKey: string | null; mode: LinkingMode } =>
-    textFactOfTeam(s.projects.find((p) => p.project === project) ?? null, b.teamKey);
+ *  `textFactsOfTeam`, which adds the binding's own team beside the project's (D-9886). */
+export function textFactsOf(s: Pick<SyncSnapshot, 'plan' | 'projects'>, b: Pick<BindingRow, 'localKind' | 'localId' | 'teamKey'>): TextFact[] {
+  const factOf = (project: string): TextFact[] =>
+    textFactsOfTeam(s.projects.find((p) => p.project === project) ?? null, b.teamKey);
   const epics = s.plan.epics;
   const projects: string[] = b.localKind === 'programme' ? epics.map((e) => e.project)
     : b.localKind === 'epic' ? epics.filter((e) => e.id === b.localId).map((e) => e.project)
       : b.localKind === 'checkpoint' ? epics.filter((e) => e.checkpoints.some((c) => c.id === b.localId)).map((e) => e.project)
         : epics.flatMap((e) => e.tickets.filter((t) => t.id === b.localId).map((t) => t.project));
-  const facts = [...new Set(projects)].map(factOf);
-  return facts.length > 0 ? facts : [textFactOfTeam(null, b.teamKey)];
+  const facts = [...new Set(projects)].flatMap(factOf);
+  return facts.length > 0 ? facts : textFactsOfTeam(null, b.teamKey);
 }
 
 /** `opts.force` (the drift restore, Task 4.2): a binding id in it is treated as NOT current, so its absolute update is emitted
@@ -326,11 +341,11 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
     const team = ws?.teams.find((t) => t.key.toLowerCase() === fact.teamKey!.toLowerCase());
     return ws === undefined || team === undefined ? { ok: false } : { ok: true, fact, workspaceId: ws.workspaceId, teamKey: fact.teamKey, teamId: team.id, ws };
   };
-  const textRefusal = (texts: string[], facts: { teamKey: string | null; mode: LinkingMode }[]): string | null => textRefusalOf(texts, facts, s.privateTrackerKeys);
+  const textRefusal = (texts: string[], facts: TextFact[]): string | null => textRefusalOf(texts, facts, s.privateTrackerKeys);
 
   interface Decide {
     phase: number; kind: BindingKind; id: number; workspaceId: string; teamKey: string | null; op: { create: CcrcOpName; update: CcrcOpName };
-    b: BindingRow | undefined; ready: boolean; statusMissing: boolean; texts: string[]; facts: Fact[];
+    b: BindingRow | undefined; ready: boolean; statusMissing: boolean; texts: string[]; facts: TextFact[];
     planned: Record<string, unknown>; fp: string; isCurrent: (stored: string | null) => boolean;
     create: () => { input: CcrcOpInput; fields: string[] };
     /** A project's planned teams' keys (D-8707), on its create and update steps. */
@@ -640,12 +655,14 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
         && (tpl.teamKey.toUpperCase() !== pl.teamKey.toUpperCase() || recordedTeam === null || recordedTeam.toUpperCase() !== pl.teamKey.toUpperCase());
       // D-8183: the same encoding as the project's link: `<base>` or `<base>+<mark>` with the mark F({ pr: <url> }) once the link was sent. A
       // pass where no PR is known keeps the stored mark and sends nothing; an update keeps it; a new URL is linked once.
+      // D-9886: the issue's text is judged against the project's team and the team its binding holds the issue in.
+      const ticketFacts = textFactsOfTeam(tpl.fact, tb?.teamKey ?? null);
       const fpBase = plannedFingerprint(ip);
       const prMark = wantPr && pr !== undefined ? plannedFingerprint({ pr: pr.url }) : null;
       const keptMark = tb?.state === 'bound' ? linkMarkOf(tb.fingerprint).mark : null;
       decide({
         phase: 3, kind: 'ticket', id: t.id, workspaceId: wsId, teamKey: tpl.teamKey, op: { create: 'issueCreate', update: 'issueUpdate' },
-        b: tb, ready: (t.checkpointId === null || milestoneId !== null) && (projectHasTeams || !createWaits), statusMissing: iStatus === null, texts: [ip.title, ip.description, ...(cancelBody === null ? [] : [cancelBody])], facts: [tpl.fact],
+        b: tb, ready: (t.checkpointId === null || milestoneId !== null) && (projectHasTeams || !createWaits), statusMissing: iStatus === null, texts: [ip.title, ip.description, ...(cancelBody === null ? [] : [cancelBody])], facts: ticketFacts,
         planned: ip, fp: withLinkMark(fpBase, keptMark), isCurrent: (st) => { const m = linkMarkOf(st); return m.base === fpBase && (prMark === null || m.mark === prMark); },
         link: (forced) => {
           if (forced !== null || prMark === null || pr === undefined || tb === undefined || tb.linearId === null) return null;
@@ -683,7 +700,7 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
       if (notes !== undefined && tb?.state === 'bound' && tb.linearId !== null && !skippedNow) {
         for (const n of notes) {
           const body = withCcrcProvenance(egress(n.body));
-          if (textRefusal([body], [tpl.fact]) !== null) continue;
+          if (textRefusal([body], ticketFacts) !== null) continue;
           const requestId = requestIdOf('ticket', t.id, wsId, `note-${n.id}`);
           // Phase 6, after every create, update and link: so the note follows all of the ticket's own steps.
           phases[6]!.push({
