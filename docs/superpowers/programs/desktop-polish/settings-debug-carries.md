@@ -184,5 +184,30 @@ section.
 ## 8. Evidence
 
 - Plan: `docs/superpowers/plans/2026-12-16-settings-debug-carries.md` (approved at `47b16644b8`).
-- Commits: `4fe43c6bb4` (Task 1), `3502dc64cc` and `712cf7fe54` (Task 2), `3f9a937dec` (Task 3), and this note.
+- Commits:
+  - `4fe43c6bb4` (Task 1);
+  - `3502dc64cc` and `712cf7fe54` (Task 2);
+  - `3f9a937dec` (Task 3);
+  - the note, with its review corrections and the issued numbers;
+  - `067dd0e837`, the whole-branch review's fix (M12);
+  - a gate fix: the census's guard case wrote its made-up code file's expected hit as a literal `.ts` name with `:1` after it, and the citation guard reads that as an added line citation. The case now names the file once, as a constant, and the citation guard is green.
+- Reviews: each task had a task review, all approved; the whole branch had one review, whose fixes were re-reviewed, every finding addressed.
+
+## 9. Gates before the push (measured)
+
+At load 10 to 27, with the test slice's 12G cap killing a process in two runs, the whole-tree guards were run in batches:
+- The citation, D-TBD, deviation, ledger-guard, metadata, anchor and topology guards, the census and the manual pointer census:
+  10 of 10 files.
+- `growth-check` and the touched docs and settings readers: 9 of 9 files.
+- `single-definition`: 49 of 65 files green in the batch. The other 16 timed out at 20 s, and passed alone with a
+  longer limit (1001 tests).
+- `rings`: 11 of 12 files. `watcher-store-port`'s setup hook timed out at 60 s during a memory kill, and the file passed
+  alone (23 tests).
+- The pwa readers and censuses: 11 of 13 files. `markup-census` "reads markup at all" and `command-registry` "the
+  palette's words have one home" timed out at 5 s, and passed with a 60 s limit at 9.7 s and 11.6 s. On `main`, in the
+  scratch clone, the same two took 10.7 s and 13.1 s, so the slowness is the box's load, not this branch.
+- The pwa type check passed (exit 0). The server test project's type check reported errors only in the agent package's
+  sources, for the `ws` module, which is not installed in this worktree. It reported none in any file this branch touches.
+- The private-name scan of every touched file and commit message found nothing. `git merge-tree` against `origin/main`
+  is clean.
 - FU1 was measured in a real browser over the production build. Pictures were taken and not committed.
