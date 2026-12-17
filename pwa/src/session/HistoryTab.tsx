@@ -21,7 +21,7 @@
 // newest event. The timeline scrolls on its own under the sheet's title, so
 // the title stays in view, and a row passing under that title fades into the
 // timeline's top edge (`data-scrolled`) instead of being sliced.
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../../shared/api';
 import { lcRefusalWord } from '../../../shared/api'; // @anchor history-refusal-import
@@ -125,6 +125,13 @@ export function HistoryTab({ id, open, onClose }: {
   const timeline = useRef<HTMLDivElement | null>(null);
   // Whether the timeline is scrolled off its top: while it is, its top edge fades (`data-scrolled`, history-timeline.css).
   const [scrolled, setScrolled] = useState(false);
+  // The mark is read from each scroller as it mounts. This tab stays mounted while the sheet is closed, so a reopened
+  // sheet draws a fresh scroller at its top from the last history; without this it would carry the old mark and fade
+  // under the title until the new read lands (wave 269, fix round 1, F1).
+  const timelineRef = useCallback((el: HTMLDivElement | null) => {
+    timeline.current = el;
+    if (el !== null) setScrolled(el.scrollTop > 0);
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -198,7 +205,7 @@ export function HistoryTab({ id, open, onClose }: {
     }
     bodyNode = (
       <div
-        className="htl-scroll" ref={timeline} data-scrolled={scrolled ? 'true' : undefined}
+        className="htl-scroll" ref={timelineRef} data-scrolled={scrolled ? 'true' : undefined}
         onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
       >
         <ol className="htl htl-days">

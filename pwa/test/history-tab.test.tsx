@@ -141,6 +141,45 @@ describe('HistoryTab', () => {
     }
   });
 
+  it('reopened, the timeline does not fade while its history is read again', async () => {
+    // Wave 269, fix round 1 (F1): the tab stays mounted while the sheet is closed, so a scrolled mark could outlive the
+    // scroller it described. Reopened, the sheet draws a fresh scroller at its top from the last history while the new
+    // read is pending, and that scroller is not scrolled, so nothing fades under the title. The scroll geometry is the
+    // same stand-in as the case above: each element starts at 0.
+    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+    const at = new WeakMap<Element, number>();
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: Element) { return at.get(this) ?? 0; },
+      set(this: Element, v: number) { at.set(this, v); },
+    });
+    Object.defineProperty(Element.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: Element) { return this.classList.contains('htl-scroll') ? 640 : 0; },
+    });
+    try {
+      const spy = stub({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 })], gaps: [] });
+      const { rerender } = tab();
+      await firstEvent();
+      const first = document.querySelector<HTMLElement>('.htl-scroll')!;
+      expect(first.getAttribute('data-scrolled'), 'opened at its end, it is scrolled').toBe('true');
+      rerender(<HistoryTab id="demo-quiet-basin" open={false} onClose={() => {}} />);
+      await waitFor(() => expect(document.querySelector('.htl-scroll'), 'closed, the timeline is gone').toBeNull());
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>(() => {}));
+      rerender(<HistoryTab id="demo-quiet-basin" open onClose={() => {}} />);
+      await waitFor(() => expect(document.querySelector('.htl-scroll')).not.toBeNull());
+      const again = document.querySelector<HTMLElement>('.htl-scroll')!;
+      expect(spy, 'the history is read again').toHaveBeenCalledTimes(2);
+      expect(again, 'a fresh scroller').not.toBe(first);
+      expect(again.scrollTop, 'at its top').toBe(0);
+      expect(again.hasAttribute('data-scrolled'), 'reopened at its top, it does not fade').toBe(false);
+    } finally {
+      if (scrollTop !== undefined) Object.defineProperty(Element.prototype, 'scrollTop', scrollTop);
+      if (scrollHeight !== undefined) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+    }
+  });
+
   it('renders a gap as a stretch of the timeline with its span, not silence (D6)', async () => {
     stub({ events: [ev()], gaps: [gap({ lostFrom: 4_096, lostTo: 6_656 })] });
     tab();
