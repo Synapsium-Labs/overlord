@@ -921,8 +921,10 @@ function tailCases(m: FeedModule): Record<string, SuiteCase> {
       expect(t(kill, [{ genId: GEN, stayAt: EPISODE, at: EPISODE + 1 }])).toBe(true);
       expect(t(kill, [{ genId: GEN, stayAt: STAY, at: STAY + 1 }])).toBe(true);
       expect(t(kill, [{ genId: GEN + 1, stayAt: EPISODE + 10, at: EPISODE + 11 }])).toBe(true);
-      // No renewal before the stay, or a read that failed, is no tail.
+      // A renewal that began in the millisecond the stay was written is the stay's own (the lane reads at or before it).
       const base = read();
+      expect(m.degradeStayTailed({ ...base, episode: { ok: true, episode: STAY } })).toBe(true);
+      // No renewal before the stay, or a read that failed, is no tail.
       expect(m.degradeStayTailed({ ...base, episode: { ok: true, episode: null }, calls: null })).toBe(false);
       expect(m.degradeStayTailed({ ...base, episode: { ok: false } })).toBe(false);
       expect(m.degradeStayTailed({ ...base, calls: { ok: false } })).toBe(false);
@@ -1106,8 +1108,9 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'A2 unproven read as before', old: "case 'wake-unrestored': case 'unproven': case 'unreachable':", new: "case 'unproven': return { kind: 'host-failed', afterEnd: false };\n    case 'wake-unrestored': case 'unreachable':" },
     { id: 'A4 wake-failed retried', old: "case 'wake-failed': return { kind: 'host-gave-up' };", new: "case 'wake-failed': return { kind: 'host-failed', afterEnd: true };" },
     { id: 'A5 exit 6 raises no item', old: "  if (answer.kind !== 'kill-failed') return [];", new: "  if (answer.kind !== 'never' as string) return [];" },
-    { id: 'A6 the degraded item not re-planned', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'never' as string && item === 'none' ? [" },
-    { id: 'A8 re-planned over an open item', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'degraded' && item !== 'no-programme' ? [" },
+    // Wave 396 moved both onto standingActs' two lines (it gained the tailed raise); each keeps its meaning.
+    { id: 'A6 the degraded item not re-planned', old: "if (state !== 'degraded') return [];", new: "if (state !== 'never' as string) return [];" },
+    { id: 'A8 re-planned over an open item', old: "if (item === 'none') return [", new: "if (item !== 'no-programme') return [" },
     // Wave 352: an answered item stands for its stay. A9 is main's reading on the states (main also left out a held item,
     // which the lane's case (b2) pins, since this decider is never told whether an item is held).
     { id: 'A9 only an open item stands', old: '(i.raisedAt >= stay || OPEN_ITEM_STATES.includes(i.state) || (i.closedAt !== null && i.closedAt >= stay))', new: 'OPEN_ITEM_STATES.includes(i.state)' },

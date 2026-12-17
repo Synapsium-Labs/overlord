@@ -816,8 +816,9 @@ export function degradeItemStands(items: readonly RenewalItemRead[], sessionId: 
 export const newestAnswerAbout = (calls: readonly { readonly answer: string | null }[]): ItemAbout | undefined =>
   itemAboutOf([...calls].reverse().find((c) => c.answer !== null)?.answer ?? null);
 
-/** What the lane reads for a degraded stay's tail (wave 396): the generation's newest renewal episode before the stay
- *  (`continuityStore.ts#renewEpisodeBefore`, null when no walk claimed a call), that episode's calls in try order
+/** What the lane reads for a degraded stay's tail (wave 396): the generation's newest renewal episode at or before the stay
+ *  (`continuityStore.ts#renewEpisodeBefore` of the millisecond after it, since a degrade can be written in the millisecond its
+ *  renewal began; null when no walk claimed a call), that episode's calls in try order
  *  (`renewCallsOf`, null when there is no episode to read), and the session's noted stays (`degradeStaysOf`). A read that
  *  failed is `{ ok: false }`, kept apart from null. */
 export interface StayTailRead {
@@ -829,7 +830,7 @@ export interface StayTailRead {
 }
 
 /** Did this stay of a degraded generation follow exit 6 (wave 396: the stay whose degrade carries `UNIT_STOPPED_TAIL`)? No row
- *  records the cause a step degraded on, so it is read from the generation's newest renewal before the stay: that episode's
+ *  records the cause a step degraded on, so it is read from the generation's newest renewal at or before the stay: its
  *  newest answered try is exit 6 (`newestAnswerAbout`, the rule the lane's step reads its `about` by), and no noted stay of the
  *  generation lies between that episode and this stay (a later walk that degraded again, out of `draining` or before any call,
  *  followed no answer of its own). A read that failed, or no episode, is no tail: the standing re-plan then keeps the streak's
