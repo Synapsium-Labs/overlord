@@ -154,11 +154,17 @@ async function openHistory(view: AppView, fixture: AppFixture = FIXTURE) {
   const sheet = opened.page.locator('.sheet-panel').last();
   await sheet.getByText(/Archived|archived/).last().waitFor({ timeout: 20_000 });
   await opened.page.waitForTimeout(400); // the sheet's own open motion settles
+  expect(await opened.page.evaluate(() => devicePixelRatio), `${named(view)}: the device scale is the view's`).toBe(view.scale ?? 1);
   return { ...opened, sheet };
 }
 
 const sideways = (page: Page): Promise<number> =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** A box's height is laid out in 1/64 px units and read back through float32, so a height that is the floor can read a few
+ *  millionths under it (55.99999237060547 against 56). 0.01 px is under one layout unit (1/64 = 0.0156 px), so a box a
+ *  single layout unit short, and any real 1 px shortfall, still fails. */
+const TAP_HAIR = 0.01;
 
 /** Every event control is at least `floor.event` px tall and the gap's at least `floor.gap` (the tap floor, desktop polish
  *  wave 262). */
@@ -169,8 +175,8 @@ async function expectTapFloor(sheet: Locator, floor: { event: number; gap: numbe
   }));
   expect(heights.events.length, `${label}: every event has a control`).toBe(20);
   expect(heights.gaps.length, `${label}: the gap has a control`).toBe(1);
-  expect(Math.min(...heights.events), `${label}: every event control is at least ${floor.event}px tall`).toBeGreaterThanOrEqual(floor.event);
-  expect(Math.min(...heights.gaps), `${label}: the gap control is at least ${floor.gap}px tall`).toBeGreaterThanOrEqual(floor.gap);
+  expect(Math.min(...heights.events), `${label}: every event control is at least ${floor.event}px tall`).toBeGreaterThanOrEqual(floor.event - TAP_HAIR);
+  expect(Math.min(...heights.gaps), `${label}: the gap control is at least ${floor.gap}px tall`).toBeGreaterThanOrEqual(floor.gap - TAP_HAIR);
 }
 
 /** The colour a token resolves to inside the timeline, read off a probe, so a check can pin a tone and not only a
@@ -209,7 +215,7 @@ interface LineColumn {
   lowestT: number;
 }
 interface RowPx { r: number; px: Rgb[]; t: number }
-interface Geo { scale: number; lineLeft: number; lineW: number; line: Rgb; ground: Rgb }
+interface Geo { scale: number; lineLeft: number; lineW: number; line: Rgb; ground: Rgb; colour: string }
 interface Geom {
   scrollTop: number; clientTop: number; clientH: number; scrollH: number;
   rows: { top: number; bottom: number; day: number; gap: boolean; detail: boolean }[];
@@ -265,7 +271,8 @@ async function pixelAt(page: Page, x: number, y: number): Promise<Rgb> {
   return [img.rgb[i]!, img.rgb[i + 1]!, img.rgb[i + 2]!];
 }
 
-/** The pixel of a 3 CSS px band centred on `y` that is closest to `colour`: a stroke of a ring that falls between two
+/** The pixel closest to `colour` in a 4 CSS px band that starts on the even CSS px at or above `y - 1.5` (so the band always
+ *  holds `[y - 1.5, y + 0.5)` and can reach up to `y - 3.5`): a stroke of a ring that falls between two
  *  device rows (a 1.5x screen) blends into both of its edge rows, and `pixelAt` at one point can land on such an edge. A
  *  stroke covered by anything else shows no pixel of its colour in the band. */
 async function strokeAt(page: Page, x: number, y: number, colour: string): Promise<Rgb> {
@@ -296,7 +303,7 @@ async function lineGeo(page: Page): Promise<Geo> {
   const ground = rgbOf(await tone(page, '--bg-sheet'));
   const [r, g, b, a] = parseColour(raw.colour);
   const line: Rgb = [r * a + ground[0] * (1 - a), g * a + ground[1] * (1 - a), b * a + ground[2] * (1 - a)];
-  return { scale: raw.scale, lineLeft: raw.left, lineW: raw.width, line, ground };
+  return { scale: raw.scale, lineLeft: raw.left, lineW: raw.width, line, ground, colour: raw.colour };
 }
 
 /** The projection of a pixel onto the ground-to-line colour vector. */
@@ -482,7 +489,6 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
     it(`${named(view)}: a line down the left, a dot per event coloured by its outcome, a gap as a dashed stretch`, async () => {
       const { ctx, page, sheet, errors } = await openHistory(view);
       try {
-        expect(await page.evaluate(() => devicePixelRatio), "the device scale is the view's").toBe(view.scale ?? 1);
         const events = sheet.locator('.htl-event');
         expect(await events.count(), 'one row per event').toBe(20);
         // The line: drawn once, by the list itself, solid, down the left; no row draws a stretch of its own.
@@ -699,6 +705,15 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
       try {
         await page.mouse.move(1, 1);
         const geo = await lineGeo(page);
+        // Layout reads, not pixel reads, by design: they pin the stylesheet's stated tone and position, which the pixel
+        // reads below take as given.
+        expect.soft(geo.colour, 'the line is drawn in the strong edge tone').toBe(await tone(page, '--edge-strong'));
+        const centres = await page.evaluate(() => [...document.querySelectorAll('.htl .htl-dot')].map((d) => {
+          const r = d.getBoundingClientRect();
+          return r.left + r.width / 2;
+        }));
+        expect.soft(centres.length, 'the sheet has dots to centre the line on').toBeGreaterThan(0);
+        expect.soft(Math.max(...centres.map((c) => Math.abs(geo.lineLeft + geo.lineW / 2 - c))), "the line's centre is the dots' centre").toBeLessThanOrEqual(0.25);
         const closed = await lineColumn(page); // at rest, the pointer off the sheet
         const kind = (c: LineColumn, w: Where) => c.breaks.filter((b) => b.where === w);
         expect.soft(kind(closed, 'between days'), '(a) the line runs past the day headings').toEqual([]);

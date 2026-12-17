@@ -4,11 +4,14 @@
    One line runs down the left, drawn ONCE by the list itself (`.htl::before`), above a row's ground (a hovered or pressed
    row's too) and below its dot, so it runs unbroken past a day's heading, under an opened row and where two rows meet,
    whatever the device's pixel grid. A gap in the journal (D6) draws its own dashed stretch of it (`.htl-gap::before`)
-   over a mask of the row's ground, whose dash gaps hide the line beneath, so a hole reads as a broken stretch of the
-   same line, never as silence. The first day's heading carries the sheet's ground, so the line shows from the first
-   row's top. Every event sits on the line as a dot in its outcome's tone, the existing text tones (no new colour token): done in the busy green,
-   refused in the attention amber, failed in the dead red, an intent as a hollow ring, an unmodelled outcome in the
-   tertiary ink. The outcome is in the sentence's words as well, so no outcome is read out of colour alone.
+   over a mask in the sheet's ground, whose dash gaps hide the line beneath, so a hole reads as a broken stretch of the
+   same line, never as silence. The mask takes the control's hover or pressed ground while the gap's control is hovered
+   or pressed (through `:has()`). With the gap opened that tints the dash gaps beside its panel too, a stated limit, and
+   a browser without `:has()` keeps the sheet's ground under a hovered gap, a cosmetic limit. The first day's heading
+   carries the sheet's ground, so the line shows from the first row's top. Every event sits on the line as a dot in its
+   outcome's tone, the existing text tones (no new colour token): done in the busy green, refused in the attention
+   amber, failed in the dead red, an intent as a hollow ring, an unmodelled outcome in the tertiary ink. The outcome is
+   in the sentence's words as well, so no outcome is read out of colour alone.
 
    A row's control is one button, the dot, the sentence and the short time; 44px tall on a phone. A disagreement is
    marked at rest by a notch in the attention tone at the dot's corner. An opened row is a raised panel under it, its
@@ -76,7 +79,7 @@
   border-left: 2px solid var(--edge-strong);
   z-index: 1;
 }
-/* A gap draws a dashed stretch of its own over a mask of the row's ground, so its dash gaps hide the line beneath. */
+/* A gap draws a dashed stretch of its own over a mask in the sheet's ground, so its dash gaps hide the line beneath. */
 .htl-gap { position: relative; }
 .htl-gap::before {
   content: '';
