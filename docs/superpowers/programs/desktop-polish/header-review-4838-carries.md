@@ -212,12 +212,14 @@ Both **measured** by reading the tree at 7a330d6fd2 (lines re-read on this tree,
 ## 7. G9's corrections to the wave 229 note's figures
 
 The wave 229 note (`visual-polish-round-2-header.md`) is merged and not edited; the corrections are recorded here.
-- The mutant `white-space: nowrap` dropped from `.chat-title` reds the session-polish one-line cases **20**, not 16
-  (the review's figure under the flex mutant; the note's section 4 row 7 and section 7 table say 16). **Inferred** from the
-  review's count as the measurement relayed it; this wave did not re-run that mutant.
-- The note's section 7 red-first reads "the PR row 3 of 4". The measurement named the PR row's red-first count as
-  something the review read differently, without giving the figure, and the review is not in this tree, so this note
-  states no corrected number for it: **unsourced here**.
+- The flex mutant (the title's box never shrinks, `flex: 0 0 auto`; the note's section 7 mutant table) reads "red, 16
+  failed". 16 is the one-line cases only: the review ran the whole session-polish file under that mutant and it fails
+  **20**, those 16 and the 4 tap cases. **Inferred** here from the review's verified count; this wave did not re-run
+  that mutant on main. The `white-space: nowrap` row (section 4 row 7) is not corrected: the review named no other
+  figure for it.
+- The note's section 7 red-first reads "the PR row 3 of 4". The review's lens counted 5 cases in that describe and 4 red
+  on the first round's source (the three numberless cases and the 44 px width rule), and did not reproduce it: "not
+  wrong, short". **Inferred** from the review's reading; this wave did not re-run the first round's source.
 
 ## 8. G11, unmeasured
 
