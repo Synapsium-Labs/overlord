@@ -11,8 +11,12 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { decideDefault } from '../src/flows/doors.js';
 import { registerFlowsRoutes } from '../src/flows/routes.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
+
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 import { refuseRoute } from '../src/refuse.js';
+import type { FlowDoc } from '../../shared/flows.js';
+import type { FlowNeedsView } from '../../shared/kit.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 const CONSOLE = 'https://console.example.test';
@@ -27,7 +31,7 @@ afterEach(async () => {
 
 interface Rig { app: FastifyInstance; coord: CoordStore; steppedUp: Set<string> }
 
-function rig(o: { enabled?: boolean } = {}): Rig {
+function rig(o: { enabled?: boolean; needsOf?: (doc: FlowDoc) => FlowNeedsView } = {}): Rig {
   const coord = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-flows-gate-'), '.ccrc', 'coord.db')));
   const steppedUp = new Set<string>();
   const gate = createAccountGate({
@@ -46,7 +50,7 @@ function rig(o: { enabled?: boolean } = {}): Rig {
     },
   });
   const app = Fastify({ logger: false });
-  registerFlowsRoutes(app, { coord, gate, now: () => 1_000 });
+  registerFlowsRoutes(app, { coord, gate, now: () => 1_000, ...(o.needsOf === undefined ? {} : { needsOf: o.needsOf }) });
   apps.push(app);
   return { app, coord, steppedUp };
 }
@@ -184,6 +188,33 @@ describe('the Flows writes ask the account gate (Kit wave 15 PR A)', () => {
     expect(r.coord.readHiddenTemplates()).toEqual({ ok: true, value: ['ccrc'] });
     expect(await call(r, 'PUT', '/api/flows/templates/hidden', { template: 'ccrc', hidden: false }, COOKIE))
       .toEqual({ status: 200, body: { ok: true, hiddenTemplates: [] } });
+  });
+
+  // Kit wave 19: the needs check is the last read before the write, so the gate and the step-up answer first. Red when a door asks
+  // the kit store before the account gate (or, for publish and the default, before the step-up): a refused caller would learn
+  // what the store holds, and the port would be called.
+  it('a write refused by the gate or the step-up never reads the kit store for its needs', async () => {
+    const asked: string[] = [];
+    const needy = { state: 'read', needs: [{ package: 'package-z', source: null, why: 'absent', from: 'skill' }] } as const;
+    const needsOf = (doc: FlowDoc): FlowNeedsView => { asked.push(doc.title); return needy; };
+    const dark = rig({ enabled: false, needsOf });
+    for (const [method, url, payload] of writes(seedPublished(dark.coord))) await call(dark, method, url, payload, COOKIE);
+    const anonymous = rig({ needsOf });
+    for (const [method, url, payload] of writes(seedPublished(anonymous.coord))) await call(anonymous, method, url, payload);
+    // A session that has not stepped up: the draft save needs none (it answers the needs), publish and the default do.
+    const plain = rig({ needsOf });
+    const id = seedPublished(plain.coord);
+    for (const [method, url, payload] of writes(id)) {
+      if (url.endsWith('/publish') || url === '/api/flows/default') {
+        expect((await call(plain, method, url, payload, COOKIE)).status, url).toBe(403);
+      }
+    }
+    expect(asked).toEqual([]);
+    // The control: stepped up, both doors reach the check.
+    plain.steppedUp.add('session-a');
+    await call(plain, 'POST', `/api/flows/${id}/publish`, { doc: findTemplate('ccrc')!.doc }, COOKIE);
+    await call(plain, 'PUT', '/api/flows/default', { flowId: id }, COOKIE);
+    expect(asked.length).toBe(2);
   });
 
   // Red when a read gains the gate: it would then answer auth-off dark.

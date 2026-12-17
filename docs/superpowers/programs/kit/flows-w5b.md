@@ -94,9 +94,10 @@ panning the page. A drag from a step's centre still moves the step.
 - **Kinds apart from status colours (F2, F4).** The generator now keeps every kind at least 0.06 OKLab from every hex
   status value of its palette (D-9805), and its fit measures the hex it will write, so the 0.07 spacing holds on the
   shipped values. Kind values moved in the ten generated palettes and in the two hand-tuned ones; no palette needed the step-down. The largest moves, which hold 3:1 and the
-  hue but change the lightness a lot: nord's protocol is now near white (`#F9FBFF`), solarized-light's gate and protocol
-  and catppuccin-latte's gate and protocol are now close to the text colour (`#624800`, `#424E4E`, `#734500`, `#4A4C5C`),
-  and the light palette's gate turned about 14 degrees toward orange (`#AB5D09`).
+  hue but change the lightness a lot: nord's protocol is now near white (`#F9FBFF`), solarized-light's protocol and
+  catppuccin-latte's protocol are now close to the text colour (`#424E4E`, `#4A4C5C`), their gates are darker than before the recolour
+  (`#624800`, `#734500`) but stay over 0.1 OKLab from it, and the light palette's gate turned about 14 degrees toward
+  orange (`#AB5D09`).
 - **Tests only (F10, F15):** 5a's Tab walk asserts the exact press count; the hide door, the failed write and the store's
   failed write have tests (see §3 and §4).
 
@@ -106,7 +107,7 @@ panning the page. A drag from a step's centre still moves the step.
   12 px of the handle's centre, OR it is within the pointer's slop of its own press point: under 4 px for a mouse and
   under 10 px for a finger, the slops the step move uses. The link keeps its press point beside the handle's centre, and
   `linkRelease` takes both and the slop. Beyond both, a release in the body of its own step still connects, as the plan
-  says. So a press at the circle's top edge that slides up by more than the slop still lands on the body and connects: a
+  says. So a press at the circle's top edge that slides up by at least the slop still lands on the body and connects: a
   loop the validator judges.
 - **A dead drag clears too (F2).** If the outcome a pointer drag carries leaves the draft while the pointer is down, the
   drag clears in the same effect that clears a dead waiting connection, and the status line says the cancel word. Whether
@@ -228,9 +229,11 @@ case against the old 0.0698 pairs.
 - **The dead drag (F2).** At the base, a pointer drag whose outcome leaves the draft left the status line empty and Escape
   was prevented: the case fails there and passes with the fix. `escapeEnds` written as "a wire or an open link is set" (the
   old shape, which does not ask whether the outcome is still there): the wire-gone case and the dead-link case fail. The
-  Escape call site in the diagram put back to the old `wire === null` shape: no diagram case fails (79 pass). The effect
-  clears a dead wire and a dead link before the next event, so the two guards behave the same there. That mutant is
-  equivalent, and the `escapeEnds` case is the test that pins the guard.
+  Escape call site in the diagram put back to the old `wire === null` shape: no diagram case fails (79 pass). Under
+  `act()` the effect clears a dead wire and a dead link before the next event, so the two guards behave the same there.
+  That mutant is not distinguishable under `act()`; it is not equivalent. A keydown that lands before the effect has run
+  (after a promise-driven update such as the superseded-publish re-read) would tell them apart, and no test reaches
+  that. The real guard is load-bearing, and the `escapeEnds` case is the test that pins it (review 6155, F3).
 - **The drag's words (F6).** At the base, a drag's status line read the waiting words: the diagram case fails there, and
   so did the connect walk in Chrome until its expected words were changed. Both pass with the fix.
 
@@ -338,11 +341,12 @@ Also left open (not ruled into this round, or minors the round's task reviews le
 - The generator's status step-down loop and its refusal are exercised by no seed and no test today.
 - The kind-tokens case's raised 0.07 floor was not measured red against the base's 0.0698 pairs.
 - Some kind moves are large. They hold 3:1 and their hue, but change the lightness a lot: nord's protocol is now near white,
-  and solarized-light's and catppuccin-latte's gate and protocol are now close to the text colour. `KIND_STATUS_APART`
+  and solarized-light's and catppuccin-latte's protocol are now close to the text colour. `KIND_STATUS_APART`
   (`ui/design/make-themes.mjs`) is the one constant that would lessen them, at the price of a smaller distance from the
-  status colours. Measured in review 6133 (F3), the protocol kind's OKLab distance from its palette's `--ink-primary`
-  (the colour a step's title is drawn in) is 0.0145 in solarized-light, 0.0158 in catppuccin-latte and 0.0365 in nord.
-  The first two are under the 0.02 a reader is taken to notice. Nothing keeps a kind apart from ink, and by the
+  status colours. Measured in review 6133 (F3) and completed in review 6155 (F4), the protocol kind's OKLab distance from
+  its palette's `--ink-primary` (the colour a step's title is drawn in) is 0.0074 in tokyo-night, 0.0084 in
+  catppuccin-mocha, 0.0145 in solarized-light, 0.0158 in catppuccin-latte and 0.0365 in nord (the first two came from fix
+  round 1's recolour). The first four are under the 0.02 a reader is taken to notice. Nothing keeps a kind apart from ink, and by the
   coordinator's ruling none is added: the kind is shown by an 8 px swatch that is `aria-hidden`, the kind word beside it
   names the kind, and every kind keeps 3:1 on its grounds.
 - `typecheck-tests` was not run to a result in review 6117 (it fails on the test box for a missing module and was killed

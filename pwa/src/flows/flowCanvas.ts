@@ -44,8 +44,8 @@ export function outcomeHandles(b: FlowBlock): { outcome: string; x: number; y: n
  *  click). `slop` is the pointer's own, which the caller picks for a mouse or a finger. Beyond both, over no step is `missed`,
  *  and over a step a `connect` to it, the source's own step included: a deliberate release in its own step's body is a loop the
  *  validator judges (call 5833). The handle sits on its step's bottom edge and the circle's upper half lies over the step's
- *  body, so without the two a short slide would land there and write a loop by accident; a press near the circle's edge that
- *  moves more than the slop into the body still connects. */
+ *  body, so without the two a short slide would land there and write a loop by accident; a press near the circle's edge whose
+ *  release is at least the slop from its press, into the body, still connects. */
 export function linkRelease(doc: FlowDoc, handle: { x: number; y: number }, press: { x: number; y: number }, at: { x: number; y: number }, slop: number): { kind: 'press' } | { kind: 'missed' } | { kind: 'connect'; to: string } {
   if (Math.hypot(at.x - handle.x, at.y - handle.y) <= HANDLE_HIT_R) return { kind: 'press' };
   if (Math.hypot(at.x - press.x, at.y - press.y) < slop) return { kind: 'press' };

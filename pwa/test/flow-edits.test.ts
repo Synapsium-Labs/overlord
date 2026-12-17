@@ -1,9 +1,9 @@
 // The Flows editor's edits (flows design 2026-11-19 §9): each keeps a publishable flow publishable, or says why not.
 import { describe, expect, it } from 'vitest';
-import { FLOW_LIMITS, skeletonFlowDoc, validateFlow, type FlowDoc } from '../../shared/flows';
+import { FLOW_LIMITS, canonicalFlowJson, skeletonFlowDoc, validateFlow, type FlowDoc } from '../../shared/flows';
 import {
   GRID, addOutcome, addStepAfter, flowFileName, freshId, gridStep, hiddenTemplatesOf, moveBlock, outlineOrder, removeOutcome, removeStep, roleOptionsFor,
-  setBlock, setTarget, targetOf,
+  setBlock, setTarget, targetOf, addRequirement, removeRequirement, staleHiddenIds,
 } from '../src/flows/flowEdits';
 
 const sk = (): FlowDoc => skeletonFlowDoc('x');
@@ -156,5 +156,41 @@ describe('moving a step on the canvas (wave 5a)', () => {
     for (const bad of [null, undefined, 'x', 7, {}, { ok: true }, { hiddenTemplates: 'x' }, { hiddenTemplates: null }, { hiddenTemplates: ['a', 7] }]) {
       expect(hiddenTemplatesOf(bad), JSON.stringify(bad)).toBeNull();
     }
+  });
+});
+
+// Kit wave 19, task 7: a flow's plugin requirements.
+describe('a flow\'s requirements', () => {
+  it('adds one, trimmed, and the version only when one was typed; the flow stays publishable', () => {
+    const a = addRequirement(sk(), { package: ' package-a ', source: ' source-a ', version: '' });
+    expect(a.requires).toEqual([{ package: 'package-a', source: 'source-a' }]);
+    const b = addRequirement(a, { package: 'package-b', source: 'source-b', version: ' 1.0.0 ' });
+    expect(b.requires).toEqual([{ package: 'package-a', source: 'source-a' }, { package: 'package-b', source: 'source-b', version: '1.0.0' }]);
+    expect(validateFlow(b)).toEqual([]);
+  });
+  it('adds nothing for a blank package or source, or an entry the list already holds (same package and source)', () => {
+    const d = sk();
+    expect(addRequirement(d, { package: '', source: 'source-a' })).toBe(d);
+    expect(addRequirement(d, { package: 'package-a', source: '  ' })).toBe(d);
+    const a = addRequirement(d, { package: 'package-a', source: 'source-a' });
+    expect(addRequirement(a, { package: 'package-a', source: 'source-a', version: '2.0.0' })).toBe(a);
+  });
+  it('removes one by its place, and the last one removes the field, so a flow with none is as it was', () => {
+    const two = addRequirement(addRequirement(sk(), { package: 'package-a', source: 'source-a' }), { package: 'package-b', source: 'source-a' });
+    expect(removeRequirement(two, 0).requires).toEqual([{ package: 'package-b', source: 'source-a' }]);
+    const none = removeRequirement(removeRequirement(two, 0), 0);
+    expect('requires' in none).toBe(false);
+    expect(canonicalFlowJson(none)).toBe(canonicalFlowJson(sk()));
+    expect(removeRequirement(two, 5)).toBe(two);
+  });
+  it('does not touch the document it was given', () => {
+    const d = sk();
+    addRequirement(d, { package: 'package-a', source: 'source-a' });
+    expect('requires' in d).toBe(false);
+  });
+  it('names the hidden ids no template carries, in order', () => {
+    expect(staleHiddenIds(['b', 'a', 'c'], [{ id: 'a' }, { id: 'c' }])).toEqual(['b']);
+    expect(staleHiddenIds([], [{ id: 'a' }])).toEqual([]);
+    expect(staleHiddenIds(['x'], [])).toEqual(['x']);
   });
 });

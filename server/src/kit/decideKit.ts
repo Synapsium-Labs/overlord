@@ -14,6 +14,10 @@ export interface KitStoreView {
   sources: ReadonlyMap<string, KitSource>;
 }
 
+/** A store view with the time of its recorded seed (null for none), so a reader can ask `seededOf` (the Flows doors' needs read,
+ *  review 6213 F1). */
+export type KitStoreSeedView = KitStoreView & { seededAt: number | null };
+
 export interface KitInputs {
   role: FleetRole;
   profile: LaunchProfile;
@@ -46,6 +50,21 @@ export function mayCarryHook(p: KitPackage): boolean {
   return p.parts === 'unmeasured' || p.parts.hookEvents.length > 0;
 }
 
+/** The two ways a name can fail the store, sorted and unique: `unknown` (the store holds no such package) and `untrusted` (it holds
+ *  it, from a source that is not trusted). The ONE reading of both, `decideKit` refuses from it and the flow layer asks it before it
+ *  offers a name, so a name the layer offers is one the decider will not refuse. Built-ins (`ccrc`, a gateway service's package)
+ *  are the caller's to drop first: they have no store row. */
+export function storeGapsOf(names: Iterable<string>, store: KitStoreView): { unknown: string[]; untrusted: string[] } {
+  const unknown = new Set<string>();
+  const untrusted = new Set<string>();
+  for (const name of names) {
+    const p = store.packages.get(name);
+    if (p === undefined) unknown.add(name);
+    else if (store.sources.get(p.source)?.trusted !== true) untrusted.add(p.name);
+  }
+  return { unknown: [...unknown].sort(compare), untrusted: [...untrusted].sort(compare) };
+}
+
 export function decideKit(i: KitInputs): KitDecision {
   const names = new Set<string>([...(i.roleLayer?.packages ?? []), ...(i.projectLayer?.packages ?? []), ...i.flowPackages]);
   names.delete(KIT_CCRC_PACKAGE);
@@ -54,16 +73,11 @@ export function decideKit(i: KitInputs): KitDecision {
   const services = [...names].filter(isGatewayServicePackage).sort(compare);
   for (const s of services) names.delete(s);
 
+  const gaps = storeGapsOf(names, i.store);
+  if (gaps.unknown.length > 0) return refused('unknown-package', gaps.unknown);
+  if (gaps.untrusted.length > 0) return refused('untrusted-source', gaps.untrusted);
   const known = new Map<string, KitPackage>();
-  const unknown: string[] = [];
-  for (const name of names) {
-    const p = i.store.packages.get(name);
-    if (p === undefined) unknown.push(name); else known.set(name, p);
-  }
-  if (unknown.length > 0) return refused('unknown-package', unknown);
-
-  const untrusted = [...known.values()].filter((p) => i.store.sources.get(p.source)?.trusted !== true).map((p) => p.name);
-  if (untrusted.length > 0) return refused('untrusted-source', untrusted);
+  for (const name of names) known.set(name, i.store.packages.get(name)!);
 
   if (i.role === 'overlord') {
     const hooked = [...known.values()].filter(mayCarryHook).map((p) => p.name);

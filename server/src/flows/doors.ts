@@ -4,12 +4,17 @@ import {
   parseFlowDoc, readFlowFile, skeletonFlowDoc, validateFlow, FLOW_LIMITS, FLOW_MOVE_SOURCES, FLOW_MOVE_MAPPING_KINDS,
   type FlowDoc, type FlowParse, type FlowProblem, type FlowSource, type FlowMoveSource, type FlowMoveMappingKind,
 } from '../../../shared/flows.js';
-import { findTemplate } from './templates.js';
+import type { FlowNeed, FlowNeedsView } from '../../../shared/kit.js';
+import { findTemplate, type TemplateCatalogue } from './templates.js';
 
 export type DoorRefusal =
   | { ok: false; refusal: 'bad-request'; detail: string }
   | { ok: false; refusal: 'not-found'; detail: string }
-  | { ok: false; refusal: 'conflict'; detail: string; problems?: FlowProblem[] };
+  | { ok: false; refusal: 'conflict'; detail: string; problems?: FlowProblem[] }
+  // Kit wave 19: a version whose packages the kit store cannot serve (`needs-packages`, with the needs), or whose needs cannot be
+  // measured because the store cannot be read (`store-unreadable`): never folded into "no needs".
+  | { ok: false; refusal: 'needs-packages'; detail: string; needs: FlowNeed[] }
+  | { ok: false; refusal: 'store-unreadable'; detail: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -21,7 +26,7 @@ export function flowIdOf(raw: unknown): number | null {
 /** `POST /api/flows`: an empty flow (the wave skeleton), a copy of a template, or an imported file's document (§14.1), under
  *  the operator's title. An import becomes a draft, never a version, and only one that keeps the rules: the operator has
  *  read its prompts before it is sent, and publishing stays their act. */
-export function decideCreate(body: unknown): { ok: true; doc: FlowDoc; source: FlowSource | null } | DoorRefusal {
+export function decideCreate(body: unknown, catalogue: TemplateCatalogue): { ok: true; doc: FlowDoc; source: FlowSource | null } | DoorRefusal {
   const b = isObj(body) ? body : {};
   const title = b.title === undefined ? undefined : typeof b.title === 'string' ? b.title.trim() : null;
   if (title === null || (title !== undefined && (title === '' || title.length > FLOW_LIMITS.title))) {
@@ -40,7 +45,7 @@ export function decideCreate(body: unknown): { ok: true; doc: FlowDoc; source: F
   if (b.version !== undefined && !(typeof b.version === 'number' && Number.isSafeInteger(b.version))) {
     return { ok: false, refusal: 'bad-request', detail: 'version' };
   }
-  const t = findTemplate(b.template, b.version as number | undefined);
+  const t = findTemplate(catalogue, b.template, b.version as number | undefined);
   if (!t) return { ok: false, refusal: 'not-found', detail: 'no such template' };
   return { ok: true, doc: { ...structuredClone(t.doc), title: title ?? `${t.title} (my copy)` }, source: { template: t.id, version: t.version } };
 }
@@ -64,6 +69,16 @@ export function decidePublish(draft: FlowParse | null, body: unknown): { ok: tru
   const problems = validateFlow(shown.doc);
   if (problems.length > 0) return { ok: false, refusal: 'conflict', detail: 'the draft breaks the flow rules', problems };
   return { ok: true, doc: shown.doc };
+}
+
+/** Kit wave 19: whether a version's needs refuse the door, the ONE rule Publish, the default and a move ask. An unreadable view
+ *  refuses `store-unreadable` (a flow that names a package is never read as "no needs" off a store that could not be read); any
+ *  need refuses `needs-packages` and carries them; none is null. */
+export function needsRefusalOf(view: FlowNeedsView): DoorRefusal | null {
+  if (view.state === 'unreadable') return { ok: false, refusal: 'store-unreadable', detail: view.detail };
+  const n = view.needs.length;
+  if (n === 0) return null;
+  return { ok: false, refusal: 'needs-packages', detail: `needs ${n} plugin${n === 1 ? '' : 's'}`, needs: [...view.needs] };
 }
 
 /** A read's problems: none to report for a draft the read could not parse (its reason says why). */
@@ -103,15 +118,15 @@ export function decideMoveBody(body: unknown):
 
 const TEMPLATE_ID_MAX = 200;
 
-/** `PUT /api/flows/templates/hidden` (Kit wave 18): `{ template, hidden }`. Hiding a template the server does not ship is
- *  `not-found`; showing any id is allowed, so a stale row of a template no longer shipped can be cleared. Neither takes the
- *  step-up: it is reversible in one tap and changes no flow, version or programme. */
-export function decideTemplateHidden(body: unknown): { ok: true; template: string; hidden: boolean } | DoorRefusal {
+/** `PUT /api/flows/templates/hidden` (Kit wave 18): `{ template, hidden }`. Hiding a template the catalogue does not hold (ccrc's
+ *  and the packages', Kit wave 19) is `not-found`; showing any id is allowed, so a stale row of a template no longer carried can
+ *  be cleared. Neither takes the step-up: it is reversible in one tap and changes no flow, version or programme. */
+export function decideTemplateHidden(body: unknown, catalogue: TemplateCatalogue): { ok: true; template: string; hidden: boolean } | DoorRefusal {
   const b = isObj(body) ? body : {};
   if (typeof b.template !== 'string' || b.template.length < 1 || b.template.length > TEMPLATE_ID_MAX || typeof b.hidden !== 'boolean') {
     return { ok: false, refusal: 'bad-request', detail: 'the body is { template, hidden }' };
   }
-  if (b.hidden && findTemplate(b.template) === undefined) return { ok: false, refusal: 'not-found', detail: 'no such template' };
+  if (b.hidden && findTemplate(catalogue, b.template) === undefined) return { ok: false, refusal: 'not-found', detail: 'no such template' };
   return { ok: true, template: b.template, hidden: b.hidden };
 }
 

@@ -21,14 +21,16 @@ import type { FastifyInstance } from 'fastify';
 import type {
   FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer, FlowTemplateHiddenAnswer,
 } from '../../../shared/flows.js';
+import type { FlowDefaultNeedsView, FlowNeedsView } from '../../../shared/kit.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import type { CoordStore } from '../coord/store.js';
 import {
-  decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, decideTemplateHidden, flowIdOf, problemsOf, type DoorRefusal,
+  decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, decideTemplateHidden, flowIdOf, needsRefusalOf, problemsOf,
+  type DoorRefusal,
 } from './doors.js';
 import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, moveHeldDetail, type MoveRefusal } from './move.js';
-import { FLOW_TEMPLATES } from './templates.js';
+import { templateCatalogueOf, type PackageTemplateFile } from './templates.js';
 import { flowBlockTitleOf, flowPositionOf } from './position.js';
 
 export interface FlowsRouteOpts {
@@ -37,12 +39,38 @@ export interface FlowsRouteOpts {
   /** The account gate every write asks first (`server.ts`'s `accountGate`). */
   gate: AccountGate;
   now?: () => number;
+  /** Kit wave 19: a flow document's needs against the kit store (`kit/flowLayerRead.ts#flowNeedsOf` over the store `server.ts` reads).
+   *  Absent (a rig, a build with no kit): no needs check and no `needs` field, as before. */
+  needsOf?: (doc: FlowDoc) => FlowNeedsView;
+  /** Kit wave 19 (D-9839): the `flows/*.json` files of the packages the kit holds, read at each request. Absent (`server.ts` wires
+   *  none this wave; wave 25 does, where the test box first reads a package's contents): the catalogue is `ccrc@1` alone. */
+  packageTemplateFiles?: () => readonly PackageTemplateFile[];
 }
+
+/** One published version's document, or why it cannot be had, each reason its own answer: a failed read is `unavailable`, a version
+ *  row that is not there is `missing`, and a stored document that does not parse is `conflict` with the parse reason. The move door
+ *  and the default door both read a version through this, so neither folds an unreadable document into "no needs". */
+function versionDocOf(coord: CoordStore, id: number, version: number):
+  { doc: FlowDoc } | { refusal: 'unavailable' | 'conflict'; detail: string } | { missing: true } {
+  const read = coord.readFlowVersion(id, version);
+  if (!read.ok) return { refusal: 'unavailable', detail: read.detail };
+  if (read.value === null) return { missing: true };
+  if (!read.value.doc.ok) {
+    return { refusal: 'conflict', detail: `flow ${id} version ${version} cannot be read: ${read.value.doc.reason}` };
+  }
+  return { doc: read.value.doc.doc };
+}
+
+/** The newest published version number of a flow's version rows; 0 for none. The default door and the flow read both ask it. */
+const newestVersionOf = (versions: readonly { version: number }[]): number => Math.max(0, ...versions.map((v) => v.version));
 
 export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts): void {
   const now = opts.now ?? Date.now;
+  /** The templates the doors consult, ccrc's then the packages', read per request so an install shows without a restart. */
+  const catalogue = () => templateCatalogueOf(opts.packageTemplateFiles?.() ?? []);
   const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal | MoveRefusal) =>
-    refuseRoute(reply, r.refusal, { detail: r.detail, ...(r.refusal === 'conflict' && r.problems ? { problems: r.problems } : {}) });
+    refuseRoute(reply, r.refusal, { detail: r.detail, ...(r.refusal === 'conflict' && r.problems ? { problems: r.problems } : {}),
+      ...(r.refusal === 'needs-packages' ? { needs: r.needs } : {}) });
 
   app.get('/api/flows', async (_req, reply) => {
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
@@ -51,8 +79,9 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     // Kit wave 18: a failed read of the hidden list refuses the answer, rather than reading as none hidden.
     const hidden = opts.coord.readHiddenTemplates();
     if (!hidden.ok) return refuseRoute(reply, 'unavailable', { detail: hidden.detail });
-    const answer: FlowsListAnswer = { flows: list.value, templates: [...FLOW_TEMPLATES], defaultFlowId: opts.coord.readDefaultFlow(),
-      hiddenTemplates: hidden.value };
+    const templates = catalogue();
+    const answer: FlowsListAnswer = { flows: list.value, templates: [...templates.templates], defaultFlowId: opts.coord.readDefaultFlow(),
+      hiddenTemplates: hidden.value, skippedTemplates: [...templates.skipped] };
     return answer;
   });
 
@@ -61,7 +90,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
   app.put('/api/flows/templates/hidden', async (req, reply) => {
     if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
-    const d = decideTemplateHidden(req.body);
+    const d = decideTemplateHidden(req.body, catalogue());
     if (!d.ok) return refuse(reply, d);
     const done = opts.coord.setTemplateHidden(d.template, d.hidden, now());
     if (!done.ok) return refuseRoute(reply, 'unavailable', { detail: done.detail });
@@ -77,6 +106,23 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     const d = decideDefault(req.body);
     if (!d.ok) return refuse(reply, d);
     if (d.widens && !opts.gate(req, reply, { cap: null, stepUp: true }).pass) return reply;
+    // Kit wave 19: naming a flow reads its NEWEST version's needs (the version a new programme pins), after the step-up and before
+    // the write. A flow that is absent or has no version reads nothing here: the store's own answers (`not-found`, `unpublished`)
+    // stand. A newest version the read cannot give is refused, never checked as if it had no needs: a failed read or a version row
+    // the list named but the read does not find is `unavailable`, and a stored document that does not parse is `conflict` with the
+    // parse reason (`versionDocOf`, the move door's own). Clearing never reads the store.
+    if (d.flowId !== null && opts.needsOf !== undefined) {
+      const flow = opts.coord.readFlow(d.flowId);
+      if (!flow.ok) return refuseRoute(reply, 'unavailable', { detail: flow.detail });
+      const newest = flow.value === null ? undefined : newestVersionOf(flow.value.versions);
+      if (newest !== undefined && newest > 0) {
+        const version = versionDocOf(opts.coord, d.flowId, newest);
+        if ('refusal' in version) return refuseRoute(reply, version.refusal, { detail: version.detail });
+        if ('missing' in version) return refuseRoute(reply, 'unavailable', { detail: `flow ${d.flowId} has no version ${newest}` });
+        const needs = needsRefusalOf(opts.needsOf(version.doc));
+        if (needs !== null) return refuse(reply, needs);
+      }
+    }
     const done = opts.coord.setDefaultFlow(d.flowId);
     if (!done.ok) {
       return done.refused === 'not-found' ? refuseRoute(reply, 'not-found')
@@ -93,7 +139,21 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
     if (read.value === null) return refuseRoute(reply, 'not-found');
     const { draft, versions, ...flow } = read.value;
-    const answer: FlowAnswer = { flow, draft, problems: problemsOf(draft), versions, isDefault: opts.coord.readDefaultFlow() === id };
+    const isDefault = opts.coord.readDefaultFlow() === id;
+    // Kit wave 19: the newest version's needs for the default only (plan D-9837: a default the store later fails is shown on the
+    // Flows page), read as the default door reads it (`versionDocOf`, `newestVersionOf`): a version that cannot be had is
+    // `version-unreadable` with why, never no needs, and never the kit store's `unreadable` (review 6213 F2).
+    let defaultNeeds: FlowDefaultNeedsView | undefined;
+    const newest = newestVersionOf(versions);
+    if (isDefault && opts.needsOf !== undefined && newest > 0) {
+      const version = versionDocOf(opts.coord, id, newest);
+      if ('doc' in version) defaultNeeds = opts.needsOf(version.doc);
+      else defaultNeeds = { state: 'version-unreadable', detail: 'detail' in version ? version.detail : `flow ${id} has no version ${newest}` };
+    }
+    const answer: FlowAnswer = { flow, draft, problems: problemsOf(draft), versions, isDefault,
+      // Kit wave 19: the needs of a draft that reads; none for one that does not, and none without the port.
+      ...(draft.ok && opts.needsOf !== undefined ? { needs: opts.needsOf(draft.doc) } : {}),
+      ...(defaultNeeds !== undefined ? { defaultNeeds } : {}) };
     return answer;
   });
 
@@ -168,15 +228,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
       // Both documents are read before `decideMove`, so a corrupt or unreadable document answers before an ended programme
       // (they are cheap). A document is read only where one exists to read: with no pin, or a `to` that is not published,
       // `decideMove` refuses before it reads the preview.
-      const docOf = (version: number): { doc: FlowDoc } | { refusal: 'unavailable' | 'conflict'; detail: string } | { missing: true } => {
-        const read = coord.readFlowVersion(id, version);
-        if (!read.ok) return { refusal: 'unavailable', detail: read.detail };
-        if (read.value === null) return { missing: true };
-        if (!read.value.doc.ok) {
-          return { refusal: 'conflict', detail: `flow ${id} version ${version} cannot be read: ${read.value.doc.reason}` };
-        }
-        return { doc: read.value.doc.doc };
-      };
+      const docOf = (version: number) => versionDocOf(coord, id, version);
       const from = pin === null ? { missing: true as const } : docOf(pin.version);
       const to = published.includes(body.to) ? docOf(body.to) : { missing: true as const };
       for (const d of [from, to]) if ('refusal' in d) return refuseRoute(reply, d.refusal, { detail: d.detail });
@@ -202,7 +254,10 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
         if (gate.value === null) return unavailable(`the approval gate of item ${gateItem.itemId} cannot be read`);
         openGateItem = { itemId: gateItem.itemId, blockId: gateItem.blockId, version: gate.value.version };
       }
-      const decided = decideMove({ pinVersion: pin === null ? null : pin.version, programmeState: lifecycle.state, published, body, preview, openGateItem });
+      // Kit wave 19: the target's needs, read only where `to` was read; `decideMove` refuses on them through `needsRefusalOf`.
+      const toNeeds = opts.needsOf !== undefined && 'doc' in to ? opts.needsOf(to.doc) : null;
+      const decided = decideMove({ pinVersion: pin === null ? null : pin.version, programmeState: lifecycle.state, published, body, preview, openGateItem,
+        toNeeds });
       if (!decided.ok) return refuse(reply, decided);
       // `decideMove` never answers ok without a preview; this narrows the type for the answer and the write below.
       if (preview === null) return unavailable(`the move to version ${body.to} has no preview`);
@@ -239,7 +294,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
   app.post('/api/flows', async (req, reply) => {
     if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
-    const d = decideCreate(req.body);
+    const d = decideCreate(req.body, catalogue());
     if (!d.ok) return refuse(reply, d);
     return { ok: true, id: opts.coord.createFlow(d.doc, d.source, now()) };
   });
@@ -252,7 +307,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     const d = decideDraft(req.body);
     if (!d.ok) return refuse(reply, d);
     if (!opts.coord.saveFlowDraft(id, d.doc, now()).changed) return refuseRoute(reply, 'not-found');
-    return { ok: true, problems: d.problems };
+    return { ok: true, problems: d.problems, ...(opts.needsOf !== undefined ? { needs: opts.needsOf(d.doc) } : {}) };
   });
 
   app.post('/api/flows/:id/publish', async (req, reply) => {
@@ -264,6 +319,9 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
     const d = decidePublish(read.value?.draft ?? null, req.body);
     if (!d.ok) return refuse(reply, d);
+    // Kit wave 19: the shown draft's needs, after the reads and the rules and before the write; a refusal writes nothing.
+    const needs = opts.needsOf === undefined ? null : needsRefusalOf(opts.needsOf(d.doc));
+    if (needs !== null) return refuse(reply, needs);
     // D-9306: the shown draft, published only while the stored draft is the same; otherwise `superseded`.
     const done = opts.coord.publishFlow(id, d.doc, now());
     if (!done.ok) {

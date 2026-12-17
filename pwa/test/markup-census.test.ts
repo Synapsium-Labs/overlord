@@ -479,6 +479,12 @@ const REGISTERED_LEAVES: Record<string, string> = {
     + 'label (DOCS_VIEW_TEXT.filterProjects, filterEntries) and its own '
     + 'state. A component taking the label, the value and the setter would '
     + 'be the `<input>` with one more name.',
+  'a.{GHOST_ANCHOR}[href,onClick]':
+    'DIFFERENT DOORS, one shape: the Temp root collector\'s resume door opens the '
+    + 'Runs advanced page and the Flows editor\'s Open Kit (Kit wave 19) opens the Kit '
+    + 'page, each a stand-alone ghost-button anchor taking its place from `inAppClick`. '
+    + 'A component taking an address and a label would be the `<a>` with two more names, '
+    + 'and the shape already has one owner, `GHOST_ANCHOR`.',
 };
 
 describe('markup census', () => {

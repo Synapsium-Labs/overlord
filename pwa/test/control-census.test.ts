@@ -350,6 +350,10 @@ const CONTROLS: Record<string, string> = {
   'screens/StuckBand.tsx <button> stuck-head-toggle': 'TOKEN. A Stuck head\'s fold toggle (D-8074): `.stuck-head .stuck-head-toggle` declares the floor.',
   'screens/StuckBand.tsx <a> run-waiting-line': 'TOKEN. The "Waits behind a stuck run." link on a Waiting row (D-8074): `.run-row .run-waiting-line` declares the floor.',
   'screens/StuckBand.tsx <a> run-coordinator': 'TOKEN. A Waiting row\'s Open the coordinator link (D-8074): `.run-row .run-coordinator` declares the floor.',
+  'flows/FlowsScreen.tsx <a> (computed)':
+    'VARIANT buttonVariants. The Flows editor\'s Open Kit (Kit wave 19): the link under a flow\'s needs to the Kit page, where a source '
+    + 'is trusted: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, because '
+    + 'it navigates; it stands alone, so it is no in-sentence TextLink.',
   'screens/StuckBand.tsx <button> stuck-head-group': 'TOKEN. A Stuck head\'s group control (D-8074): `.stuck-head .stuck-head-group` declares the floor.',
   'screens/ProgrammeCard.tsx <a> programme-card-marker': 'TOKEN. A card\'s "needs you · N" link (D-8075): `.programme-card .programme-card-marker` declares the floor.',
   'screens/ProgrammeCard.tsx <a> programme-card-name': 'TOKEN. A programme\'s name, the door to its page, on a card and a Finished row (D-8075): `.programme-card .programme-card-name` and `.programme-finished-row .programme-card-name` declare the floor.',

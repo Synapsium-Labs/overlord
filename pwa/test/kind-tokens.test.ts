@@ -5,7 +5,8 @@
 // (fitted for 3:1 on the card grounds), `:root` and `[data-theme='light']` by hand. The contrast gate measures the values;
 // this guard holds the SHAPE: no palette misses one, none aliases an account or status token, none takes an account's
 // colour (an account lane is a person's, and a step must not read as one) and none equals a status value of its palette
-// (D-9805: review 6117 found four such pairs, in three palettes). Gate and protocol draw from the attention and idle families by
+// (D-9805: review 6117 reported four such pairs, in three palettes; measured at the tokens that review read, a kind equals a
+// status hex in seven palettes). Gate and protocol draw from the attention and idle families by
 // design (plan Decision 5), so the kind word beside the swatch stays the primary cue.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -100,9 +101,10 @@ describe('the kind colour tokens', () => {
   });
 
   it('no kind takes the colour of a status token of its palette (D-9805)', () => {
-    // Review 6117 found a kind equal to a status value by hex in four pairs across three palettes (`:root` protocol
+    // Review 6117 reported a kind equal to a status value by hex in four pairs across three palettes (`:root` protocol
     // and idle, light gate and attention, dracula instruction and idle, dracula gate and attention), which the alias
-    // guard below cannot see. This
+    // guard below cannot see. Measured at the tokens that review read (review 6155), seven palettes held one: `:root`,
+    // light, dracula, catppuccin-mocha, gruvbox-dark, one-dark and solarized-dark. This
     // resolves every kind and every status token of each palette to its hex, following a `var(--x)` alias within the palette
     // and then `:root` for a token the palette does not set (the way the browser does), and measures the distance.
     // A status token that does not resolve to a six-digit hex is skipped: `--status-dead-tint` (an rgba or color-mix wash over

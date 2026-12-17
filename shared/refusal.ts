@@ -495,7 +495,12 @@ export type AskClassRefusal = keyof typeof ASK_CLASS_REFUSALS;
 /** The Flows doors' own word (Flows wave 2, D-9211): `DELETE /api/flows/:id` on a flow a programme pins, refused with
  *  "pinned by N programmes" and nothing deleted. CHOSEN, not measured: 409, a state that exists and is not this caller's to
  *  change. Its own word, not `conflict`, which the same doors answer for a document that breaks the flow rules. */
-export const FLOW_DOOR_REFUSALS = { 'flow-pinned': 409 } as const;
+export const FLOW_DOOR_REFUSALS = {
+  'flow-pinned': 409,
+  // Kit wave 19: a publish whose requirements the store cannot meet (a package it does not hold, holds from several sources or
+  // from an untrusted one). CHOSEN, not measured, as `flow-pinned`'s: 409, a state that exists and is not this caller's to change.
+  'needs-packages': 409,
+} as const;
 export type FlowDoorRefusal = keyof typeof FLOW_DOOR_REFUSALS;
 
 /** The name pool's own words (delegated rulings PR 13; design 2026-12-02 section 6.1), each with its one status, spread into

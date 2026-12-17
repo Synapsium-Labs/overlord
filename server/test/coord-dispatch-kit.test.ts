@@ -14,6 +14,8 @@ import { configDirFor } from '../src/config.js';
 import { kitRouteForDispatch } from '../src/kit/kitDispatch.js';
 import { encodeKitRoute, parseKitRoute, type KitMintCaps, type KitRouteDecision } from '../src/kit/kitRoute.js';
 import { kitDigestOf } from '../src/kit/decideKit.js';
+import { applySeed } from '../src/kit/kitStore.js';
+import { skeletonFlowDoc } from '../../shared/flows.js';
 import type { KitEntry } from '../../shared/kit.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
@@ -100,6 +102,18 @@ describe('spawnFresh and the kit port (Kit W2 Task 4)', () => {
     const r = await run({ kit: () => ({ kind: 'refused', refusal: 'store-unreadable' }) });
     expect(r.wsAdd).toEqual(baseline.wsAdd);
     expect(r.events).toContain('kit-omitted:store-unreadable');
+  });
+
+  // Kit wave 19: the kit still goes out when a pinned flow names packages the store cannot meet; the dispatch only says how many.
+  it('a route with flowNeeds 1: the kit is still sent and kit-flow-needs:1 is journalled', async () => {
+    const r = await run({ kit: () => ({ kind: 'route', value: VALUE, flowNeeds: 1 }) });
+    expect(r.wsAdd).toContain(`kit=${VALUE}`);
+    expect(r.events).toContain('kit-flow-needs:1');
+  });
+
+  it('a route with no unmet needs journals no kit-flow-needs event', async () => {
+    const r = await run({ kit: () => ({ kind: 'route', value: VALUE }) });
+    expect(r.events.filter((e) => e.startsWith('kit-flow-needs'))).toEqual([]);
   });
 });
 
@@ -193,5 +207,38 @@ describe('kitRouteForDispatch', () => {
     const c = fresh();
     c.db.exec('DROP TABLE kit_packages');
     expect(kitRouteForDispatch(c, REVIEW, CAPS)).toEqual({ kind: 'refused', refusal: 'store-unreadable' });
+  });
+
+  // Kit wave 19: the run's programme's pinned flow adds its met packages (the production port, a real store and a real flow).
+  describe('the programme\'s pinned flow', () => {
+    const WORK = { kind: 'work', project: PROJECT };
+    const ROLES = { liveArm: true, rolesArm: true };
+    const pinned = (): CoordStore => {
+      const c = fresh();
+      c.setLaneArm('kit-launch-worker', 'shadow', 1);
+      applySeed(c.db, { homesRead: 1, homesUnread: [], majority: [], leftOut: [], roleLayers: [],
+        packages: [{ name: 'package-b@source-a', version: '1.0.0', source: 'source-a', kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] } }],
+        sources: [{ name: 'source-a', kind: 'github', location: 'org/source-a', trusted: true }] }, 'actor-a', 1);
+      const doc = skeletonFlowDoc('Flow A');
+      const flow = { ...doc, blocks: [...doc.blocks, { id: 'skill-1', kind: 'skill' as const, title: 'skill-1', role: 'worker' as const, skill: 'package-b:x', outcomes: ['done'], at: { x: 0, y: 0 } }] };
+      const id = c.createFlow(flow, null, 1);
+      c.publishFlow(id, flow, 2);
+      c.setDefaultFlow(id);
+      expect(c.openRun({ program: 'programme-a', title: 't', project: PROJECT, wave: 1, waveOf: 2, claimedBy: 'lane-a' })).toHaveProperty('id');
+      return c;
+    };
+    const names = (d: KitRouteDecision): string[] => (d.kind === 'route' ? parseKitRoute(d.value)!.entries.map((e) => e.name) : []);
+
+    it('a run of the programme is minted with the flow\'s met package; a run naming no programme is not', () => {
+      const c = pinned();
+      expect(names(kitRouteForDispatch(c, { ...WORK, program: 'programme-a' }, ROLES))).toEqual(['ccrc', 'package-b@source-a']);
+      expect(names(kitRouteForDispatch(c, WORK, ROLES))).toEqual(['ccrc']);
+    });
+
+    it('a pinned flow that cannot be read refuses flow-unreadable', () => {
+      const c = pinned();
+      c.db.prepare("UPDATE flow_versions SET doc = 'not json'").run();
+      expect(kitRouteForDispatch(c, { ...WORK, program: 'programme-a' }, ROLES)).toEqual({ kind: 'refused', refusal: 'flow-unreadable' });
+    });
   });
 });

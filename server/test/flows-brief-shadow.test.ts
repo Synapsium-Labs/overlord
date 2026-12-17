@@ -1,7 +1,9 @@
 // Flows wave 2 (plan 2026-11-19-flows-w2 Task 4): the shadow's verdict, one word per case.
 import { describe, expect, it } from 'vitest';
 import { flowBriefShadow } from '../src/flows/briefShadow.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
+
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 
 const doc = { ok: true as const, doc: structuredClone(findTemplate('ccrc')!.doc) };
 const base = { pin: { flowId: 3, version: 2 }, doc, kind: 'work' as const, vars: { 'run.id': '7' }, prefix: 'P\n\n', todayBytes: 40 };

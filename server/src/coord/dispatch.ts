@@ -12,7 +12,7 @@ import {
   sweepDec, type ActorFlags,
 } from '../ccdargv.js';
 import { type AdvanceResult, type CoordStore } from './store.js';
-import { kitRouteFieldOf, type KitMintCaps, type KitRouteDecision } from '../kit/kitRoute.js';
+import { kitFlowNeedsWordOf, kitRouteFieldOf, type KitMintCaps, type KitRouteDecision } from '../kit/kitRoute.js';
 import {
   clearRefusedDetail,
   holdReasonVerdict,
@@ -716,6 +716,8 @@ async function spawnFresh(
     ?? { kind: 'none' as const };
   const kitField = kitRouteFieldOf(kit, { kitRoute: capSupported(deps.fleetState, KIT_ROUTE_CAP), routeArgv: capSupported(deps.fleetState, ROUTE_ARGV_CAP) });
   if (kitField.omitted !== null) coord.recordRunEvent(run.id, 'coordinator', `kit-omitted:${kitField.omitted}`);
+  const flowNeedsWord = kitFlowNeedsWordOf(kit);
+  if (flowNeedsWord !== null) coord.recordRunEvent(run.id, 'coordinator', flowNeedsWord);
   if (kit.kind === 'refused') console.warn(`ccrc-server: kit: run ${run.id} minted without a kit: ${kit.refusal}`);
   if (kitField.kit !== null) routeFields = { ...(routeFields ?? {}), kit: kitField.kit };
   // THE CHILD (child-workspace reclamation, spec §5.1): every workspace this arm mints is a child of THIS run, so
