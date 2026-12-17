@@ -28,7 +28,7 @@ ledger row `console-spacing` in `docs/superpowers/programs/desktop-polish.md`; c
   under the `--head-h` head band measured from the pane's top, the line every detail screen's first line is on; under
   touch the row and the band are both 44 and the two readings agree. Under a banner the row is not in a band, and the
   old reading (`--sp-2` under the row) holds. This departs from ruling 4's wording for the list column, so the task
-  note records it as `D-TBD-list-first-line-head-band`.
+  note records it as D-9883 (Deviations found).
 - Item 2 is direction A (call 6037): the list column's first line moves 4 px down to 48 under a mouse, in the Instrument
   stylesheet alone; no detail screen moves; under touch it stays at 52.
 - Item 3: Instrument unchanged; Refined's 32 px gutter step at 1600 is named in the note, unchanged.
@@ -265,7 +265,7 @@ today, and only when `scope` is undefined, so the programme tab's held list and 
   reads "a one-digit position"; review 4146's (e): the four lines at the end of §17.5 of the old note (the landing-line
   conflict and its merge) carry no heading and no run on the merged head, and are read as the fix round's own record;
   the unmeasured (Instrument's run page and session at 1920, widths between 1440 and 1600, a real touch laptop);
-  `D-TBD-list-first-line-head-band` (Global Constraints: ruling 4's "head row to first line `--sp-2`" is read from the
+  D-9883 (Global Constraints: ruling 4's "head row to first line `--sp-2`" is read from the
   head band for Instrument's list column, call 6037 and 6043); where the scratch measure and baseline live (temp root,
   not committed); the plan amendment's commit; any other `D-TBD-<slug>`.
 - [ ] **Step 2: Commit** `docs(desktop-polish): console spacing carries task note (wave 263)`.
@@ -288,9 +288,9 @@ today, and only when `scope` is undefined, so the programme tab's held list and 
 
 ## Deviations found
 
-- `D-TBD-list-first-line-head-band`: Instrument's list column reads ruling 4's "head row to first line `--sp-2`" from
-  the `--head-h` band, not its own `--row-h` row (item 2, direction A, calls 6037 and 6043). Under touch and under a
-  banner the old reading holds.
+- **D-9883** (the list's first line from the head band): Instrument's list column reads ruling 4's "head row to
+  first line `--sp-2`" from the `--head-h` band, not its own `--row-h` row (item 2, direction A, calls 6037 and 6043).
+  Under touch and under a banner the old reading holds.
 
 ## Amendment log
 

@@ -171,10 +171,11 @@ right; and the padding probe's helper has a second ancestor check that cannot fi
 
 ## 8. Deviations
 
-- `D-TBD-list-first-line-head-band`: wave 182's ruling 4, "head row to first line `--sp-2`", is read from the `--head-h`
-  head band for Instrument's list column at a desk, not from its own `--row-h` row (item 2, direction A, calls 6037 and
-  6043). Under touch the two are the same box, and under a banner the old reading holds. The plan's Global Constraints say
-  so, and the cases that said "head row then --sp-2" were retitled "--sp-2 under the head band".
+The wave's one deviation is D-9883, defined in the plan's Deviations found (issued by the coordinator for the
+placeholder this wave wrote while it waited): wave 182's ruling 4, "head row to first line `--sp-2`", is read from the
+`--head-h` head band for Instrument's list column at a desk, not from its own `--row-h` row (item 2, direction A, calls
+6037 and 6043). Under touch the two are the same box, and under a banner the old reading holds. The plan's Global
+Constraints say so, and the cases that said "head row then --sp-2" were retitled "--sp-2 under the head band".
 
 No other departure: the strips' shell is one selector list, so the go's alternative (a deviation for two lists) was not
 needed.
