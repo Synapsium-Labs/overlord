@@ -127,7 +127,7 @@ import { delegationCarrierHealthShown } from './coord/delegation-carrier.js';
 import { applyCarrierJournalStep, emptyCarrierLaneMemory, markLeaseCarrier, noteCarrierMark, planCarrierPass } from './coord/delegationCarrierMark.js';
 import { adoptionAlive, adoptionHealthShown, emptyAdoptLaneMemory, runAdoptStep } from './coord/delegationAdoptStep.js';
 import { DELEGATION_RETENTION_FLOOR_MS } from './coord/delegation-journal.js';
-import { delegationCompactionLine } from './coord/delegation-compaction.js';
+import { delegationCompactionBoundLine, delegationCompactionLine } from './coord/delegation-compaction.js';
 import { nodeDelegationFilePort } from './coord/delegation-file-port.js';
 import {
   DelegationIngestError, delegationBucketDurabilityOf, delegationBucketUtcHour, ingestAndApplyDelegationBucket, readDelegationBucket,
@@ -11502,6 +11502,8 @@ class DelegationLane {
    *  cadences, so never rows of `LANE_SCHEDULE` (recorded exceptions, D-8614; `delegation-clocks.test.ts` pins when each fires). */
   private lastUpkeepHour = -1;
   private lastCompactDay = -1;
+  /** D-9880: whether this process has read the applier's day file (once, at its first attempt). */
+  private compactDayRead = false;
   private cursorsPruned = 0;
   private warnedUnparseableCursors = false;
   private evidenceLoaded = false;
@@ -12249,18 +12251,31 @@ class DelegationLane {
     }
   }
 
-  /** D-7022: armed on landing; spend the UTC day before the queued attempt, including one that rejects. */
+  /** D-7022: armed on landing; spend the UTC day before the queued attempt, including one that rejects. D-9880: the spent day is also kept
+   *  in the applier's day file, and the first attempt of a process reads it, so a restart on a day already spent does not plan again. A day
+   *  file that cannot be read or written is warned and never stops an attempt: the cost of losing it is one more plan. */
   private async compact(pass: LanePass, durable: DelegationDurability): Promise<void> {
     const day = Math.floor(laneHourOf(pass.now) / (24 * DELEGATION_HOUR_MS));
     if (pass.signal.aborted || !durable.pruningEnabled() || day === this.lastCompactDay) return;
+    if (!this.compactDayRead) {
+      this.compactDayRead = true;
+      const kept = await durable.readCompactionDay();
+      if (kept.kind === 'unreadable') console.warn(`ccrc-server: delegation compaction day file unreadable (${kept.detail}); planning as if no day were spent`);
+      else if (kept.kind === 'day' && kept.day === day) { this.lastCompactDay = day; return; }
+      if (pass.signal.aborted) return;
+    }
     this.lastCompactDay = day;
+    try { await durable.recordCompactionDay(day); } catch (err) {
+      console.warn(`ccrc-server: delegation compaction day file not written: ${err instanceof Error ? err.message : String(err)}`);
+    }
     try {
       const out = await durable.compactJournal(pass.now, DELEGATION_RETENTION_FLOOR_MS);
       if (out.kind === 'compacted') {
         for (const [k, n] of [['cutRecords', out.plan.cutRecords], ['cutBytes', out.plan.cutBytes], ['carried', out.plan.carried.length],
           ['carriedBytes', out.plan.carriedBytes], ['eventsCut', out.eventsDeleted], ['rowsRetired', out.retired]] as const) this.size(pass, k, n);
         console.warn(delegationCompactionLine(out.plan, out));
-      } else if (out.plan !== null && out.reason !== 'not-ready') console.warn(delegationCompactionLine(out.plan, out));
+      } else if (out.kind === 'bounded') console.warn(delegationCompactionBoundLine(out.reason, out.bound));
+      else if (out.plan !== null && out.reason !== 'not-ready') console.warn(delegationCompactionLine(out.plan, out));
     } catch (err) { console.warn(`ccrc-server: delegation compaction failed: ${err instanceof Error ? err.message : String(err)}`); }
   }
 

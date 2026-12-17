@@ -83,6 +83,9 @@ import { mulberry32 } from './fakeTime.js';
  *  the modules its code moves to, so a pure move neither reds a scan nor lets one read less code. */
 const CHECKPOINT_SOURCE = 'server/src/coord/delegation-checkpoint.ts';
 
+/** D-9881: the line every recovery ends with, which rows about other warnings leave out. */
+const isRecoveryEnd = (m: string): boolean => m.startsWith('ccrc-server: delegation recovery ended in ');
+
 // A pass-through of the journal's append planner that a test can switch to "skip everything". `createLease` calls the planner after its
 // own checks, so no real input makes the planner skip the entry it was handed; this is the only way to reach that branch (fix round 1, M6).
 const planControl = vi.hoisted(() => ({ skipEverything: false }));
@@ -1269,7 +1272,7 @@ describe('W5-J7b: the PR5a build recovers a journal holding every lease kind and
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const repairFailures: string[] = [];
-      const dur = await h.open({ warn: (m) => repairFailures.push(m) });
+      const dur = await h.open({ warn: (m) => { if (!isRecoveryEnd(m)) repairFailures.push(m); } });   // D-9881's end line is no failure
       expect(dur.failure()).toBeNull();
       expect(dur.state().phase).toBe('ready');
       const runRow = (cp: DelegationCheckpointV1) => cp.lineage.find((n) => n.runId === 12);
@@ -2053,7 +2056,7 @@ describe('D-4655: a torn journal tail heals itself (the one named exception to t
       const { dir, prefixLen } = plant({ complete: 2, tail, applied: 2 });
       const h = harness({ dir });
       const warned: string[] = [];
-      const dur = await h.open({ warn: (m) => warned.push(m) });
+      const dur = await h.open({ warn: (m) => { if (!isRecoveryEnd(m)) warned.push(m); } });   // D-9881's end line is pinned in its own suite
       expect(dur.failure()).toBeNull();
       expect(dur.state().phase).toBe('ready');
       expect(dur.pruningEnabled()).toBe(true);
@@ -3497,7 +3500,9 @@ describe('no-compaction / hold table (W3-M38): holds are computed and tested, an
       // wave 4 (D-7021): the compaction's two renames join the checkpoint's and the quarantine's, each of a temp onto its own file, the carried
       // file's FIRST (a crash between them leaves a valid retained set)
       // D-8874 (session helpers S2): and the one-time pass's list, written whole before the pass's commit, its temp onto its own file.
-      expect(c.match(/\.rename\(/g), 'the checkpoint, quarantine, carried, journal and backfill-list temp files').toEqual(['.rename(', '.rename(', '.rename(', '.rename(', '.rename(']);
+      // D-9880: and the compaction day file, its temp onto its own file.
+      expect(c.match(/\.rename\(/g), 'the checkpoint, quarantine, carried, journal, backfill-list and compaction-day temp files').toEqual(['.rename(', '.rename(', '.rename(', '.rename(', '.rename(', '.rename(']);
+      expect(c).toMatch(/const file = path\.join\(this\.deps\.dir, DELEGATION_COMPACTION_DAY_FILE\);\s*const temp = `\$\{file\}\.tmp`;[\s\S]*?await this\.port\.rename\(temp, file\);/);
       expect(c).toMatch(/this\.port\.rename\(this\.tempPath, this\.checkpointPath\)/);
       expect(c).toMatch(/const temp = `\$\{file\}\.tmp`;[\s\S]*await this\.port\.rename\(temp, file\);/);
       expect(c).toMatch(/this\.port\.rename\(temp, kept\)/);
@@ -3696,7 +3701,8 @@ describe('8B: an active restore marker refuses recovery, and only the marker\'s 
     writeFileSync(markerPath(h.dir), 'x\n');
     const warned: string[] = [];
     await h.open({ warn: (m) => warned.push(m) });
-    expect(warned).toEqual(['ccrc-server: delegation recovery failed at checkpoint-decode: restore-in-progress']);
+    expect(warned).toEqual(['ccrc-server: delegation recovery failed at checkpoint-decode: restore-in-progress',
+      expect.stringMatching(/^ccrc-server: delegation recovery ended in \d+ ms: failed at checkpoint-decode: restore-in-progress; 0 records read, 0 replayed$/)]);   // D-9881
   });
 });
 

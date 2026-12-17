@@ -1589,7 +1589,7 @@ describe('8. the closed scope census', () => {
       ['constructor', /^this\.journalPath = path\.join\(deps\.dir, DELEGATION_JOURNAL_FILE\);$/],
       ['constructor', /^this\.carriedPath = path\.join\(deps\.dir, DELEGATION_CARRIED_FILE\);$/],
       ['constructor', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, deps\.dir\);$/],
-      ['recover', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],
+      ['recoverLocked', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],   // D-9881: recover's body, extracted
       ['healTailLocked', /^await this\.port\.mkdirp\(path\.dirname\(kept\)\);$/],
       ['healTailLocked', /^const existing = await this\.port\.readFile\(kept\);$/],
       ['healTailLocked', /^const handle = await this\.port\.createTemp\(temp\);$/],
@@ -1617,6 +1617,16 @@ describe('8. the closed scope census', () => {
       ['compactJournal', /^await this\.port\.removeTemp\(journalTemp\)\.catch\(\(\) => undefined\);$/],
       ['compactJournal', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],
       ['planCompactionLocked', /^for await \(const line of readDelegationRetainedRecords\(this\.port, this\.carriedPath, this\.journalPath, undefined, \(bytes, lines\) => \{ currentCarriedBytes = bytes; currentCarriedLines = lines; \}\)\) \{$/],
+      // D-9879: the compaction's pre-check READS only: the carried file whole for its physical size and lines (as the planner's `onCarried`
+      // counts them), the journal's size and last byte, and the journal's prefix up to the cut point, where it stops. It is not a reader
+      // of the retained set (it decides nothing about a record's content), so it does not go through `readDelegationRetainedRecords`.
+      ['boundCompactionLocked', /^for await \(const line of readDelegationJournalLines\(this\.port, this\.carriedPath\)\) \{ carriedBytes \+= line\.length; carriedLines\+\+; \}$/],
+      ['boundCompactionLocked', /^const handle = await this\.port\.openRead\(this\.journalPath\);$/],
+      ['boundCompactionLocked', /^for await \(const line of readDelegationJournalLines\(this\.port, this\.journalPath\)\) if \(!bounder\.add\(line\.record, line\)\) break;$/],
+      // D-9880: the compaction day file, a file of its own beside the retained set (never a part of it), read, and written as a temp renamed onto it.
+      ['readCompactionDay', /^try \{ bytes = await this\.port\.readFile\(path\.join\(this\.deps\.dir, DELEGATION_COMPACTION_DAY_FILE\)\); \} catch \(err\) \{$/],
+      ['recordCompactionDay', /^const out = await this\.port\.createTemp\(temp\);$/],
+      ['recordCompactionDay', /^await this\.port\.rename\(temp, file\);$/],
       ['writeCarriedLocked', /^held\.out = await this\.port\.createTemp\(temp\);$/],
       ['writeCarriedLocked', /^\? \(held\.carried \?\?= await this\.port\.openRead\(this\.carriedPath\)\)$/],
       ['writeCarriedLocked', /^: \(held\.journal \?\?= await this\.port\.openRead\(this\.journalPath\)\);$/],

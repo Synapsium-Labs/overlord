@@ -665,7 +665,8 @@ describe('Task 3.3: compactJournal, the crash-safe rewrite inside the serial que
     expect(lines.every((line) => line.sequence >= recordsOf(journalOf(r.dir))[0]!.sequence)).toBe(true);
     await dur.recover();
     const out = await dur.compactJournal(NOW, 20 * DAY);
-    expect(out).toMatchObject({ kind: 'skipped', reason: 'nothing-to-cut', plan: { currentCarriedBytes: carried.length, currentCarriedLines: lines.length } });
+    // D-9879: the pre-check counts the carried file the same way the planner did: every physical line.
+    expect(out).toMatchObject({ kind: 'bounded', reason: 'nothing-to-cut', bound: { currentCarriedBytes: carried.length, currentCarriedLines: lines.length } });
     expect(carriedOf(r.dir)).toEqual(carried);
   });
 
@@ -978,6 +979,7 @@ describe('Task 3.4: delegation_events retention, and a repair that deletes inste
       },
     };
     const dur = await r.open({ projection, warn: (message) => warnings.push(message) });
+    warnings.length = 0;   // D-9881: the open's recovery-end line is not this row's subject
     await apply(dur, Array.from({ length: 7 }, (_, i) => sessionStart(D0 + i * MIN)));
     await apply(dur, Array.from({ length: 10 }, (_, i) => sessionStart(D0 + 11 * DAY + i * MIN)));
     throwing = true;
