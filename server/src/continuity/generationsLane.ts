@@ -922,7 +922,9 @@ function mintScopesOf(deps: ScopeDeps & ResumptionDeps, identity: string, sessio
   const before = deps.coord.outcomeBefore(identity, genId);
   if (!before.ok) { deps.log(`ccrc-server: generations: ${session}'s start scope was not stored: ${before.detail}`); return; }
   const start: StartSource = { by: 'mint', outcome: before.outcome, startReportedAt };
-  startScopesOf(deps, session, start, now, now);
+  // The scope's episode half is the history at the start's own time, as the count is (review m-b): a step that stood ready at the
+  // start and moved before this pass is in it. The ready-list half is this pass's, the gap spec §13 names.
+  startScopesOf(deps, session, start, startReportedAt, now);
   // The resumption rows (plan A1-1): the SAME source, so the pair is the scope row's; the count is the history at the start's own time.
   resumptionRowsOf(deps, session, start, startReportedAt, now);
 }
@@ -978,11 +980,20 @@ function compactionScopesOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
  *  rose is a new skipped line. */
 function compactionResumptionsOf(deps: ResumptionDeps, g: GenRow, r: GenReadings | undefined, now: number): void {
   const { coord } = deps;
-  const recorded = coord.newestCompactionResumptionAt(g.sessionId);
+  // Shadow code never stops the live pass (final review m-c): the cursor read and the memo are guarded as the mark loop below is.
+  let recorded: number | null;
+  let previous: number | undefined;
+  try {
+    recorded = coord.newestCompactionResumptionAt(g.sessionId);
+    previous = deps.compactionSkips?.get(g.sessionId);
+    if (r !== undefined && r.compactions.kind === 'lines') deps.compactionSkips?.set(g.sessionId, r.compactions.skipped);
+  } catch (e) {
+    deps.log(`ccrc-server: generations: ${g.sessionId}'s compaction resumption cursor was not read: ${errText(e)}`);
+    return;
+  }
   for (const l of compactionEndsOf(r)) if (recorded === null ? l.at > g.startReportedAt : l.at >= recorded) resumptionRowsOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
   if (r === undefined) return;
-  const read = r.compactions, previous = deps.compactionSkips?.get(g.sessionId);
-  if (read.kind === 'lines') deps.compactionSkips?.set(g.sessionId, read.skipped);
+  const read = r.compactions;
   if (!compactionJournalUnread(read, previous)) return;
   try { for (const row of coord.openResumptionsOf(g.sessionId)) coord.noteResumptionUnmeasured(row.id, COMPACTION_UNREAD); } catch (e) {
     deps.log(`ccrc-server: generations: ${g.sessionId}'s open start rows were not marked ${COMPACTION_UNREAD}: ${errText(e)}`);
