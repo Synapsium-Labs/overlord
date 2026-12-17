@@ -3477,7 +3477,7 @@ calls that shaped them and what is carried. The calls cited are this coordinator
   D-9727 (381; D-9724 the plan-definition and ledger-edit move, D-9725 to D-9727 recorded unused), D-9759 to D-9762 (382),
   D-9763 to D-9766 (383), D-9767 to D-9768 (384), D-9774 to D-9776 (385), D-9777 to D-9780 (386), D-9783 to D-9786 (387),
   D-9787 to D-9790 (388), D-9791 to D-9794 (389), D-9795 to D-9798 (390), D-9827 to D-9830 (391), D-9846 to D-9849 (392),
-  D-9864 to D-9867 (393), D-9900 to D-9901 (394) and D-9912 to D-9915 (395, allocated).
+  D-9864 to D-9867 (393), D-9900 to D-9901 (394) and, for 395, the block issued at its run-open (numbers 9912 to 9915, written here without the prefix until its plan entries define them).
 - **Reviews and how each was ruled.** Where a call is cited above the ruling is there; the rest:
   - Review 5938 (wave 372, round 1) and reviews 5948, 5953, 5960, 5969, 5980, 5986, 5995, 6010 and 6022 (rounds 2 to 10).
     The cap went 3 to 6 (call 5471), 6 to 9 (call 5566) and 9 to 12 (call 5629).
