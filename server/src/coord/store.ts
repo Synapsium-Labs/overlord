@@ -7297,6 +7297,10 @@ export class CoordStore {
   noteFirstMove(id: number, at: number): boolean { return unattendedStore.noteFirstMove(this.db, id, at); }
   noteResumptionUnmeasured(id: number, why: string): boolean { return unattendedStore.noteResumptionUnmeasured(this.db, id, why); }
   noteTurnEnd(row: unattendedStore.TurnEndRow): boolean { return unattendedStore.noteTurnEnd(this.db, row); }
+  noteGap(row: unattendedStore.GapRow): boolean { return unattendedStore.noteGap(this.db, row); }
+  gapOverlaps(program: string, from: number, to: number): boolean { return unattendedStore.gapOverlaps(this.db, program, from, to); }
+  noteSettled(id: number, at: number): boolean { return unattendedStore.noteSettled(this.db, id, at); }
+  turnEndRecordedAt(session: string, program: string, at: number): boolean { return unattendedStore.turnEndRecordedAt(this.db, session, program, at); }
   turnScopeFallbackOf(session: string, program: string, at: number): unattendedStore.StartKey | null { return unattendedStore.turnScopeFallbackOf(this.db, session, program, at); }
   resumptionOf(session: string, since: number): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionOf(this.db, session, since); }
   openResumptionsOf(session: string): unattendedStore.ResumptionRow[] { return unattendedStore.openResumptionsOf(this.db, session); }
@@ -12767,7 +12771,7 @@ export class CoordStore {
 
   // ── the coordinator call record (D-8126, wave A3) ───────────────────────────────────────────────────────────────────
   // The SQL lives in `coordCallsStore.ts`; one writer per column (see its header).
-  // `insertCall` goes through `recordCallTx`, so a block's ticket throw never leaves a call row without its act; inside the caller's transaction it joins it.
+  // `insertCall` goes through `recordCallTx`: a block's ticket throw leaves no call row without its act because the caller rolls back when it joins an open transaction.
   insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { const r = calls.recordCallTx(this.db, program, madeBy, call, build, now); if (!r.ok) throw new Error(`coordinator call: ticket ${call.ticketKey} is not in the plan of programme ${program}`); return r.id; }
   recordCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): calls.RecordedCall { return calls.recordCallTx(this.db, program, madeBy, call, build, now); }
   callsForRun(runId: number): CallRow[] { return calls.callsForRun(this.db, runId); }

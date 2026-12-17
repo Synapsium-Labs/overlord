@@ -560,8 +560,8 @@ describe(TABLES_PIN, () => {
       coord_start_scopes: ['server/src/coord/unattendedStore.ts#noteStartScope'],
       // The resumption record (coordinator unattended work A1-1, spec §13): one writer module, `unattendedStore.ts`: a start row
       // (`openResumption`, whose `boundEarlierRows` lowers the earlier rows' bounds in the same transaction), the first move's time,
-      // the word of a span found blind after its start, and a turn end.
-      coord_unattended_resumption: ['boundEarlierRows', 'noteFirstMove', 'noteResumptionUnmeasured', 'noteTurnEnd', 'openResumption'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      // the word of a span found blind after its start, a start row's settled mark, a turn end, and a gap (a span the lane did not observe).
+      coord_unattended_resumption: ['boundEarlierRows', 'noteFirstMove', 'noteGap', 'noteResumptionUnmeasured', 'noteSettled', 'noteTurnEnd', 'openResumption'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
       // A degraded renewal's stays (D-9771): the act's note, and the clear a live step that proves a conversation makes.
       continuity_degrade_stays: ['noteDegradeStay', 'stepGeneration'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
     });

@@ -71,7 +71,7 @@ export type WatcherCoordMember =
   | 'deliveredUnacked'
   | 'delivery' | 'designationRead' | 'digestApprovals' | 'digestAsks' | 'dispatchAbandonSetting' | 'dispatchNode' | 'drainUntold' | 'driftAwaitingReview'
   | 'driftFindingRows' | 'driftFindingsOpenAt' | 'driftHeldQuestions' | 'driftOpenRuns' | 'driftOutstandingDeliveries'
-  | 'driftPushesOnDay' | 'driftStallToldRows' | 'dueDeliveries' | 'eraseDocComments' | 'firstMailIdWithPrefix' | 'firstMoveSince' | 'foldPrLineage' | 'generationsCursor' | 'goalsFor' | 'goalsStamp' | 'goneSince'
+  | 'driftPushesOnDay' | 'driftStallToldRows' | 'dueDeliveries' | 'eraseDocComments' | 'firstMailIdWithPrefix' | 'firstMoveSince' | 'foldPrLineage' | 'gapOverlaps' | 'generationsCursor' | 'goalsFor' | 'goalsStamp' | 'goneSince'
   | 'handoverBefore'
   | 'handoverOf' | 'hasMailWithSubject' | 'hasNotice' | 'hasOutstandingMail' | 'hasQueuedMailFor' | 'heldApprovalRowsByChild' | 'heldApprovalsFor'
   | 'heldAskFor' | 'heldQuestionRows' | 'holdAccount' | 'holdParked' | 'importLaneArmMarker' | 'ingestJournal' | 'insertApprovalAt' | 'insertAsk'
@@ -84,7 +84,7 @@ export type WatcherCoordMember =
   | 'markDeadCoordinatorBreakerDirty' | 'markDelivered' | 'markDeliveryAttempt' | 'markDriftPushed' | 'markDriftShadowed' | 'markFramesAttempt' | 'markIngested'
   | 'markLanded' | 'markOwnListsAttempt' | 'markPairMailedInTx' | 'markParkEscalated' | 'markReleaseNotified' | 'markTimersFired' | 'markUnattendedRungs' | 'markUnreachable' | 'maxMailDeliveryId'
   | 'maxRunEventId' | 'meetApprovalParkRuling' | 'mergingRuns' | 'mintGeneration' | 'modelSwitchesOf' | 'moveItem'
-  | 'namePoolLastAnswer' | 'namePoolOpenAsks' | 'namePoolUnused' | 'newestCompactionResumptionAt' | 'newestCompactionScopeAt' | 'newestEpisodes' | 'node' | 'nodeByLabel' | 'nodes' | 'noteClaudeBuildsSeen' | 'noteDegradeStay' | 'noteDispatchRefusal' | 'noteFirstMove' | 'noteGate' | 'noteLeaseDetail' | 'noteResumptionUnmeasured' | 'noteRunTip' | 'noteStartScope' | 'noteTurnEnd'
+  | 'namePoolLastAnswer' | 'namePoolOpenAsks' | 'namePoolUnused' | 'newestCompactionResumptionAt' | 'newestCompactionScopeAt' | 'newestEpisodes' | 'node' | 'nodeByLabel' | 'nodes' | 'noteClaudeBuildsSeen' | 'noteDegradeStay' | 'noteDispatchRefusal' | 'noteFirstMove' | 'noteGap' | 'noteGate' | 'noteLeaseDetail' | 'noteResumptionUnmeasured' | 'noteRunTip' | 'noteSettled' | 'noteStartScope' | 'noteTurnEnd'
   | 'openAllocations' | 'openCloseRefusedItems' | 'openCoordinatorIds' | 'openEdgesOf' | 'openPracticeCase' | 'openProbeRound' | 'openReleaseReviewItems' | 'openResponseRows' | 'openResumption' | 'openResumptionsOf' | 'openRound' | 'openUnattendedOf' | 'openUnattendedPrograms' | 'operatorMarks' | 'outcomeBefore' | 'outstandingMailFor' | 'parkApprovalRow' | 'parkDelivery' | 'parkedDeliveries' | 'pendingTimers'
   | 'plainAutoMemorySettings' | 'poolEpoch' | 'practiceCaseNewest' | 'probeRows' | 'programOpenRunCount' | 'programmeActivity' | 'programmeEndDecided' | 'programmeHasBlockingItem' | 'programmeHasOpenRun' | 'programmeLeftPlannedAt' | 'programmeLifecycleRow' | 'programmeLive' | 'programmeReviewRuns' | 'programmeWorkRuns' | 'projectDelegationCheckpoint'
   | 'projectDelegationCheckpointChanges' | 'pruneApprovalInputs' | 'pruneApprovalParks' | 'pruneAskQuestions' | 'pruneCensusSummaries' | 'pruneSequenceThrough' | 'purgeTimerRefusals' | 'purgeTimers' | 'putCheckpoint' | 'queueDelivery' | 'queueRunCloseWarning'
@@ -96,7 +96,7 @@ export type WatcherCoordMember =
   | 'runCloseAnchors' | 'runCloseChoice' | 'runCloseRuns' | 'runCloseWarning' | 'runCloseWarningProgrammes' | 'runEvents' | 'runEventsSince' | 'runLastMoves' | 'runTipSeenAt' | 'runs' | 'runsById' | 'runsNamingSession' | 'sealDeadCoordinatorBreakerState'
   | 'sealResponse' | 'sequenceOldest' | 'setAdaptiveCap' | 'setCollectLane' | 'setDeliveryEnvelope' | 'setGenerationDue' | 'setGoneSince' | 'setHoldOff' | 'setRunCloseAnchor' | 'setSession' | 'settleAsk' | 'settleNode' | 'snapshotFacts' | 'softRenewalsOf' | 'staleAllocations'
   | 'staleApproval' | 'staleAsk' | 'stallCandidates' | 'stallMailFor' | 'stallObservationsSince' | 'stallSettings' | 'stalledDispatchRunIds' | 'standingPairs'
-  | 'startById' | 'startLoadsOfNewestStart' | 'startRunsOnTakenBrief' | 'startScopeOf' | 'startsOf' | 'startsSince' | 'stepGeneration' | 'stepHistoryBeganAt' | 'stepWordsAt' | 'strandedClear' | 'sweepClosesBetween' | 'takeApprovalForRule' | 'takeAskForAnswer' | 'tellRefusal' | 'timerHoldFacts' | 'turnScopeFallbackOf' | 'unattendedProgrammeOf' | 'unlandedBriefs' | 'unmailedPairs'
+  | 'startById' | 'startLoadsOfNewestStart' | 'startRunsOnTakenBrief' | 'startScopeOf' | 'startsOf' | 'startsSince' | 'stepGeneration' | 'stepHistoryBeganAt' | 'stepWordsAt' | 'strandedClear' | 'sweepClosesBetween' | 'takeApprovalForRule' | 'takeAskForAnswer' | 'tellRefusal' | 'timerHoldFacts' | 'turnEndRecordedAt' | 'turnScopeFallbackOf' | 'unattendedProgrammeOf' | 'unlandedBriefs' | 'unmailedPairs'
   | 'unsealDeadCoordinatorBreakerState' | 'untakeAsk' | 'untoldRows' | 'updateEpoch' | 'upsertNodeMeasurement' | 'urgentHolds' | 'wakeBlockTx' | 'wakeParked'
   | 'writeCollectNewClassStop' | 'writeNamePool';
 

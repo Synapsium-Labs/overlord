@@ -32,8 +32,8 @@ import { actsOnClaimant } from './rundefs.js';
 import { moveScopeOf, readyHalfOf, startKeyOf } from './moveScope.js';
 import { stallMarkView, stallSelfNoticeAt, type StallArming, type StallInput, type StallRunRow, type StallSessionInput, type TurnMark, type TurnMarkRead } from './stall.js';
 import {
-  blockScopeOf, episodeSteps, readinessOf, readyStepsOf, resumptionUnmeasured, suspensionsOf, takesLaterWord, turnEndCounts, turnEndRowOf, turnFactOf,
-  turnLineOf, unattendedDigest, unattendedDigestBody, unattendedRung,
+  blockScopeOf, episodeSteps, gapRowOf, isGapPass, readinessOf, readyStepsOf, resumptionUnmeasured, settlesRow, suspensionsOf, takesLaterWord, turnEndCounts,
+  turnEndRowOf, turnFactOf, turnLineOf, unattendedDigest, unattendedDigestBody, unattendedRung,
   type DigestMail, type DueRung, type EpisodeStep, type Fact, type Measured, type Readiness, type ReadyList, type RunFacts,
   type RungFacts, type TicketFacts, type UnattendedCap, type UnattendedContext, type UnattendedFacts, type UnattendedRun,
 } from './unattended.js';
@@ -52,6 +52,8 @@ export type UnattendedLaneCoord = Pick<WatcherCoordPort,
   // The resumption measure's own (spec §13, plan A1-1): the fill of a start row's first move, the turn's scope and the turn ends.
   | 'firstMoveSince' | 'noteFirstMove' | 'noteResumptionUnmeasured' | 'noteStartScope' | 'noteTurnEnd' | 'openResumptionsOf'
   | 'resumptionsToFill' | 'startScopeOf' | 'stepHistoryBeganAt' | 'stepWordsAt' | 'turnScopeFallbackOf'
+  // The measure's own record of what it did not observe and what it need not judge twice (final review I1, I2).
+  | 'gapOverlaps' | 'noteGap' | 'noteSettled' | 'turnEndRecordedAt'
   // The Live digest's own (`unattendedStore.ts#UnattendedMailCoord`): the handle `mailUnattendedDigest` opens its one transaction on,
   // and the mail writer's four. The lane names none of them itself; it hands the store over.
   | 'db' | 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;
@@ -314,7 +316,7 @@ const named = <T>(read: string, call: () => T): T => {
  *  `due` (r1 and r2) or handles at once (r3). A programme-level call that throws throws by its own name (`ProgrammeReadFailed`). */
 function judgeProgramme(
   deps: UnattendedLaneDeps, store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, reads: PassReads, program: string,
-  due: DueRung[], warn: (line: string) => void, judgedFacts: Map<string, TicketFacts>,
+  due: DueRung[], warn: (line: string) => void, judgedFacts: Map<string, TicketFacts>, previous: Map<string, number | null>,
 ): void {
   const { now } = args;
   const row = named('programmeLifecycleRow', () => store.programmeLifecycleRow(program));
@@ -322,7 +324,7 @@ function judgeProgramme(
   const coordinator = row === null || row.placeholder !== null ? null : row.coordinator;
   const open = named('openUnattendedOf', () => store.openUnattendedOf(program));
   const last = named('unattendedProgrammeOf', () => store.unattendedProgrammeOf(program))?.lastJudgedAt ?? null;
-  const gapPass = last === null || now - last > args.gapMs;
+  const gapPass = isGapPass(last, now, args.gapMs);
   const { facts, operator, failure } = factsOf(deps, store, judged, args, reads, program, coordinator, state, open.length > 0, warn);
   judgedFacts.set(program, facts);   // the resumption half's turn scope reads this pass's ticket facts (`turnStartsOf`), never a second read
   let readiness: Readiness = readinessOf(facts, now);
@@ -331,6 +333,7 @@ function judgeProgramme(
   const freed = readiness.kind === 'read' && readiness.capFreedSlot
     && steps.some((s) => (s.kind === 'keep' || s.kind === 'open') && s.stepWord === CAP_FULL);
   named('judgeUnattendedProgramme', () => store.judgeUnattendedProgramme(program, { now, readiness, steps, capFullFreedSlot: freed }));
+  previous.set(program, last);   // the judgement is written: the resumption half records the span since `last` (`gapRowOf`), once
   for (const s of steps) {
     if (s.kind !== 'end' || !s.endedBy.startsWith('progress:')) continue;
     const e = open.find((x) => x.ticketId === s.key.ticketId && x.startedAt === s.key.startedAt);
@@ -401,15 +404,18 @@ export interface ResumptionTurn {
 }
 
 /** Fills `firstMoveAt` of each of the coordinator's start rows of one programme that still wait for it (`resumptionsToFill`:
- *  counted, no word, no first move yet): the earliest move inside the row's own span (`from` its start, `until` its bound), held to
- *  the scope the start stored. A row with no stored scope is skipped (it carries `no-scope` already, so it is not listed). The store
- *  refuses a move at or past the row's bound. */
-export function fillFirstMoves(store: UnattendedLaneCoord, session: string, program: string): void {
+ *  counted, no word, no first move yet, not settled): the earliest move inside the row's own span (`from` its start, `until` its
+ *  bound), held to the scope the start stored. A row with no stored scope is skipped (it carries `no-scope` already, so it is not
+ *  listed). The store refuses a move at or past the row's bound. A row whose span is over at this pass (`now`) and found no move
+ *  settles (`unattended.ts#settlesRow` decides, `noteSettled` writes): it is never listed, and so never asked of the move reader,
+ *  again. */
+export function fillFirstMoves(store: UnattendedLaneCoord, session: string, program: string, now: number): void {
   for (const row of store.resumptionsToFill(session, program)) {
     const stored = store.startScopeOf(session, program, row.startKind, row.at);
     if (stored === null) continue;
     const move = store.firstMoveSince({ session, program, from: row.at, until: row.untilAt, scope: stored.scope });
     if (move !== null) store.noteFirstMove(row.id, move.at);
+    if (settlesRow(row.untilAt, move !== null, now)) store.noteSettled(row.id, now);
   }
 }
 
@@ -441,14 +447,17 @@ export function turnStartsOf(store: UnattendedLaneCoord, t: ResumptionTurn): voi
  *  line's own `turnAt` (never the marker's `at` or the `stopAt`, so a second Stop on one turn writes nothing). `turnEndCounts` judges
  *  it and `turnEndRowOf` says whether a row is written (none for a line with no `turnAt`, or one whose `turnAt` is after its `stopAt`:
  *  a restart line over a working line). A `failed` line whose error is a provider's is reported apart, never counted. It writes no
- *  scope row. */
+ *  scope row. A turn end already recorded for the key is not judged again: a coordinator that sits idle leaves one `done` line
+ *  standing for hours, and the row's own key would only discard each pass's answer. */
 export function turnEndsOf(store: UnattendedLaneCoord, t: ResumptionTurn): void {
   const line = turnLineOf(t.mark);
   if (line.kind !== 'end') return;
   const key = line.turnAt === null ? null : startKeyOf({ by: 'turn', turnAt: line.turnAt });
+  if (key !== null && store.turnEndRecordedAt(t.session, t.program, key.at)) return;
   const word = turnEndCounts(
     { session: t.session, program: t.program, key, stopAt: line.stopAt, providerFailure: line.providerFailure, programmeWord: t.programmeWord },
     {
+      gapOverlaps: (program, from, to) => store.gapOverlaps(program, from, to),
       stepWordsAt: (programs, at) => store.stepWordsAt(programs, at),
       stepHistoryBeganAt: (program) => store.stepHistoryBeganAt(program),
       firstMoveSince: (q) => store.firstMoveSince(q),
@@ -469,10 +478,14 @@ function programmeWordOf(store: UnattendedLaneCoord, program: string, args: Unat
 }
 
 /** The resumption half of a pass, for every bound coordinator and programme, after the judge wrote this pass's readings. In order:
- *  the fill, the later-unmeasured mark, the turn's start, the turn's end; each in its own try, warned by name, never thrown out of
- *  the pass. A coordinator with no session input this pass, or a marker that does not read, runs the first two only. */
+ *  the gap record (a judged pass that follows a span the lane did not observe writes that span, from `previous`, the programme's
+ *  previous judgement, so no turn is judged across it), the fill, the later-unmeasured mark, the turn's start, the turn's end; each
+ *  in its own try, warned by name, never thrown out of the pass. A coordinator with no session input this pass, or a marker that
+ *  does not read, runs the first three only. A programme with no bound coordinator is not visited, so it records no gap (it has no
+ *  turns to judge). */
 function resumptionPass(
-  store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, judgedFacts: ReadonlyMap<string, TicketFacts>, warn: (line: string) => void,
+  store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, judgedFacts: ReadonlyMap<string, TicketFacts>,
+  previous: ReadonlyMap<string, number | null>, warn: (line: string) => void,
 ): void {
   let bound: ReturnType<UnattendedLaneCoord['activeBoundProgrammesOf']>;
   try { bound = store.activeBoundProgrammesOf(); } catch (err) {
@@ -485,7 +498,11 @@ function resumptionPass(
         warn(`ccrc-server: the unattended lane's resumption ${what} failed for ${session} on ${program} (${err instanceof Error ? err.message : String(err)}) — the next stage still runs`);
       }
     };
-    guard('fill of first moves', () => fillFirstMoves(store, session, program));
+    guard('gap record', () => {
+      const gap = gapRowOf(previous.get(program) ?? null, args.now, args.gapMs);   // a programme not judged this pass has no entry: no gap
+      if (gap !== null) store.noteGap({ session, program, ...gap });
+    });
+    guard('fill of first moves', () => fillFirstMoves(store, session, program, args.now));
     // The programme's word is what the judge just wrote on its row, read the way a start reads it (`resumptionUnmeasured`).
     const read = programmeWordOf(store, program, args, (err) => warn(`ccrc-server: the unattended lane could not read the word of ${program} for the resumption measure (${err}) — its later stages wait`));
     if (read === null) continue;
@@ -515,9 +532,10 @@ export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCo
   const reads = passReadsOf(store, warn);
   const due: DueRung[] = [];
   const judgedFacts = new Map<string, TicketFacts>();
+  const previous = new Map<string, number | null>();   // each judged programme's previous `lastJudgedAt`, set once its judgement is written
   for (const program of subjects) {
     try {
-      judgeProgramme(deps, store, judged, args, reads, program, due, warn, judgedFacts);
+      judgeProgramme(deps, store, judged, args, reads, program, due, warn, judgedFacts, previous);
     } catch (err) {
       // Warned and counted unmeasured, named by the call that threw (§3.9: a broken reader is visible on the programme's record).
       const read = err instanceof ProgrammeReadFailed ? err.read : 'judgeProgramme';
@@ -525,7 +543,7 @@ export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCo
       try { store.countUnmeasured(program, read); } catch { /* the store itself is failing: the warning above stands */ }
     }
   }
-  resumptionPass(store, judged, args, judgedFacts, warn);
+  resumptionPass(store, judged, args, judgedFacts, previous, warn);
   for (const digest of unattendedDigest(due)) {
     try {
       // Live: the marks and the mail in one transaction (spec §6.3). Shadow: the marks, then the record-only line.

@@ -290,7 +290,7 @@ describe('the readers T5 and T6 build on', () => {
     const first = s.resumptionOf(COORD, 0)[0]!;
     expect(first).toEqual({
       id: expect.any(Number), session: COORD, program: P, kind: 'start', startKind: 'renewal', at: 10, untilAt: 40, readyCount: 1,
-      firstMoveAt: null, unmeasuredWhy: null, counted: null,
+      firstMoveAt: null, unmeasuredWhy: null, counted: null, settledAt: null,
     });
     expect(s.resumptionOf(COORD, 0).find((r) => r.kind === 'turn-end')!.counted).toBe(false);
   });
@@ -327,7 +327,7 @@ describe('the readers T5 and T6 build on', () => {
 
 // ── R2: turnEndCounts ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The real store's six readers, handed to the L1 rule as it will be by the lane. */
+/** The real store's six readers (`TurnEndReaders`), handed to the L1 rule as it will be by the lane. */
 const readersOf = (s: CoordStore): TurnEndReaders => ({
   gapOverlaps: (program, from, to) => s.gapOverlaps(program, from, to),
   stepWordsAt: (programs, at) => s.stepWordsAt(programs, at),
@@ -1643,9 +1643,9 @@ describe('R2: the lane records turn starts (scope rows) and turn ends (turn-end 
     expect(turnEndRows(w)).toHaveLength(1);
     expect(turnEndRows(w)[0]).toMatchObject({ counted: 0, unmeasuredWhy: 'no-history' });
     expect(turnEndRows(w)[0]!.at).toBeLessThan(T0);
-    // A turn read after the history began is judged as before: B's episode (opened by pass 0) is ready at 15 and nothing moved.
-    w.setIdle(COORD, min(20), { turnAt: min(15) });
-    await w.pass(20);
+    // A turn read after the history began is judged as before: B's episode (opened by pass 0) is ready at 15 and nothing moved. The
+    // passes run a minute apart: a longer silence is a gap, and a turn across it reads no-recent-pass (the F1 cases).
+    await runWith(w, 1, 20, { 20: () => w.setIdle(COORD, min(20), { turnAt: min(15) }) });
     expect(turnEndRows(w).find((r) => r.at === min(15))).toMatchObject({ counted: 1, unmeasuredWhy: null });
   });
 

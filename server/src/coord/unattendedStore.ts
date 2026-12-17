@@ -2,7 +2,7 @@
 // `2026-12-12-coordinator-unattended-work.md` Task U1-5): `coord_unattended_episodes` (Table 9, one row an episode),
 // `coord_unattended_programmes` (Table 9b, one row a subject programme) and `coord_unattended_step_words` (Table 9c, the history of
 // an episode's step-side word), since M2-3 `coord_start_scopes` (spec §13, the start scope record) and since A1-1
-// `coord_unattended_resumption` (spec §13, one row a start or a turn end). This file is the ONE writer of all five and the reader
+// `coord_unattended_resumption` (spec §13, one row a start, a turn end or a gap). This file is the ONE writer of all five and the reader
 // of the facts the lane, the floor, the count-readers and the wake ask of them; nothing else names the tables
 // (`single-definition/writers-map.test.ts`).
 //
@@ -311,23 +311,27 @@ export function newestCompactionScopeAt(db: DatabaseSync, session: string): numb
 
 // ── the resumption record (plan A1-1, spec §13): `coord_unattended_resumption` ─────────────────────────────────────────────
 
-const [START, TURN_END] = RESUMPTION_KINDS;
+const [START, TURN_END, GAP] = RESUMPTION_KINDS;
 /** The start kinds of the record, each read off the one builder's answer, never respelled here. */
 const COMPACTION_KIND = startKeyOf({ by: 'compaction', lineAt: 0 }).startKind;
+/** A gap row's `startKind` (its NOT NULL column holds some kind): the turn kind, the one a turn end carries. */
+const GAP_START_KIND = startKeyOf({ by: 'turn', turnAt: 0 }).startKind;
 /** R2's fallback scope is the newest row of a `turn` or a mint's kind: every start kind but a compaction's (a compaction opens no
  *  turn, ruling P2), derived from the map `moveScope.ts` keeps, so a new mint kind joins by itself. */
 const TURN_FALLBACK_KINDS: readonly StartKind[] = START_KINDS.filter((k) => k !== COMPACTION_KIND);
 
 /** One row of the record, typed. A start's `readyCount` is null on a bound-only row (which always carries a word); a turn end's
- *  `at` is its turn's start and its `untilAt` the line's stop; `counted` is a turn end's alone. */
+ *  `at` is its turn's start and its `untilAt` the line's stop; `counted` is a turn end's alone; a gap's `at` is the programme's
+ *  previous judgement and its `untilAt` the pass that found the gap (its `startKind` is the turn kind, which the column needs and
+ *  nothing reads); `settledAt` is a start's alone: the pass that found its span over with no move. */
 export interface ResumptionRow {
   readonly id: number; readonly session: string; readonly program: string; readonly kind: ResumptionKind; readonly startKind: StartKind;
   readonly at: number; readonly untilAt: number | null; readonly readyCount: number | null; readonly firstMoveAt: number | null;
-  readonly unmeasuredWhy: string | null; readonly counted: boolean | null;
+  readonly unmeasuredWhy: string | null; readonly counted: boolean | null; readonly settledAt: number | null;
 }
 interface ResumptionSql {
   id: number; session: string; program: string; kind: string; startKind: string; at: number; untilAt: number | null; readyCount: number | null;
-  firstMoveAt: number | null; unmeasuredWhy: string | null; counted: number | null;
+  firstMoveAt: number | null; unmeasuredWhy: string | null; counted: number | null; settledAt: number | null;
 }
 function resumptionRowOf(r: ResumptionSql): ResumptionRow {
   if (!isStartKind(r.startKind) || !(RESUMPTION_KINDS as readonly string[]).includes(r.kind)) {
@@ -336,6 +340,7 @@ function resumptionRowOf(r: ResumptionSql): ResumptionRow {
   return {
     id: r.id, session: r.session, program: r.program, kind: r.kind as ResumptionKind, startKind: r.startKind, at: r.at, untilAt: r.untilAt,
     readyCount: r.readyCount, firstMoveAt: r.firstMoveAt, unmeasuredWhy: r.unmeasuredWhy, counted: r.counted === null ? null : r.counted === 1,
+    settledAt: r.settledAt,
   };
 }
 
@@ -404,6 +409,35 @@ export function noteTurnEnd(db: DatabaseSync, r: TurnEndRow): boolean {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
   ).run(r.session, r.program, TURN_END, r.key.startKind, r.key.at, r.stopAt, r.unmeasuredWhy, r.counted ? 1 : 0).changes === 1;
 }
+/** What `noteGap` takes: a span of one programme the lane did not observe, `at` the programme's previous judgement and `untilAt`
+ *  the pass that found the gap, `unmeasuredWhy` its word (`unattended.ts#gapRowOf` decides all three). `session` is the coordinator
+ *  bound then. */
+export interface GapRow { readonly session: string; readonly program: string; readonly at: number; readonly untilAt: number; readonly unmeasuredWhy: string }
+/** One gap row, idempotent on (program, at): a second write of the same previous judgement keeps the first. A gap neither bounds
+ *  nor is bounded by a start row (every start-row statement here filters `kind`). Answers whether it wrote. */
+export function noteGap(db: DatabaseSync, r: GapRow): boolean {
+  return db.prepare(
+    `INSERT INTO coord_unattended_resumption (session, program, kind, startKind, at, untilAt, unmeasuredWhy) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO NOTHING`,
+  ).run(r.session, r.program, GAP, GAP_START_KIND, r.at, r.untilAt, r.unmeasuredWhy).changes === 1;
+}
+/** Does any gap row of the programme overlap the turn `[from, to]`? Strictly: a gap that ends at the turn's start, or begins at its
+ *  stop, left the turn observed. */
+export function gapOverlaps(db: DatabaseSync, program: string, from: number, to: number): boolean {
+  return db.prepare(`SELECT 1 AS hit FROM coord_unattended_resumption WHERE program = ? AND kind = '${GAP}' AND at < ? AND untilAt > ? LIMIT 1`)
+    .get(program, to, from) !== undefined;
+}
+/** A start row whose span is over and found no move: a compare-and-set of `settledAt` from null, on a row with no first move.
+ *  Answers whether it wrote. */
+export function noteSettled(db: DatabaseSync, id: number, at: number): boolean {
+  return db.prepare('UPDATE coord_unattended_resumption SET settledAt = ? WHERE id = ? AND kind = ? AND settledAt IS NULL AND firstMoveAt IS NULL')
+    .run(at, id, START).changes > 0;
+}
+/** Is the turn-end row of this session, programme and turn start recorded? The lane asks before judging a standing line again. */
+export function turnEndRecordedAt(db: DatabaseSync, session: string, program: string, at: number): boolean {
+  return db.prepare(`SELECT 1 AS hit FROM coord_unattended_resumption WHERE session = ? AND program = ? AND kind = '${TURN_END}' AND at = ?`)
+    .get(session, program, at) !== undefined;
+}
 /** R2's fallback scope key: the newest start scope row of the session and programme with `at` STRICTLY before `at` whose kind is
  *  `turn` or a mint's, or null. Strictly, so a turn's own row is never its fallback. */
 export function turnScopeFallbackOf(db: DatabaseSync, session: string, program: string, at: number): StartKey | null {
@@ -423,18 +457,19 @@ export function resumptionOf(db: DatabaseSync, session: string, since: number): 
 }
 /** The session's start rows with no next start yet (no `untilAt`), oldest first: the rows an unreadable journal may hide an end of. */
 export function openResumptionsOf(db: DatabaseSync, session: string): ResumptionRow[] {
-  return rowsOf(db.prepare('SELECT * FROM coord_unattended_resumption WHERE session = ? AND kind = ? AND untilAt IS NULL ORDER BY at, id').all(session, START));
+  return rowsOf(db.prepare(`SELECT * FROM coord_unattended_resumption WHERE session = ? AND kind = '${START}' AND untilAt IS NULL ORDER BY at, id`).all(session));
 }
-/** The session's start rows in one programme the lane still has a move to look for: no first move, no word, a count of 1 or more. */
+/** The session's start rows in one programme the lane still has a move to look for: no first move, no word, not settled, a count of
+ *  1 or more. (The hot reads here and below spell the kind as a literal, so SQLite can use the partial index that names it.) */
 export function resumptionsToFill(db: DatabaseSync, session: string, program: string): ResumptionRow[] {
   return rowsOf(db.prepare(
-    `SELECT * FROM coord_unattended_resumption WHERE session = ? AND program = ? AND kind = ? AND firstMoveAt IS NULL
-       AND unmeasuredWhy IS NULL AND readyCount >= 1 ORDER BY at, id`,
-  ).all(session, program, START));
+    `SELECT * FROM coord_unattended_resumption WHERE session = ? AND program = ? AND kind = '${START}' AND firstMoveAt IS NULL
+       AND unmeasuredWhy IS NULL AND settledAt IS NULL AND readyCount >= 1 ORDER BY at, id`,
+  ).all(session, program));
 }
 /** The compaction cursor of the resumption rows (ruling P3): the newest `at` among the session's compaction start rows, or null. */
 export function newestCompactionResumptionAt(db: DatabaseSync, session: string): number | null {
-  const r = db.prepare('SELECT MAX(at) AS at FROM coord_unattended_resumption WHERE session = ? AND kind = ? AND startKind = ?')
-    .get(session, START, COMPACTION_KIND) as { at: number | null };
+  const r = db.prepare(`SELECT MAX(at) AS at FROM coord_unattended_resumption WHERE session = ? AND kind = '${START}' AND startKind = ?`)
+    .get(session, COMPACTION_KIND) as { at: number | null };
   return r.at;
 }

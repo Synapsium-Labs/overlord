@@ -5951,20 +5951,28 @@ export const MIGRATIONS: readonly string[] = [
   // ── 189: user_version 188 -> 189 ──────────────────────────────────────────
   // Coordinator unattended work, A1 (spec 2026-12-12 §13): the resumption record. One row a start of a coordinator in one bound
   // programme (`kind` start: its start kind and time, the ready count recorded then, the session's next start `untilAt`, the first
-  // move's time and the word that says it cannot be measured) or a turn end (`kind` turn-end: `at` the turn's start, `untilAt` its
-  // stop, `counted`). No scope column: each row reads its scope from `coord_start_scopes` by its own key. Two partial unique indexes
-  // are the keys: a start on (session, program, startKind, at), a turn end on (session, program, at). ONE writer module,
-  // `unattendedStore.ts`. No CHECK. ONE NEW TABLE AND ITS INDEXES: an older build opening a file at this `user_version` takes
-  // `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE
-  // before merge (it must print 188 before this entry is counted):
+  // move's time and the word that says it cannot be measured; `settledAt`: the first pass past its `untilAt` that found no move, after
+  // which the row is never asked again), a turn end (`kind` turn-end: `at` the turn's start, `untilAt` its stop, `counted`), or a
+  // gap (`kind` gap: a span the lane did not observe, `at` the programme's previous judgement and `untilAt` the pass that found it,
+  // `unmeasuredWhy` the word; no turn is judged across it). No scope column: each row reads its scope from `coord_start_scopes` by
+  // its own key. Three partial unique indexes are the keys: a start on (session, program, startKind, at), a turn end on (session,
+  // program, at), a gap on (program, at); the other partial indexes serve the hot reads (the fill list, the open rows, the
+  // compaction cursor). ONE writer module, `unattendedStore.ts`. No CHECK. ONE NEW TABLE AND ITS INDEXES: an older build opening a
+  // file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead); whoever lands
+  // later renumbers; RE-MEASURE before merge (it must print 188 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE coord_unattended_resumption (
     id INTEGER PRIMARY KEY, session TEXT NOT NULL, program TEXT NOT NULL, kind TEXT NOT NULL, startKind TEXT NOT NULL, at INTEGER NOT NULL,
-    untilAt INTEGER, readyCount INTEGER, firstMoveAt INTEGER, unmeasuredWhy TEXT, counted INTEGER);
+    untilAt INTEGER, readyCount INTEGER, firstMoveAt INTEGER, unmeasuredWhy TEXT, counted INTEGER, settledAt INTEGER);
   CREATE UNIQUE INDEX coord_unattended_resumption_start ON coord_unattended_resumption (session, program, startKind, at) WHERE kind = 'start';
   CREATE UNIQUE INDEX coord_unattended_resumption_turn ON coord_unattended_resumption (session, program, at) WHERE kind = 'turn-end';
+  CREATE UNIQUE INDEX coord_unattended_resumption_gap ON coord_unattended_resumption (program, at) WHERE kind = 'gap';
   CREATE INDEX coord_unattended_resumption_at ON coord_unattended_resumption (session, at);
+  CREATE INDEX coord_unattended_resumption_fill ON coord_unattended_resumption (session, program, at)
+    WHERE kind = 'start' AND firstMoveAt IS NULL AND unmeasuredWhy IS NULL AND settledAt IS NULL;
+  CREATE INDEX coord_unattended_resumption_open ON coord_unattended_resumption (session, at) WHERE kind = 'start' AND untilAt IS NULL;
+  CREATE INDEX coord_unattended_resumption_cursor ON coord_unattended_resumption (session, startKind, at) WHERE kind = 'start';
   `,
 ];
 
