@@ -524,7 +524,7 @@ run's (claim 11158) and are not edited.
 
 ## Deviations found
 
-- **D-9876**. Wave 229 drew Instrument's crumb whole at every width
+- **D-9876** — the session title keeps a floor of its row, and a long project name gives way below it. Wave 229 drew Instrument's crumb whole at every width
   (`.chat-title > *` never shrinks; D-5545's `.chat-crumb` rule), so a project name of 59 characters at 390 left the title
   0 px, focusable and drawn as nothing (review 4838 G6, F4). Now the title keeps a floor of its row: the crumb is whole
   wherever the title's row leaves the title at least 5rem less the separator and its gaps (62.98 px), and gives way, cut
