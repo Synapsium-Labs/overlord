@@ -72,6 +72,11 @@ interface Site { file: string; line: number; name: string; guarded: boolean }
 // /api/coord/caps` is the first and only writer (D-1240/D-1164).
 const TARGETS = new Set(['dispatchRun', 'closeRun', 'coord.setCaps']);
 const GUARD = 'coordMutex.run';
+// Settings S3 (Task 2): the caps door's read-modify-write moved into `coordSettingActs.ts#applyCaps`, which takes the hold
+// through its `serial` dep (`deps.serial(...)`) because an act has no `coordMutex` of its own. That spelling is a guard in THAT
+// file only, and the wiring test below holds that the one place `serial` is bound, `routes.ts`, binds it to `coordMutex.run`.
+const SERIAL_GUARD = 'deps.serial';
+const SERIAL_GUARD_FILE = path.join('coord', 'coordSettingActs.ts');
 
 /** Index of the `)` matching the `(` at `open`, by plain depth counting —
  *  correct here because `code` has already had every comment and string/
@@ -130,7 +135,7 @@ function scanMutexCallSites(text: string, file: string, isTarget: (head: string)
         if (!isDeclaration) {
           sites.push({
             file, line: lineOf(i), name: head,
-            guarded: openers.some((o) => o === GUARD),
+            guarded: openers.some((o) => o === GUARD || (o === SERIAL_GUARD && file === SERIAL_GUARD_FILE)),
           });
         }
       }
@@ -225,6 +230,27 @@ describe('D-46: dispatchRun/closeRun are never invoked outside CoordMutex', () =
       expect(ALL_SITES.some((s) => s.name === t), `no call site found for target ${t}`).toBe(true);
     }
     expect(ALL_SITES.filter((s) => !s.guarded).map(show)).toEqual([]);
+  });
+
+  it('settings S3: the act\'s `deps.serial` guard is only as good as its one binding, which is coordMutex.run', () => {
+    // The guard spelling is honoured in one file, and only because every `serial:` the server binds for it is the lock itself.
+    // The act's deps are built in ONE place, `routes.ts`'s `settingActDeps`; no other file builds `CoordSettingActDeps`.
+    const builders = tsFilesUnder(srcRoot).sort()
+      .filter((f) => /\bconst settingActDeps\b/.test(blankCommentsAndStrings(readFileSync(f, 'utf8')))).map((f) => path.relative(srcRoot, f));
+    expect(builders, 'the act\'s deps are built somewhere else').toEqual([path.join('coord', 'routes.ts')]);
+    const routes = blankCommentsAndStrings(readFileSync(path.join(srcRoot, 'coord', 'routes.ts'), 'utf8'));
+    const at = routes.indexOf('const settingActDeps');
+    const built = routes.slice(at, routes.indexOf('\n  });', at));
+    expect(built, 'the act\'s serialiser is no longer bound to coordMutex.run').toMatch(/\bserial:\s*\(fn\)\s*=>\s*coordMutex\.run\(fn\)/);
+    const setCapsSites = ALL_SITES.filter((s) => s.name === 'coord.setCaps');
+    expect(setCapsSites.map((s) => s.file), 'a caps write outside the one act').toEqual([SERIAL_GUARD_FILE]);
+    // The guard is not honoured for any other target outside the lock in that file.
+    const unlocked = scanMutexCallSites("export const f = () => dispatchRun(deps, id, brief);\n", 'other.ts');
+    expect(unlocked.map((s) => s.guarded)).toEqual([false]);
+    const viaSerialElsewhere = scanMutexCallSites("export const f = () => deps.serial(async () => dispatchRun(deps, id, brief));\n", 'other.ts');
+    expect(viaSerialElsewhere.map((s) => s.guarded), 'deps.serial guards only in the caps act\'s file').toEqual([false]);
+    const viaSerialHere = scanMutexCallSites("export const f = () => deps.serial(async () => coord.setCaps(c, 1));\n", SERIAL_GUARD_FILE);
+    expect(viaSerialHere.map((s) => s.guarded)).toEqual([true]);
   });
 });
 

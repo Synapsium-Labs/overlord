@@ -2779,7 +2779,7 @@ export function registerCoordRoutes(
   // set of deps for both, built here from what these routes already read. The delegation adopt act takes the part of it that
   // needs no coordination store, so a server built without one still runs that door.
   const delegationActDeps: DelegationAdoptActDeps = {
-    notice, io: deps.io, registryDir: deps.cfg.registryDir, runCcd: (argv) => deps.runCcd(argv), fleetState: () => deps.fleetState,
+    notice, io: deps.io, registryDir: deps.cfg.registryDir, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
     delegationHealth: () => { const h = watcher?.currentDelegationHealth(); return h === undefined ? null : delegationAdoptionHealthOf(h); },
   };
   const settingActDeps = (coord: NonNullable<Deps['coord']>): CoordSettingActDeps => ({
@@ -2850,7 +2850,7 @@ export function registerCoordRoutes(
     if (r.kind === 'retired') return reply.code(200).send({ ok: true, ...(await capsViewMeasured(coord)) });
     if (r.kind === 'refused') return reply.code(400).send({ ok: false, error: 'bad-request', detail: r.detail });
     // A stop is the settings writer's guard, which this door passes none of.
-    if (r.kind === 'stopped') throw new Error(`caps write stopped with no guard: ${r.stop.kind}`);
+    if (r.kind === 'guard-stopped') throw new Error(`caps write stopped with no guard: ${r.stop.kind}`);
     // D-8792 (review 2875 F1): the worker readings are taken after the lock is released, never inside it.
     return reply.code(200).send({ ok: true, ...(await capsViewMeasured(coord, r.view)) });
   });
