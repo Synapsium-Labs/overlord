@@ -415,9 +415,9 @@ async function lineColumn(page: Page): Promise<LineColumn> {
     const at = Math.min(s, maxScroll);
     const scrollTop = await scrollTo(page, at);
     const g = await geometry(page);
-    // Off its top the timeline fades its top FADE_PX by design (desktop polish wave 269); steps overlap by 40 px, less that
-    // band, so what the band hides was read unfaded by the step before, with at least 28 px of overlap to spare, and the
-    // read starts under it.
+    // Off its top the timeline fades its top FADE_PX by design (desktop polish wave 269); steps overlap by at least 40 px, so
+    // after the 12 px band 28 px or more remain: what the band hides was read unfaded by the step before, and the read starts
+    // under it.
     const y0 = 2 * Math.ceil((g.clientTop + (scrollTop > 0 ? FADE_PX : 0)) / 2);
     const rows = await readRows(page, geo, { scrollTop, clientTop: g.clientTop }, y0, Math.floor(g.clientTop + g.clientH - y0));
     // A content row seen by two steps keeps the lower of its two readings.
@@ -671,9 +671,11 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           const sheetBody = el.querySelector('.sheet-body')!;
           return {
             newest: within(last, timeline.getBoundingClientRect()) && within(last, body),
-            // `checkVisibility()`: a title hidden by `display`, `visibility` or `content-visibility` keeps a box that
-            // lies within the body, which a box read alone would call in view (wave 269, F16b).
-            title: titleEl.checkVisibility() && title.height > 0 && within(title, body),
+            // `checkVisibility` with both options: a title hidden by `display`, `visibility` (or `content-visibility`) or made
+            // transparent by `opacity` keeps a box that lies within the body, which a box read alone would call in view, and
+            // the bare call catches `display` only (measured: it answers true for `visibility:hidden`, `opacity:0` and
+            // `content-visibility:hidden`). Wave 269, F16b.
+            title: titleEl.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && title.height > 0 && within(title, body),
             scrolled: timeline.scrollTop,
             overflows: timeline.scrollHeight > timeline.clientHeight + 1,
             bodyOverflow: sheetBody.scrollHeight - sheetBody.clientHeight,
@@ -790,7 +792,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           const box = body.getBoundingClientRect();
           return {
             body: body.scrollHeight - body.clientHeight, timeline: timeline.scrollHeight - timeline.clientHeight,
-            title: titleEl.checkVisibility() && title.height > 0 && title.top >= box.top - 1 && title.bottom <= box.bottom + 1,
+            title: titleEl.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && title.height > 0 && title.top >= box.top - 1 && title.bottom <= box.bottom + 1,
           };
         });
         expect({ body: seen.body, timeline: seen.timeline }, 'neither the sheet nor the timeline has anything to scroll').toEqual({ body: 0, timeline: 0 });
