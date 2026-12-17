@@ -164,10 +164,9 @@ Proposed for the fold: a heading of their own after §17.5, "The absorb before l
 - A real touch laptop (touch at a desk was emulated).
 - The scratch re-measure at the tip at 360 (above: the browser cases hold that width).
 
-Carried (the final review's minors, none needed before merge): no case pins that a `.wl` without a `.wl-head` (a
-programme's, an epic's or an upkeep's root, the item route's wrappers) keeps 72rem in Refined from 1600, so a mutant dropping
-the hook's `:has(> .wl-head)` is caught by none; the Instrument above-1440 case reads the cap and the left edge, not the
-right; and the padding probe's helper has a second ancestor check that cannot fire and an unchecked `closest()`.
+Carried (the final review's minors, none needed before merge): the Instrument above-1440 case reads the cap and the left
+edge, not the right. Two more minors were carried here at the first push, and fix round 1 closed both (§10): the hook's
+`:has(> .wl-head)` had no case, and the padding helper had an ancestor check that cannot fire and an unchecked `closest()`.
 
 ## 8. Deviations
 
@@ -188,3 +187,31 @@ needed.
   used the edit tools.
 - Ledger-Edit: not needed. This note is new in this pull request, and no existing file under the programme notes folder or
   the plans folder is edited.
+
+## 10. Fix round 1 (review 6235, call 6143)
+
+Review 6235 read the branch at fc832ce593. It found two important gaps, F1 and F2, both in the test file, and four advisory
+points, F3 to F6. Each new or changed case below was written against its mutant: first it was shown that the mutant passed
+(or that no case existed), then the mutant was run red, then restored and run green. The mutants were made with the edit
+tools and restored; none is committed.
+
+| Finding | Case | Mutant | Before the fix | Red with the fix | Green after the restore |
+|---|---|---|---|---|---|
+| F1 | the padding probe's copy of each control drops the two classes its call sites add (`wi-back`, `wi-step`), so it carries the Button's own classes alone; the run pages' Back (360, 390, both skins) and the desk item strip's Back, Previous and Next (1280, 1440, both skins) | S2: `.wi-back { gap: var(--sp-1); padding-inline: var(--sp-2); }`, unlayered, at the end of `ledgers.css` | 8 of 8 passed: the copy wore `wi-back` and took the same 8 | 8 red (4 run strip, 4 desk strip): "against its clone's own 12: expected [ 8, 8 ] to deeply equal [ 12, 12 ]" | 8 pass |
+| F1 | the same run-strip cases | M5d, as in §4: the Button's `fit` size `px-4` in the design system, with `.rd-strip .wi-back { padding-inline: var(--sp-3) }` | red, as in §4 | still red, 4 (the run strip; the desk family, which the `.rd-strip` rule never reaches, passes): "against its clone's own 16: expected [ 12, 12 ] to deeply equal [ 16, 16 ]" | 4 pass; the design system's folder clean |
+| F2 | Refined, 1600 and 1920, both themes (4 cases): a programme's held Waiting list (`/programmes/prog-b/waiting`, a `.wl` inside the programme's own `.wl.pv`) is drawn, has no `.wl-head` of its own, and its max-width is 72rem as the document computes it | M-F2: the hook `.ref-frame .wl:has(> .wl-head)` widened to `.ref-frame .wl` | no case | 4 red: "the held list's max-width against 72rem: expected '1120px' to be '1152px'" | the describe's 12 pass |
+
+- F4: the comment over the one-reading-column rule in `ledgers.css` now says that the unscoped Waiting on you list in
+  Refined at a desk takes `--page-max-wide`; every other list keeps 72rem. Only the comment changed.
+- F5: `controlPads` no longer has the ancestor check that could not fire. A control outside any strip now throws the helper's
+  own message, naming its selector, instead of a TypeError. The doc comment says what the helper reads and its two throws:
+  that message, and the check that the strip's parent is not itself inside a strip.
+- The whole browser file was run alone at the round's head: 119 of 119 (115, plus F2's 4), in 538 s. The `pwa` typecheck is
+  clean; it waited 1047 s in the queue for a heavy slot. One startup flake ("No test files found") was retried once.
+
+Carried to the programme's closeout, unchanged this round:
+
+- F3: three declarations the refactor moved have no case. They are `.wi-back-name`'s `overflow-wrap` and `text-align`,
+  `.wi-nav .wi-step`'s gap, and the phone sticky strips' `z-index`. They had no case on main either.
+- F6: the head commit's plan edit went beyond the Deviations found section, because it swapped the deviation placeholder
+  for D-9883 on two more lines. Also, the amendment commit's message names call 6043, whose text is not in the tree.
