@@ -238,17 +238,17 @@ describe('the on-or-off writer', () => {
   });
 
   it('a registry that cannot be listed after the verb ran is unmeasured, never "on"', async () => {
-    const t = rig({ unlistableFrom: 3 });
+    const t = rig({ unlistableFrom: 2 });
     const r = await writerOf(t.writers, ENABLED).write(change(ENABLED, null, false), ACTOR);
     expect(r).toMatchObject({ kind: 'unmeasured' });
     expect((r as { why: string }).why).toContain('could not be listed');
     expect(t.calls.map((c) => c.sub)).toEqual(['disable']);
   });
 
-  it('lists the registry three times for a write: the writer\'s moved check, the act\'s own for its guard, then the proof', async () => {
+  it('lists the registry twice for a write: the act\'s own for its guard, then the proof', async () => {
     const t = rig();
     expect(await writerOf(t.writers, ENABLED).write(change(ENABLED, null, false), ACTOR)).toEqual({ kind: 'applied' });
-    expect(t.listed.n).toBe(3);
+    expect(t.listed.n).toBe(2);
   });
 
   it('the live state is not the change\'s from: moved, and no op runs', async () => {
@@ -264,12 +264,12 @@ describe('the on-or-off writer', () => {
     expect(t.calls).toEqual([]);
   });
 
-  it('a state that changes between the writer\'s read and the act\'s own listing is moved, and the op never runs (the guard asks that listing)', async () => {
-    const t = rig({ beforeList: (n, h) => { if (n === 2) h.disabled.add('lane-a'); } });
+  it('a state that changes as the act lists is moved, and the op never runs (the guard asks that listing)', async () => {
+    const t = rig({ beforeList: (n, h) => { if (n === 1) h.disabled.add('lane-a'); } });
     expect(await writerOf(t.writers, ENABLED).write(change(ENABLED, null, false), ACTOR)).toMatchObject({ kind: 'moved' });
     expect(t.calls).toEqual([]);
     expect(t.rows).toEqual([]);
-    expect(t.listed.n).toBe(2);
+    expect(t.listed.n).toBe(1);
   });
 
   it('an unlistable registry is unmeasured, and no op runs', async () => {

@@ -200,18 +200,16 @@ function enabledWriter(deps: AccountSettingWriterDeps): SettingWriter {
       const lane = deps.laneOf(id!)!;
       const by = accountActorOf(actor);
       if (by === null) return { kind: 'unmeasured', why: NOT_GATE_OPERATOR };
-      // The moved check on a fresh listing; the act lists again and asks the guard on ITS listing, right before the op.
-      const decide = (before: AccountEnabledNow): AccountWriteDecision<{ readonly enable: boolean }> =>
-        decideAccountEnabledWrite(c.from, to, before);
-      const d = decide(enabledNowOf(await deps.io.readdirMeasured(deps.cfg.registryDir), id!));
-      if (d.kind !== 'write') return d;
+      // The act lists the registry once and asks the guard on that listing, right before the op: the guard decides moved,
+      // unchanged and unmeasured from it (`decideAccountEnabledWrite`), so no earlier listing of the writer's own can go stale.
+      const enable = body.enable;
       const r = await applyAccountSwitch(
-        { ...deps, registryDir: deps.cfg.registryDir }, d.write.enable ? 'enable' : 'disable', id!, lane, by,
-        (before) => { const g = decide(before); return g.kind === 'write' ? null : g; },
+        { ...deps, registryDir: deps.cfg.registryDir }, enable ? 'enable' : 'disable', id!, lane, by,
+        (before) => { const g = decideAccountEnabledWrite(c.from, to, before); return g.kind === 'write' ? null : g; },
       );
       if ('guarded' in r) return r.guarded;
       if (r.outcome.kind === 'refuse') return writeResultOfRefusal(r.outcome);
-      const requested: AccountEnabledNow = d.write.enable ? 'on' : 'off';
+      const requested: AccountEnabledNow = enable ? 'on' : 'off';
       const after = enabledNowOf(await deps.io.readdirMeasured(deps.cfg.registryDir), id!);
       if (after === requested) return { kind: 'applied' };
       return { kind: 'unmeasured', why: after === 'unmeasured'
