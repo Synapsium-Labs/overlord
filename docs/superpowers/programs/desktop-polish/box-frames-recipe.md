@@ -1840,14 +1840,15 @@ by the coordinator's ruling, with one follow-up for both, to be closed before th
   `main` and this code keep the whole field (the bare edge control is refused `masked`: the whole-frame mask crosses the
   newline, a card's border blocks it). A context row ending in a decoration character at the edge is kept the same way.
   Unmeasured: whether the server's live masker catches the stored value by its bytes. Closing it changes how a chain is
-  joined (a short upper row).
+  joined (a short upper row). Closed by wave 267: see `frames-straddle-short-row-card-tail.md`.
 - **N2, a lone path component after a cut-short head, on the card arm.** `PATH_LIKE`'s cut-short alternative ends AT the
   slash and its other alternatives need two ASCII components, so a one-component tail after `~/`, `…/` or `.../`, or a
   non-ASCII first component after `/home/`, never matches across the break. The edge arm refuses those rows by the
   full-width rule; the card arm has no such rule. Card rows `│ xxxxxxxxx see opus 4 ~/ │` then `│ annlee rest │`, at 40
   and 80 columns, are kept by `main` and here with `‹working directory›` stored over `annlee rest`; `…/` and `.../` the
   same, and `opus 4 /home/` over `Žofie rest`. The closure lens's independent oracle found 337 such frames in 100,000,
-  all carded, all kept by `main` too. Closing it changes what the path shape matches.
+  all carded, all kept by `main` too. Closing it changes what the path shape matches. Closed by wave 267: see
+  `frames-straddle-short-row-card-tail.md`.
 
 **Stated facts** (review 4448's W3 and W4). The chain is read with one gap reading (nothing, or one space) for every break
 of a chain at once, so a chain with a word break and a hard break is never joined as drawn; the same bound as
@@ -1937,16 +1938,20 @@ else built.
   A case now pins the whole chain, at 20 columns: `xxxxxxxxxx opus 4 qu`, a replaced row at the edge; the full stored row
   `ill-harbour-north-wi`; then `nd rest`, with a stand-in matcher that hits only the whole invented name
   `quill-harbour-north-wind`. No two rows beside one break hold it. Refused `private-name` here; `main`, the first push
-  and the pairs mutant keep it with the middle row and the tail stored (the reviewer's measure). The committed canary
-  cannot make the same case at 20 columns: the matcher joins its three tokens through one joiner each, so a full
-  twenty-cell middle row cannot hold a piece of it with its tail in a third row (measured on the matcher: the canary with
-  two spaces, or fifteen spaces, hyphens, underscores or dots, between its second and third pieces is not hit).
+  and the pairs mutant keep it with the middle row and the tail stored (the reviewer's measure). On the edge arm
+  with ASCII joiners, the committed canary cannot make the same case at 20 columns: the matcher joins its three tokens
+  through one joiner each, so a full twenty-cell middle row cannot hold a piece of it with its tail in a third row
+  (measured on the matcher: the canary with two spaces, or fifteen spaces, hyphens, underscores or dots, between its
+  second and third pieces is not hit). The card arm makes it, and so does a fullwidth form on the edge arm (review
+  4460's F1): the canary split four, five and three over three card rows at 20 columns is a case since wave 267, refused
+  `private-name` here and on `main`.
 - **N1 and N2** are stated limits in 12.8, in the reviewer's terms, with their frames and the closure lens's count; the
   coordinator files one follow-up for both, to be closed before the next capture runs.
 - **Words.** W1: 12.1 and 12.6 say their figures are the first push's and point at 12.8's. W2: 12.8's A7 bullet names
   the refusal-word moves on frames `main` already refuses, with the reviewer's counts. W3 and W4: 12.8's stated facts.
   W5: the suite's comment on the fix-round block says the F3 canary case was refused by the first push already and is a
-  pin. W6: 12.8's limits and the reducer's comment say what 14.2% is: form (a)'s total against `main`, not the blanket
+  pin, and names the `opus 4 /home/ann` over `lee rest` frame beside it as a second such pin (review 4460's F2, wave
+  267). W6: 12.8's limits and the reducer's comment say what 14.2% is: form (a)'s total against `main`, not the blanket
   test's own price.
 - **The version** does not move: no probe answer moves (a case and words only). `54dae84fff679153`, as 12.8.
 - **Red first.** The case against this round's reducer with the pairs mutant (L-matcherPairs: the matcher read over
