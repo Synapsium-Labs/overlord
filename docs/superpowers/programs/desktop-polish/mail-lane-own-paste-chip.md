@@ -173,13 +173,12 @@ typed it, the in-call chip proof (`ownPasteChip`) already submits it. A leftover
 and given back, never cleared, so the person sees the lane's old chip in their box, and Enter on it sends a duplicate
 nudge. That is harmless. Rewording the line for long ids is not this wave's work.
 
-## Deviations found
+## The deviation
 
-- **D-TBD-no-shape-residue-clear**: the departure from the robust-mail-delivery spec's section 2.2, which let the mail
-  lane clear a paste chip or a `ccrc-mail` fence on a delivery with a prior attempt. Reason:
-  - Since D-5912 the stash stops a draft from wedging delivery, which was the clear's reason.
-  - The lane cannot draw either shape: its lines stay at or under the collapse floor up to an 80-character id and never
-    open with the fence, which is now pinned. So the shape proves nothing about who typed it, and a person's own paste
-    was the one thing it could clear.
-
-  The coordinator issues the number at wave-done.
+This wave departs from the robust-mail-delivery spec's section 2.2, which let the mail lane clear a paste chip or a
+`ccrc-mail` fence on a delivery with a prior attempt. The departure is D-9875, defined in the Deviations found section
+of the plan, `docs/superpowers/plans/2026-12-16-mail-lane-own-paste-chip.md`. In short:
+- Since D-5912 the stash stops a draft from wedging delivery, which was the clear's reason.
+- The lane cannot draw either shape: its lines stay at or under the collapse floor up to an 80-character id and never
+  open with the fence, which is now pinned. So the shape proves nothing about who typed it, and a person's own paste
+  was the one thing it could clear.

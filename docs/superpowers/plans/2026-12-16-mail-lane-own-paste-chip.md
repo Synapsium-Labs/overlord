@@ -162,7 +162,7 @@ Call 6046 point 2 and call 6051 point 1: every case whose meaning changes is rew
     - `specs/2026-08-14-fleet-robustness-design.md`
     - `specs/2026-10-20-mail-and-run-truth-draft-never-blocks-rejected-m-design.md`
 
-    The departure reaches the ledger through the task note's D-TBD.
+    The departure reaches the ledger as D-9875, defined below and cited in the task note.
 - [ ] **Step 5: Commit** the two source files and five test files: `fix(mail): never clear a paste chip or fence the lane cannot prove it typed (desktop polish wave 266)`.
 
 ### Task 3: The floor guard (call 6046 point 3, calls 6048 and 6051), one commit
@@ -223,7 +223,7 @@ Each mutant is applied with the Edit tool, run, reverted with the Edit tool, and
   - Two records from call 6051:
     - Wave 257's tall-box anchor case (c) guarded against the shape clear firing on a misread past chip. After the removal it is green either way, through `box-unreadable`.
     - The known limit's consequence: at an id of 81 or more characters, a leftover nudge chip is stashed and given back, so the person sees the lane's old chip, and Enter on it sends a duplicate nudge. This is harmless.
-  - D-TBD-no-shape-residue-clear with its reason.
+  - D-9875 with its reason.
   - Public repository: no private names, hosts, paths or tracker ids.
 - [ ] **Commit**: `docs(desktop-polish): wave 266 task note, the mail lane's own paste chip`.
 
@@ -254,8 +254,8 @@ The plan and the task note are already held (claim 11188). The mutants touch `sh
 
 ## Deviations found
 
-- **D-TBD-no-shape-residue-clear**: the departure from robust-mail-delivery spec §2.2, which let the mail lane clear a paste chip or a `ccrc-mail` fence on a delivery with a prior attempt. Reason:
+- **D-9875**: the departure from robust-mail-delivery spec §2.2, which let the mail lane clear a paste chip or a `ccrc-mail` fence on a delivery with a prior attempt. Reason:
   - Since D-5912 the stash stops a draft from wedging delivery, which was the clear's reason.
   - The lane cannot draw either shape: its lines stay at or under the collapse floor up to an 80-character id and never open with the fence, which is now pinned. So the shape proves nothing about who typed it, and a person's own paste was the one thing it could clear.
 
-  The coordinator issues the number at wave-done.
+  The coordinator issued the number before the wave-done.
