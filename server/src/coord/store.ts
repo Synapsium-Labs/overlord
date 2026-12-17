@@ -5130,11 +5130,12 @@ export class CoordStore {
    *  `claimedBy` is not evidence of coordinating anything live.
    *
    *  Synchronous, like every other read on this store — its synchrony is a
-   *  stated concurrency invariant, not an oversight to be wrapped. */
+   *  stated concurrency invariant, not an oversight to be wrapped. Ordered by each claimant's first run (D-9885): with
+   *  `runs_by_claimed` a bare DISTINCT walks the index and answers alphabetically, so the order is stated, not planned. */
   openCoordinatorIds(): string[] {
     return (this.db.prepare(
-      'SELECT DISTINCT claimedBy FROM runs ' +
-      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL}`,
+      'SELECT claimedBy FROM runs ' +
+      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL} GROUP BY claimedBy ORDER BY MIN(rowid)`,
     ).all() as { claimedBy: string }[]).map((r) => r.claimedBy);
   }
 
