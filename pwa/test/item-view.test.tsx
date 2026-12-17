@@ -515,6 +515,8 @@ describe('the recommendation on a decide item (plan PL9; spec §3.2, D24)', () =
       const names = ['Library first', 'Keep the order Recommended', 'Split the wave', 'Your own answer'];
       expect(screen.getAllByRole('radio')).toHaveLength(names.length);
       for (const n of names) expect(screen.getByRole('radio', { name: n })).toBeTruthy();
+      // Fix round 1 (F8): the order is pinned too: the options as written, the recommended one saying so, then "Your own answer".
+      screen.getAllByRole('radio').forEach((r, i) => expect(r).toHaveAccessibleName(names[i]!));
     });
   }
 

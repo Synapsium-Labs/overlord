@@ -36,14 +36,35 @@ const LONG_AFTER = 'é'.repeat(2100) + ' ' + AFTER;
 const httpsOnly = (t: string): readonly TextLinkRun[] =>
   (/^https:\/\/\S+$/.test(t) ? [{ kind: 'link', text: t, href: t, external: true }] : [{ kind: 'text', text: t }]);
 
+/** Fix round 1 (F1): a splitter that finds an `https` address INSIDE a prose run (text / link / text), as an item's `linkRuns`
+ *  does. `httpsOnly` links a whole-node address only, so it cannot tell a link step that runs before the raw-HTML step from
+ *  one that runs after it. */
+const addressesInProse = (t: string): readonly TextLinkRun[] => {
+  const runs: TextLinkRun[] = [];
+  let at = 0;
+  for (const m of t.matchAll(/https:\/\/[^\s<]+/g)) {
+    if (m.index > at) runs.push({ kind: 'text', text: t.slice(at, m.index) });
+    runs.push({ kind: 'link', text: m[0], href: m[0], external: true });
+    at = m.index + m[0].length;
+  }
+  if (at < t.length) runs.push({ kind: 'text', text: t.slice(at) });
+  return runs.length === 0 ? [{ kind: 'text', text: t }] : runs;
+};
+
+/** Fix round 1 (F4b): marks EVERY address it is handed as a link, whatever its scheme, so only the url transform stands
+ *  between a `javascript:` address and an anchor (`httpsOnly` refuses it by itself and so hides a missing transform). */
+const everyAddress = (t: string): readonly TextLinkRun[] =>
+  (/^[a-z]+:/i.test(t) ? [{ kind: 'link', text: t, href: t, external: true }] : [{ kind: 'text', text: t }]);
+
 interface Drawn { readonly container: HTMLElement; readonly box: HTMLElement; readonly probe: HTMLElement; readonly twin: HTMLElement | null }
 
 /** The item's text in a box of its own, with the probe the twin describes beside it. */
 function drawTwin(
   text: string,
   extra: { links?: (t: string) => readonly TextLinkRun[]; parser?: MarkdownParser; twin?: boolean } = {},
-): Drawn & { readonly rerender: (next: string) => void } {
-  const { twin = true, ...rest } = extra;
+): Drawn & { readonly rerender: (next: string, over?: { links?: (t: string) => readonly TextLinkRun[] }) => void } {
+  const { twin = true, ...first } = extra;
+  let rest: typeof first = first;
   const tree = (t: string) => withSyncHighlight(
     <>
       <div role="group" aria-label="g" aria-describedby="d" />
@@ -60,7 +81,14 @@ function drawTwin(
       twin: container.querySelector('#d'),
     };
   };
-  return { ...get(), rerender: (next) => r.rerender(tree(next)) };
+  return {
+    ...get(),
+    rerender: (next, over) => {
+      // Fix round 1 (F3): a rerender may hand the text a different splitter (a stable reference, as the prop asks).
+      if (over !== undefined) rest = { ...rest, ...over };
+      r.rerender(tree(next));
+    },
+  };
 }
 
 /** The probe's description is exactly `words` (jest-dom's matcher, as `setup.ts` loads it) and says none of the bar's words. */
@@ -102,7 +130,8 @@ describe('the twin draws a fenced block as its code only', () => {
 
 describe('the visible drawing is unchanged by the twin', () => {
   // Each sample is drawn with the splitter, except the ones named `(no splitter)`.
-  const SAMPLES: readonly (readonly [string, string])[] = [
+  // A third member `'inProse'` draws the sample with `addressesInProse` instead of `httpsOnly`.
+  const SAMPLES: readonly (readonly [string, string] | readonly [string, string, 'inProse'])[] = [
     ['raw html inside a list item', '- item with <b>bold</b> and <i>x</i>\n- second <script>y</script> item'],
     ['a top-level html block', '<div>\nblock\n</div>\n\nafter it'],
     ['an unsafe link (no splitter)', 'Click [x](javascript:alert(1)) now, or [y](https://example.com/y).'],
@@ -114,10 +143,11 @@ describe('the visible drawing is unchanged by the twin', () => {
     ['a setext heading and a hash line', 'Steps\n=====\n\n# not a heading\n\nThen go.'],
     ['an image', 'Look: ![the chart](https://img.example.com/c.png) here'],
     ['an autolink', 'Open <https://example.com/x> or https://example.com/y now.'],
+    ['an address inside an html block, found in prose', '<div>see https://x.example/a</div>\n\nafter it', 'inProse'],
   ];
-  for (const [name, text] of SAMPLES) {
+  for (const [name, text, splitter] of SAMPLES) {
     it(name, () => {
-      const links = name.includes('(no splitter)') ? {} : { links: httpsOnly };
+      const links = name.includes('(no splitter)') ? {} : { links: splitter === 'inProse' ? addressesInProse : httpsOnly };
       const plain = drawTwin(text, { ...links, twin: false });
       const withTwin = drawTwin(text, links);
       expect(withTwin.twin).not.toBeNull();
@@ -287,5 +317,63 @@ describe('an inline text ignores the twin', () => {
   it('draws no element with the twin id', () => {
     const { container } = render(withSyncHighlight(<ItemMarkdown text="a `b`" inline twinId="d" />));
     expect(container.querySelector('#d')).toBeNull();
+  });
+});
+
+// Fix round 1 (desktop polish wave 261): five drawings the first round's cases let through.
+describe('fix round 1', () => {
+  const RUNBOOK = 'Read [the runbook](https://runbooks.example.com/x) first.\n\n```bash\nnpm test\n```';
+  // The host's span carries its own leading space. jsdom's accessible-name library drops it, Chrome keeps it, so a
+  // description is matched with the space before the bracket optional (deviation D-9882); the DOM text pins the space.
+  const parserOf = () => vi.fn<MarkdownParser>(async (src, opts) => parseMarkdown(src, opts.profile));
+  const anchorsOf = (el: Element): { href: string | null; text: string | null }[] =>
+    Array.from(el.querySelectorAll('a')).map((a) => ({ href: a.getAttribute('href'), text: a.textContent }));
+  /** The visible text's anchors: the box's, less the twin's (the twin sits inside the box). */
+  const visibleAnchors = (box: Element, twin: Element): { href: string | null; text: string | null }[] =>
+    Array.from(box.querySelectorAll('a')).filter((a) => !twin.contains(a)).map((a) => ({ href: a.getAttribute('href'), text: a.textContent }));
+
+  it('F2: on the worker path the twin is drawn from the tree the link step made (the host is described)', async () => {
+    const text = 'é'.repeat(2100) + '\n\n' + RUNBOOK;
+    expect(new TextEncoder().encode(text).length).toBeGreaterThan(CHAT_SYNC_MAX_BYTES);
+    const { box, probe, twin } = drawTwin(text, { links: httpsOnly, parser: parserOf() });
+    await waitFor(() => expect(twin!.querySelectorAll('pre')).toHaveLength(1));
+    expect(twin!.textContent).toBe('é'.repeat(2100) + '\nRead the runbook (runbooks.example.com) first.\nnpm test');
+    // D-9882: the optional space before the bracket.
+    expect(probe).toHaveAccessibleDescription(new RegExp('^é{2100} Read the runbook ?\\(runbooks\\.example\\.com\\) first\\. npm test$'));
+    expect(probe).not.toHaveAccessibleDescription(BAR_WORDS);
+    await waitFor(() => expect(visibleAnchors(box, twin!)).toHaveLength(1));
+    expect(anchorsOf(twin!)).toEqual(visibleAnchors(box, twin!));
+  });
+
+  it('F3: a new splitter for the same text is drawn anew, in the visible text, the twin and the description', () => {
+    const { box, probe, twin, rerender } = drawTwin(RUNBOOK);
+    // No splitter: the anchor the writer made is words, so there is no link and no host.
+    describes(probe, 'Read the runbook first. npm test');
+    expect(twin!.querySelectorAll('a')).toHaveLength(0);
+    rerender(RUNBOOK, { links: httpsOnly });
+    expect(twin!.textContent).toBe('Read the runbook (runbooks.example.com) first.\nnpm test');
+    // D-9882: the optional space before the bracket.
+    expect(probe).toHaveAccessibleDescription(/^Read the runbook ?\(runbooks\.example\.com\) first\. npm test$/);
+    expect(probe).not.toHaveAccessibleDescription(BAR_WORDS);
+    expect(anchorsOf(twin!)).toEqual(visibleAnchors(box, twin!));
+    expect(anchorsOf(twin!)).toEqual([{ href: 'https://runbooks.example.com/x', text: 'the runbook' }]);
+  });
+
+  it('F4a: a two-line fence keeps both lines, in order', () => {
+    const { box, probe, twin } = drawTwin('Run this first:\n\n```bash\nnpm ci\nnpm test\n```\n\nThen land it.');
+    expect(twin!.querySelector('pre')?.textContent).toBe('npm ci\nnpm test');
+    expect(probe).toHaveAccessibleDescription('Run this first: npm ci\nnpm test Then land it.');
+    expect(probe).not.toHaveAccessibleDescription(BAR_WORDS);
+    expect(box.querySelectorAll('.code-block-bar')).toHaveLength(1);
+  });
+
+  it('F4b: an unsafe link is no anchor in the twin, as in the visible text, even to a splitter that marks every address', () => {
+    // `everyAddress` marks a `javascript:` address as a link, so only the url transform of the twin's render empties it.
+    const text = 'Click [x](javascript:alert(1)) now, or [y](https://example.com/y).';
+    const { box, twin } = drawTwin(text, { links: everyAddress });
+    const seen = visibleAnchors(box, twin!);
+    expect(seen).toEqual([{ href: 'https://example.com/y', text: 'y' }]);
+    expect(anchorsOf(twin!)).toEqual(seen);
+    expect(twin!.innerHTML).not.toContain('javascript:');
   });
 });

@@ -25,6 +25,8 @@ const IMAGE_HOST = 'images.example.test';
 /** Wave 261: a recommended why's fenced block, with a language and (as `FENCE_PLAIN`) without one. */
 const FENCE = 'Run this first:\n\n```bash\nnpm test\n```\n\nThen land it.';
 const FENCE_PLAIN = 'Run this first:\n\n```\nnpm test\n```\n\nThen land it.';
+/** Fix round 1 of wave 261: a fenced block of two lines. */
+const FENCE_TWO_LINES = '```bash\nnpm ci\nnpm test\n```';
 /** The words a code block's bar draws: its language label (as it is drawn, and as the text reads) and its Copy button. */
 const BAR_WORDS = ['bash', 'BASH', 'text', 'TEXT', 'Copy', 'Copy code'];
 
@@ -85,6 +87,12 @@ const ITEMS = [
   base(7, { kind: 'decide', title: 'Choose how the sync step treats a box that is *behind*', how: [],
     options: ['Wait for the box to update', 'Skip the box and mark the run `partial`', 'Stop the run'], recommended: 0,
     recommendedWhy: `Read [the runbook](https://runbooks.example.com/x) first.\n\n${FENCE_PLAIN}`,
+    history: [{ at: NOW - 30 * MIN, act: 'raise', note: null }] }),
+  // Fix round 1 of wave 261: a recommended why whose fence holds two lines (item 8), so a twin that drew only the first line
+  // would show in Chrome's description.
+  base(8, { kind: 'decide', title: 'Choose how the sync step treats a box that is *behind*', how: [],
+    options: ['Wait for the box to update', 'Skip the box and mark the run `partial`', 'Stop the run'], recommended: 0,
+    recommendedWhy: `Run this first:\n\n${FENCE_TWO_LINES}\n\nThen land it.`,
     history: [{ at: NOW - 30 * MIN, act: 'raise', note: null }] }),
 ];
 const WAITING = { items: ITEMS, cleared: [], goals: [] };
@@ -519,4 +527,24 @@ describe.each([REFINED, INSTRUMENT] as const)('wave 261, in %s', (skin) => {
       });
     });
   }
+});
+
+// Fix round 1 of wave 261 (review run 6207): a fence of two lines keeps both, in order, in the description Chrome computes.
+// Measured in Chrome: the fence's line break reads as one space, as the prose's does.
+const EXPECTED_TWO_LINES = 'Run this first: npm ci npm test Then land it.';
+
+describe.each([REFINED, INSTRUMENT] as const)('fix round 261-1, in %s', (skin) => {
+  it('fix round 261-1: a two-line fence is described with both lines, in order, and none of the bar\'s words', async () => {
+    const { ctx, page } = await open(skin, 1440, 8, false);
+    try {
+      const nodes = await axTree(page);
+      const groups = nodes.filter((n) => !n.ignored && n.role?.value === 'group' && n.name?.value === 'Your decision');
+      expect(groups.length, 'one unignored group named "Your decision"').toBe(1);
+      const description = groups[0]!.description?.value ?? '';
+      expect(description, `the description Chrome computes (${JSON.stringify(description)})`).toBe(EXPECTED_TWO_LINES);
+      for (const word of BAR_WORDS) {
+        expect(description.includes(word), `the description holds the bar word ${JSON.stringify(word)}: ${JSON.stringify(description)}`).toBe(false);
+      }
+    } finally { await ctx.close(); }
+  });
 });
