@@ -34,7 +34,8 @@ import type { WatcherCoordPort } from './coord/ports.js';
 // in L3 is what let the two halves disagree about what the hop is keyed on.
 import { boardPlacement, foldCoordPlacements, type StampLookup } from './coord/placement.js';
 import { foldLastRuns, releasedFrom, type ReleasedLookup } from './coord/released.js';
-import { incarnationOfMark, type SessionRunRead } from './coord/runWire.js';
+import { incarnationOfMark, mintingRunsOf, sessionRunRead, type SessionRunRead } from './coord/runWire.js';
+import type { BindingReadPort } from './coord/bindingReads.js';
 // F2(b): the `held` chip's ceiling, DERIVED from the lane's own two
 // windows. It lives in `askwindow.ts` because `watch.ts` (their first
 // reader) imports this module, so the constants could not stay there.
@@ -388,22 +389,36 @@ export function readDesignationOnce(coord: WatcherCoordPort | undefined): Design
 
 /**
  * `FleetSession.run` and `.openRun`'s guarded read (ARCH-61, #796): each row's binding, decided by `bindingOf` over the
- * session's series, one read per row in this assembly. `coord` absent (a dark box, every older test) answers no run for every
- * row, as `readReleased` does. A series this process cannot represent, or a throw from `node:sqlite`, is caught and warned
- * once per row's read, never thrown out of `assembleFleet`, and answers null for that row this tick (`SessionRun`'s contract:
- * doubt leaves the row where it was).
+ * session's series. `coord` absent (a dark box, every older test) answers no run for every row, as `readReleased` does. A series
+ * this process cannot represent, or a throw from `node:sqlite`, is caught and warned once per row's read, never thrown out of
+ * `assembleFleet`, and answers null for that row this tick (`SessionRun`'s contract: doubt leaves the row where it was).
+ *
+ * BATCHED (D-TBD-coord-tick-batched-reads): every row's series (`bindingRunsFor`) and every child's minting run
+ * (`mintingRunsOf`) are read ONCE for the whole assembly, like the placement and release reads beside it, and each row then
+ * decides over its own part of those answers, which are the ones its own reads would have given. A batch read that throws
+ * leaves every row to read alone, so each row fails and warns exactly as it did before the batch.
  */
-function readSessionRun(coord: WatcherCoordPort | undefined, r: { id: string; child: SessionRecord['child'] }): SessionRunRead {
+function readSessionRuns(
+  coord: WatcherCoordPort | undefined, recs: readonly { id: string; child: SessionRecord['child'] }[],
+): (r: { id: string; child: SessionRecord['child'] }) => SessionRunRead {
   const none: SessionRunRead = { ok: true, run: null, openRun: null };
-  if (!coord) return none;
+  if (!coord) return () => none;
+  let port: Pick<BindingReadPort, 'bindingRunsOf' | 'run'> = coord;
   try {
-    const read = coord.bindingsOf(r.id).card(incarnationOfMark(coord, r.id, r.child));
-    if (!read.ok) console.warn(`ccrc-server: session run refused for ${r.id} — ${read.detail} — run reads null this tick`);
-    return read;
-  } catch (err) {
-    console.warn(`ccrc-server: session run failed for ${r.id} — ${err instanceof Error ? err.message : String(err)} — run reads null this tick`);
-    return { ok: false, detail: 'threw' };
-  }
+    const series = coord.bindingRunsFor(recs.map((r) => r.id));
+    const minting = mintingRunsOf(coord, recs);
+    port = { bindingRunsOf: (id) => series.get(id) ?? coord.bindingRunsOf(id), run: minting.run };
+  } catch { /* each row reads alone below, and fails and warns alone */ }
+  return (r) => {
+    try {
+      const read = sessionRunRead(port, r.id, incarnationOfMark(port, r.id, r.child));
+      if (!read.ok) console.warn(`ccrc-server: session run refused for ${r.id} — ${read.detail} — run reads null this tick`);
+      return read;
+    } catch (err) {
+      console.warn(`ccrc-server: session run failed for ${r.id} — ${err instanceof Error ? err.message : String(err)} — run reads null this tick`);
+      return { ok: false, detail: 'threw' };
+    }
+  };
 }
 
 /**
@@ -700,6 +715,8 @@ export async function assembleFleetWithPanePids(
   const nowMs = now * 1000;
   // The coordinator advisor's readout (plan 2026-11-23-coordinator-advisor PR D): ONE batched read, like the two above.
   const advisors = advisorReadoutsOf(coord, recs, nowMs);
+  // ONE series read and ONE minting-run read for the whole assembly, like the reads above (D-TBD-coord-tick-batched-reads).
+  const sessionRunOf = readSessionRuns(coord, recs);
   const sessions = await Promise.all(recs.map(async (r): Promise<FleetSession> => {
     // D-309: `hasSession` here deliberately collapses `unknown` into `alive
     // = false`, so a substrate fault reads 'dead' in the PWA — a false dead,
@@ -707,7 +724,7 @@ export async function assembleFleetWithPanePids(
     // to the substrate-unreachable spec: what the fleet view shows for
     // cannot-ask is a product judgement (a new SessionStatus crosses the wire
     // and every render seam), not a guard this assembly may improvise.
-    const sessionRun = readSessionRun(coord, r);
+    const sessionRun = sessionRunOf(r);
     const listing = paneListing?.ok ? paneListing : undefined;
     const verdict = listing ? verdictFromListing(listing, r.id) : await tmux.sessionVerdict(r.id);
     const alive = verdict.verdict === 'live';

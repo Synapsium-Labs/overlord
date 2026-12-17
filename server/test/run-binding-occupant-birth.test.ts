@@ -216,7 +216,7 @@ describe('every reader of the binding answers about the same runs (GAP 1 fixture
     const { ghost, live } = ghostFixture(s);
     const sessions = [{ id: 'demo-w', child: { kind: 'child', runId: live } as const }];
     // #1573 round 5 (R4): the incarnations are built from the marks alone, with no series read per session per frame.
-    const incarnations = incarnationsOfSessions({ run: (id: number) => s.run(id) }, sessions);
+    const incarnations = incarnationsOfSessions({ runsById: (ids: readonly number[]) => s.runsById(ids) }, sessions);
     expect(sessionRunRead(s, 'demo-w', incarnations.get('demo-w')!)).toMatchObject({ ok: true, openRun: { id: ghost }, run: { id: live } });
     const summaries = [{ id: ghost, claimedBy: 'coord-gone' }] as never;
     const [withIds] = withChildIds(s, summaries, incarnations, () => undefined);

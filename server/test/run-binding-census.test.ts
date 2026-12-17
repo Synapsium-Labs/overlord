@@ -12,11 +12,19 @@ const ROWS = 'server/src/coord/bindingRows.ts';
 
 // The readers of the link, and the one SQL reader they share. `runsTouching` is the routing door's OR walk and
 // `lastRunBySession` the last-closed query: different queries, kept (consolidation spec §3 K10).
-const PROJECTIONS = ['bindingRunsOf', 'openRunsForSession', 'runsNamingSession'].map((n) => `CoordStore.${n}`);
+// `bindingRunsFor` is `bindingRunsOf` for many sessions in one statement, and `bindingRunsOf` asks it for one
+// (D-TBD-coord-tick-batched-reads), so the series projection is `bindingRunsFor`'s.
+const PROJECTIONS = ['bindingRunsFor', 'openRunsForSession', 'runsNamingSession'].map((n) => `CoordStore.${n}`);
 const calls = (file: string, name: string): string[] => callsIn(symbolOf(file, name)).map((c) => c.callee);
 const callsSeries = (text: string): boolean => /\bseriesRows\b/.test(text);
 
 describe('the run↔session readers are projections of one series (ARCH-62)', () => {
+  it('bindingRunsOf is bindingRunsFor asked for one session, with no SQL or series read of its own', () => {
+    expect(calls(STORE, 'CoordStore.bindingRunsOf').some((t) => /\bbindingRunsFor\b/.test(t))).toBe(true);
+    expect(calls(STORE, 'CoordStore.bindingRunsOf').some(callsSeries)).toBe(false);
+    expect(sqlStatementsIn(symbolOf(STORE, 'CoordStore.bindingRunsOf'))).toEqual([]);
+  });
+
   it('each projection reads through seriesRows and holds no SQL of its own', () => {
     for (const name of PROJECTIONS) {
       expect(calls(STORE, name).some(callsSeries), `${name} does not call seriesRows`).toBe(true);
