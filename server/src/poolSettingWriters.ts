@@ -3,17 +3,34 @@
 // deciders it calls (`poolSettingDecide.ts`). Each act is lifted out of its route in `server.ts` as it was (the store write and the
 // epoch read, the skew gate, the argv entry, the ccd run and the measured re-read), so the door and Apply write with one
 // sequence. This file decides nothing a decider can: a route sends an act's answer as a reply, a writer maps it to a `WriteResult`.
+//
+// THE WRITERS (the settings writer contract, `settings/ports.ts`), one per catalogue entry. Each `check` is its door's body
+// decider over the resolved value, with the door's warning as the line's `warning` (never a refusal); each asks no step-up, as
+// neither door asks one; each `write` reads the live pool, asks the decider's `decide<Door>PoolWrite`, runs the act, then
+// RE-MEASURES, and answers `applied` only for a pool it read back, `unmeasured` with what it read otherwise; it never throws.
+// - The account's pool is the central edge in `coord.db`; the live value is the RESOLVED pool (`resolvedAccountPool`: central,
+//   then declared, what Export shows). Every step is synchronous, so the moved check and the write have no `await` between them.
+//   Clearing removes the central edge only, so an account whose roster entry declares a pool reads that pool after a clear: the
+//   check says so as a warning and the write answers `unmeasured`, naming what it reads.
+// - The project's pool is a file on the fleet box, written by a verb: the writer runs the door's act, whose optional `guard`
+//   (the moved check) is asked on the act's OWN read of the tag, immediately before the verb, so no separate earlier read can
+//   go stale (the scope sweep's act, `applyScopeSweep`, is the model).
 import { withoutCcdRefusal } from '../../shared/ccd-refusal.js';
 import type { ProjectPoolWire } from '../../shared/api.js';
+import type { Roster } from '../../shared/roster.js';
 import { CCD_ARGV, ccdCan } from './ccdargv.js';
-import type { CcrcConfig } from './config.js';
+import { safeCheck, safeWrite, valueOf } from './coord/coordSettingActs.js';
 import type { PoolEdgeLog } from './coord/pooledgelog.js';
 import type { CoordStore } from './coord/store.js';
 import type { Deps } from './deps.js';
 import type { FleetState } from './fleetstate.js';
-import type { FleetIO } from './io.js';
-import type { PoolWriteStop } from './poolSettingDecide.js';
-import { poolFor, readProjectPools } from './pools.js';
+import {
+  ACCOUNT_POOL_ENTRY, PROJECT_POOL_ENTRY, accountIdOfPath, accountPoolLineWarning, accountPoolLive, decideAccountId, decideAccountPoolBody,
+  decideAccountPoolWrite, decideProjectPoolBody, decideProjectPoolWrite, poolProof, projectOfPoolPath, projectPoolLineWarning, projectPoolLive,
+  type PoolWriteStop,
+} from './poolSettingDecide.js';
+import { resolvedAccountPool } from './poolrule.js';
+import type { OwnerCheck, SettingWriter } from './settings/ports.js';
 
 // ── an account's pool ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -42,18 +59,71 @@ export function applyAccountPools(deps: AccountPoolActDeps, id: string, pools: r
   return { ok: true, epoch: deps.coord.poolEpoch().epoch };
 }
 
+/** What the account pool writer reads: the store with its central edges, the journal, and the roster (read when asked). */
+export interface AccountPoolWriterDeps {
+  readonly coord: Pick<CoordStore, 'setAccountPools' | 'poolEpoch' | 'accountPoolEdges'> | undefined;
+  readonly poolEdgeLog: PoolEdgeLog | undefined;
+  readonly cfg: { readonly roster: Roster };
+}
+
+/** The door's 501 for a server built with no store or no journal, in the door's word. */
+const NOT_CONFIGURED = { word: 'not-configured', detail: 'this server has no coordination store or pool journal' } as const;
+
+/** The check's answer with the line's warning: a refusal, a warning, or neither. A read that threw is a warning on the line (the
+ *  write then answers for itself), as `safeCheck` says. */
+const checkWithWarning = async (run: () => Promise<OwnerCheck>): Promise<OwnerCheck> => {
+  let out: OwnerCheck = { refusal: null, warning: null };
+  const r = await safeCheck(async () => { out = await run(); return out.refusal; });
+  return r.warning !== null ? r : out;
+};
+
+const notAnAccountPath = { word: 'bad-request', detail: 'the path names no account' } as const;
+
+function accountPoolWriter(deps: AccountPoolWriterDeps): SettingWriter {
+  const liveOf = (coord: NonNullable<AccountPoolWriterDeps['coord']>, id: string) =>
+    accountPoolLive(resolvedAccountPool(id, deps.cfg.roster.byId.get(id), coord.accountPoolEdges()));
+  return {
+    check: (c) => checkWithWarning(async () => {
+      if (deps.coord === undefined || deps.poolEdgeLog === undefined) return { refusal: NOT_CONFIGURED, warning: null };
+      const id = accountIdOfPath(c.path);
+      if (id === null) return { refusal: notAnAccountPath, warning: null };
+      const to = valueOf(c.to);
+      const d = decideAccountPoolBody(id, { pools: typeof to === 'string' ? [to] : to === null ? [] : to });
+      if (!d.ok) return { refusal: { word: d.word, detail: d.detail }, warning: null };
+      return { refusal: null, warning: accountPoolLineWarning(deps.cfg.roster, id, to as string | null) };
+    }),
+    stepUp: () => false,
+    write: (c) => safeWrite(async () => {
+      const coord = deps.coord;
+      const log = deps.poolEdgeLog;
+      if (coord === undefined || log === undefined) return { kind: 'refused', ...NOT_CONFIGURED };
+      const id = accountIdOfPath(c.path);
+      if (id === null) return { kind: 'refused', ...notAnAccountPath };
+      const idOk = decideAccountId(id);
+      if (!idOk.ok) return { kind: 'refused', word: idOk.word, detail: idOk.detail };
+      const to = valueOf(c.to);
+      // The live pool, the decision and the write stand on one synchronous run: no `await` between the moved check and the store.
+      const d = decideAccountPoolWrite(c.from, to, liveOf(coord, id));
+      if (d.kind !== 'write') return d;
+      const w = applyAccountPools({ coord, poolEdgeLog: log }, id, d.pools);
+      if (!w.ok) return { kind: 'refused', word: w.error, detail: w.error };
+      return poolProof(liveOf(coord, id), to as string | null);
+    }),
+  };
+}
+
 // ── a project's pool ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What the project pool act reads and runs: the registry's pool tags, the one path to `ccd` and the fleet box's caps. */
+/** What the project pool act reads and runs: the one reader of a project's tag, the one path to `ccd` and the fleet box's caps. */
 export interface ProjectPoolActDeps {
-  readonly io: FleetIO;
-  readonly cfg: CcrcConfig;
+  /** One project's pool tag, MEASURED: a fresh listing and one read (`readProjectPools` and `poolFor`, within the route's
+   *  `PROJECT_POOLS_REQUEST_BUDGET_MS`), as `server.ts` builds it for the door. A port declared here by its consumer, so this
+   *  file keeps no copy of the budget or of the registry's layout. */
+  readonly readPool: (project: string) => Promise<ProjectPoolWire>;
   /** The ONLY path to `ccd` (`Deps.runCcd`). */
   readonly runCcd: Deps['runCcd'];
   /** The fleet box's measured `ccd caps`, read when asked, never held. */
   readonly fleetState: () => Pick<FleetState, 'ccdVerbs'> | undefined;
-  /** The bound on the tag's re-read (`PROJECT_POOLS_REQUEST_BUDGET_MS`, the route's own). */
-  readonly requestBudgetMs: number;
 }
 
 export type ProjectPoolApply =
@@ -70,15 +140,6 @@ export type ProjectPoolGuard = (before: ProjectPoolWire) => ProjectPoolStop | nu
 
 export type ProjectPoolApplyGuarded = ProjectPoolApply | { readonly kind: 'guarded'; readonly stop: ProjectPoolStop };
 
-/** One project's pool tag, read from the registry listing and the tag file (`readProjectPools`, the route's one reader) within
- *  the request budget. */
-const readProjectPool = async (deps: ProjectPoolActDeps, project: string): Promise<ProjectPoolWire> => poolFor(await readProjectPools(
-  deps.io,
-  deps.cfg,
-  (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal),
-  deps.requestBudgetMs,
-), project);
-
 /** `POST /api/projects/:project/pool`'s act, over a body the decider let through (`pool` is a name, or `null` to clear): the skew
  *  gate (`unsupported` for a box whose `ccd caps` lacks the verb), `ccd project-pool` through the agent's whitelist (the ternary
  *  picks the argv ENTRY, both spellings being enumerated by `whitelist-subset.test.ts`), a failure's stripped stderr, and the
@@ -94,10 +155,60 @@ export async function applyProjectPool(
     : CCD_ARGV.projectPoolSet(project, pool);
   if (!ccdCan(deps.fleetState(), pool === null ? 'projectPoolClear' : 'projectPoolSet')) return { kind: 'unsupported' };
   if (guard !== undefined) {
-    const stop = guard(await readProjectPool(deps, project));
+    const stop = guard(await deps.readPool(project));
     if (stop !== null) return { kind: 'guarded', stop };
   }
   const res = await deps.runCcd(argv);
   if (!res.ok) return { kind: 'failed', stderr: withoutCcdRefusal(res.stderr) };
-  return { kind: 'applied', pool: await readProjectPool(deps, project) };
+  return { kind: 'applied', pool: await deps.readPool(project) };
+}
+
+const notAProjectPath = { word: 'bad-request', detail: 'the path names no project' } as const;
+
+/** What the project pool writer reads: the act's, and the roster (read when asked) for the `unknown-pool` warning. */
+export type ProjectPoolWriterDeps = ProjectPoolActDeps & { readonly cfg: { readonly roster: Roster } };
+
+function projectPoolWriter(deps: ProjectPoolWriterDeps): SettingWriter {
+  return {
+    check: (c) => checkWithWarning(async () => {
+      if (projectOfPoolPath(c.path) === null) return { refusal: notAProjectPath, warning: null };
+      const to = valueOf(c.to);
+      const d = decideProjectPoolBody({ pool: to });
+      if (!d.ok) return { refusal: { word: d.word, detail: d.detail }, warning: null };
+      if (!ccdCan(deps.fleetState(), d.pool === null ? 'projectPoolClear' : 'projectPoolSet')) {
+        return { refusal: { word: 'unsupported', detail: 'unsupported' }, warning: null };
+      }
+      return { refusal: null, warning: projectPoolLineWarning(deps.cfg.roster, d.pool) };
+    }),
+    stepUp: () => false,
+    write: (c) => safeWrite(async () => {
+      const project = projectOfPoolPath(c.path);
+      if (project === null) return { kind: 'refused', ...notAProjectPath };
+      const to = valueOf(c.to);
+      // The body's shape is refused before any I/O; the act reads the tag once and asks the guard on that read, right before the verb.
+      const body = decideProjectPoolBody({ pool: to });
+      if (!body.ok) return { kind: 'refused', word: body.word, detail: body.detail };
+      const r = await applyProjectPool(deps, project, body.pool, (before) => {
+        const d = decideProjectPoolWrite(c.from, to, projectPoolLive(before));
+        return d.kind === 'write' ? null : d;
+      });
+      if (r.kind === 'guarded') return r.stop;
+      if (r.kind === 'unsupported') return { kind: 'refused', word: 'unsupported', detail: 'unsupported' };
+      if (r.kind === 'failed') return { kind: 'refused', word: 'fleetFailed', detail: r.stderr === '' ? 'fleetFailed' : r.stderr };
+      return poolProof(projectPoolLive(r.pool), body.pool);
+    }),
+  };
+}
+
+// ── the factory ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Everything the two pool writers read and write: one set, handed by the composition root from the deps its two doors use. */
+export type PoolSettingWriterDeps = AccountPoolWriterDeps & ProjectPoolWriterDeps;
+
+/** Both writers, by their catalogue entries' own paths (`accounts.<id>.pool`, `projects.<name>.pool`). */
+export function poolSettingWriters(deps: PoolSettingWriterDeps): ReadonlyMap<string, SettingWriter> {
+  return new Map<string, SettingWriter>([
+    [ACCOUNT_POOL_ENTRY.path, accountPoolWriter(deps)],
+    [PROJECT_POOL_ENTRY.path, projectPoolWriter(deps)],
+  ]);
 }

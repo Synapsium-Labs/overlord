@@ -3,12 +3,22 @@
 // deciders it calls (`policy.ts`: `parseLinkingWrite`, `overridePrivatePublicVerdict`, `workspaceAfterWrite`,
 // `decideTreatAsPublicWrite`). The act is lifted out of the route in `routes.ts` as it was, so the door and Apply write with one
 // sequence; this file decides nothing a decider can.
+//
+// THE WRITER (the settings writer contract, `settings/ports.ts`) for the one entry. `check` is the door's own parse over the body
+// the writer would send; `stepUp` is false, as the door asks none (the catalogue's `widening` direction makes Apply's own planner
+// ask the confirmation); `write` reads the stored row, asks the decider, runs the act with a `guard` (the moved check) asked on the
+// act's OWN read of the row immediately before `setLinking`, then RE-MEASURES: `applied` only when the row now reads the requested
+// value, `unmeasured` otherwise. It never throws.
 import type { ProjectLinkingWire } from '../../../shared/api.js';
 import { measuredTeamRoutes } from '../linear/route.js';
 import type { LinearStoreRead } from '../linear/store.js';
 import type { CoordStore } from '../coord/store.js';
+import { safeCheck, safeWrite, valueOf } from '../coord/coordSettingActs.js';
+import type { SettingWriter } from '../settings/ports.js';
 import {
-  measuredPairRoute, overridePrivatePublicVerdict, workspaceAfterWrite, writeReadsStore, type TreatAsPublicDecision,
+  TREAT_AS_PUBLIC_ENTRY, decideTreatAsPublicWrite, measuredPairRoute, overridePrivatePublicVerdict, projectOfTreatAsPublicPath,
+  treatAsPublicGuard, treatAsPublicOf, workspaceAfterWrite, writeReadsStore,
+  type TreatAsPublicDecision,
 } from './policy.js';
 import type { LinkingWriteBody } from '../../../shared/linking.js';
 
@@ -79,4 +89,50 @@ export async function applyLinkingWrite(
   } catch (err) {
     return { ok: false, error: 'write-failed', detail: err instanceof Error ? err.message : String(err) };
   }
+}
+
+// ── the writer ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What the treat-as-public writer reads and writes: the act's, and the clock for the row's `setAt`. */
+export interface LinkingSettingWriterDeps extends Partial<LinkingActDeps> {
+  readonly now: () => number;
+}
+
+const UNAVAILABLE = { word: 'unavailable', detail: 'this server has no coordination store' } as const;
+const NO_PROJECT = { word: 'bad-request', detail: 'the path names no project' } as const;
+
+function treatAsPublicWriter(deps: LinkingSettingWriterDeps): SettingWriter {
+  return {
+    check: (c) => safeCheck(async () => {
+      if (deps.coord === undefined) return UNAVAILABLE;
+      const project = projectOfTreatAsPublicPath(c.path);
+      if (project === null) return NO_PROJECT;
+      const row = deps.coord.linkingOf(project);
+      const d = decideTreatAsPublicWrite(c.from, valueOf(c.to), row);
+      return d.kind === 'refused' ? { word: d.word, detail: d.detail } : null;
+    }),
+    stepUp: () => false,
+    write: (c, actor) => safeWrite(async () => {
+      const coord = deps.coord;
+      if (coord === undefined) return { kind: 'refused', ...UNAVAILABLE };
+      const project = projectOfTreatAsPublicPath(c.path);
+      if (project === null) return { kind: 'refused', ...NO_PROJECT };
+      const to = valueOf(c.to);
+      const d = decideTreatAsPublicWrite(c.from, to, coord.linkingOf(project));
+      if (d.kind !== 'write') return d;
+      const r = await applyLinkingWrite({ coord, ...(deps.readLinearStore === undefined ? {} : { readLinearStore: deps.readLinearStore }) },
+        project, d.write, () => ({ by: actor.subject, at: deps.now() }),
+        (before) => treatAsPublicGuard(c.from, to, d.write, before));
+      if ('guarded' in r) return r.guarded;
+      // A write the store could not carry out is not a refusal either: the owner could not tell, as the collect lane's writer says.
+      if (!r.ok) return r.error === 'write-failed' ? { kind: 'unmeasured', why: r.detail ?? r.error } : { kind: 'refused', word: r.error, detail: r.error };
+      return treatAsPublicOf(coord.linkingOf(project)) === to ? { kind: 'applied' }
+        : { kind: 'unmeasured', why: `the project reads treat as public ${String(!to)} after the write, not ${String(to)}` };
+    }),
+  };
+}
+
+/** The treat-as-public writer, by its catalogue entry's own path. */
+export function linkingSettingWriters(deps: LinkingSettingWriterDeps): ReadonlyMap<string, SettingWriter> {
+  return new Map<string, SettingWriter>([[TREAT_AS_PUBLIC_ENTRY.path, treatAsPublicWriter(deps)]]);
 }

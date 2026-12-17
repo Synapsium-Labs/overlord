@@ -4118,8 +4118,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const body = decideProjectPoolBody(req.body);
     if (!body.ok) return reply.code(400).send({ ok: false, error: body.word });
     const applied = await applyProjectPool({
-      io: deps.io, cfg: deps.cfg, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
-      requestBudgetMs: PROJECT_POOLS_REQUEST_BUDGET_MS,
+      readPool: async (name) => poolFor(await readProjectPools(
+        deps.io,
+        deps.cfg,
+        (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal),
+        PROJECT_POOLS_REQUEST_BUDGET_MS,
+      ), name),
+      runCcd: deps.runCcd, fleetState: () => deps.fleetState,
     }, project, body.pool);
     if (applied.kind === 'unsupported') return reply.code(501).send({ ok: false, error: 'unsupported' });
     if (applied.kind === 'failed') return reply.code(502).send({ ok: false, stderr: applied.stderr });
