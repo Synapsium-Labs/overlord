@@ -762,7 +762,8 @@ export interface ResumptionFacts {
 /** The one reading of a start row: `unmeasured` with the row's word first; `zero-count` for a count of 0; `resumed` with the time
  *  to the first move; `no-move-before-next-start` when the next start is known and no move came (a failure, counted, never
  *  dropped); `censored` with its age at `RESUMPTION_CENSOR_MS` with no next start and no move; else `open`. A bound-only row
- *  (no count) always carries a word, so a row with neither is a store defect and throws: the reader's caller counts it. */
+ *  (no count) always carries a word: `unattendedStore.ts#openResumption` refuses a row with neither, so only a row written outside
+ *  the one writer (a corrupt file) reaches the throw below, and the reader's caller counts it. */
 export function resumptionVerdictOf(row: ResumptionFacts, now: number): ResumptionVerdict {
   if (row.unmeasuredWhy !== null) return { kind: V_UNMEASURED, why: row.unmeasuredWhy };
   if (row.readyCount === null) throw new Error(`coord_unattended_resumption: a start row at ${row.at} has no count and no word`);

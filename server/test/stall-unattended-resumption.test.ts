@@ -67,6 +67,17 @@ describe('openResumption: one start row, idempotent on its key', () => {
     expect(rows(s, OTHER)).toHaveLength(1);
   });
 
+  it('refuses a row with no count and no word, before any write (the one writer holds the invariant the reading relies on)', () => {
+    const s = store();
+    open(s, mint(10));
+    const before = rows(s).length;
+    expect(() => open(s, mint(50, 'swapped'), { readyCount: null, unmeasuredWhy: null })).toThrow(/coord-a.*prog-a.*swap.*50|50.*swap/);
+    expect(rows(s)).toHaveLength(before);
+    expect(startRow(s, 'renewal', 10).untilAt).toBeNull();
+    // A count of 0 with no word is a row (it has no work); a word with no count is a bound-only row.
+    expect(open(s, mint(60, 'crashed'), { readyCount: 0 })).toBe(true);
+  });
+
   it('keeps a bound-only row (no count) and a row that carries a word', () => {
     const s = store();
     expect(open(s, mint(10), { readyCount: null, unmeasuredWhy: STALL_WATCH_DISABLED_MARKER })).toBe(true);
@@ -126,6 +137,19 @@ describe('the bound: a start ends at the session\'s next start, whatever the ord
     expect(startRow(s, 'renewal', 10).untilAt).toBe(50);
     expect(startRow(s, 'swap', 50, P).untilAt).toBeNull();
     expect(startRow(s, 'swap', 50, PB).untilAt).toBeNull();
+  });
+
+  it('a later start of ANOTHER programme of the session is the bound (per session, not per programme), in either order of recording', () => {
+    const forward = store();
+    open(forward, mint(10), { program: P });
+    open(forward, mint(50, 'swapped'), { program: PB });
+    expect(startRow(forward, 'renewal', 10, P).untilAt).toBe(50);
+    expect(startRow(forward, 'swap', 50, PB).untilAt).toBeNull();
+    const reverse = store();
+    open(reverse, mint(50, 'swapped'), { program: PB });
+    open(reverse, mint(10), { program: P });
+    expect(startRow(reverse, 'renewal', 10, P).untilAt).toBe(50);
+    expect(startRow(reverse, 'swap', 50, PB).untilAt).toBeNull();
   });
 
   it('another session\'s starts never bound this one, and a turn-end row bounds nothing and is bounded by nothing', () => {

@@ -347,8 +347,13 @@ function boundEarlierRows(db: DatabaseSync, session: string, at: number): void {
 /** One start row, idempotent on its key (a second write of the same start keeps the first and writes nothing; `ON CONFLICT DO
  *  NOTHING` skips a uniqueness conflict only, never a NOT NULL refusal). In ONE transaction of its own (no caller opens one) it
  *  keeps the bounds true whatever the order of recording: the new row's `untilAt` is the smallest later `at` among the session's
- *  start rows (null when none), and `boundEarlierRows` lowers the earlier ones. Bound-only rows take part. Answers whether it wrote. */
+ *  start rows (null when none), and `boundEarlierRows` lowers the earlier ones. Bound-only rows take part. Answers whether it wrote.
+ *  A row with no count and no word is refused (throws, before any write): a bound-only row always carries its word, and this one
+ *  writer holds that invariant, so `unattended.ts#resumptionVerdictOf` can rely on it. */
 export function openResumption(db: DatabaseSync, r: OpenResumption): boolean {
+  if (r.readyCount === null && r.unmeasuredWhy === null) {
+    throw new Error(`coord_unattended_resumption: ${r.session}/${r.program}/${r.key.startKind}/${r.key.at} has no count and no word`);
+  }
   return tx(db, () => {
     const made = db.prepare(
       `INSERT INTO coord_unattended_resumption (session, program, kind, startKind, at, untilAt, readyCount, unmeasuredWhy)
