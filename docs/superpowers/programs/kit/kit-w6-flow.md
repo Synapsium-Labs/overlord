@@ -23,6 +23,7 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
   refuse with `needs-packages` (409). A move is refused at its preview, before anything is shown to confirm, and again at
   its apply if the store changed in between. The editor says "Needs N plugins", names each package's remedy and offers Open Kit.
   The Publish button stays off while needs stand. Installing a package is wave 25, so no install button or verb exists.
+  On a box whose kit store was never seeded, each need reads `not-seeded`, and its remedy is the seed (review 6213 F1).
 - **Packages contribute flow templates.** A package's `flows/<stem>.json` is listed beside ccrc's own, as
   `<package>:<stem>`. A file that does not read or breaks a rule is listed as skipped, with its reason. The package source
   is a port with no adapter until wave 25, so today's list is ccrc's own templates only.
@@ -51,14 +52,26 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
   observable change: the refusal's package lists are now sorted and unique, where they were in insertion order.
 - `server/src/kit/flowLayer.ts`: `flowLayerOf(doc, store)` answers `{ packages, needs }`. `packages` are met store names
   only. A need is `absent`, `ambiguous` (two or more store packages share the plugin name, with its candidates),
-  `untrusted-source` or `other-version`. A `requires` entry settles which source a skill step's plugin comes from. The
-  built-in ccrc and gateway packages need nothing.
+  `untrusted-source` or `other-version`. A `requires` entry settles which source a skill step's plugin comes from. A flow
+  naming `ccrc` or a gateway service's package adds nothing and needs nothing, as the plan says. `ccrc` is in every kit
+  already. A gateway service's package is not, and `decideKit` adds one only for a name a layer passes, so a flow cannot
+  bring one into a kit (review 6213 F8 corrected the comment that said it was "in every kit already").
+- `flowLayerSeededOf(layer, seeded)` (`flowLayer.ts`) is the one rule for a store never seeded (review 6213 F1). On a
+  store that was never seeded (`seededOf`, the one reading of "seeded"), a missing package is `not-seeded`, whose remedy
+  is the seed, and never `absent`. Every reader that says needs to the operator asks it: `flowNeedsOf` (the Flows doors),
+  `pinnedFlowLayersOf` (the Kit page's rows) and `sessionFlowView` (a drift row's flow view). The last two were added at the
+  coordinator's yes (mail 65435). A fresh box answers Publish, the default and Move with 409 `needs-packages` carrying
+  `not-seeded`, and the editor says "<package> is not in the kit store, which is not seeded yet: apply the seed on the Kit
+  page." with Open Kit. On the Kit page the sentence ends at "not seeded yet.", because the seed is on that page. The mint
+  only counts its needs, never refuses on them, and is unchanged.
 - `server/src/kit/flowLayerRead.ts`: `flowLayerOfProgramme`, `pinnedFlowLayersOf`, `sessionFlowView` and `flowNeedsOf`
   read a programme's pin, the pinned version and the store. No second reader of a programme's pinned flow exists. An
   ended programme is skipped.
 - `server/src/kit/kitRoute.ts` and `kitDispatch.ts`: `kitRouteForDispatch` passes the run's programme, so the dispatch
-  mints that programme's flow layer into the kit. `server/src/coord/dispatch.ts` journals `kit-flow-needs:<n>` beside the
-  minted kit. A coordinator, a console create, the Overlord and a hand run get no flow layer.
+  mints that programme's flow layer into the kit. `server/src/coord/dispatch.ts` journals `kit-flow-needs:<n>` for the
+  mint's decision: whenever it decides a route with unmet needs, including when the route is then omitted for a missing
+  cap (`kit-omitted:no-…`). It records the decision, not a kit that was sent (review 6213 F12). A coordinator, a console
+  create, the Overlord and a hand run get no flow layer.
 - `kitStoreRead(db)` in `kitDispatch.ts` is the one store read behind the mint and the Flows doors' needs port
   (`flowNeedsPortOf(db)`): no database, a throw and an unreadable store each answer `unreadable` with a reason.
   `kitStoreOrNull` is the same read with the reason dropped, for the mint, which refuses `store-unreadable` for all three.
@@ -66,8 +79,8 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 ### The three refusals (D-9837)
 
 - `needsRefusalOf(view)` (`server/src/flows/doors.ts`) is the one rule. Needs answer `needs-packages` (409) with the needs
-  and "needs N plugin(s)". A store that cannot be read answers `store-unreadable` (503). A flow that names no package is
-  never checked against the store.
+  and the detail "needs 1 plugin" or "needs N plugins". A store that cannot be read answers `store-unreadable` (503). A
+  flow that names no package is never checked against the store.
 - Publish asks it for the shown draft, `PUT /api/flows/default` for the newest version, and `decideMove` for the `to`
   version only (a programme may leave a version whose needs stand).
 - The default door refuses a newest version it cannot read: `conflict` (409) for a stored document that does not parse,
@@ -77,9 +90,12 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 - A programme's first pin still follows the default inside its row's insert, unchecked. Versions published before this
   wave are not re-checked: rules run at publish only (spec §7). At a mint, their unmet needs are left out of the kit.
 - So that a default the store later fails is seen (the plan's reason the first pin may stay unchecked),
-  `GET /api/flows/:id` also answers `defaultNeeds` for the default flow: its newest version's needs, or `unreadable` when
-  that version cannot be read. The editor draws one line under "New programmes pin this flow's newest version." with Open
-  Kit. Absent on an older server, or with the needs port unwired.
+  `GET /api/flows/:id` also answers `defaultNeeds` for the default flow: its newest version's needs; `unreadable` with why
+  when the store cannot be read; or `version-unreadable` with why when that version cannot be had (a failed read, a
+  missing row, a stored document that does not parse). The editor draws one line under "New programmes pin this flow's
+  newest version.": the store's answers with Open Kit, and a version failure as "What vN needs is not known: <why>",
+  without the store's words and without Open Kit (review 6213 F2). Absent on an older server, or with the needs port
+  unwired.
 - `kitStoreRead(db)` keeps the store's reason, so a 503 `store-unreadable` and the console's line say why the store could
   not be read.
 
@@ -87,15 +103,21 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 
 - The needs block names each package's remedy and offers Open Kit, a link to `/kit`. A refusal is labelled with the
   version it refused ("v3 needs 2 plugins.") and shown beside the control that was refused, never as the draft's needs.
-  Each act (Publish, the default, a move's preview and its apply) clears an earlier refusal, so a refusal never outlives a
-  later success. A Publish that saves first and stops on the save's needs says "Draft saved. Not published: …" in the
+  A move's apply is labelled with the version its preview showed (`preview.to`), even when a newer version was published
+  while the preview was open (review 6213 F3). Publish and the default each clear an earlier refusal when they act, and
+  any act's success clears it, so a refusal never outlives a later success. A move row clears only its own block, at its
+  apply and on Close or Cancel (`clearNeedsOf`), and never another act's: opening a row's preview clears nothing (review
+  6213 F4, F5). A Publish that saves first and stops on the save's needs says "Draft saved. Not published: …" in the
   status line.
 - A move is refused for needs at its **preview** (`decideMove` checks the target's needs before the preview and apply
   split). The row reads that refusal through `flowRefusalNeeds`, as it reads an apply's. It draws the version's needs block
-  in the row ("v3 needs 2 plugins.", the remedies, Open Kit) and says "Not previewed: the kit store cannot serve this flow",
-  or "… could not be read" with the reason for `store-unreadable`. An apply refused the same way is still read: the store
-  can change between the preview and the apply. (Review 6206 F1: the first build read only the apply, so a real refusal
-  showed its raw code.)
+  in the row ("v3 needs 2 plugins.", the remedies, Open Kit) and says "Not previewed: the kit store cannot serve this
+  flow", or, for `store-unreadable`, "Not previewed: the kit store could not be read", whose reason the needs block says
+  ("The kit store could not be read: <why>"). An apply refused the same way is still read: the store can change between
+  the preview and the apply. (Review 6206 F1: the first build read only the apply, so a real refusal showed its raw code.)
+- No Close or Cancel is drawn while a preview loads, so a reply never arrives after the row's own clear. A reply that
+  arrives after an edit or a Publish cleared the block draws that row's refusal again, headed with the version it asked
+  for: it is the newest word on that move.
 - `FlowNeed` has one reader on the wire, `reviveFlowNeedsView` (`shared/kit.ts`). The console reads a refusal's needs and
   the needs on `GET /api/flows/:id` and `PUT …/draft` through it; a value that does not revive renders as an older server's
   answer.
@@ -109,7 +131,11 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
   offered", with Unhide (review 6117 F7).
 - `flowNeedWords(n, at)` takes a place, `flows` by default or `kit`. Only the pointer clause changes ("trust it on the Kit
   page" in Flows, nothing on the Kit page; "name one in Flows, under Plugins" on the Kit page). An untrusted source is
-  named, a version mismatch points at Plugins, and an absent package says installing is not available yet.
+  named, a version mismatch points at Plugins, and an absent package says installing is not available yet. A `not-seeded`
+  need says the store is not seeded yet, with "apply the seed on the Kit page" in Flows (review 6213 F1).
+- `FlowAnswer.defaultNeeds` has its own reader on the wire, `reviveFlowDefaultNeedsView`: `version-unreadable`, else
+  `reviveFlowNeedsView`'s answer. The two refusal tables in `flowWords.ts` pick their keys from `FlowDoorRefusal` and
+  `KitDoorRefusal` (review 6213 F13).
 - The Plugins form hints that a package is the name before `@`, and a duplicate Add says "Already listed.". Unhiding a
   stale id moves focus to Show hidden while any id stays hidden, a hidden template included. Once none is left, focus
   moves to the first template's Use template. It reaches the body only for a catalogue with no template at all, which
@@ -167,7 +193,9 @@ changes off the line next to the import, and measured a clean three-way merge. T
 §4 gains rule 8. §6's plugin bullets and §10 item 6 say Flows wave 6 is Kit wave 19 and the install path is Kit's store
 (K16), with as-built lines for package templates and the flow layer. §14.3 gains an as-built paragraph: the requirement's
 shape and rule 8, resolution and needs, the three refusals, Open Kit until wave 25, and that the install verb and its
-confirm screen are wave 25. §9 gains the slop arm.
+confirm screen are wave 25. §9 gains the slop arm. Review 6213's F10 adds to that paragraph the route cap's exception,
+with its `kit-flow-budget-1` pointer, `store-unreadable` (503) among the refusals, the move's refusal at its preview, and
+`not-seeded` among the needs.
 
 ## 2. The migration
 
@@ -215,8 +243,21 @@ Each line names the change removed and what went red; each was restored and meas
 | A move refused at its preview draws the version's needs (review 6206 F1) | the preview's refusal read through `flowRefusalNeeds`, as at `f65851f27b` | 2 (`flows-screen`: `needs-packages` and `store-unreadable`) |
 | `findTemplate` picks the highest version (A3) | the old `all.at(-1)` | 1 (`flows-package-templates`) |
 | Unhiding the last stale id with every template hidden leaves focus on Show hidden (A4) | the fall-back to Show hidden | 1 (`flows-screen`) |
+| A store never seeded is `not-seeded`, never `absent` (review 6213 F1) | the seed reading, as at `ffab53881f` | 4 server (`kit-flow-needs-port` 1, `kit-flow-layer` 1, `flows-needs-composed` 2), 2 PWA (`flow-words` 1, `flows-screen` 1: Publish draws the seed's remedy) |
+| The default's version failure is its own state (review 6213 F2) | `version-unreadable`, as at `ffab53881f` | 1 server (`flows-routes`), 2 PWA (`flow-words` 1, `flows-screen` 1: the sentence, and no Open Kit) |
+| A refused apply is headed with the preview's version (F3) | `p.newest` as the label, as at `ffab53881f` | 1 (`flows-screen`) |
+| Close and Cancel take the row's needs block with them (F4, F6) | the clear in Close and Cancel (`closeRow`) | 2 (`flows-screen`: Close then a second, answered preview; Cancel) |
+| A row clears only its own block (F5) | `open`'s unconditional clear, as at `ffab53881f`; then the owner check in `clearNeedsOf` | 1 each (`flows-screen`: open, then Cancel, keep Publish's block) |
+| The Kit page's rows read `not-seeded` (F1, mail 65435) | `flowLayerSeededOf` in `pinnedFlowLayersOf` | 1 (`kit-flow-layer-read`) |
+| A drift row's flow view reads `not-seeded` (F1, mail 65435) | `flowLayerSeededOf` in `sessionFlowView` | 1 (`kit-flow-layer-read`) |
 
 Not measured red:
+- review 6213 F13's typed refusal tables: a renamed code in `shared/refusal.ts` fails to compile by the type rule
+  (`Pick` of a key its union lacks), not measured;
+- the `kit-vocabulary` cases of this round: the vocabulary pin gains `not-seeded`, and `reviveFlowDefaultNeedsView`'s cases
+  were written with it;
+- the `kit-flow-needs-port` case for a seed that found no plugin (`seededOf`'s recorded-seed reading): it was green before
+  and after, and is characterization;
 - review 6206 A2's cases. They pin the shipped `ccrc@1` template through `flowLayerOf` and `flowNeedsOf` (one package,
   `superpowers`, from its three skill blocks; met, and absent), and are characterization: they hold what the code already
   did, so they were green at once (`kit-flow-layer`);
@@ -272,6 +313,17 @@ passed.
 
 §3 holds this round's three red-then-green rows.
 
+**Fix round 2 (review run 6213).** On the fixed tree, through `ccrc test`:
+
+| What | Result |
+|---|---|
+| Server: `kit-flow-layer-read`, `kit-flow-layer`, `kit-flow-needs-port`, `flows-routes`, `flows-needs-composed`, `flows-move-route`, `kit-vocabulary`, `kit-drift`, `kit-routes`, `flows-move`, `citations`, `anchors`, `deviation-refs` (after `git fetch`) | 13 files, 399 passed |
+| PWA: `flows-screen`, `flow-words`, `kit-screen`, `kit-words`, `refusal-literal-ratchet`, `control-census`, `markup-census`, `api` | 8 files, 498 passed |
+| `tsc --noEmit` | clean: the PWA, and the server's tests project |
+
+The new cases were first run against `ffab53881f`'s code: 5 server cases and 8 PWA cases failed, each for the reason §3
+names, and all passed on the fixed tree.
+
 ## 5. Deviations
 
 - **D-9835:** the requirement's shape and publish rule 8.
@@ -293,6 +345,22 @@ ruling on review 6206):
   promised signal for a default the store later fails.
 - Rule 8 also refuses `@` in a requirement's package and source.
 - `flowNeedsOf`'s store read answers `{ unreadable }` with the store's reason, so a `store-unreadable` refusal says why.
+
+The coordinator's ruling on review 6213 (F11, F9) adds these. They are as-built lines, again with no D-number, and D-9840
+stays spare:
+- The needs port is not inline in `server.ts`. It lives in `server/src/kit/kitDispatch.ts`, as `flowNeedsPortOf`, beside
+  `kitStoreRead` and `kitStoreOrNull`.
+- The wire has two more L0 readers than the plan's `reviveDriftFlowView`: `reviveFlowNeed` and `reviveFlowNeedsView`.
+  Review 6213's F2 adds a third, `reviveFlowDefaultNeedsView`, for `FlowAnswer.defaultNeeds` alone.
+- `flowNeedWords(n, at)` takes a place, and its sentences differ from the plan's text (§1, the Flows screen).
+- `storeGapsOf` sorts and de-duplicates its lists (§1, the flow layer).
+- A move's apply reads the store's needs before it asks for the step-up, where the plan's Task 4 asks for the step-up
+  first. So an apply without a fresh step-up, to a version with needs, answers 409 `needs-packages` and not
+  `step-up-required`. The order is kept: the preview shows the same needs without any step-up.
+- Review 6213's F1 makes `not-seeded` a fifth `FlowNeedWhy`. It is decided once, by `flowLayerSeededOf`
+  (`server/src/kit/flowLayer.ts`), from `seededOf`'s answer, over a store view that keeps its recorded seed
+  (`KitStoreSeedView`). Three readers ask it: `flowNeedsOf`, and, at the coordinator's yes (mail 65435), the two extra
+  readers `pinnedFlowLayersOf` (the Kit page's rows) and `sessionFlowView` (a drift row's flow view).
 
 ## 6. Rollback reading
 
@@ -391,5 +459,14 @@ the older build clears it, at the cost of the requirement, which a roll forward 
   - A4: the focus claim was wrong. Now true, and tested.
   - A5: a stale count in §3. Corrected.
   Fix round 1 changed these and nothing else.
+- Review run 6213 read the head after fix round 1, `ffab53881f`. Round 1's fixes held: its mutants for F1, A3 and A4
+  went red. It found 1 important finding and 13 minor ones. Fix round 2, the last the cap allows, changed only these:
+  - F1: a store never seeded read as `absent`. It is now `not-seeded`, for every reader that says needs to the operator,
+    the last two at the coordinator's yes in mail 65435.
+  - F2: the default's version failure has its own state and sentence.
+  - F3 to F6: the move row's label and its clearing.
+  - F7 to F12: the note's and the spec's words.
+  - F13: the typed refusal tables.
+  F14 (a) to (f) are out of scope; the coordinator carries them in the ledger as a follow-up.
 - The box was heavily loaded throughout, at load 16 to 38. Tree-scanning guards timed out at their 20 s limit in the slice
   and passed alone with a longer timeout.

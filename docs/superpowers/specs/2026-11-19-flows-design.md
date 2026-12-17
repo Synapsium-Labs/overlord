@@ -401,14 +401,21 @@ K16):*
 - **Resolution** happens at every read, never stored. A `requires` entry names the store package `<package>@<source>`. A
   `skill` block's `plugin:skill` names the one store package of that plugin name, and a `requires` entry settles which
   source when two share it. The built-in `ccrc` and a bare skill name need nothing. A package the flow names and the store
-  cannot serve is a **need**, of four kinds: `absent`, `ambiguous`, `untrusted-source`, `other-version`. The store rule
+  cannot serve is a **need**, of five kinds: `absent`, `not-seeded` (a store never seeded, whose remedy is the seed),
+  `ambiguous`, `untrusted-source`, `other-version`. The store rule
   is the kit decider's own, called by both. The met packages join the kits a dispatch mints for a programme's runs (workers
   and reviewers); a coordinator, a console create, the Overlord and a hand run get no flow layer. An unmet need never
   refuses the kit (D-9836, the coordinator's call 5958): it is left out of the kit, journalled by the dispatch as
-  `kit-flow-needs:<n>`, and named in the drift's flow line, so the role and project layers always compose. A pin or
-  version that cannot be read refuses the kit `flow-unreadable`.
+  `kit-flow-needs:<n>`, and named in the drift's flow line, so the role and project layers always compose, with one
+  exception. A flow whose met packages push the encoded route past `KIT_ROUTE_MAX_BYTES` makes the mint answer
+  `too-large`: the whole kit is omitted and journalled `kit-omitted:too-large`, without `kit-flow-needs`. That limit is
+  known, and the follow-up `kit-flow-budget-1` (Publish, the default and a move refuse a version whose flow layer alone
+  cannot fit the budget) is owed before any Kit launch row goes Live. A pin or version that cannot be read refuses the kit
+  `flow-unreadable`.
 - **Three refusals** (D-9837): Publish, naming a flow the default, and Move to vN refuse a version with needs,
-  `needs-packages` (409) with the list. A draft with needs can be edited and saved, and shows "needs N plugins". A
+  `needs-packages` (409) with the list, and a version whose needs cannot be read because the kit store cannot be read,
+  `store-unreadable` (503) with why. A move is refused at its preview, and again at its apply if the store changed in
+  between. A draft with needs can be edited and saved, and shows "needs N plugins". A
   programme's first pin follows the default unchecked, and versions published before this wave are not re-checked, because
   the rules run at publish only (§7); at a dispatch their unmet needs are left out of the kit, never refuse it.
 - **Open Kit until Install a package** (D-9838): the needs line names each package's remedy ("not in the kit store", or
