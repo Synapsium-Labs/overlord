@@ -31,10 +31,9 @@ import { currentFor } from './questions.js';
 import { actsOnClaimant } from './rundefs.js';
 import { moveScopeOf, readyHalfOf, startKeyOf } from './moveScope.js';
 import { stallMarkView, stallSelfNoticeAt, type StallArming, type StallInput, type StallRunRow, type StallSessionInput, type TurnMark, type TurnMarkRead } from './stall.js';
-import { isProviderFailure } from './stopFailure.js';
 import {
-  blockScopeOf, episodeSteps, readinessOf, readyStepsOf, resumptionUnmeasured, suspensionsOf, turnEndCounts, turnEndRowOf, turnFactOf,
-  unattendedDigest, unattendedDigestBody, unattendedRung,
+  blockScopeOf, episodeSteps, readinessOf, readyStepsOf, resumptionUnmeasured, suspensionsOf, takesLaterWord, turnEndCounts, turnEndRowOf, turnFactOf,
+  turnLineOf, unattendedDigest, unattendedDigestBody, unattendedRung,
   type DigestMail, type DueRung, type EpisodeStep, type Fact, type Measured, type Readiness, type ReadyList, type RunFacts,
   type RungFacts, type TicketFacts, type UnattendedCap, type UnattendedContext, type UnattendedFacts, type UnattendedRun,
 } from './unattended.js';
@@ -414,11 +413,11 @@ export function fillFirstMoves(store: UnattendedLaneCoord, session: string, prog
   }
 }
 
-/** A programme read unmeasured after a start's mint: each of the coordinator's open start rows of that programme (no bound, no first
- *  move, no word yet) takes the programme's word, once (the store's compare-and-set keeps the first). */
+/** A programme read unmeasured after a start's mint: each of the coordinator's open start rows that `unattended.ts#takesLaterWord`
+ *  names takes the programme's word, once (the store's compare-and-set keeps the first). The lane only reads, writes and warns. */
 function markLaterUnmeasured(store: UnattendedLaneCoord, session: string, program: string, word: string): void {
   for (const row of store.openResumptionsOf(session)) {
-    if (row.program === program && row.firstMoveAt === null && row.unmeasuredWhy === null) store.noteResumptionUnmeasured(row.id, word);
+    if (takesLaterWord(row, program)) store.noteResumptionUnmeasured(row.id, word);
   }
 }
 
@@ -427,8 +426,9 @@ function markLaterUnmeasured(store: UnattendedLaneCoord, session: string, progra
  *  episodes open at the `turnAt`, `scopeReadAt` this pass's time. It writes no turn-end row. A programme not judged this pass writes
  *  nothing (a later pass reads the line again while it stands). */
 export function turnStartsOf(store: UnattendedLaneCoord, t: ResumptionTurn): void {
-  if (t.mark.state !== 'working' || t.mark.turnAt === null) return;
-  const key = startKeyOf({ by: 'turn', turnAt: t.mark.turnAt });
+  const line = turnLineOf(t.mark);
+  if (line.kind !== 'start') return;
+  const key = startKeyOf({ by: 'turn', turnAt: line.turnAt });
   if (store.startScopeOf(t.session, t.program, key.startKind, key.at) !== null) return;
   const list = t.ready();
   if (list === null) return;
@@ -443,11 +443,11 @@ export function turnStartsOf(store: UnattendedLaneCoord, t: ResumptionTurn): voi
  *  a restart line over a working line). A `failed` line whose error is a provider's is reported apart, never counted. It writes no
  *  scope row. */
 export function turnEndsOf(store: UnattendedLaneCoord, t: ResumptionTurn): void {
-  const { mark } = t;
-  if ((mark.state !== 'done' && mark.state !== 'failed') || mark.stopAt === null) return;
-  const key = mark.turnAt === null ? null : startKeyOf({ by: 'turn', turnAt: mark.turnAt });
+  const line = turnLineOf(t.mark);
+  if (line.kind !== 'end') return;
+  const key = line.turnAt === null ? null : startKeyOf({ by: 'turn', turnAt: line.turnAt });
   const word = turnEndCounts(
-    { session: t.session, program: t.program, key, stopAt: mark.stopAt, providerFailure: mark.state === 'failed' && isProviderFailure(mark.err), programmeWord: t.programmeWord },
+    { session: t.session, program: t.program, key, stopAt: line.stopAt, providerFailure: line.providerFailure, programmeWord: t.programmeWord },
     {
       stepWordsAt: (programs, at) => store.stepWordsAt(programs, at),
       firstMoveSince: (q) => store.firstMoveSince(q),
@@ -456,7 +456,7 @@ export function turnEndsOf(store: UnattendedLaneCoord, t: ResumptionTurn): void 
     },
   );
   const row = turnEndRowOf(word);
-  if (row !== null && key !== null) store.noteTurnEnd({ session: t.session, program: t.program, key, stopAt: mark.stopAt, ...row });
+  if (row !== null && key !== null) store.noteTurnEnd({ session: t.session, program: t.program, key, stopAt: line.stopAt, ...row });
 }
 
 /** The programme's word this pass (null inside the answer: measured), or null when its row could not be read (warned by the caller). */

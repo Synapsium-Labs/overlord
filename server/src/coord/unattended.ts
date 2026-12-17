@@ -33,6 +33,7 @@ import {
   type UnattendedEnd, type UnattendedRung,
 } from '../../../shared/unattended.js';
 import type { MoveScope, StartKind } from './moveScope.js';
+import { isProviderFailure } from './stopFailure.js';
 import { turnSays, turnWordOf } from '../sessionReading.js';
 import { isAutoTicketKey } from './planPolicy.js';
 import { CARD_TEXT_PREFACE, UNTRUSTED_CAP_BYTES, untrustedBlock } from './untrusted.js';
@@ -766,6 +767,34 @@ export function turnEndCounts(turn: TurnEndFacts, readers: TurnEndReaders): stri
   const ready = openUnsuspendedCountOf(readers.stepWordsAt([turn.program], key.at).filter((r) => tickets.has(r.ticketId)));
   if (ready < 1) return TURN_NOT_READY;
   return readers.firstMoveSince({ session: turn.session, program: turn.program, from: key.at, until: turn.stopAt, scope: stored.scope }) === null ? COUNTED : MOVED;
+}
+
+/** What one raw line of a coordinator's marker is to the resumption measure: the start of a turn, the end of one, or neither. */
+export type TurnLine =
+  | { readonly kind: 'start'; readonly turnAt: number }
+  | { readonly kind: 'end'; readonly turnAt: number | null; readonly stopAt: number; readonly providerFailure: boolean }
+  | { readonly kind: 'none' };
+/** The marker facts `turnLineOf` reads (`stall.ts#TurnMark`, by shape). */
+export interface TurnLineFacts { readonly state: TurnMarkState; readonly turnAt: number | null; readonly stopAt: number | null; readonly err: string | null }
+/** The one decision of which line is a turn's start and which its end (R2, ruling P2), asked by the lane for every raw marker it
+ *  reads. The line's STATE decides, never its `stopAt` alone: a `working` line with a `turnAt` is a start (whatever stopAt it
+ *  carries: a restart over a turn or a skewed clock), a `done` or `failed` line with a `stopAt` is an end (its `turnAt` may be
+ *  null, an older hook's, which `turnEndCounts` answers `no-turn-at`), and every other line is none. An end is a provider failure
+ *  when it is a `failed` line whose error is a provider's token (`stopFailure.ts#isProviderFailure`); a `done` line never is. */
+export function turnLineOf(mark: TurnLineFacts): TurnLine {
+  if (mark.state === 'working') return mark.turnAt === null ? { kind: 'none' } : { kind: 'start', turnAt: mark.turnAt };
+  if (mark.stopAt === null) return { kind: 'none' };
+  return { kind: 'end', turnAt: mark.turnAt, stopAt: mark.stopAt, providerFailure: mark.state === 'failed' && isProviderFailure(mark.err) };
+}
+
+/** The facts of an open start row that `takesLaterWord` reads (`unattendedStore.ts#ResumptionRow`, by shape). */
+export interface LaterWordFacts { readonly program: string; readonly readyCount: number | null; readonly firstMoveAt: number | null; readonly unmeasuredWhy: string | null }
+/** Does a coordinator's open start row of `program` take the programme's later unmeasured word? Only a row still looking for its
+ *  first move: no first move, no word, and a count of 1 or more (the rows `unattendedStore.ts#resumptionsToFill` fills), because a
+ *  count of 0 was measured at the start (it reads `zero-count`, outside the sample, and a later word would hide that report) and a
+ *  bound-only row (no count) carries its word already. */
+export function takesLaterWord(row: LaterWordFacts, program: string): boolean {
+  return row.program === program && row.firstMoveAt === null && row.unmeasuredWhy === null && row.readyCount !== null && row.readyCount >= 1;
 }
 
 /** What a `turnEndCounts` word writes as a turn-end row (`unattendedStore.ts#noteTurnEnd`), or null for a word that writes none:

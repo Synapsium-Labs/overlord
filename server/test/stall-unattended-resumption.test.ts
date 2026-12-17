@@ -35,8 +35,8 @@ import {
 import { notePlanActInTx, type PlanActKind } from '../src/coord/planActStore.js';
 import { startKeyOf } from '../src/coord/moveScope.js';
 import {
-  RESUMPTION_CENSOR_MS, resumptionUnmeasured, resumptionVerdictOf, turnEndCounts, turnEndRowOf,
-  type ResumptionVerdict, type TurnEndReaders,
+  RESUMPTION_CENSOR_MS, resumptionUnmeasured, resumptionVerdictOf, takesLaterWord, turnEndCounts, turnEndRowOf, turnLineOf,
+  type ResumptionVerdict, type TurnEndReaders, type TurnLine,
 } from '../src/coord/unattended.js';
 import {
   RESUMPTION_KINDS, RESUMPTION_VERDICTS, SCOPE_MISSING_REASONS, TURN_END_VERDICTS, UNMEASURED_REASONS, UNMEASURED_START_REASONS,
@@ -485,6 +485,38 @@ describe('turnEndCounts: one word per turn end (R2, ruling P2)', () => {
     expect(turnEndRowOf('no-turn-at')).toBeNull();
     expect(turnEndRowOf('turn-inverted')).toBeNull();
     for (const w of ['no-scope', 'scope-unread', 'provider-failure', UNMEASURED_REASONS[0], 'a-failed-read']) expect(turnEndRowOf(w)).toEqual({ counted: false, unmeasuredWhy: w });
+  });
+
+  // I1 (T6 fix round 1): which line of the coordinator's raw marker starts a turn and which ends one is L1's decision, asked of one function.
+  it('turnLineOf: a working line with a turnAt starts a turn; a done or failed line with a stopAt ends one; every other line is none', () => {
+    const line = (o: Partial<Parameters<typeof turnLineOf>[0]>): TurnLine => turnLineOf({ state: 'done', turnAt: 100, stopAt: 200, err: null, ...o });
+    expect(line({ state: 'working', turnAt: 100, stopAt: null })).toEqual({ kind: 'start', turnAt: 100 });
+    expect(line({ state: 'working', turnAt: null, stopAt: null })).toEqual({ kind: 'none' });
+    // A working line that carries a stopAt (a restart over a turn, or a skewed clock) is still only a start, never an end.
+    expect(line({ state: 'working', turnAt: 100, stopAt: 300 })).toEqual({ kind: 'start', turnAt: 100 });
+    expect(line({ state: 'working', turnAt: null, stopAt: 300 })).toEqual({ kind: 'none' });
+    expect(line({ state: 'done', turnAt: 100, stopAt: 200 })).toEqual({ kind: 'end', turnAt: 100, stopAt: 200, providerFailure: false });
+    expect(line({ state: 'done', turnAt: null, stopAt: 200 })).toEqual({ kind: 'end', turnAt: null, stopAt: 200, providerFailure: false });
+    expect(line({ state: 'done', turnAt: 100, stopAt: null })).toEqual({ kind: 'none' });
+    expect(line({ state: 'failed', turnAt: 100, stopAt: 200, err: 'server_error' })).toEqual({ kind: 'end', turnAt: 100, stopAt: 200, providerFailure: true });
+    expect(line({ state: 'failed', turnAt: 100, stopAt: 200, err: 'unknown' })).toEqual({ kind: 'end', turnAt: 100, stopAt: 200, providerFailure: false });
+    expect(line({ state: 'failed', turnAt: 100, stopAt: 200, err: null })).toEqual({ kind: 'end', turnAt: 100, stopAt: 200, providerFailure: false });
+    // A done line's error is never a provider failure (only a failed line's is).
+    expect(line({ state: 'done', turnAt: 100, stopAt: 200, err: 'server_error' })).toEqual({ kind: 'end', turnAt: 100, stopAt: 200, providerFailure: false });
+    expect(line({ state: 'failed', turnAt: 100, stopAt: null, err: 'server_error' })).toEqual({ kind: 'none' });
+  });
+
+  // I1 and I3: which open start rows take a later word is L1's decision too.
+  it('takesLaterWord: only this programme\'s row with a count of 1 or more, no first move and no word takes the programme\'s later word', () => {
+    const row = (o: Partial<Parameters<typeof takesLaterWord>[0]> = {}): Parameters<typeof takesLaterWord>[0] =>
+      ({ program: P, readyCount: 1, firstMoveAt: null, unmeasuredWhy: null, ...o });
+    expect(takesLaterWord(row(), P)).toBe(true);
+    expect(takesLaterWord(row({ readyCount: 3 }), P)).toBe(true);
+    expect(takesLaterWord(row({ readyCount: 0 }), P)).toBe(false);          // measured at the start as nothing ready: a zero count keeps its sample
+    expect(takesLaterWord(row({ readyCount: null }), P)).toBe(false);       // a bound-only row has its word already
+    expect(takesLaterWord(row({ program: PB }), P)).toBe(false);
+    expect(takesLaterWord(row({ firstMoveAt: 5 }), P)).toBe(false);
+    expect(takesLaterWord(row({ unmeasuredWhy: 'no-scope' }), P)).toBe(false);
   });
 });
 
@@ -1382,6 +1414,15 @@ describe('later unmeasured: a programme that turns unmeasured inside an open row
     w.coord.countUnmeasured(P, 'another-word');
     await w.pass(3);
     expect(startRowOfKey(w, key).unmeasuredWhy).toBe(NEW_WORD);
+  });
+  it('a count-0 row (measured at its start as nothing ready) keeps no word when the programme turns unmeasured, so it still reads zero-count (a count-1 row takes the word: the case above)', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const zero = startAt(w, min(-5), { readyCount: 0 });
+    await w.pass(1);
+    w.breakPlan();
+    await w.pass(2);
+    expect(w.programmeRow()).toMatchObject({ lastReading: 'unmeasured', lastUnmeasuredWhy: NEW_WORD });
+    expect(startRowOfKey(w, zero)).toMatchObject({ unmeasuredWhy: null, readyCount: 0 });
   });
   it('a row already resolved (firstMoveAt set) keeps no word', async () => {
     const w = await World.standard({ plan: TWO_PHASES });
