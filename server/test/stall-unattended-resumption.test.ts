@@ -1702,6 +1702,11 @@ describe('F1: a gap row is the span the lane did not observe (seeded store half)
     // the compaction cursor is a start row's too
     gapOf(s, 90, 95);
     expect(s.newestCompactionResumptionAt(COORD)).toBeNull();
+    // a gap recorded BEFORE an earlier start is not that start's bound either (the new row's bound reads start rows only)
+    const t = store();
+    gapOf(t, 20, 30);
+    open(t, mint(10));
+    expect(startRow(t, 'renewal', 10).untilAt).toBeNull();
   });
 
   it('gapOverlaps(program, from, to): a gap overlaps a turn [from, to] strictly: a turn that ends at the gap\'s start, or begins at its end, was observed', () => {
