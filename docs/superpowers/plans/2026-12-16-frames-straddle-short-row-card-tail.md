@@ -147,4 +147,5 @@ A prototype in a scratch copy closed every row above and changed none of the con
 
 ## Deviations found
 
-None yet. A departure found while building is written in the task note with its reason, and its number asked of the coordinator before the push.
+- **D-9873** (`mutation-driver`, Task 4, Step 2): the plan names the coordinator references' mutation runner, but it mutates Python modules only and cannot load the TypeScript reducer. So the 17 mutants ran through a scratch driver in a scratch clone at the tip: one exact-text edit at a time, the reducer suite run each time, the file put back. All 17 were killed (the task note's table).
+- **D-9874** (`separate-rows-rebuilt`, Task 4, Step 4): 11.1's separate-rows generator was never committed (the frames note's F6 says so). It was rebuilt from the frames note's description: the linear congruential generator, seed 4316, 300 sets per width of 3 to 12 items of 1 to 8 words, four drawings, 4,800 frames. The vocabulary of about 250 words is this wave's own, so the frames are not byte-identical to 11.1's. Result: 0 new refusals, 0 kept that `main` refuses.
