@@ -154,6 +154,13 @@ describe('a Debug card is placed on Debug, in every word a person reads', () => 
       { id: 'P9', file: MANUAL_PATH, needle: 'Settings › Debug shows it per node in a read-only **Box settings** card' },
       { id: 'P10', file: MANUAL_PATH, needle: "Settings › Debug's **Test box** card" },
       { id: 'P11', file: 'server/test/sim/approvalEnvelopeSets.ts', needle: '`Open Settings › Debug and find' },
+      // The Throne Room's start line names the card by a link word on two rows, so each needle holds its row's name.
+      { id: 'P12', file: 'pwa/src/overlord/startLine.ts',
+        needle: "name: 'the lanes', place: 'shadow-lanes', link: 'The Shadow lanes card in Settings › Debug'" },
+      { id: 'P13', file: 'pwa/src/overlord/startLine.ts',
+        needle: "name: 'the baseline', place: 'shadow-lanes', link: 'The Shadow lanes card in Settings › Debug'" },
+      { id: 'P14', file: MANUAL_PATH, needle: '**Shadow lanes** card, in Settings › Debug' },
+      { id: 'P15', file: 'pwa/src/lib/refusalWords.ts', needle: 'Set it live on the Shadow lanes card, in Settings › Debug.' },
     ] as const;
     const counts = TABLE.map((p) => ({ id: p.id, file: p.file, needle: p.needle,
       count: collapse(textOf(p.file)).split(p.needle).length - 1 }));
