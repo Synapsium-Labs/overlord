@@ -35,17 +35,21 @@ describe('every surfaced role keeps the built-in plugin\'s tool server off its s
   });
 
   for (const role of surfaced) {
-    const check = (r: RowShape, where: string): void => {
-      expect(r.surfaceSettings.enabledPlugins?.[PLUGIN], `${role} ${where}: plugin off`).toBe(false);
-      expect(r.surfaceSettings.deniedMcpServers, `${role} ${where}: server denied`).toContainEqual({ serverName: SERVER });
-      expect(r.env[SWITCH], `${role} ${where}: env switch`).toBe('1');
-    };
-    it(`${role}: the row turns the plugin off, denies its server and sets the switch`, () => {
-      check(launchRowOf(role) as unknown as RowShape, 'row');
-    });
-    it(`${role}: the committed ccd/lib/launch-profiles.json says the same`, () => {
-      check(file[role]!, 'file');
-    });
+    // One guard per keep-off, each over the row and the committed file, so removing one alone reds only its own case.
+    const keepOffs: { name: string; check: (r: RowShape, where: string) => void }[] = [
+      { name: 'the env switch skips plugin tool-server discovery',
+        check: (r, where) => expect(r.env[SWITCH], `${role} ${where}: env switch`).toBe('1') },
+      { name: 'enabledPlugins turns the built-in plugin off',
+        check: (r, where) => expect(r.surfaceSettings.enabledPlugins?.[PLUGIN], `${role} ${where}: plugin off`).toBe(false) },
+      { name: 'deniedMcpServers denies the plugin\'s tool server',
+        check: (r, where) => expect(r.surfaceSettings.deniedMcpServers, `${role} ${where}: server denied`).toContainEqual({ serverName: SERVER }) },
+    ];
+    for (const k of keepOffs) {
+      it(`${role}: ${k.name}, in the row and in the committed ccd/lib/launch-profiles.json`, () => {
+        k.check(launchRowOf(role) as unknown as RowShape, 'row');
+        k.check(file[role]!, 'file');
+      });
+    }
   }
 
   it('a row with no surface carries none of it', () => {
