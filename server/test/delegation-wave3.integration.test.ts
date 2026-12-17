@@ -968,7 +968,9 @@ const W5_OPEN: readonly (readonly [string, RegExp, readonly string[]])[] = [
     // PR8b (D-8112): the marker's one writer, its grant and argv row, the forbidden-verb lists, and the door with its L0 and L1 halves.
     'ccd/ccd', 'ccd/session-hook.sh', 'ccd/install-session-hooks.sh', 'agent/src/whitelist.ts', 'server/src/ccdargv.ts',
     'server/src/coord/approvalguard.ts', 'shared/api.ts', 'server/src/coord/routes.ts', 'server/src/coord/delegation-adopt-switch.ts',
-    'shared/delegation-adopt.ts', 'shared/refusal.ts']],
+    'shared/delegation-adopt.ts', 'shared/refusal.ts',
+    // Settings S3 (Task 2): the door's own decider and act, lifted out of `routes.ts` with the door's words unchanged.
+    'server/src/coord/delegationAdoptDecide.ts', 'server/src/coord/coordSettingActs.ts']],
   ['promotesLease', /\bpromotesLease\b/, []],
 ];
 const STILL_CLOSED = /\bws-lease-clean\b|\bcmd_ws_lease_clean\b|\blease-clean(?:-v1|-live)?\b|cleanup-queue/i;

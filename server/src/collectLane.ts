@@ -1,8 +1,9 @@
 // The temp-root collector's server lane: its PURE half (child reclamation spec 2026-09-22 §5.10; attention, §5.9).
 //
-// L1. This file imports `shared/api.js` and `./childReclaimSweep.js` only (L1 to L1, one way: `childReclaimSweep.ts`
-// never imports this file), ONE import statement each, and every later block merges its names into those two.
-// The readers need the first alone. It reaches no file, process, timer or clock: every instant and interval
+// L1. This file imports L0 `shared/*.js` files (`api`, `switches`, `ccd-refusal`, `workspaceTransitions`) and L1 files
+// (`./childReclaimSweep.js`, `./journalKernel.js`, `./heldByRead.js`), one way: none of them imports this file, and neither
+// does an L0 file. `collectLaneSettingDecide.ts` (the settings writer's decider) imports this file, never the reverse.
+// The readers need `shared/api.js` alone. It reaches no file, process, timer or clock: every instant and interval
 // a rule here decides with is an argument. The executor (`coord/collectTempRoot.ts`, L3) runs ccd and hands its answers
 // here, and the watcher (`watch.ts`, L4) wires the pass and decides nothing.
 //
@@ -2471,12 +2472,12 @@ const COLLECT_LANE_REQUEST_KEYS = ['choice', 'confirm'] as const satisfies reado
 /** A confirm key as `collectConfirmKey` writes it. A `confirm` of any other shape is refused before anything is read. */
 const COLLECT_CONFIRM_KEY_RE = /^[0-9a-f]{8}$/;
 /** How many code points a sentence quotes of an unknown body key or a stored choice token, and of a node id. */
-const COLLECT_LANE_WORD_MAX = 32;
+export const COLLECT_LANE_WORD_MAX = 32;
 const COLLECT_LANE_NODE_MAX = 64;
 
 /** `text` as one plain bounded line: `childReclaimDetailText` turns every control, format and separator character into
  *  a space and trims the ends, then at most `max` code points are kept, an ellipsis marking a cut. */
-function collectBoundedWords(text: string, max: number): string {
+export function collectBoundedWords(text: string, max: number): string {
   const cps = [...childReclaimDetailText(text)];
   return cps.length <= max ? cps.join('') : `${cps.slice(0, max).join('')}…`;
 }
@@ -2511,6 +2512,13 @@ export function decideCollectLaneBody(body: unknown): CollectLaneBody {
     return { ok: false, detail: 'confirm must be the eight lowercase hex characters a 409 answered with' };
   }
   return { ok: true, request: { choice, confirm } };
+}
+
+/** The POST's sign-in refusal (path-identity spec §5.6; review 1665 N8): `live` from a caller that is not a signed-in operator
+ *  is `sign-in-unarmed`, because arming unattended deletion needs one; `off` never is. Decided from the parsed choice alone,
+ *  before any I/O. The route and the settings writer's check (settings S3) both ask it; each supplies its own "signed in". */
+export function collectLaneSignInRefusal(choice: CollectLaneChoice, signedIn: boolean): 'sign-in-unarmed' | null {
+  return choice === 'live' && !signedIn ? 'sign-in-unarmed' : null;
 }
 
 /** Every fact a Live confirm stands on (path-identity spec §5.6): the server process (`boot`, a nonce minted once per

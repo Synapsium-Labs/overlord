@@ -51,7 +51,7 @@ import type { IncarnationRead, RegistryUuidRead, TickRebindVerdict } from './inc
 import { isDegradedRenewalItem } from '../continuity/renewalFeed.js';
 import { operatorWasShown, type RaiseItemInput } from './ledgersStore.js';
 import { laneArmRowViewOf } from './laneArm.js';
-import { sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
+import { LANE_ARM_DEGRADED, sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
 import {
   decideSwitchItemAct, switchItemDeclinedMail, switchItemDeclineNote, switchItemDoneMail, switchItemDoneNote, switchItemRaiseRefusal,
   switchItemTickDetail,
@@ -1378,7 +1378,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       return sendLaneArmRefusal(reply, decided);
     } else {
       writeLaneArm(coord, deps.notice, { lane: decided.lane, choice: decided.choice, before, actor: `${actor.subject} via item ${item.id}`,
-        at: now, degraded: 'shadow lane switch written, feed archive degraded' });
+        at: now, degraded: LANE_ARM_DEGRADED });
       note = switchItemDoneNote(action, false);
       switched = true;
     }
