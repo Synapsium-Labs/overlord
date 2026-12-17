@@ -46,7 +46,7 @@ export { sessionRunRead, type SessionRunRead } from './bindingReads.js';
 
 /** Each of `sessions`' incarnation, read once. A mark is the registry's reading of the session, as the fleet row carries it.
  *  Every child's minting run is read in ONE batch (`runsById`), each answer the one `run(id)` gives, so the frame costs the
- *  same few statements for one child or fifty (D-TBD-coord-tick-batched-reads). */
+ *  same few statements for one child or fifty (D-9884). */
 export function incarnationsOfSessions(
   port: Pick<BindingReadPort, 'runsById'>, sessions: readonly { readonly id: string; readonly child: ChildMark }[],
 ): ReadonlyMap<string, Incarnation> {
@@ -72,7 +72,7 @@ export function withChildIds(
   onUnreadable: (claimant: string, detail: string) => void,
 ): RunSummary[] {
   const incarnationFor = (sessionId: string): Incarnation => incarnations.get(sessionId) ?? unbornIncarnation(sessionId, 'not-a-child');
-  // Every claimant's series in ONE read (D-TBD-coord-tick-batched-reads), decided and reported in the runs' order as before.
+  // Every claimant's series in ONE read (D-9884), decided and reported in the runs' order as before.
   const claimants = [...new Set(runs.flatMap((r) => (r.claimedBy === null ? [] : [r.claimedBy])))];
   const series = port.bindingRunsFor(claimants);
   const byClaimant = new Map<string, readonly number[] | null>();

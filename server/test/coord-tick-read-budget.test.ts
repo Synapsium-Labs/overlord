@@ -1,5 +1,5 @@
 // The watcher's tick reads coord.db for every fleet row, every run on the runs frame and every done ticket on a programme's
-// work map. Those reads are batched (D-TBD-coord-tick-batched-reads): one statement set per tick, not one per run. Measured on
+// work map. Those reads are batched (D-9884): one statement set per tick, not one per run. Measured on
 // a live fleet before the batch (94 sessions, 42 children, 33 open runs, 1,956 work runs over 62 programmes): the fleet rows'
 // runs took 598 statements a tick, the runs frame 622, and every programme's work runs 6,366. Each case here builds the same
 // world at two sizes and counts the statements (`db.prepare`) a read costs; a read that scales with the number of runs again
@@ -62,7 +62,7 @@ async function statements(coord: CoordStore, read: () => unknown): Promise<numbe
   }
 }
 
-describe('the tick reads coord.db once per tick, not once per run (D-TBD-coord-tick-batched-reads)', () => {
+describe('the tick reads coord.db once per tick, not once per run (D-9884)', () => {
   it('the fleet assembly: every row\'s run and open run, and every child\'s minting run', async () => {
     const cost = async (n: number): Promise<number> => {
       const w = world(n);

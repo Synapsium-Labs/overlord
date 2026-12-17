@@ -13,7 +13,7 @@ const ROWS = 'server/src/coord/bindingRows.ts';
 // The readers of the link, and the one SQL reader they share. `runsTouching` is the routing door's OR walk and
 // `lastRunBySession` the last-closed query: different queries, kept (consolidation spec §3 K10).
 // `bindingRunsFor` is `bindingRunsOf` for many sessions in one statement, and `bindingRunsOf` asks it for one
-// (D-TBD-coord-tick-batched-reads), so the series projection is `bindingRunsFor`'s.
+// (D-9884), so the series projection is `bindingRunsFor`'s.
 const PROJECTIONS = ['bindingRunsFor', 'openRunsForSession', 'runsNamingSession'].map((n) => `CoordStore.${n}`);
 const calls = (file: string, name: string): string[] => callsIn(symbolOf(file, name)).map((c) => c.callee);
 const callsSeries = (text: string): boolean => /\bseriesRows\b/.test(text);

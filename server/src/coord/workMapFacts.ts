@@ -156,7 +156,7 @@ export function workMapFactsOf(
     const storedEvidence = facts.flatMap((d) => (d.evidence === null ? [] : [{ project: d.project, evidence: d.evidence }]));
     const evidence = new Map<string, EvidenceVerdict>();
     const prLinks = new Map<string, TicketDoneFacts['links']>();
-    // Every evidence run in ONE read (D-TBD-coord-tick-batched-reads), each answer the one `run(id)` gives: the unattended
+    // Every evidence run in ONE read (D-9884), each answer the one `run(id)` gives: the unattended
     // lane reads every programme's map each pass, and a `run(id)` per done ticket cost about nine statements a ticket.
     const evidenceRuns = coord.runsById(facts.flatMap((d) => (d.evidence !== null && d.evidence !== 'malformed' && 'runId' in d.evidence ? [d.evidence.runId] : [])));
     for (const d of facts) {

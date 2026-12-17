@@ -19,7 +19,7 @@ const SITES_TOTAL = 0;
 
 /** The store's session-keyed binding readers at this commit, by name (the raw detector's count, writers and attribute
  *  reads named apart). The series reader is `bindingRunsFor`, which `bindingRunsOf` asks for one session
- *  (D-TBD-coord-tick-batched-reads). */
+ *  (D-9884). */
 const READERS: readonly string[] = ['bindingRunsFor', 'lastRunBySession', 'openRunsForSession', 'runsNamingSession'];
 /** The counted exit's number (spec §5.9): open-only, any state, last-closed, and the series the binding decides over. The
  *  run-keyed readers (`resolveCoordinator`, `resolveWorker`) are folded onto `run(id)` (slice 4), so this is the whole count. */

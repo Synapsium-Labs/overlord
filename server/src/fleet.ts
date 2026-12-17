@@ -393,7 +393,7 @@ export function readDesignationOnce(coord: WatcherCoordPort | undefined): Design
  * this process cannot represent, or a throw from `node:sqlite`, is caught and warned once per row's read, never thrown out of
  * `assembleFleet`, and answers null for that row this tick (`SessionRun`'s contract: doubt leaves the row where it was).
  *
- * BATCHED (D-TBD-coord-tick-batched-reads): every row's series (`bindingRunsFor`) and every child's minting run
+ * BATCHED (D-9884): every row's series (`bindingRunsFor`) and every child's minting run
  * (`mintingRunsOf`) are read ONCE for the whole assembly, like the placement and release reads beside it, and each row then
  * decides over its own part of those answers, which are the ones its own reads would have given. A batch read that throws
  * leaves every row to read alone, so each row fails and warns exactly as it did before the batch.
@@ -715,7 +715,7 @@ export async function assembleFleetWithPanePids(
   const nowMs = now * 1000;
   // The coordinator advisor's readout (plan 2026-11-23-coordinator-advisor PR D): ONE batched read, like the two above.
   const advisors = advisorReadoutsOf(coord, recs, nowMs);
-  // ONE series read and ONE minting-run read for the whole assembly, like the reads above (D-TBD-coord-tick-batched-reads).
+  // ONE series read and ONE minting-run read for the whole assembly, like the reads above (D-9884).
   const sessionRunOf = readSessionRuns(coord, recs);
   const sessions = await Promise.all(recs.map(async (r): Promise<FleetSession> => {
     // D-309: `hasSession` here deliberately collapses `unknown` into `alive

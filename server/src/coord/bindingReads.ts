@@ -15,12 +15,12 @@ type SeriesRead = { readonly ok: true; readonly runs: readonly BindingRun[] } | 
  *  reader and the bound-worker reader. */
 export interface BindingReadPort {
   bindingRunsOf(id: string, ids?: 'proven' | 'ordinal'): SeriesRead;
-  /** `bindingRunsOf` for many sessions in one read, every id asked answered (D-TBD-coord-tick-batched-reads). */
+  /** `bindingRunsOf` for many sessions in one read, every id asked answered (D-9884). */
   bindingRunsFor(ids: readonly string[]): ReadonlyMap<string, SeriesRead>;
   openRunsForSession(sessionId: string, excludeRunId?: number, incarnation?: Incarnation, role?: 'worker' | 'claimant'): OpenSiblingsResult;
   runsNamingSession(sessionId: string, incarnation?: Incarnation): RunsNamingSessionResult;
   run(id: number): RunReadResult;
-  /** `run` for many ids in one read, every id asked answered (D-TBD-coord-tick-batched-reads). */
+  /** `run` for many ids in one read, every id asked answered (D-9884). */
   runsById(ids: readonly number[]): ReadonlyMap<number, RunReadResult>;
 }
 

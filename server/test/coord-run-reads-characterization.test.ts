@@ -1,4 +1,4 @@
-// Characterization (D-TBD-coord-tick-batched-reads): what the per-run reads the watcher's tick makes answer today, pinned
+// Characterization (D-9884): what the per-run reads the watcher's tick makes answer today, pinned
 // before they are batched. The tick reads every child's minting run (`incarnationsOfSessions`), every session's binding
 // series (`bindingRunsOf`, the fleet row's run and open run) and every programme's work runs (`programmeWorkRuns`, the
 // unattended lane), each hydrated with its work-item tally, its unread mail and its health. These cases pin those answers

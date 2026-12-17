@@ -2412,7 +2412,7 @@ export class CoordStore {
     return this.bindingRunsFor([id], ids).get(id)!;
   }
 
-  /** `bindingRunsOf` for every session in `sessionIds`, in ONE statement however many there are (D-TBD-coord-tick-batched-reads):
+  /** `bindingRunsOf` for every session in `sessionIds`, in ONE statement however many there are (D-9884):
    *  the watcher's tick asks it of every fleet row and every claimant on the runs frame, and one statement per session cost a
    *  scan of `runs` each (no index serves the `claimedBy` arm of the OR). Every id asked gets its own answer, exactly the one
    *  `bindingRunsOf` gives it alone: its series is the rows that name it in either column, by id, and an id this process
@@ -4637,7 +4637,7 @@ export class CoordStore {
     return this.runsById([id]).get(id)!;
   }
 
-  /** `run(id)` for every id in `ids`, read and hydrated as ONE batch (D-TBD-coord-tick-batched-reads): the watcher's tick
+  /** `run(id)` for every id in `ids`, read and hydrated as ONE batch (D-9884): the watcher's tick
    *  asks it for every child's minting run, and the work map for every done ticket's evidence run, where a `run(id)` each
    *  spent about nine statements a run. Every id asked gets exactly the answer `run(id)` gives it alone: `{ok:true,
    *  run:null}` for no such row, `{ok:false}` for a row whose integers this process cannot represent (that id only; the
@@ -4700,7 +4700,7 @@ export class CoordStore {
   /** Measured rows -> `RunRow`s, in their order, with every per-run fact read for the WHOLE batch: health (`healthFor`, four
    *  statements), the review cap (`reviewCapStates`), the work-item tally (`itemTallies`) and the unread mail
    *  (`unreadMailCounts`), one statement each. So hydration costs the same few statements for one row or five hundred
-   *  (D-TBD-coord-tick-batched-reads: the tally and the unread count were two statements per row). */
+   *  (D-9884: the tally and the unread count were two statements per row). */
   private hydrateMeasured(measured: readonly MeasuredRunRow[]): RunRow[] {
     if (measured.length === 0) return [];
     const ids = measured.map((m) => m.nums.id);
@@ -6550,7 +6550,7 @@ export class CoordStore {
       dispatchStartedAt: row.dispatchStartedAt,
       openedAt: row.openedAt, dispatchedAt: row.dispatchedAt, closedAt: row.closedAt,
       handoffCommit: row.handoffCommit,
-      // Both from the batch's one read each, passed in on `health`'s idiom and for its reason (D-TBD-coord-tick-batched-reads).
+      // Both from the batch's one read each, passed in on `health`'s idiom and for its reason (D-9884).
       items, unreadMail,
       // F7. Passed IN rather than measured here, and that is the whole design:
       // `hydrateRun` runs once per row, and four more per-row reads would cost
@@ -7900,7 +7900,7 @@ export class CoordStore {
     return this.itemTallies([runId]).get(runId)!;
   }
 
-  /** `itemTally` for every run in `runIds`, in ONE statement (D-TBD-coord-tick-batched-reads); a run with no items reads
+  /** `itemTally` for every run in `runIds`, in ONE statement (D-9884); a run with no items reads
    *  `{done: 0, total: 0}`, and every run asked gets an entry. */
   itemTallies(runIds: readonly number[]): Map<number, RunItemTally> {
     const out = new Map<number, RunItemTally>(runIds.map((id) => [id, { done: 0, total: 0 }]));
