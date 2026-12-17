@@ -13,7 +13,7 @@
 // figures to `polish-figures.json` there. Pictures come only from this fixture; none is committed.
 //
 // Run: `( cd pwa && CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/session-polish.browser.test.ts )`.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright-core';
@@ -756,7 +756,16 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
   const MID = fleetSession({
     ...NO_PR, id: 'project-a-ws-d', workspace: 'ws-d', name: 'ws-d-a-session-name-of-about-forty-characters'.padEnd(48, 'x'),
   });
-  const HEADER_SESSIONS = [SESSION, NO_PR, NONE_PR, MID];
+  /** An idle workspace whose name is one unbroken run of 93 characters (no space, no hyphen after `ws-`): review 4838 G12b. */
+  const UNBROKEN = fleetSession({
+    ...NO_PR, id: 'project-a-ws-f', workspace: 'ws-f', name: `ws-${'a'.repeat(90)}`,
+  });
+  /** A coordinator's main checkout: its title is its project, 130 characters, and the badge follows it (review 4838 G12c). */
+  const COORD_PROJECT = `project-a-${'coordinated-programme-'.repeat(6)}`.slice(0, 130);
+  const COORD = fleetSession({
+    ...NO_PR, id: 'project-a-coord', project: COORD_PROJECT, workspace: null, name: null, role: 'coordinator',
+  });
+  const HEADER_SESSIONS = [SESSION, NO_PR, NONE_PR, MID, UNBROKEN, COORD];
   const HEADER_FIXTURE: AppFixture = { ...POLISH_FIXTURE, fleetFrames: [{ type: 'fleet', sessions: HEADER_SESSIONS }] };
   /** The title's node, as the page draws it now. */
   const readTitle = (page: Page) => page.evaluate(() => {
@@ -1124,6 +1133,166 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
         } finally {
           await ctx.close();
         }
+      }
+    });
+  }
+
+  // Review 4838 G6's ring, G12b and G12c: browser pins on what the title draws.
+  /** Record a measured figure to the file `CCRC_FIGURES` names, when set (the console of a browser run is not shown). */
+  const figure = (line: string): void => {
+    const file = process.env['CCRC_FIGURES'];
+    if (file !== undefined) appendFileSync(file, `${line}\n`);
+  };
+  /** Open the title the way the view taps or clicks it, and wait for `aria-expanded` to say so. */
+  async function openTitle(page: Page, view: AppView): Promise<void> {
+    const title = page.locator('.chat-head .chat-title-text');
+    expect(await title.evaluate((el) => el.tagName), 'the title is cut, so a button').toBe('BUTTON');
+    if (view.width < 900) await title.tap(); else await title.click();
+    await expect.poll(() => title.getAttribute('aria-expanded'), { timeout: 5_000 }).toBe('true');
+  }
+
+  for (const view of views([390, 1280])) {
+    it(`the title's focus ring draws on all four sides inside its box, at 3:1 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, SESSION.id);
+      try {
+        const title = page.locator('.chat-head .chat-title-text');
+        expect(await title.evaluate((el) => el.tagName), 'the title is cut, so a button').toBe('BUTTON');
+        /** The four pixels, 1 px inside each edge at its midpoint, from a screenshot of the box plus 6 px, decoded in the page. */
+        const sides = async (): Promise<{ colours: Record<string, number[]>; box: { x: number; y: number; width: number; height: number } }> => {
+          const box = (await title.boundingBox())!;
+          const x0 = Math.max(0, Math.floor(box.x) - 6);
+          const y0 = Math.max(0, Math.floor(box.y) - 6);
+          const clip = { x: x0, y: y0, width: Math.ceil(box.x + box.width) + 6 - x0, height: Math.ceil(box.y + box.height) + 6 - y0 };
+          const png = (await page.screenshot({ clip })).toString('base64');
+          const colours = await page.evaluate(async ({ png, clip, box }) => {
+            const bin = atob(png);
+            const bytes = new Uint8Array(bin.length);
+            for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
+            const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+            const k = bmp.width / clip.width;
+            const c = document.createElement('canvas');
+            c.width = bmp.width; c.height = bmp.height;
+            const g = c.getContext('2d')!;
+            g.drawImage(bmp, 0, 0);
+            const at = (x: number, y: number): number[] => {
+              const d = g.getImageData(Math.round((x - clip.x) * k), Math.round((y - clip.y) * k), 1, 1).data;
+              return [d[0]!, d[1]!, d[2]!];
+            };
+            const mx = box.x + box.width / 2, my = box.y + box.height / 2;
+            return {
+              top: at(mx, box.y + 1), bottom: at(mx, box.y + box.height - 1),
+              left: at(box.x + 1, my), right: at(box.x + box.width - 1, my),
+            };
+          }, { png, clip, box });
+          return { colours, box };
+        };
+        const diff = (a: number[], b: number[]): number => Math.abs(a[0]! - b[0]!) + Math.abs(a[1]! - b[1]!) + Math.abs(a[2]! - b[2]!);
+
+        // Before the focus: no side is the ring's colour (the control). The ring's colour is read after the focus.
+        const before = await sides();
+        // Focus by keyboard: focus it, Shift+Tab off it, Tab back on.
+        await title.focus();
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        expect(await title.evaluate((el) => [el.tagName, el.matches(':focus-visible')]), 'the keyboard focus is a focus-visible one')
+          .toEqual(['BUTTON', true]);
+        const ring = await title.evaluate((el) => {
+          const lum = (rgb: number[]): number => {
+            const [r, g, b] = rgb.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+            return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+          };
+          const rgb = (s: string): number[] => (s.match(/[\d.]+/g) ?? []).map(Number);
+          const out = getComputedStyle(el);
+          const head = getComputedStyle(document.querySelector('.chat-head')!);
+          const o = rgb(out.outlineColor), g = rgb(head.backgroundColor);
+          const [a, b] = [lum(o), lum(g)];
+          return { outline: o.slice(0, 3), alpha: o[3] ?? 1, ground: g.slice(0, 3), groundAlpha: g[3] ?? 1,
+            contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), width: out.outlineWidth, style: out.outlineStyle };
+        });
+        expect(ring.alpha, 'the ring is opaque').toBe(1);
+        expect(ring.groundAlpha, "the header's surface is opaque").toBe(1);
+        expect(ring.contrast, `the ring ${ring.outline} against the header ${ring.ground}`).toBeGreaterThanOrEqual(3);
+        for (const [side, px] of Object.entries(before.colours)) {
+          expect(diff(px, ring.outline), `before the focus the ${side} pixel ${px} is not the ring ${ring.outline}`).toBeGreaterThan(60);
+        }
+        const after = await sides();
+        figure(`RING${named(view)} outline=${ring.outline} ground=${ring.ground} contrast=${ring.contrast.toFixed(2)} `
+          + Object.entries(after.colours).map(([s, px]) => `${s}:${diff(px, ring.outline)}`).join(' '));
+        for (const [side, px] of Object.entries(after.colours)) {
+          expect(diff(px, ring.outline), `the ${side} pixel ${px} is the ring's ${ring.outline}`).toBeLessThanOrEqual(60);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // Review 4838 G12b: the open title's text is one unbroken run, so it wraps by `overflow-wrap: anywhere`, not by a hyphen.
+  for (const view of views([390])) {
+    it(`an open title of one unbroken run wraps inside the header (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, UNBROKEN.id);
+      try {
+        await openTitle(page, view);
+        const m = await page.evaluate(() => {
+          const text = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const tops = [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top));
+          const doc = document.documentElement;
+          return { lines: new Set(tops).size, scroll: text.scrollWidth, client: text.clientWidth, text: text.textContent,
+            sideways: doc.scrollWidth > doc.clientWidth };
+        });
+        figure(`G12b${named(view)} lines=${m.lines} scroll=${m.scroll} client=${m.client}`);
+        expect(m.text, 'the title is the whole run').toBe(UNBROKEN.name);
+        expect(m.lines, 'one run of 93 characters wraps').toBeGreaterThan(1);
+        expect(m.scroll, 'nothing of it is cut').toBeLessThanOrEqual(m.client);
+        expect(m.sideways, 'no sideways scroll').toBe(false);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // Review 4838 G12c: a coordinator's badge follows its name while the title is open.
+  for (const view of views([390, 1280])) {
+    it(`a coordinator's badge stays after the name while the title is open (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, COORD.id);
+      try {
+        await openTitle(page, view);
+        const m = await page.evaluate(() => {
+          const head = document.querySelector<HTMLElement>('.chat-head')!.getBoundingClientRect();
+          const name = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          const badge = document.querySelector<HTMLElement>('.chat-head .chat-title-role');
+          const n = name.getBoundingClientRect();
+          const b = badge?.getBoundingClientRect() ?? null;
+          const range = document.createRange();
+          range.selectNodeContents(name);
+          const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+          const lastLine = rects.length === 0 ? null : Math.max(...rects.map((r) => r.top));
+          const firstLine = rects.length === 0 ? null : Math.min(...rects.map((r) => r.top));
+          return {
+            head: { l: head.left, r: head.right, t: head.top, b: head.bottom },
+            name: { l: n.left, r: n.right, t: n.top, b: n.bottom },
+            badge: b === null ? null : { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height },
+            next: badge !== null && badge.previousElementSibling === name,
+            firstLine, lastLine,
+          };
+        });
+        figure(`G12c${named(view)} ${JSON.stringify(m)}`);
+        expect(m.badge, 'the badge is drawn').not.toBeNull();
+        const b = m.badge!;
+        expect(b.w * b.h, 'the badge has a box').toBeGreaterThan(0);
+        expect(b.l, 'inside the header, left').toBeGreaterThanOrEqual(m.head.l);
+        expect(b.r, 'inside the header, right').toBeLessThanOrEqual(m.head.r + 0.01);
+        expect(b.t, 'inside the header, top').toBeGreaterThanOrEqual(m.head.t);
+        expect(b.b, 'inside the header, bottom').toBeLessThanOrEqual(m.head.b + 0.01);
+        expect(m.next, "the badge is the heading's item right after the name").toBe(true);
+        expect(b.l, "the badge's left edge is at or after the name's left").toBeGreaterThanOrEqual(m.name.l);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
       }
     });
   }
