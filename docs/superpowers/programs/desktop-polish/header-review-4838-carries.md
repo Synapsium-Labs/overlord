@@ -311,7 +311,10 @@ button. No defect was measured, so no change was planned; the item stays open as
   125, green restored.
 - **N-2, the crumb's observation pinned (measured).** The unit stub records what each observer observes, and
   `fire('chat-crumb')` calls only the observers that observe a crumb; "a crumb that becomes cut when the row narrows" and
-  the N-1 case use it. Mutant: the `ro.observe(crumb)` line deleted: red, green restored (counts in the report).
+  the N-1 case use it. Mutant: the `ro.observe(crumb)` line deleted: red 2 of 125 (the narrowing case and the N-1 case),
+  green restored. Green after the round: `header.test.tsx` 125 of 125, `session-header` 136 of 136, `session-polish` 150 of
+  150, `tsc` clean (a first two-file browser run died in vitest's own error printer, a source-map `TypeError`, and the
+  two files then passed alone).
 - **N-3.** The fix wave's long lines in `chat.css`, the hook, the component's comment and the browser file are wrapped, and
   the stale `chat.css` comment ("a button only while it is cut") and the component's "no hover title" sentence now say
   where the heading is cut and that a crumb-only button's hover title repeats the title.
