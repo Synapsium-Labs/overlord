@@ -20,22 +20,31 @@ import { ShadowLanesSection } from '../../fleet/ShadowLanesSection';
 import { TestBoxSection } from '../../fleet/TestBoxSection';
 import { fleetRowsOf } from '../../fleet/testboxAdminWords';
 import { TranscriptWorkSection } from '../../fleet/TranscriptWorkSection';
-import { ROUTES } from '../../lib/routes';
+import { ROUTES, type Route } from '../../lib/routes';
 import type { SettingsView } from './SettingsDataProvider';
 import { SECTION_ICON, SettingsIndexRow } from './SettingsIndex';
 
-type DoorId = 'reader-lab' | 'measure-highlighting';
+export type DebugDoorId = 'reader-lab' | 'measure-highlighting';
+export interface DebugDoor { readonly id: DebugDoorId; readonly title: string; readonly href: string; readonly commandId: string }
 
 /** A door is its route's row (title and path) and that path's own "Go to" command, read from the one table and the one
- *  palette list, never written again here, so a renamed or moved route moves its door with it. */
-function doorOf(id: DoorId): { id: DoorId; title: string; href: string; commandId: string } {
-  const route = ROUTES.find((r) => r.id === id)!;
-  const go = GO_TO.find((g) => g.path === route.path)!;
+ *  palette list, never written again here, so a renamed or moved route moves its door with it. A door whose row, path or
+ *  command is gone is a slip at build time and fails by name, not as a read of `undefined` (review 4499 FU6). The table and
+ *  the list are parameters so a test can take a row or a command away. */
+export function debugDoorOf(
+  id: DebugDoorId,
+  routes: readonly Route[] = ROUTES,
+  goTo: readonly { id: string; path: string }[] = GO_TO,
+): DebugDoor {
+  const route = routes.find((r) => r.id === id);
+  if (route === undefined || route.path === null) throw new Error(`DebugSection: no route row with a path for the door ${id}`);
+  const go = goTo.find((g) => g.path === route.path);
+  if (go === undefined) throw new Error(`DebugSection: no "Go to" command for ${route.path}, the door ${id}`);
   return { id, title: route.title, href: go.path, commandId: go.id };
 }
 
 /** The two measurement pages Debug opens, in the note's order: each a door to its own route, by its own "Go to" command. */
-export const DEBUG_DOORS = [doorOf('reader-lab'), doorOf('measure-highlighting')] as const satisfies readonly {
+export const DEBUG_DOORS = [debugDoorOf('reader-lab'), debugDoorOf('measure-highlighting')] as const satisfies readonly {
   id: keyof typeof SETTINGS_INDEX_TEXT.diagnosticPurpose }[];
 
 export function DebugSection({ view }: { view: SettingsView }): ReactNode {
