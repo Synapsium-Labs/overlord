@@ -212,7 +212,7 @@ describe('HTTP pool-reader policy census', () => {
     expect(src.match(/const PROJECT_POOLS_REQUEST_BUDGET_MS\s*=\s*10_000;/g)).toHaveLength(1);
 
     const callbackAndBudget = /\b(?:readProjectPools|readProjectPoolsWithRoot)\(\s*deps\.io,\s*deps\.cfg,\s*\(\s*timeoutMs\s*,\s*signal\s*\)\s*=>\s*deps\.io\.readdir\(\s*deps\.cfg\.registryDir,\s*timeoutMs,\s*signal\s*\),\s*PROJECT_POOLS_REQUEST_BUDGET_MS(?:\s*,|\s*\))/;
-    const settingsReader = /const settingsPoolsRead = \(\) => readProjectPools\(\s*deps\.io,\s*deps\.cfg,\s*\(\s*timeoutMs\s*,\s*signal\s*\)\s*=>\s*deps\.io\.readdir\(\s*deps\.cfg\.registryDir,\s*timeoutMs,\s*signal\s*\),\s*PROJECT_POOLS_REQUEST_BUDGET_MS\s*\);/;
+    const settingsReader = /const settingsPoolsRead = \(\) => readProjectPools\(\s*deps\.io,\s*deps\.cfg,\s*\(\s*timeoutMs\s*,\s*signal\s*\)\s*=>\s*deps\.io\.readdirMeasured\(\s*deps\.cfg\.registryDir,\s*timeoutMs,\s*signal\s*\)\.then\(\(r\) => \(r\.ok \? r\.entries : null\)\),\s*PROJECT_POOLS_REQUEST_BUDGET_MS\s*\);/;
     expect(withoutComments(src), 'the settings pool reader lost the bounded callback root').toMatch(settingsReader);
     for (const expectedCall of expected) {
       const route = routes.find(({ method, routePath }) =>

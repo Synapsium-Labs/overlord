@@ -3360,9 +3360,11 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
   const settingsSnapshots = new SettingsSnapshots();
   // Settings S4: the project pool tags, for the export's projects section and the project pool writer's re-read; the routes'
-  // bounded reader, on the same callback-started budget (`routes.test.ts`'s pool-reader census counts it).
+  // bounded reader, on the same callback-started budget (`routes.test.ts`'s pool-reader census counts it). Its root is
+  // listed through `readdirMeasured` (the plain `io.readdir` ratchet, D-5969), folded to the `null` a root reader takes.
   const settingsPoolsRead = () => readProjectPools(deps.io, deps.cfg,
-    (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal), PROJECT_POOLS_REQUEST_BUDGET_MS);
+    (timeoutMs, signal) => deps.io.readdirMeasured(deps.cfg.registryDir, timeoutMs, signal).then((r) => (r.ok ? r.entries : null)),
+    PROJECT_POOLS_REQUEST_BUDGET_MS);
   const settingsRead = () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
     box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
     // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
@@ -4143,7 +4145,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   app.post('/api/projects/:project/pool', async (req, reply) => {
     const { project } = req.params as { project: string };
     const body = decideProjectPoolBody(req.body);
-    if (!body.ok) return reply.code(400).send({ ok: false, error: body.word });
+    if (!body.ok) return refuseRoute(reply, body.word);
     const applied = await applyProjectPool({
       readPool: async (name) => poolFor(await readProjectPools(
         deps.io,
@@ -4204,7 +4206,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     }
     const { id } = req.params as { id: string };
     const body = decideAccountPoolBody(id, req.body);
-    if (!body.ok) return reply.code(400).send({ ok: false, error: body.word });
+    if (!body.ok) return refuseRoute(reply, body.word);
     const written = applyAccountPools({ coord: deps.coord, poolEdgeLog: deps.poolEdgeLog }, id, body.pools);
     if (!written.ok) {
       return reply.code(400).send({ ok: false, error: written.error, pools: written.pools });

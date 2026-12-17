@@ -37,7 +37,10 @@ export type AccountPoolBody =
   | { readonly ok: true; readonly pools: string[] }
   | { readonly ok: false; readonly word: AccountPoolWord; readonly detail: string };
 
-const accountRefused = (word: AccountPoolWord): AccountPoolBody => ({ ok: false, word, detail: ACCOUNT_POOL_DETAIL[word] });
+/** A refusal in the door's word, with its detail from the door's table. Spelled `refused('<word>'` so the route census
+ *  (`refusal-status.test.ts`' `DECIDER_WORD`) sees each word the doors send through `refuseRoute(reply, body.word)`. */
+const refused = <W extends string>(word: W, details: Readonly<Record<W, string>>): { readonly ok: false; readonly word: W; readonly detail: string } =>
+  ({ ok: false, word, detail: details[word] });
 
 /** The account door's `:id`: on {@link ACCOUNT_ID_RE}, or `bad-account-id`. An id off the grammar poisons the pool-epoch
  *  document `ccd-pool-sync` renders (the whole document, not one row), so the check comes before the store is reached. */
@@ -50,30 +53,29 @@ export function decideAccountId(id: string): { readonly ok: true } | { readonly 
  *  has checked the id (`decideAccountId`). */
 export function decideAccountPools(body: unknown): AccountPoolBody {
   const b = (body ?? {}) as { pools?: unknown };
-  if (!Array.isArray(b.pools) || b.pools.some((p) => typeof p !== 'string')) return accountRefused('bad-request');
+  if (!Array.isArray(b.pools) || b.pools.some((p) => typeof p !== 'string')) return refused('bad-request', ACCOUNT_POOL_DETAIL);
   const pools = b.pools as string[];
-  if (pools.some((p) => !POOL_NAME_RE.test(p))) return accountRefused('bad-pool-name');
+  if (pools.some((p) => !POOL_NAME_RE.test(p))) return refused('bad-pool-name', ACCOUNT_POOL_DETAIL);
   return { ok: true, pools };
 }
 
 /** The whole account door's decision, in its order: the id, then the body. */
 export function decideAccountPoolBody(id: string, body: unknown): AccountPoolBody {
   const i = decideAccountId(id);
-  return i.ok ? decideAccountPools(body) : accountRefused(i.word);
+  return i.ok ? decideAccountPools(body) : refused(i.word, ACCOUNT_POOL_DETAIL);
 }
 
 export type ProjectPoolBody =
   | { readonly ok: true; readonly pool: string | null }
   | { readonly ok: false; readonly word: ProjectPoolWord; readonly detail: string };
 
-const projectRefused = (word: ProjectPoolWord): ProjectPoolBody => ({ ok: false, word, detail: PROJECT_POOL_DETAIL[word] });
 
 /** The project door's body, `{pool: string | null}`: neither a string nor null is `bad-request`, a string off `POOL_NAME_RE`
  *  `bad-pool-name`. `null` clears. */
 export function decideProjectPoolBody(body: unknown): ProjectPoolBody {
   const b = (body ?? {}) as { pool?: unknown };
-  if (b.pool !== null && typeof b.pool !== 'string') return projectRefused('bad-request');
-  if (b.pool !== null && !POOL_NAME_RE.test(b.pool)) return projectRefused('bad-pool-name');
+  if (b.pool !== null && typeof b.pool !== 'string') return refused('bad-request', PROJECT_POOL_DETAIL);
+  if (b.pool !== null && !POOL_NAME_RE.test(b.pool)) return refused('bad-pool-name', PROJECT_POOL_DETAIL);
   return { ok: true, pool: b.pool };
 }
 

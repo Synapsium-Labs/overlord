@@ -61,6 +61,16 @@ both body shapes, and Apply reports it skipped and writes nothing (D-9896).
 - `settings-writers-census.test.ts`: the three S4 factories reach the table through `registerSettingWriters`.
 - `account-routes-check.test.ts` and `account-routes-write.test.ts` import `routeOutcomeOf` from `accounts/opOutcome.ts`.
 
+The first pushed head's fast run found two more guards over the moved code that no local batch had run. Both are fixed in
+source, not by moving a pin:
+
+- **`refusal-status.test.ts`.** The two pool doors' 400s had become inline sends of a computed word, which the inline-send
+  ratchet counts as net-new, and `bad-pool-name` was no longer seen as a sent word. The doors now answer
+  `refuseRoute(reply, body.word)`, the table's status (400 for each of the three words, as before), and the decider spells
+  each word as `refused('<word>', <its detail table>)`, the shape the census reads (`DECIDER_WORD`).
+- **`fleetio-contract.test.ts`' plain `io.readdir` ratchet (D-5969, ceiling 39).** `settingsPoolsRead` lists the registry
+  through `readdirMeasured`, folded to the `null` a root reader takes, so it adds no plain site.
+
 ## Known limits
 
 - **A killed project pool verb is `refused`.** A `runCcd` answer that ran but was killed or timed out maps to `refused`
