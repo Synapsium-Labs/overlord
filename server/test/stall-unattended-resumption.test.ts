@@ -35,7 +35,7 @@ import {
 import { notePlanActInTx, type PlanActKind } from '../src/coord/planActStore.js';
 import { startKeyOf } from '../src/coord/moveScope.js';
 import {
-  RESUMPTION_CENSOR_MS, resumptionUnmeasured, resumptionVerdictOf, takesLaterWord, turnEndCounts, turnEndRowOf, turnLineOf,
+  RESUMPTION_CENSOR_MS, gapRowOf, isGapPass, resumptionUnmeasured, resumptionVerdictOf, settlesRow, takesLaterWord, turnEndCounts, turnEndRowOf, turnLineOf,
   type ResumptionVerdict, type TurnEndReaders, type TurnLine,
 } from '../src/coord/unattended.js';
 import {
@@ -63,7 +63,7 @@ const turn = (at: number) => startKeyOf({ by: 'turn', turnAt: at });
 
 type RowSql = {
   id: number; session: string; program: string; kind: string; startKind: string; at: number; untilAt: number | null;
-  readyCount: number | null; firstMoveAt: number | null; unmeasuredWhy: string | null; counted: number | null;
+  readyCount: number | null; firstMoveAt: number | null; unmeasuredWhy: string | null; counted: number | null; settledAt: number | null;
 };
 const allRows = (s: CoordStore, session = COORD): RowSql[] =>
   s.db.prepare('SELECT * FROM coord_unattended_resumption WHERE session = ? ORDER BY id').all(session) as unknown as RowSql[];
@@ -327,8 +327,9 @@ describe('the readers T5 and T6 build on', () => {
 
 // ── R2: turnEndCounts ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The real store's four readers, handed to the L1 rule as it will be by the lane. */
+/** The real store's six readers, handed to the L1 rule as it will be by the lane. */
 const readersOf = (s: CoordStore): TurnEndReaders => ({
+  gapOverlaps: (program, from, to) => s.gapOverlaps(program, from, to),
   stepWordsAt: (programs, at) => s.stepWordsAt(programs, at),
   firstMoveSince: (q) => s.firstMoveSince(q),
   startScopeOf: (session, program, startKind, at) => s.startScopeOf(session, program, startKind, at),
@@ -647,7 +648,7 @@ describe('the words, each spelled once in L0', () => {
     expect(SCOPE_MISSING_REASONS).toEqual(['no-scope']);
     expect(TURN_END_VERDICTS).toContain(UNMEASURED_START_REASONS[5]);
     expect(RESUMPTION_VERDICTS).toEqual(['unmeasured', 'zero-count', 'resumed', 'no-move-before-next-start', 'censored', 'open']);
-    expect(RESUMPTION_KINDS).toEqual(['start', 'turn-end']);
+    expect(RESUMPTION_KINDS).toEqual(['start', 'turn-end', 'gap']);
     expect(new Set(TURN_END_VERDICTS).size).toBe(TURN_END_VERDICTS.length);
   });
 });
@@ -935,19 +936,41 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
       expect(r.s.activeBoundProgrammesOf().map((b) => b.program)).toEqual([PROG]);
     });
 
-    it('pass-driven: a dispatch made right after the mint, before any unattended-lane pass, leaves the count the mint took', async () => {
+    it('pass-driven: a dispatch made right after the mint, before any unattended-lane pass, leaves the count the mint took, and the first move it made', async () => {
       const r = await rig();
       await r.stall();
       await walkToRenew(r);   // the new conversation's start has landed; the pass that mints has not run
       r.world.addSession({ id: WORKER, uuid: WORKER_UUID, pid: WORKER_PID });
-      r.world.openRun({ ticket: 'ta', wave: 1, worker: WORKER, dispatchedAt: r.wall() + 2 * MIN, state: 'working' });
+      const dispatchedAt = r.wall() + 2 * MIN;
+      r.world.openRun({ ticket: 'ta', wave: 1, worker: WORKER, dispatchedAt, state: 'working' });
       r.advance(10 * MIN);
       await r.cycle();
       expect(r.gen()).toMatchObject({ n: 2 });
       expect(startRow(r.s, 'renewal', startKeyAtGen(r)).readyCount).toBeGreaterThanOrEqual(1);
-      // A later judged pass ends the dispatched step's episode; the row keeps what the mint counted.
+      // A later judged pass ends the dispatched step's episode; the row keeps what the mint counted, and the pass fills the move.
       await stallAgain(r);
       expect(startRow(r.s, 'renewal', startKeyAtGen(r)).readyCount).toBe(2);
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r)).firstMoveAt).toBe(dispatchedAt - MIN);
+    });
+
+    it('pass-driven (F3, review m-b): a lane pass that ends the dispatched step\'s episode BETWEEN the start and the mint leaves the step in the start\'s scope: the move still fills', async () => {
+      const r = await rig();
+      await r.stall();
+      await walkToRenew(r);   // the start has landed; the pass that mints has not run
+      r.world.addSession({ id: WORKER, uuid: WORKER_UUID, pid: WORKER_PID });
+      const dispatchedAt = r.wall() + 2 * MIN;
+      r.world.openRun({ ticket: 'ta', wave: 1, worker: WORKER, dispatchedAt, state: 'working' });
+      await stallAgain(r);    // a judged pass ends ta's episode (it moved) before the mint reads anything
+      expect(r.world.episodes().filter((e) => e.ticket === 'ta' && e.endedOff !== null)).toHaveLength(1);
+      r.advance(10 * MIN);
+      await r.cycle();
+      expect(r.gen()).toMatchObject({ n: 2 });
+      const start = startKeyAtGen(r);
+      // The count and the scope are both the history at the start's own time: both steps stood open then.
+      expect(startRow(r.s, 'renewal', start)).toMatchObject({ readyCount: 2, unmeasuredWhy: null });
+      expect(r.s.startScopeOf(COORD, PROG, 'renewal', start)!.scope.tickets).toEqual(expect.arrayContaining([r.world.tid('ta'), r.world.tid('tb')]));
+      await stallAgain(r);
+      expect(startRow(r.s, 'renewal', start).firstMoveAt).toBe(dispatchedAt - MIN);
     });
 
     it('pass-driven: the count is the step-side history at the START\'s own time, never the pass\'s: episodes that opened after the start are not in it', async () => {
@@ -1636,5 +1659,290 @@ describe('R2: the lane records turn starts (scope rows) and turn ends (turn-end 
     expect(turnEndRows(w)).toHaveLength(base + 1);
     expect(turnEndRows(w).at(-1)).toMatchObject({ at: min(15), untilAt: min(20), counted: 0, unmeasuredWhy: 'no-scope' });
     expect(Number((w.coord.db.prepare('SELECT COUNT(*) AS n FROM coord_start_scopes').get() as { n: number }).n)).toBe(scopesBefore);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// The final whole-branch review's fix round: F1 (a gap row records the span the lane did not observe, and no turn is judged across
+// it), F2 (a closed row settles; a recorded turn end is not judged again), F4 (a shadow read never stops the live pass).
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const NO_RECENT_PASS_GAP = NO_RECENT_PASS_WORD;
+const gapRowsOf = (w: World): RowSql[] => allRows(w.coord).filter((r) => r.kind === 'gap');
+
+describe('F1: a gap row is the span the lane did not observe (seeded store half)', () => {
+  const gapOf = (s: CoordStore, at: number, untilAt: number, o: { program?: string; session?: string } = {}): boolean =>
+    s.noteGap({ session: o.session ?? COORD, program: o.program ?? P, at, untilAt, unmeasuredWhy: NO_RECENT_PASS_GAP });
+
+  it('noteGap writes one row per programme and previous judgement (kind gap, the turn kind, no count); a second write of the same (program, at) writes nothing', () => {
+    const s = store();
+    expect(gapOf(s, 10, 30)).toBe(true);
+    expect(gapOf(s, 10, 99)).toBe(false);
+    expect(gapOf(s, 10, 50, { program: PB })).toBe(true);
+    expect(gapOf(s, 40, 60)).toBe(true);
+    const gaps = allRows(s).filter((r) => r.kind === 'gap');
+    expect(gaps.map((r) => [r.program, r.at, r.untilAt])).toEqual([[P, 10, 30], [PB, 10, 50], [P, 40, 60]]);
+    expect(gaps[0]).toMatchObject({ kind: 'gap', session: COORD, startKind: 'turn', unmeasuredWhy: NO_RECENT_PASS_GAP, readyCount: null, firstMoveAt: null, counted: null, settledAt: null });
+  });
+
+  it('a gap row is no start row\'s bound, and no start row bounds it; no start reader lists it', () => {
+    const s = store();
+    open(s, mint(10));
+    gapOf(s, 20, 30);
+    // a later gap does not end the open start...
+    expect(startRow(s, 'renewal', 10).untilAt).toBeNull();
+    expect(s.openResumptionsOf(COORD).map((r) => r.kind)).toEqual(['start']);
+    expect(s.resumptionsToFill(COORD, P).map((r) => r.kind)).toEqual(['start']);
+    // ...and a start recorded in the middle of an earlier gap does not shorten it.
+    gapOf(s, 40, 70);
+    open(s, mint(50, 'swapped'));
+    expect(allRows(s).find((r) => r.kind === 'gap' && r.at === 40)!.untilAt).toBe(70);
+    expect(startRow(s, 'renewal', 10).untilAt).toBe(50);
+    expect(startRow(s, 'swap', 50).untilAt).toBeNull();
+    // the compaction cursor is a start row's too
+    gapOf(s, 90, 95);
+    expect(s.newestCompactionResumptionAt(COORD)).toBeNull();
+  });
+
+  it('gapOverlaps(program, from, to): a gap overlaps a turn [from, to] strictly: a turn that ends at the gap\'s start, or begins at its end, was observed', () => {
+    const s = store();
+    gapOf(s, 100, 300);
+    const o = (from: number, to: number, program = P): boolean => s.gapOverlaps(program, from, to);
+    expect(o(50, 100)).toBe(false);       // stopAt == the gap's start
+    expect(o(50, 101)).toBe(true);
+    expect(o(300, 400)).toBe(false);      // turnAt == the gap's end
+    expect(o(299, 400)).toBe(true);
+    expect(o(150, 200)).toBe(true);       // inside
+    expect(o(0, 1000)).toBe(true);        // around
+    expect(o(150, 150)).toBe(true);       // a zero-length turn inside
+    expect(o(100, 100)).toBe(false);
+    expect(o(150, 200, PB)).toBe(false);  // another programme's turn
+  });
+});
+
+describe('F1: turnEndCounts answers no-recent-pass across a gap (L1)', () => {
+  const seeded = (): CoordStore => {
+    const s = store();
+    episodeOf(s, B, 10);
+    for (const t of [100, 300, 50, 299, 150]) scopeRow(s, turn(t), [B]);
+    s.noteGap({ session: COORD, program: P, at: 100, untilAt: 300, unmeasuredWhy: NO_RECENT_PASS_GAP });
+    return s;
+  };
+  it('a turn overlapping the gap reads no-recent-pass; both edges are judged (stopAt == the gap\'s start, turnAt == its end)', () => {
+    const s = seeded();
+    expect(turnEndCounts(turnIn(150, 200), readersOf(s))).toBe('no-recent-pass');
+    expect(turnEndCounts(turnIn(50, 101), readersOf(s))).toBe('no-recent-pass');
+    expect(turnEndCounts(turnIn(299, 400), readersOf(s))).toBe('no-recent-pass');
+    expect(turnEndCounts(turnIn(50, 100), readersOf(s))).toBe('counted');
+    expect(turnEndCounts(turnIn(300, 400), readersOf(s))).toBe('counted');
+    expect(turnEndCounts(turnIn(150, 200, { program: PB }), readersOf(s))).toBe('no-scope');
+  });
+  it('the check sits after the scope checks and before no-history and the programme\'s own word', () => {
+    const s = seeded();
+    expect(turnEndCounts(turnIn(150, 200, { programmeWord: 'plan' }), readersOf(s))).toBe('no-recent-pass');
+    expect(turnEndCounts(turnIn(150, 200, { providerFailure: true }), readersOf(s))).toBe('provider-failure');
+    expect(turnEndCounts(turnIn(150, 200, { session: OTHER }), readersOf(s))).toBe('no-scope');
+    const t = store();                        // history that began after the turn's start and a gap over it: the gap word comes first
+    episodeOf(t, B, 500);
+    scopeRow(t, turn(150), [B]);
+    t.noteGap({ session: COORD, program: P, at: 100, untilAt: 300, unmeasuredWhy: NO_RECENT_PASS_GAP });
+    expect(turnEndCounts(turnIn(150, 200), readersOf(t))).toBe('no-recent-pass');
+  });
+  it('isGapPass and gapRowOf: one predicate for the pass that follows a gap, the row only where there is a previous judgement', () => {
+    expect(isGapPass(null, 1000, 150)).toBe(true);
+    expect(isGapPass(850, 1000, 150)).toBe(false);
+    expect(isGapPass(849, 1000, 150)).toBe(true);
+    expect(gapRowOf(null, 1000, 150)).toBeNull();                 // first sight is not a gap
+    expect(gapRowOf(850, 1000, 150)).toBeNull();
+    expect(gapRowOf(800, 1000, 150)).toEqual({ at: 800, untilAt: 1000, unmeasuredWhy: NO_RECENT_PASS_GAP });
+  });
+});
+
+describe('F1: the lane writes the gap row on the pass that finds the gap and judges no turn across it (pass-driven)', () => {
+  /** B ready from pass 0 (its episode opens); a mint's scope row from before, so a turn whose working line no pass read has a fallback scope. */
+  const world = async (): Promise<World> => {
+    const w = await World.standard();
+    startAt(w, min(-5));
+    await runWith(w, 0, 2);
+    return w;
+  };
+  const dispatchB = (w: World, atMin: number): void => { addWorkerB(w); w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(atMin), state: 'working' }); };
+
+  it.each([
+    ['the stall watch disabled by its marker', true],
+    ['the server down (no pass at all)', false],
+  ])('%s for a span: B dispatched inside it, a turn inside it, its done line read on the first enabled pass: no-recent-pass, never counted; the gap row is [previous lastJudgedAt, gap pass]', async (_name, byMarker) => {
+    const w = await world();
+    const previous = (w.programmeRow()!.lastJudgedAt) as number;
+    if (byMarker) {
+      w.names.push(STALL_WATCH_DISABLED_MARKER);
+      await w.pass(30);
+      await w.pass(60);
+      expect(w.programmeRow()!.lastJudgedAt).toBe(previous);          // the disabled passes judged nothing
+    }
+    dispatchB(w, 60);                                                 // the lane never saw this dispatch
+    w.setIdle(COORD, min(130), { turnAt: min(100) });                 // a turn inside the span: its working line was never read
+    if (byMarker) w.names.splice(w.names.indexOf(STALL_WATCH_DISABLED_MARKER), 1);
+    await w.pass(131);
+    expect(turnEndRows(w).find((r) => r.at === min(100))).toMatchObject({ counted: 0, unmeasuredWhy: NO_RECENT_PASS_GAP, untilAt: min(130) });
+    expect(gapRowsOf(w)).toHaveLength(1);
+    expect(gapRowsOf(w)[0]).toMatchObject({ session: COORD, program: P, kind: 'gap', startKind: 'turn', at: previous, untilAt: min(131), unmeasuredWhy: NO_RECENT_PASS_GAP });
+    // a second pass writes no second gap row, and the turn end is not rewritten
+    await w.pass(132);
+    expect(gapRowsOf(w)).toHaveLength(1);
+    expect(turnEndRows(w).filter((r) => r.at === min(100))).toHaveLength(1);
+  });
+
+  it('a turn begun inside the gap whose done line arrives after the gap pass is no-recent-pass too (the end\'s overlap test covers the turn\'s start)', async () => {
+    const w = await world();
+    await w.pass(100);                                                // the gap pass, with no line to read
+    expect(gapRowsOf(w)).toHaveLength(1);
+    await runWith(w, 101, 111, { 111: () => w.setIdle(COORD, min(110), { turnAt: min(50) }) });
+    expect(turnEndRows(w).find((r) => r.at === min(50))).toMatchObject({ counted: 0, unmeasuredWhy: NO_RECENT_PASS_GAP });
+  });
+
+  it('a turn wholly after the gap pass is judged as before (B still ready, nothing moved: counted)', async () => {
+    const w = await world();
+    await w.pass(100);
+    await runWith(w, 101, 112, { 106: () => w.setBusy(COORD, min(105)), 111: () => w.setIdle(COORD, min(110), { turnAt: min(105) }) });
+    expect(gapRowsOf(w)).toHaveLength(1);
+    expect(turnEndRows(w).find((r) => r.at === min(105))).toMatchObject({ counted: 1, unmeasuredWhy: null });
+  });
+
+  it('first sight is not a gap, and passes a minute apart write none; a start row open across the gap keeps its bound (a gap row bounds no start)', async () => {
+    const w = await World.standard();
+    const key = startAt(w, min(-5));
+    await runWith(w, 0, 3);
+    expect(gapRowsOf(w)).toEqual([]);
+    await w.pass(60);
+    expect(gapRowsOf(w)).toHaveLength(1);
+    expect(startRowOfKey(w, key).untilAt).toBeNull();
+  });
+});
+
+// ── F2 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+describe('F2: a closed row settles once, and a recorded turn end is not judged again', () => {
+  it('settlesRow: only a closed row (an untilAt at or before the pass) whose move was not found settles', () => {
+    expect(settlesRow(100, false, 100)).toBe(true);
+    expect(settlesRow(100, false, 101)).toBe(true);
+    expect(settlesRow(100, false, 99)).toBe(false);       // the span is not over at this pass
+    expect(settlesRow(null, false, 1_000_000)).toBe(false);   // an open row can still move
+    expect(settlesRow(100, true, 200)).toBe(false);       // a move was found: the row is filled, not settled
+  });
+
+  it('noteSettled: a compare-and-set from null on a start row; a settled row is not listed to fill again', () => {
+    const s = store();
+    open(s, mint(10));
+    open(s, mint(50, 'swapped'));
+    const first = startRow(s, 'renewal', 10);
+    expect(s.resumptionsToFill(COORD, P).map((r) => r.at)).toEqual([10, 50]);
+    expect(s.noteSettled(first.id, 60)).toBe(true);
+    expect(s.noteSettled(first.id, 70)).toBe(false);
+    expect(startRow(s, 'renewal', 10).settledAt).toBe(60);
+    expect(s.resumptionsToFill(COORD, P).map((r) => r.at)).toEqual([50]);
+    expect(s.resumptionOf(COORD, 0).find((r) => r.at === 10)).toMatchObject({ settledAt: 60 });
+    // a turn-end row is no start row: it never settles
+    s.noteTurnEnd({ session: COORD, program: P, key: turn(55), stopAt: 60, counted: false, unmeasuredWhy: null });
+    const end = allRows(s).find((r) => r.kind === 'turn-end')!;
+    expect(s.noteSettled(end.id, 80)).toBe(false);
+  });
+
+  it('turnEndRecordedAt: true only for the turn-end row of this session, programme and turn start', () => {
+    const s = store();
+    expect(s.turnEndRecordedAt(COORD, P, 55)).toBe(false);
+    s.noteTurnEnd({ session: COORD, program: P, key: turn(55), stopAt: 60, counted: false, unmeasuredWhy: null });
+    expect(s.turnEndRecordedAt(COORD, P, 55)).toBe(true);
+    expect(s.turnEndRecordedAt(OTHER, P, 55)).toBe(false);
+    expect(s.turnEndRecordedAt(COORD, PB, 55)).toBe(false);
+    expect(s.turnEndRecordedAt(COORD, P, 56)).toBe(false);
+    open(s, mint(70));
+    expect(s.turnEndRecordedAt(COORD, P, 70)).toBe(false);          // a start row at that time is not a turn end
+  });
+
+  it('pass-driven: a closed row with no move settles on the first pass past its untilAt and is not asked of the move reader again', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const first = startAt(w, min(-5));
+    const second = startAt(w, min(2), { outcome: 'swapped' });          // bounds the first row at min(2)
+    const spy = vi.spyOn(w.coord, 'firstMoveSince');
+    const asked = (key: StartKey): number => spy.mock.calls.filter((c) => c[0].from === key.at).length;
+    await w.pass(5);
+    expect(startRowOfKey(w, first)).toMatchObject({ untilAt: min(2), firstMoveAt: null, settledAt: min(5) });
+    expect(asked(first)).toBe(1);
+    expect(asked(second)).toBe(1);
+    await w.pass(6);
+    await w.pass(7);
+    expect(asked(first)).toBe(1);                                       // settled: never asked again
+    expect(asked(second)).toBe(3);                                      // the open row can still move
+    expect(startRowOfKey(w, second).settledAt).toBeNull();
+    expect(w.coord.resumptionsToFill(COORD, P).map((r) => r.at)).toEqual([second.at]);
+  });
+
+  it('pass-driven: a closed row whose move came before its untilAt is filled, not settled; a row whose span is not over yet settles at the first pass past it', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const moved = startAt(w, min(-5));
+    startAt(w, min(2), { outcome: 'swapped' });
+    addWorkerB(w);
+    w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(1), state: 'working' });
+    await w.pass(5);
+    expect(startRowOfKey(w, moved)).toMatchObject({ firstMoveAt: min(0), settledAt: null });
+    // a row bounded by a start at min(10): at the pass of min(8) its span is still running; the pass of min(11) settles it
+    const w2 = await World.standard({ plan: TWO_PHASES });
+    const later = startAt(w2, min(-5));
+    startAt(w2, min(10), { outcome: 'swapped' });
+    await w2.pass(8);
+    expect(startRowOfKey(w2, later).settledAt).toBeNull();
+    await w2.pass(11);
+    expect(startRowOfKey(w2, later).settledAt).toBe(min(11));
+  });
+
+  it('pass-driven: a standing done line is judged once across three passes (its turn-end row exists; turnEndCounts is not asked again)', async () => {
+    const w = await World.standard();
+    const spy = vi.spyOn(w.coord, 'turnScopeFallbackOf');
+    await w.pass(0);
+    expect(turnEndRows(w)).toHaveLength(1);
+    const first = spy.mock.calls.length;
+    expect(first).toBeGreaterThanOrEqual(1);
+    await w.pass(1);
+    await w.pass(2);
+    expect(spy.mock.calls.length).toBe(first);
+    expect(turnEndRows(w)).toHaveLength(1);
+  });
+
+  it('the hot reads are served by partial indexes (the SQL each store call really runs, planned by SQLite)', () => {
+    const s = store();
+    const planOf = (call: () => void, params: (string | number)[]): string => {
+      const seen: string[] = [];
+      const spy = vi.spyOn(s.db, 'prepare');
+      try { call(); for (const c of spy.mock.calls) seen.push(String(c[0])); } finally { spy.mockRestore(); }
+      const sql = seen.filter((q) => q.includes('coord_unattended_resumption')).at(-1)!;
+      return (s.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]).map((r) => r.detail).join(' | ');
+    };
+    expect(planOf(() => s.resumptionsToFill(COORD, P), [COORD, P])).toContain('coord_unattended_resumption_fill');
+    expect(planOf(() => s.openResumptionsOf(COORD), [COORD])).toContain('coord_unattended_resumption_open');
+    expect(planOf(() => s.turnEndRecordedAt(COORD, P, 5), [COORD, P, 5])).toContain('coord_unattended_resumption_turn');
+    expect(planOf(() => s.newestCompactionResumptionAt(COORD), [COORD, 'compaction'])).toContain('coord_unattended_resumption_cursor');
+  });
+});
+
+// ── F4 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+describe('F4: a throw in the shadow resumption read never stops the live generations pass', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T0); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  it('pass-driven: a compaction cursor read that throws is logged and the pass returns (the scope rows written before it stand)', async () => {
+    const fail = new Set<string>();
+    const r = await rig({ fail });
+    fail.add('newestCompactionResumptionAt');                          // the store goes sick after the rig's own first passes
+    await r.stall();
+    r.advance(MIN);
+    const lineAt = r.wall();
+    r.advance(MIN);
+    let res: GenerationsResult | undefined;
+    expect(() => { res = r.pass(() => readingsOf(linesOf([postLine(lineAt)]))); }).not.toThrow();
+    expect(res).toBeDefined();
+    expect(r.logs.some((l) => /compaction resumption cursor was not read/.test(l))).toBe(true);
+    expect(r.s.startScopeOf(COORD, PROG, 'compaction', lineAt)).not.toBeNull();     // M2's own half, which ran first
+    expect(r.s.db.prepare("SELECT COUNT(*) AS n FROM coord_unattended_resumption WHERE kind = 'start' AND startKind = 'compaction'").get()).toEqual({ n: 0 });
   });
 });
