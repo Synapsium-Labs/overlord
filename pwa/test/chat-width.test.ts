@@ -150,10 +150,10 @@ describe('the chat\'s rules: the reading edge (wave 228, after D-8059)', () => {
     expect(rules(CHAT).filter((r) => r.prelude === want), 'the chat prose rule is written once').toHaveLength(1);
   });
 
-  it('a paragraph holding an image keeps the column, as code does: it reads max-width: none, after the prose rule', () => {
-    // Fix round 1, A1: a markdown image is drawn inside a paragraph (`markdown.tsx`'s `ImageLink`), which the prose rule
-    // would cap at the reading edge. This rule outranks it (one more element in its selector) and comes after it.
-    const want = norm('.chat-item .msg-assist > p:has(> .msg-img-link, > .msg-img)');
+  it('an image-only paragraph keeps the column', () => {
+    // The renderer marks a paragraph whose only content is images (`isImageOnlyParagraph`, `markdown.tsx`), which the
+    // prose rule would cap at the reading edge. This rule outranks it (one more class in its selector) and comes after it.
+    const want = norm('.chat-item .msg-assist > p.msg-img-only');
     const top = topLevel(CHAT);
     const at = top.findIndex((r) => r.prelude === want);
     expect(at, 'the image exemption is a top-level rule').toBeGreaterThanOrEqual(0);
