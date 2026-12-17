@@ -244,8 +244,9 @@
 /* ONE READING COLUMN at every width (desktop-polish wave 186): the item, then "Your move" under it, read top to bottom, never a
    column of acts beside the text. The item and the strip above it are capped at the transcript's own prose measure
    (`--measure-chat-prose`, 90ch Refined, 100ch Instrument), the value chat reads, so an item reads at the line length a session
-   does; the list keeps `--wl-measure`'s 72rem. The route's list wrappers beside the item take the same measure, so a saved
-   copy's line starts where the strip and the item do (fix round 1, F8). */
+   does. The list is not in this rule: it keeps `--wl-measure`'s 72rem, except the unscoped Waiting on you list in Refined at a
+   desk, which takes the skin's `--page-max-wide` (refined.css's hook). The route's list wrappers beside the item take the same
+   measure, so a saved copy's line starts where the strip and the item do (fix round 1, F8). */
 .wi,
 .wi-nav,
 .wl-route > .wl { --wl-measure: var(--measure-chat-prose); }
