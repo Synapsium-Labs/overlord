@@ -608,6 +608,12 @@ describe('ccd-pool-sync: the products projection (Projects P2)', () => {
     expect(doc(), 'the account document is the one it always was').toBe('epoch 4\nissued 10\nlease 1900\nend\n');
   });
 
+  it('pins the exact bytes of the products file for one project with repositories and one with none', () => {
+    const bin = stubCurl('{"epoch":6,"issuedAt":20,"leaseUntil":2000,"accounts":{},"products":{"3":{"poolOf":"repo-a","repositories":["repo-a","repo-b"]},"4":{"poolOf":null,"repositories":[]}}}');
+    expect(run(bin).rc).toBe(0);
+    expect(products()).toBe('epoch 6\nissued 20\nlease 2000\nprod 3 repo-a\nprod 4 -\nend\n');
+  });
+
   it('an answer with no products (an older control plane) writes no products file', () => {
     const bin = stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{}}');
     expect(run(bin).rc).toBe(0);
