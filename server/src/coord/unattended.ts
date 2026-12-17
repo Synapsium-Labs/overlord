@@ -692,11 +692,13 @@ export function resumptionUnmeasured(row: ProgrammeReadingFacts | null, gapMs: n
  *  compare-and-set. */
 export const COMPACTION_UNREAD = COMPACTION_UNREAD_WORD;
 /** Is a session's compaction journal one that may hide an end bounding an open start? Its read is `unreadable`, or it read `lines`
- *  with a line skipped (`compactions.ts#readCompactionsMeasured` counts a line whose time or shape it cannot read in `skipped`,
- *  never as an end). By shape: this file imports nothing from the continuity context. The conservative side: a word on a row only
- *  keeps it out of R1's sample. */
-export const compactionJournalUnread = (read: { readonly kind: string; readonly skipped?: number }): boolean =>
-  read.kind === 'unreadable' || (read.kind === 'lines' && (read.skipped ?? 0) > 0);
+ *  with MORE lines skipped than the previous pass saw (`compactions.ts#readCompactionsMeasured` counts a line whose time or shape it
+ *  cannot read in `skipped`, never as an end; the journal never rotates, so a count that merely stands is old news and blinds nothing).
+ *  `previousSkipped` is the count the watcher's memo holds for the session; absent (the first sight, or no memo) is never blind:
+ *  a line skipped while the server was down is not seen, a known limit. By shape: this file imports nothing from the continuity
+ *  context. The conservative side: a word on a row only keeps it out of R1's sample. */
+export const compactionJournalUnread = (read: { readonly kind: string; readonly skipped?: number }, previousSkipped: number | undefined): boolean =>
+  read.kind === 'unreadable' || (read.kind === 'lines' && previousSkipped !== undefined && (read.skipped ?? 0) > previousSkipped);
 
 /** What the stall watch's gate says to the generations pass (spec §13, review rounds 3 and 4; `watch.ts#sweepGenerations` binds it
  *  from the one stall settings resolver): `disabled`, `enabled`, `unread` (no registry listing this pass), or absent (a caller that

@@ -2240,8 +2240,9 @@ export class FleetWatcher {
   private generationsProc: string | undefined;
   /** The starts this process held for a failed read, and each generation's empty probe try (`GenerationsDeps.retried`, `.emptyTries`). */
   private readonly generationsRetried = new Set<number>(); private readonly generationsEmptyTries: EmptyTries = new Map(); private readonly renewalMemo = new Set<string>();
-  /** The Overlord's starts whose account-hold verdict is settled (`GenerationsDeps.holdsSettled`, renewal readings PR H): a memo. */
-  private readonly generationsHoldsSettled = new Set<number>();
+  /** The Overlord's starts whose account-hold verdict is settled (`GenerationsDeps.holdsSettled`, renewal readings PR H), and each coordinator's skipped-line count
+   *  its compaction journal read held (`GenerationsDeps.compactionSkips`, A1-1): memos. */
+  private readonly generationsHoldsSettled = new Set<number>(); private readonly generationsCompactionSkips = new Map<string, number>();
   /** The go-live rebind's retry lines already logged (`GenerationsDeps.renewalRefusals`, D-9495; #4537): a log throttle, never a decision's memory. */
   private readonly generationsRenewalRefusals = new Set<string>();
   /** The launch-profile lane's last logged line (`ProfileLaneMemory`): a log throttle, never a decision's memory. */
@@ -6589,7 +6590,7 @@ export class FleetWatcher {
         { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), pause: names.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear' }, program, now);
       const pass = generationsPass({ coord, clock: this.deps.time.clock, entropy: this.deps.time.entropy, proc: this.generationsProc,
         log: (line) => console.warn(line), retried: this.generationsRetried, emptyTries: this.generationsEmptyTries,
-        renewalRefusals: this.generationsRenewalRefusals, readyListOf, gapMs: STALL_CLOCK_GAP_MS,
+        renewalRefusals: this.generationsRenewalRefusals, readyListOf, gapMs: STALL_CLOCK_GAP_MS, compactionSkips: this.generationsCompactionSkips,
         // A1-1: the resumption rows' gate; no listing reads `unread`, a marker or a level of Off chosen in Settings reads `disabled`.
         stallDisabled: names === undefined ? 'unread' : this.stallResolveNow(coord, names, names.includes(MAIL_DISABLED_MARKER)).arming.disabled ? 'disabled' : 'enabled',
         latch: w1.latch,

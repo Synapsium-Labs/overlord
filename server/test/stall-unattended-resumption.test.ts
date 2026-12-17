@@ -933,10 +933,11 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
       const lines = [postLine(lineAt)];
       r.pass(() => readingsOf(linesOf(lines)));
       expect(compactionRows(r)).toHaveLength(1);
-      const calls = r.opened.length;
+      const before = rows(r.s);
       r.advance(PERIOD);
       r.pass(() => readingsOf(linesOf(lines)));
-      expect(r.opened).toHaveLength(calls);
+      // The newest line is read again each pass (a programme whose write threw is tried next pass); the key makes the replay a no-op.
+      expect(rows(r.s)).toEqual(before);
       expect(compactionRows(r)).toHaveLength(1);
       const later = r.wall() - 5_000;
       lines.push(postLine(later, 'manual'));
@@ -1008,6 +1009,12 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
       expect(startRow(r.s, 'renewal', startKeyAtGen(r)).unmeasuredWhy).toBeNull();
       r.pass(() => readingsOf(linesOf([], 2)));
       expect(startRow(r.s, 'renewal', startKeyAtGen(r)).unmeasuredWhy).toBe(COMPACTION_UNREAD);
+      // The memo follows the count: a start written after the rise, at the same count of two, is not marked.
+      r.advance(MIN);
+      const lineAt = r.wall();
+      r.advance(MIN);
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)], 2)));
+      expect(startRow(r.s, 'compaction', lineAt).unmeasuredWhy).not.toBe(COMPACTION_UNREAD);
     });
 
     it('pass-driven: one malformed line standing in the journal does not mark a start row written after it, on any pass (the count did not rise)', async () => {

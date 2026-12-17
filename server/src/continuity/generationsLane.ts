@@ -242,6 +242,11 @@ export interface GenerationsDeps {
    *  passes, never a decision's durable state. A restart re-asks, and the hold's write answers `changed: false` for a start it
    *  has seen. Absent: no start is asked and no hold is written. */
   readonly holdsSettled?: Set<number>;
+  /** Each coordinator's skipped-line count the previous pass's compaction journal read held (A1-1, `compactionJournalUnread`): a memo
+   *  kept by the caller across passes, never a decision's durable state. Only a count that rises above it blinds the session's open
+   *  start rows; a session's first sight seeds it and marks nothing (a line skipped while the server was down is not seen: a known
+   *  limit). Absent: no skipped-line blinding (a journal read `unreadable` still blinds). */
+  readonly compactionSkips?: Map<string, number>;
   /** The go-live rebind's retry lines already logged (D-9495, review A5; the throttle #4542 gave its renewal carry for #4537,
    *  review 5445 F5, kept when D-9495 replaced that carry): a memo kept by the caller across passes, never a decision's durable
    *  state. A line a retry answers (a refusal, or a move the binding's writer refused) is logged when it first stands and
@@ -923,7 +928,7 @@ function mintScopesOf(deps: ScopeDeps & ResumptionDeps, identity: string, sessio
   resumptionRowsOf(deps, session, start, startReportedAt, now);
 }
 
-type ResumptionDeps = Pick<GenerationsDeps, 'coord' | 'log' | 'stallDisabled' | 'gapMs'>;
+type ResumptionDeps = Pick<GenerationsDeps, 'coord' | 'log' | 'stallDisabled' | 'gapMs' | 'compactionSkips'>;
 
 /** The resumption record's start rows (spec §13, plan A1-1): for each programme `activeBoundProgrammesOf` binds to `session` (never
  *  the open-run claims, never `coordinatorProgrammes`), one row keyed by `startKeyOf`, the pair M2's scope row carries. What the row
@@ -964,16 +969,22 @@ function compactionScopesOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
 }
 
 /** The compaction ends' resumption rows (plan A1-1, ruling P3): the rows keep their OWN cursor, the newest compaction row of the
- *  session in `coord_unattended_resumption` (or with none the generation's start), never M2's scope cursor, so a line recorded
- *  there writes nothing here and a line whose write failed is tried again next pass (idempotent on its key). It runs after
- *  `compactionScopesOf`, so each row finds the scope row of its own key; the count is the history at the line's time. Then, a journal
- *  that read unmeasured (`compactionJournalUnread`) may hide an end that bounds a start: each open start row of the session takes the
- *  word `compaction-unread` by its compare-and-set, which a row that already carries a word refuses. */
+ *  session in `coord_unattended_resumption` (or with none the generation's start), never M2's scope cursor. A line AT the recorded
+ *  cursor is read again (`>=`): the cursor is the session's newest row, written for each bound programme one by one, so a programme
+ *  whose write threw on that line is tried again next pass, and a programme already written is a no-op on its key. With no row
+ *  recorded the generation's start stays excluded (`>`). It runs after `compactionScopesOf`, so each row finds the scope row of its own
+ *  key; the count is the history at the line's time. Then, a journal that read unmeasured (`compactionJournalUnread`) may hide an end
+ *  that bounds a start: each open start row of the session takes the word `compaction-unread` by its compare-and-set, which a row that
+ *  already carries a word refuses. The skipped count is remembered per session across passes (`compactionSkips`): only a count that
+ *  rose is a new skipped line. */
 function compactionResumptionsOf(deps: ResumptionDeps, g: GenRow, r: GenReadings | undefined, now: number): void {
   const { coord } = deps;
-  const cursor = coord.newestCompactionResumptionAt(g.sessionId) ?? g.startReportedAt;
-  for (const l of compactionEndsOf(r)) if (l.at > cursor) resumptionRowsOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
-  if (r === undefined || !compactionJournalUnread(r.compactions)) return;
+  const recorded = coord.newestCompactionResumptionAt(g.sessionId);
+  for (const l of compactionEndsOf(r)) if (recorded === null ? l.at > g.startReportedAt : l.at >= recorded) resumptionRowsOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
+  if (r === undefined) return;
+  const read = r.compactions, previous = deps.compactionSkips?.get(g.sessionId);
+  if (read.kind === 'lines') deps.compactionSkips?.set(g.sessionId, read.skipped);
+  if (!compactionJournalUnread(read, previous)) return;
   try { for (const row of coord.openResumptionsOf(g.sessionId)) coord.noteResumptionUnmeasured(row.id, COMPACTION_UNREAD); } catch (e) {
     deps.log(`ccrc-server: generations: ${g.sessionId}'s open start rows were not marked ${COMPACTION_UNREAD}: ${errText(e)}`);
   }
