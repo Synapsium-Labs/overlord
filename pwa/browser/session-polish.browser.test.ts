@@ -709,9 +709,9 @@ describe('the conversation reads at a measure, and one call is one row (wave 228
         expect(Math.abs(m.proseLeft - m.columnLeft), 'the prose starts at the column\'s left edge').toBeLessThanOrEqual(1);
         expect(Math.abs(m.code - m.column), 'the code block takes the column').toBeLessThanOrEqual(1);
         expect(m.codeScrolls, 'the wide line scrolls inside its block').toBe(true);
-        // At a desk the prose may reach the column, so the well is held to the stretch less its inset (38 px measured).
-        if (desk) expect(m.stretch - m.well, 'the tool output takes the stretch').toBeLessThanOrEqual(40);
-        else expect(m.well, 'the tool output takes the stretch').toBeGreaterThan(m.proseWidth);
+        // The well is held to the stretch less its inset (38 px measured in every view), so a well capped short of the
+        // stretch fails at a tablet's pane too, where the prose is narrower than the column.
+        expect(m.stretch - m.well, 'the tool output takes the stretch').toBeLessThanOrEqual(40);
         expect(Math.abs(m.stretch - m.column), 'the stretch takes the column').toBeLessThanOrEqual(1);
         // An image-only paragraph (an image, a bare image address, a linked image) keeps the column, as code does; a
         // sentence with an inline image reads the measure, as every paragraph with text does.
@@ -734,6 +734,7 @@ describe('the conversation reads at a measure, and one call is one row (wave 228
       try {
         const m = await measureReading(page);
         reading[`${view.skin}-${view.theme}-${view.width}`] = m;
+        expect(m.lines, 'not vacuous: the paragraph wraps').toBeGreaterThan(3);
         expect(m.chars).toBeLessThan(72);
         expect(Math.abs(m.proseWidth - m.column), JSON.stringify(m)).toBeLessThanOrEqual(1);
         expect(m.pageOverflowX).toBe(false);
