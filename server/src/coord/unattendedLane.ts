@@ -112,14 +112,28 @@ function workerRunFacts(store: UnattendedLaneCoord, state: RunState, entry: { in
   return { state, producedAt, turn: turn.fact, tipSeenAt, dispatchedAt, longTurn: turn.longTurn };
 }
 
+type WorkRunsRead = ReturnType<UnattendedLaneCoord['programmeWorkRuns']>;
+
+/** `read`, called at most once: every later call answers the first call's value, or throws the first call's error again. */
+function readOnce<T>(read: () => T): () => T {
+  let kept: { ok: true; value: T } | { ok: false; error: unknown } | undefined;
+  return () => {
+    if (kept === undefined) {
+      try { kept = { ok: true, value: read() }; } catch (error) { kept = { ok: false, error }; }
+    }
+    if (!kept.ok) throw kept.error;
+    return kept.value;
+  };
+}
+
 type RunsRead =
   | { kind: 'read'; runs: UnattendedRun[]; sessions: string[]; inReviewOrMerging: number }
   | { kind: 'unmeasured'; why: string };
 
 /** The programme's runs as the readiness reads them (§3.5): its work runs by state (an active one by its judged input, an in-place
  *  one by its claimant's, `planned`, `merging` and `closing` by state alone), and its active review runs by their judged input. */
-function runsOf(store: UnattendedLaneCoord, judged: UnattendedJudged, program: string, now: number): RunsRead {
-  const read = store.programmeWorkRuns(program);
+function runsOf(store: UnattendedLaneCoord, judged: UnattendedJudged, program: string, now: number, workRuns: () => WorkRunsRead): RunsRead {
+  const read = workRuns();
   if (!read.ok) return { kind: 'unmeasured', why: 'programmeWorkRuns' };
   const runs: UnattendedRun[] = [];
   const sessions: string[] = [];
@@ -160,6 +174,7 @@ function runsOf(store: UnattendedLaneCoord, judged: UnattendedJudged, program: s
 export function ticketFactsOf(
   plan: PlanStorePort | undefined, coord: UnattendedLaneCoord, program: string, now: number, verdicts: WorkMapInput['verdicts'],
   pause: TicketFacts['pause'], state: ProgramState, warn: (line: string) => void,
+  workRuns: () => WorkRunsRead = () => coord.programmeWorkRuns(program),
 ): TicketFacts {
   const base = { program, pause, state, blockedTickets: new Set<string>() };
   const none = (why: string): TicketFacts => ({ ...base, plan: { kind: 'unmeasured', why }, ticketIds: new Map() });
@@ -169,7 +184,7 @@ export function ticketFactsOf(
   try { blockedTickets = blockScopeOf(coord.liveProgrammeBlocksOf(program, now)).tickets; } catch { return none('liveProgrammeBlocksOf'); }
   try {
     const view: PlanView = readPlanView(plan, coord, program);
-    const facts = workMapFactsOf(plan, coord, program, view, now, verdicts, warn);
+    const facts = workMapFactsOf(plan, coord, program, view, now, verdicts, warn, workRuns);
     if (!facts.ok) return none(facts.unreadable);
     const ticketIds = new Map(plan.planOf(program).epics.flatMap((e) => e.tickets.map((t) => [t.key, t.id] as const)));
     return { ...base, blockedTickets, plan: { kind: 'read', view, work: workMapOf(facts.input) }, ticketIds };
@@ -231,11 +246,15 @@ function factsOf(
   const { now } = args;
   let failure: string | null = null;
   const fail = (why: string): void => { failure ??= why; };
-  const ticket = ticketFactsOf(deps.plan, store, program, now, args.verdicts, args.paused ? 'set' : 'clear', state, warn);
+  // The programme's work runs, read ONCE for this reading (D-9885): the work map and the run facts both ask
+  // for them, in this one synchronous pass with no write between, so the second ask is answered by the first read, its rows
+  // or its throw. Each read of a large programme hydrates hundreds of runs.
+  const workRuns = readOnce(() => store.programmeWorkRuns(program));
+  const ticket = ticketFactsOf(deps.plan, store, program, now, args.verdicts, args.paused ? 'set' : 'clear', state, warn, workRuns);
   let runs: UnattendedRun[] = [];
   let operator: OperatorFacts | null = null;
   try {
-    const read = runsOf(store, judged, program, now);
+    const read = runsOf(store, judged, program, now, workRuns);
     if (read.kind === 'unmeasured') fail(read.why);
     else {
       runs = read.runs;

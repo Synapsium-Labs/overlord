@@ -5933,6 +5933,20 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE admission_wake_mail ADD COLUMN notice TEXT NOT NULL DEFAULT 'admission-wake';
   `,
+
+  // ── 188: user_version 187 -> 188 ──────────────────────────────────────────
+  // D-9885: the run series' second index. `CoordStore.seriesRows` reads a session's runs as
+  // `sessionId … OR claimedBy …`, and only the worker arm had an index (`runs_by_session`), so every one-session series read
+  // (`bindingRunsOf`: the generations, renewal, coordinator-ball, card and lease lanes ask it per session) scanned the whole
+  // `runs` table. With both arms indexed SQLite plans the OR as a MULTI-INDEX OR: measured on a copy of one fleet's runs,
+  // 98 one-session reads 220 ms before, 47 ms after; the tick's batched read of every session is unchanged (about 35 ms,
+  // dominated by the rows it returns). ONE INDEX, no column: an older build opening a file at this `user_version` takes
+  // `db.ts` rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE
+  // before merge (it must print 187 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX runs_by_claimed ON runs (claimedBy);
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a
