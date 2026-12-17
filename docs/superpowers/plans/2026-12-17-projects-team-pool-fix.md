@@ -87,16 +87,18 @@ measured growth.
 | newer server, older ccd | the server withholds `--product` for a repository the project does not hold; an older ccd places as P2 does |
 | older server (P2 or later), newer ccd | P2's epoch already carries `repositories`, so the newer writer writes `$REG/product-repos` and the reader tests membership |
 | server before P2 | no `products` key: neither file is written, every session placed by its repository, as before |
-| newer files, older ccd (a rollback) | the older reader never reads `$REG/product-repos`, and `$REG/product-pools` is byte for byte what it reads today, so the files themselves change nothing; but after Ruling 4 Q's steady state, the older reader reads the project's source tag directly, so a session with a `.product` whose project the membership file said does not hold its repository is placed by its project's pool again: the next tick re-homes it and swaps it only when its account fails the pool rule and an available account serves the pool, and a roll-forward moves it once more; other sessions are placed alike by both builds (accepted, calls 6165 and 6173) |
+| newer files, older ccd (a rollback) | the older reader never reads `$REG/product-repos`, and `$REG/product-pools` is byte for byte what it reads today, so the files themselves change nothing; but after Ruling 4 Q's steady state, the older reader reads the project's source tag directly, so a session with a `.product` whose project the membership file said does not hold its repository is placed by its project's pool again, under Review Focus 5's qualifier (while `product-pools` is whole, in its lease and names the project with a source repository); the existing tick may then move it (see the steady state below), and a roll-forward changes its pool once more; other sessions are placed alike by both builds (accepted, calls 6165, 6173 and 6185) |
 | older files, newer ccd (an upgrade before the first pull) | `product-pools` present, sibling absent: membership unmeasured, today's P2 answer (the project's pool), one note per session; the first pull writes the sibling |
 | a box with no `ccd-pool-sync` timer (role `both` or `server`), or a fleet box before its first pull | no `product-pools`: every project session places by its repository, as P2 does today ("has no products projection"); the sibling is never asked |
 
 No new capability token: the server neither sends nor reads anything new from ccd.
 
 **Steady state (Ruling 4, Q).** Once the sibling arrives, a live session whose project does not hold its repository reads
-as a non-member and is placed by its repository's pool. The next tick re-seeds its home to fit that pool, and swaps it by the
-normal gated auto-pool swap, which the swap log records, only when its account fails the pool rule and an available account
-serves the pool. When none serves it, a quiet tick does nothing and a hard block strands it (`_swap_target`, `_strand_mark`).
+as a non-member and is placed by its repository's pool. That is what this wave changes. How the existing tick then moves a
+session whose pool changed is unchanged, and is in `ccd/ccd#_auto_swap_check`, `ccd/ccd#_swap_target` and
+`ccd/ccd#_affinity_cur_serves`. It may re-seed the session's home, swap it off an account that fails the pool rule, return it
+to a re-seeded home as an `auto-home` swap, or strand it at a hard block where no account serves the pool. The swap log
+records these moves.
 
 ## Review Focus
 
@@ -114,11 +116,11 @@ serves the pool. When none serves it, a quiet tick does nothing and a hard block
    - in the window between the two renames of a pull whose epoch moved;
    - after a failed sibling write: with the epoch moved, until a write succeeds; with it unmoved, the old file answers until
      its lease lapses, then cannot answer until a write succeeds;
-   - after `product-pools` fails to render or install while the sibling installs.
+   - after `product-pools` fails to render or install while the sibling installs (when the epoch moved).
 
-   The next tick re-homes it (not spaced; it only re-seeds `.home`) and swaps it only under the conditions of the steady
-   state above. `SWAP_COOLDOWN` (900 s) spaces each swap. The next measured read moves it back. `.productnote` keeps one
-   reason, so each flip logs again. The same holds for a `--product` given by the operator's hand or by a top-level
+   A flip changes which pool the session is placed by, and the existing tick may then move it as in the steady state
+   above; the next measured read changes it back. The swap cooldown (`SWAP_COOLDOWN`, 900 s) spaces swaps, not a home
+   re-seed. `.productnote` keeps one reason, so a flip logs again. The same holds for a `--product` given by the operator's hand or by a top-level
    session's own `ccd ws-add --product`, and for a session minted before this build (accepted, calls 6165 and 6173). A
    rollback is its own mechanism (Mixed versions).
 
@@ -225,8 +227,9 @@ serves the pool. When none serves it, a quiet tick does nothing and a hard block
 - Writer: from the same answer, after `product-pools` is rendered and installed (its code path untouched). `products`
   absent → writes nothing (as today). A row whose `repositories` is absent or not a list of strings, or a rendered document
   of 65536 bytes or more, leaves the sibling as it was (it lapses at its lease); a repository off the grammar is skipped; the
-  epoch, issued and lease are the answer's (the same three numbers `product-pools` carries). Written whenever its render
-  succeeds, epoch unchanged or not (condition 4). Neither file is written on a curl failure or a non-200 answer, an account
+  epoch, issued and lease are the answer's (the same three numbers `product-pools` carries). Written when its render
+  and its install succeed (a staging failure, a directory at the path or a failed rename leaves it as it was, with a WARN),
+  epoch unchanged or not (condition 4). Neither file is written on a curl failure or a non-200 answer, an account
   document the sync does not recognise or cannot stage or install, or a products row that is not an object or has a bad id.
 - Reader: `_product_repos_member <project-id> <repository> <product-pools epoch>` → `PRODUCT_MEMBER` = `member` | `not-member`
   | `unmeasured`, with `PRODUCT_MEMBER_WHY` for `unmeasured` (`has no project membership file (<f> absent)`, `is in an
@@ -247,7 +250,7 @@ serves the pool. When none serves it, a quiet tick does nothing and a hard block
   reader with an older-format file, so its pool side becomes its repository's; what does one supervisor tick do (note only,
   strand, or swap)? Write both answers in the report. **A strand or a swap stops this task:** report BLOCKED with the
   measurement, and the controller mails the coordinator before any of Steps 1 to 6.
-  **Done:** (a) the sync rewrites each file whenever its render succeeds, nothing compares the epoch; (b) a swap (case 2), so Ruling 4
+  **Done:** (a) the sync rewrites each file when its render and its install succeed, nothing compares the epoch; (b) a swap (case 2), so Ruling 4
   replaced the shape. An undecidable tag is a note only on a quiet tick; at a limit, the hard-blocked path strands the
   session (`_swap_target` rc 4, `_strand_mark`), the existing rule for that repository's tag (call 6165). `ccd-product-pool.test.ts` already pinned every placement (38 green).
 - [ ] **Step 0b: characterize `product-pools`' bytes (condition 1).** In `ccd-pool-sync.test.ts`, pin the exact bytes the
@@ -317,3 +320,12 @@ serves the pool. When none serves it, a quiet tick does nothing and a hard block
   (+43 net code lines against the merge-base, and the ccd program row +43), a waiver entry
   (`server/test/growth-waivers/D-9889-ccd-lib-pool-set-sh.json`). It sits beside `_product_pool_source`, its pairing
   partner, in the library that owns the project arm, and is not moved to a new file.
+- **D-9890** — a known limit, not fixed in this wave (call 6186). A session row with a `.product` but no `.project` field
+  gives `_product_pool_source` an empty repository. `_product_repos_member` then answers not-member for a membership file
+  that names the project, because no `repo <id> <repository>` pair can match an empty repository. `_session_pool_side`
+  falls to `_project_pool_state` of the empty name, which reads `untagged`, not unmeasured. Before this wave such a row
+  got its project's pool, so this one case loosens where tagging should only tighten. An unreadable `.project` does not
+  reach it: `_session_pool_side` answers `unreadable` first. It is reached only through a failed or purged `.project`
+  write or a hand-made row, because `cmd_ws_add` writes `.project` before `.product`. The fix (an empty repository read
+  as unmeasured in `_product_pool_source`, or the project arm skipped for an empty project) is a ccd change, and
+  `ccd/lib/pool-set.sh` is at its growth waiver, so it is a follow-up wave.
