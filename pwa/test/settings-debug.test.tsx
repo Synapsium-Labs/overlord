@@ -222,7 +222,11 @@ describe('T2: the Debug page', () => {
 describe('FU1: an old link to Automation', () => {
   it('the pointer\'s words, and the section they name is Debug\'s', () => {
     expect(AUTOMATION_MOVED_TEXT).toEqual({ note: 'Shadow lanes, Test box and Work in transcript folders are now in Debug.', link: 'Open Debug' });
-    expect(AUTOMATION_MOVED_TEXT.note.endsWith(` ${SETTINGS_SECTIONS.find((s) => s.id === 'debug')?.title}.`)).toBe(true);
+    // The section's name is a literal in settingsText.ts, held to the Debug section's title here, in both of its places.
+    const debugTitle = SETTINGS_SECTIONS.find((s) => s.id === 'debug')?.title;
+    expect(debugTitle, 'the Debug section\'s title').toBeDefined();
+    expect(AUTOMATION_MOVED_TEXT.link).toBe(`Open ${debugTitle}`);
+    expect(AUTOMATION_MOVED_TEXT.note.endsWith(` are now in ${debugTitle}.`)).toBe(true);
     for (const card of [SETTINGS_CARDS.automation.shadowLanes, SETTINGS_CARDS.automation.testbox, SETTINGS_CARDS.automation.transcripts]) {
       expect(AUTOMATION_MOVED_TEXT.note).toContain(card.title);
     }
