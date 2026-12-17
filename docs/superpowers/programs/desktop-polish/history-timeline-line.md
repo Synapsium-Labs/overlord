@@ -74,8 +74,8 @@ failed, 10 passed, 1 skipped.
 
 The table lists only the messages that failed in every run. The figures inside them move from run to run: the coverage
 counts by one or two rows (577 or 578 against 664, 917 or 919 against 1018), the seam counts and the `t` values with
-the scroll steps. In some runs of this case file "the line ends at the last row" also failed in some 390 views (three in
-the review's re-run); the final case file does not raise it. A reader repeating the run should expect the listed
+the scroll steps. In the review's re-run of this case file (at `18947ba262`), "the line ends at the last row" also
+failed in three 390 views. The final case file did not raise it in fix round 1's run on main's stylesheet (section 6). A reader repeating the run should expect the listed
 messages, not the exact figures.
 
 **The focus case is red on main, though the plan expected it green there (D-9892).** On main, the next row's own

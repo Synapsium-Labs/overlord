@@ -154,7 +154,9 @@ async function openHistory(view: AppView, fixture: AppFixture = FIXTURE) {
   const sheet = opened.page.locator('.sheet-panel').last();
   await sheet.getByText(/Archived|archived/).last().waitFor({ timeout: 20_000 });
   await opened.page.waitForTimeout(400); // the sheet's own open motion settles
-  expect(await opened.page.evaluate(() => devicePixelRatio), `${named(view)}: the device scale is the view's`).toBe(view.scale ?? 1);
+  const scale = await opened.page.evaluate(() => devicePixelRatio);
+  if (scale !== (view.scale ?? 1)) await opened.ctx.close(); // the case's own finally is not reached on this failure
+  expect(scale, `${named(view)}: the device scale is the view's`).toBe(view.scale ?? 1);
   return { ...opened, sheet };
 }
 
