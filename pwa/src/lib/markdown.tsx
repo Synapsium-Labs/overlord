@@ -2,7 +2,7 @@
 // 2026-10-01 section 4.9) so chat and the Docs screen share one set of components. Moved unchanged: the image
 // test, `absolute`, `openExternal`, the highlight.js registration (a module side effect), `LANG_LABEL`,
 // `nodeText`, `keystrokeParts`, `CodeBlock`, `TableWrap`, and today's `mdComponents` split into
-// `SHARED_COMPONENTS` (code, pre, table) and `CHAT_COMPONENTS` (those plus chat's `a` and `img`). `ChatMarkdown`
+// `SHARED_COMPONENTS` (code, pre, table) and `CHAT_COMPONENTS` (those plus chat's `a`, `img`, `p`, `code` and `span` arms; `p` marks an image-only paragraph, desktop polish wave 268). `ChatMarkdown`
 // is both of `MessageBubble`'s Markdown sites. `markdown-golden.test.tsx` holds chat's output byte for byte.
 // Hardened per ruling U3 (W4 Task 6; section 4.12): a message of at most `CHAT_SYNC_MAX_BYTES` UTF-8 bytes is
 // pre-scanned, then rendered as before; a longer one parses in `chatRunner`'s worker; whatever is not formatted
@@ -71,6 +71,44 @@ export function isRefusedChatImageSrc(src: string | undefined): boolean {
   let i = 0;
   while (i < src.length && src.charCodeAt(i) <= 0x20) i += 1;
   return !/^https?:\/\//i.test(src.slice(i));
+}
+
+/** Whether chat's `a` arm draws a link as an image: its address is an image's and chat does not refuse it. The ONE decision:
+ *  the `a` arm calls it to draw, and `isImageOnlyParagraph` calls it to count what the arm will draw. */
+export function drawsAsImageLink(href: string | undefined): href is string {
+  return isImageUrl(href) && !isRefusedChatImageSrc(href);
+}
+
+/** The class on a paragraph whose only content is an image (or images), which the stylesheet frees from the reading
+ *  measure (desktop polish wave 268, F2). `CHAT_COMPONENTS.p` adds it; no other paragraph carries it. */
+export const IMAGE_ONLY_PARAGRAPH = 'msg-img-only';
+
+const isWhitespaceText = (n: HastElement['children'][number]): boolean => n.type === 'text' && n.value.trim() === '';
+const hastString = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/** An `img` child the chat's `img` arm draws as an image: its source, read as the arm reads it, is not refused. */
+function drawnImg(n: HastElement['children'][number]): boolean {
+  return n.type === 'element' && n.tagName === 'img' && !isRefusedChatImageSrc(hastString(n.properties.src));
+}
+
+/** Whether a paragraph's whole content is an image or images, as chat draws them: at least one image child, and every child
+ *  an image, whitespace-only text or a hard break. An image child is an `img` the `img` arm draws, an `a` the `a` arm draws as
+ *  an image (`drawsAsImageLink`), or an `a` whose children, whitespace aside, are exactly one such `img` (a linked image). A
+ *  refused source, a sentence around an image and a link with words in it are none of these. Pure: reads only `node`. */
+export function isImageOnlyParagraph(node: HastElement): boolean {
+  let images = 0;
+  for (const child of node.children) {
+    if (isWhitespaceText(child)) continue;
+    if (child.type !== 'element') return false;
+    if (child.tagName === 'br') continue;
+    if (drawnImg(child)) { images += 1; continue; }
+    if (child.tagName !== 'a') return false;
+    if (drawsAsImageLink(hastString(child.properties.href))) { images += 1; continue; }
+    const inner = child.children.filter((c) => !isWhitespaceText(c));
+    if (inner.length !== 1 || !drawnImg(inner[0]!)) return false;
+    images += 1;
+  }
+  return images > 0;
 }
 
 /** Absolute, scheme-qualified URL — a bare "example.com" would otherwise resolve
@@ -366,7 +404,7 @@ export const CHAT_COMPONENTS: Components = {
   ...SHARED_COMPONENTS,
   a: function ChatAnchor({ href, children }) {
     const insideLink = useContext(InsideLinkContext);
-    if (isImageUrl(href) && !isRefusedChatImageSrc(href)) {
+    if (drawsAsImageLink(href)) {
       const name = href.split('/').pop()?.split(/[?#]/)[0] || 'image';
       return <ImageLink href={href} alt={name} />;
     }
@@ -397,6 +435,12 @@ export const CHAT_COMPONENTS: Components = {
       return insideLink ? <>{href}</> : <ChatLink target={{ href, external: true }}>{href}</ChatLink>;
     }
     return <ImageLink href={href} alt={alt ?? ''} />;
+  },
+  // A paragraph whose only content is an image or images carries `IMAGE_ONLY_PARAGRAPH`, which the stylesheet reads to free
+  // it from the reading measure; any other paragraph draws as it did, with no class of its own added.
+  p({ node, ...props }) {
+    if (node === undefined || !isImageOnlyParagraph(node)) return <p {...props} />;
+    return <p {...props} className={props.className === undefined ? IMAGE_ONLY_PARAGRAPH : `${props.className} ${IMAGE_ONLY_PARAGRAPH}`} />;
   },
   // An inline code span whose whole text is one recognised name links as that name and keeps its code look (R13, Task L);
   // block code, a keystroke and any other span draw as the shared arm draws them.

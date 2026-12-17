@@ -15,6 +15,8 @@
 // Run: `( cd pwa && CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/session-polish.browser.test.ts )`.
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { DESK_QUERY, INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
@@ -23,6 +25,8 @@ import { fleetFrame, openApp, serveDist, sharedDist, type AppFixture, type AppVi
 import { fleetSession } from '../test/fleetFixture';
 import { servedSocket } from '../test/wirePairing';
 import { OVERVIEW_COLUMN_MIN } from '../src/inspector/overviewPlacement';
+import { MessageBubble } from '../src/session/MessageBubble';
+import { withSyncHighlight } from '../test/highlightTestStore';
 
 const THEMES = [PHOSPHOR, 'light'];
 const SKINS = [REFINED, INSTRUMENT];
@@ -593,12 +597,29 @@ interface Reading {
   codeScrolls: boolean;
   well: number;
   stretch: number;
-  /** A markdown image's paragraph, as the renderer draws one (a paragraph holding the image's link). */
-  image: number;
+  /** The width of a reply paragraph the renderer drew from each markdown (the `IMAGES` below): an image alone, a bare
+   *  image address, a linked image (each an image-only paragraph) and a sentence with an inline image. */
+  images: { plain: number; bare: number; linked: number; sentence: number };
   pageOverflowX: boolean;
 }
+type ImageKind = keyof Reading['images'];
+/** The four paragraphs `measureReading` places in the reply, as markdown. */
+const IMAGES: Record<ImageKind, string> = {
+  plain: '![i](https://example.com/i.png)',
+  bare: 'https://example.com/i.png',
+  linked: '[![i](https://example.com/i.png)](https://example.com/page)',
+  sentence: 'Here is the chart ![i](https://example.com/i.png) from the last run.',
+};
+/** One reply as the renderer draws it (`MessageBubble` under the sync highlight store), as markup the page parses. */
+const replyMarkup = (text: string): string => renderToStaticMarkup(withSyncHighlight(
+  createElement(MessageBubble, { id: 'sess-a', event: { kind: 'assistant', uuid: 'a1', ts: '2026-12-17T12:00:00Z', text } }),
+) as Parameters<typeof renderToStaticMarkup>[0]);
 async function measureReading(page: Page): Promise<Reading> {
-  return page.evaluate((): Reading => {
+  const markup: Record<ImageKind, string> = {
+    plain: replyMarkup(IMAGES.plain), bare: replyMarkup(IMAGES.bare),
+    linked: replyMarkup(IMAGES.linked), sentence: replyMarkup(IMAGES.sentence),
+  };
+  return page.evaluate((markup: Record<ImageKind, string>): Reading => {
     const p = document.querySelector<HTMLElement>('.chat-item .msg-assist > p')!;
     const assist = p.closest<HTMLElement>('.msg-assist')!;
     const text = p.firstChild!;
@@ -620,21 +641,27 @@ async function measureReading(page: Page): Promise<Reading> {
     const well = document.querySelector<HTMLElement>('.chat-item .tool-activity .well');
     const stretch = document.querySelector<HTMLElement>('.chat-item .tool-activity')!;
     const round = (n: number): number => Math.round(n * 100) / 100;
-    // A markdown image as the renderer draws one, a paragraph holding its link (`markdown.tsx`'s `ImageLink`), placed in
-    // the reply for the read and taken out again: wider than any pane, so its paragraph's width is the cap it meets.
-    const figure = document.createElement('p');
-    const link = document.createElement('a');
-    link.className = 'msg-img-link';
-    const img = document.createElement('img');
-    img.className = 'msg-img';
-    img.width = 2400;
-    img.height = 8;
-    img.alt = '';
-    link.append(img);
-    figure.append(link);
-    assist.append(figure);
-    const image = round(figure.getBoundingClientRect().width);
-    figure.remove();
+    // Each paragraph is the renderer's own markup (`replyMarkup`, node-side): its first `.msg-assist > p`, parsed in a
+    // template, its pictures made wider than any pane (nothing is fetched), placed in the reply for the read and taken out
+    // again, so its width is the cap it meets.
+    const widthOf = (html: string): number => {
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      const figure = template.content.querySelector<HTMLElement>('.msg-assist > p')!;
+      for (const img of figure.querySelectorAll<HTMLImageElement>('img')) {
+        img.removeAttribute('src');
+        img.width = 2400;
+        img.height = 8;
+      }
+      assist.append(figure);
+      const width = round(figure.getBoundingClientRect().width);
+      figure.remove();
+      return width;
+    };
+    const images = {
+      plain: widthOf(markup.plain), bare: widthOf(markup.bare),
+      linked: widthOf(markup.linked), sentence: widthOf(markup.sentence),
+    };
     return {
       chars: Math.max(...counts.slice(0, -1)),
       lines: counts.length,
@@ -646,10 +673,10 @@ async function measureReading(page: Page): Promise<Reading> {
       codeScrolls: scroller.scrollWidth > scroller.clientWidth + 1,
       well: well === null ? Number.NaN : round(well.getBoundingClientRect().width),
       stretch: round(stretch.getBoundingClientRect().width),
-      image,
+      images,
       pageOverflowX: document.documentElement.scrollWidth > window.innerWidth + 0.5,
     };
-  });
+  }, markup);
 }
 
 describe('the conversation reads at a measure, and one call is one row (wave 228)', () => {
@@ -682,11 +709,16 @@ describe('the conversation reads at a measure, and one call is one row (wave 228
         expect(Math.abs(m.proseLeft - m.columnLeft), 'the prose starts at the column\'s left edge').toBeLessThanOrEqual(1);
         expect(Math.abs(m.code - m.column), 'the code block takes the column').toBeLessThanOrEqual(1);
         expect(m.codeScrolls, 'the wide line scrolls inside its block').toBe(true);
-        // At a desk the prose may reach the column, so the well is held to the stretch less its inset (38 px measured).
-        if (desk) expect(m.stretch - m.well, 'the tool output takes the stretch').toBeLessThanOrEqual(40);
-        else expect(m.well, 'the tool output takes the stretch').toBeGreaterThan(m.proseWidth);
+        // The well is held to the stretch less its inset (38 px measured in every view), so a well capped short of the
+        // stretch fails at a tablet's pane too, where the prose is narrower than the column.
+        expect(m.stretch - m.well, 'the tool output takes the stretch').toBeLessThanOrEqual(40);
         expect(Math.abs(m.stretch - m.column), 'the stretch takes the column').toBeLessThanOrEqual(1);
-        expect(Math.abs(m.image - m.column), 'an image keeps the column, as code does').toBeLessThanOrEqual(1);
+        // An image-only paragraph (an image, a bare image address, a linked image) keeps the column, as code does; a
+        // sentence with an inline image reads the measure, as every paragraph with text does.
+        for (const kind of ['plain', 'bare', 'linked'] as const) {
+          expect(Math.abs(m.images[kind] - m.column), `${kind}: an image-only paragraph keeps the column, as code does`).toBeLessThanOrEqual(1);
+        }
+        expect(Math.abs(m.images.sentence - m.proseWidth), 'a sentence with an inline image keeps the reading measure').toBeLessThanOrEqual(1);
         expect(m.pageOverflowX).toBe(false);
         expect(errors).toEqual([]);
       } finally {
@@ -702,6 +734,7 @@ describe('the conversation reads at a measure, and one call is one row (wave 228
       try {
         const m = await measureReading(page);
         reading[`${view.skin}-${view.theme}-${view.width}`] = m;
+        expect(m.lines, 'not vacuous: the paragraph wraps').toBeGreaterThan(3);
         expect(m.chars).toBeLessThan(72);
         expect(Math.abs(m.proseWidth - m.column), JSON.stringify(m)).toBeLessThanOrEqual(1);
         expect(m.pageOverflowX).toBe(false);
