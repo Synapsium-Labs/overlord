@@ -7,21 +7,23 @@ import {
   ACCOUNT_AUTH_CAP, AUTH_UNSUPPORTED_REASONS, type AccountAuthStartAnswer, type AccountAuthStatusAnswer, type AccountSignOutAnswer,
 } from '../../../shared/api.js';
 import {
-  AUTH_METHODS, AUTH_STATUS_STATES, AUTH_URL_HOSTS, authCodeShapeOk, isLaneIdentity, type AuthMethod, type AuthStatusState,
+  AUTH_METHODS, AUTH_STATUS_STATES, AUTH_URL_HOSTS, authCodeShapeOk, type AuthMethod, type AuthStatusState,
   neverEnabled, type LaneStateRead,
 } from '../../../shared/accounts.js';
 import { isAccountLaneId, isAccountStdin } from '../../../shared/account-argv.js';
 import { PROVIDERS, PROVIDER_IDS, type ConnectMethod, type ProviderId } from '../../../shared/providers.js';
 import type { RouteRefusal } from '../../../shared/refusal.js';
 import type { ReadFailure } from '../../../shared/agent-protocol.js';
-import { ACCOUNT_ID_RE, ORG_CLEAR_WORD, orgLabelVerdict } from '../../../shared/roster.js';
-import { FABLE_BILLINGS, factsChangeWidens, type RosterFactsChange } from '../../../shared/rosterFacts.js';
+import { ACCOUNT_ID_RE } from '../../../shared/roster.js';
+import { factsChangeWidens } from '../../../shared/rosterFacts.js';
 import { refuseRoute } from '../refuse.js';
 import { actorOf, type AccountAudit, type AccountEventInput } from './audit.js';
 import { authAnswerMasked, authStatusVerdictOf, newAttemptId, type AuthAttempt, type AuthAttempts } from './attempts.js';
 import { maskHeld } from './egress.js';
 import type { AccountGate } from './gate.js';
 import type { AccountOpFields, AccountOpResult, AccountOps } from './ops.js';
+import { decideRosterFactsSet, onlyKeys, oneOf } from './rosterFactsDecide.js';
+import { applyAccountSwitch, applyRosterFacts } from './settingWriters.js';
 
 /**
  * THE LANE ROUTES: Check, and the kill switch (spec §10, §13.1; D-5511, D-5518; accounts plan Task A14, D-7732). The
@@ -218,13 +220,7 @@ export function registerAccountRoutes(app: FastifyInstance, deps: AccountRouteDe
     if (typeof id !== 'string' || !ACCOUNT_ID_RE.test(id)) return refuseRoute(reply, 'bad-account-id');
     const lane = deps.laneOf(id);
     if (lane === null) return refuseRoute(reply, 'not-found');
-    const ran = await deps.ops.run(sub, id, {});
-    const outcome = routeOutcomeOf(ran);
-    deps.audit?.write({
-      act: sub, laneId: id, provider: lane.provider,
-      ...(outcome.kind === 'ok' ? { outcome: 'ok' } : { outcome: outcome.audit, code: outcome.word }),
-      fleetIdentity: deps.fleetIdentity(), actor: g.actor,
-    });
+    const { ran, outcome } = await applyAccountSwitch(deps, sub, id, lane, g.actor);
     if (outcome.kind === 'refuse') return refuseRoute(reply, outcome.word, outcome.extra);
     const v = await deps.view(id);
     // The roster lost the lane between the act and the read (a removal raced it): say so rather than answer a lane.
@@ -251,10 +247,6 @@ function bodyOf(req: FastifyRequest): Record<string, unknown> | null {
   const proto = Object.getPrototypeOf(b) as unknown;
   return proto === Object.prototype || proto === null ? b as Record<string, unknown> : null;
 }
-
-/** Whether `b` names only `allowed` keys. A key a later wave owns (`limit`, `models`, …) is a bad request here. */
-const onlyKeys = (b: Record<string, unknown>, allowed: readonly string[]): boolean =>
-  Object.keys(b).every((k) => allowed.includes(k));
 
 /** The secret's bytes, or null when they fail the one bytes rule (`isAccountStdin`: 1 byte to 8 KiB, no NUL, other C0
  *  byte or DEL), which the route checks before any op (spec §3.3) and the verb checks again. */
@@ -294,8 +286,6 @@ const ledgerLinesOf = (v: unknown): string[] =>
     ? v.filter((x): x is string => typeof x === 'string' && x !== '' && x.length <= LEDGER_LINE_MAX && !CONTROL_RE.test(x))
       .slice(0, LEDGER_LINES_MAX)
     : [];
-
-const oneOf = <T extends string>(set: readonly T[], v: unknown): v is T => typeof v === 'string' && (set as readonly string[]).includes(v);
 
 /** The `atProvider` rows the box answered, each held to the closed vocabularies (a sign-in's state is `unmeasured` until
  *  G23 runs, the OA1 record); a row off them is dropped, never guessed. */
@@ -494,45 +484,14 @@ function registerAccountWriteRoutes(app: FastifyInstance, deps: AccountRouteDeps
     if (id === null) return refuseRoute(reply, 'bad-account-id');
     const lane = deps.laneOf(id);
     if (lane === null) return refuseRoute(reply, 'not-found');
-    const row = (o: Pick<AccountEventInput, 'outcome' | 'code'>): boolean =>
-      audit({ act: 'set', laneId: id, provider: lane.provider, ...o, actor: g.actor });
-    const b = bodyOf(req);
-    const facts: RosterFactsChange = {
-      ...(oneOf(FABLE_BILLINGS, b?.['fableBilling']) ? { fableBilling: b?.['fableBilling'] } : {}),
-      ...(b?.['continuity'] === 'on' || b?.['continuity'] === 'off' ? { continuity: b['continuity'] } : {}),
-      ...(typeof b?.['org'] === 'string' ? { org: b['org'] } : {}),
-    };
-    const orgWord = facts.org === undefined || facts.org === ORG_CLEAR_WORD ? 'ok' : orgLabelVerdict(facts.org);
-    if (b === null || !onlyKeys(b, ['stated', 'placement', 'fableBilling', 'continuity', 'org'])
-        || ['stated', 'placement', 'fableBilling', 'continuity', 'org'].every((k) => b[k] === undefined)
-        || (b['org'] !== undefined && (facts.org === undefined || orgWord === 'off-shape'))
-        || (b['placement'] !== undefined && typeof b['placement'] !== 'string')
-        || (b['fableBilling'] !== undefined && facts.fableBilling === undefined)
-        || (b['continuity'] !== undefined && facts.continuity === undefined)) {
-      row({ outcome: 'refused', code: 'bad-request' });
-      return refuseRoute(reply, 'bad-request');
-    }
-    // A label shaped like an organization id is refused by name, so no real id is ever stored (account organization A3).
-    if (orgWord === 'looks-like-an-id') {
-      row({ outcome: 'refused', code: 'org-looks-like-an-id' });
-      return refuseRoute(reply, 'org-looks-like-an-id');
-    }
-    // The stated account names a person: held to the lane-state file's identity grammar, carried on stdin, never argv.
-    if (b['stated'] !== undefined && !isLaneIdentity(b['stated'])) {
-      row({ outcome: 'refused', code: 'bad-stated' });
-      return refuseRoute(reply, 'bad-stated');
+    const d = decideRosterFactsSet(bodyOf(req));
+    if (!d.ok) {
+      audit({ act: 'set', laneId: id, provider: lane.provider, outcome: 'refused', code: d.word, actor: g.actor });
+      return refuseRoute(reply, d.word);
     }
     // A widening fact takes the step-up the plain gate above did not (F10), before any op.
-    if (factsChangeWidens(facts) && !deps.gate(req, reply, { cap, stepUp: true }).pass) return reply;
-    const stated = typeof b['stated'] === 'string' ? Buffer.from(b['stated'], 'utf8') : undefined;
-    const fields: Record<string, string> = {
-      ...(typeof b['placement'] === 'string' ? { placement: b['placement'] } : {}),
-      ...(facts.fableBilling !== undefined ? { fableBilling: facts.fableBilling } : {}),
-      ...(facts.continuity !== undefined ? { continuity: facts.continuity } : {}),
-      ...(facts.org !== undefined ? { org: facts.org } : {}),
-    };
-    const outcome = routeOutcomeOf(await runHolding('set', id, fields, stated));
-    row(ended(outcome));
+    if (factsChangeWidens(d.facts) && !deps.gate(req, reply, { cap, stepUp: true }).pass) return reply;
+    const outcome = await applyRosterFacts(deps, id, lane, d.fields, d.stated, g.actor);
     if (outcome.kind === 'refuse') return refuseRoute(reply, outcome.word, outcome.extra);
     const v = await deps.view(id);
     if (v.lane === null) return refuseRoute(reply, 'not-found');
