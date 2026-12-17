@@ -142,6 +142,10 @@ subagent metadata — measured per installed binary, so the delegation broker (s
   hash can be placed in a phase. Each record is followed by `snapshots/<name>.json/`, a copy of the fixture config's JSON files
   (depth two under `cfg/`), so a change reads as a diff of keys. `kit-w3-kit-repeat.json` is the kit phase alone with a resume
   relaunch between two `hashSnap` points. Run them by hand, one at a time, nothing committed.
+- `scenarios-overlord/ov-start-tools-base.json` — Overlord wave 393 (D-9864): the tools and tool servers the Overlord row
+  offers on a fixture start, measured as the base without the plugin keep-off (the row's flags in ccd's order, its deny list,
+  and a door stub as the one tool server). `delegation-rig-w0.test.ts` holds it to the row. Its keep-off variants ran from
+  scratch copies outside the tree, so none is committed. `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS` is on `RIG_LAUNCH_ENV` for them.
 - `recapture.sh` — the corpus's one re-capture script: the steps below, in order (spec §8.2).
 - `sanitize.mjs` — raw run bundles → `server/test/fixtures/delegation/<version>/<scenario>.json`, fail-closed on any
   residue of a real path, user or host.
