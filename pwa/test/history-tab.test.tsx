@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../shared/api';
 import { HistoryTab } from '../src/session/HistoryTab';
+import { exactWhen } from '../src/session/journalWords';
 import { SessionScreen } from '../src/screens/SessionScreen';
 // W2 Task S2d: the session menu's items and the model/effort chips are command doors, run by the one layer
 // `app.tsx` mounts above the screen; a case that drives them mounts it beside, as the app does.
@@ -97,9 +98,13 @@ describe('HistoryTab', () => {
     expect(disagrees!.getAttribute('data-corr')).toBe('disagrees');
     expect(disagrees!.querySelector('.htl-detail'), 'still closed').toBeNull();
     const spoken = disagrees!.querySelector('.htl-head .sr-only.htl-said-corr');
-    expect(spoken?.textContent, 'the disagreement is said at rest').toBe('disagrees');
+    // Wave 269 (F20): said at rest it names what disagrees, since "disagrees" alone has no subject beside a sentence;
+    // the opened chip, beside the two families it relates, keeps its one word.
+    expect(spoken?.textContent, 'the disagreement is said at rest').toBe('observed and declared disagree');
     expect(agrees!.hasAttribute('data-corr'), 'an agreeing row carries no mark').toBe(false);
     expect(agrees!.querySelector('.htl-said-corr')).toBeNull();
+    open(disagrees!);
+    expect(disagrees!.querySelector('.htl-corr[data-corr="disagrees"]')!.textContent, 'the opened chip keeps its word').toBe('disagrees');
   });
 
   it('opens with the timeline, and only it, at its end, and marks it scrolled until it is back at the top', async () => {
@@ -160,13 +165,10 @@ describe('HistoryTab', () => {
     open(row);
     open(hole);
     const when = (el: Element): string | null | undefined => el.querySelector('.htl-detail .htl-when')?.textContent;
-    const stamp = (ms: number): string => {
-      const d = new Date(ms);
-      const pad = (n: number): string => String(n).padStart(2, '0');
-      return `${pad(d.getHours())}:${pad(d.getMinutes())} · ${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${d.getFullYear()}`;
-    };
-    expect(when(row)).toBe(stamp(T0));
-    expect(when(hole)).toBe(stamp(T0 + 60_000));
+    // The words module's own `exactWhen` (journal-words.test.ts pins its literal format); a copy of its formatter here
+    // would pass whatever the format became.
+    expect(when(row)).toBe(exactWhen(T0));
+    expect(when(hole)).toBe(exactWhen(T0 + 60_000));
     expect(row.querySelector('.htl-detail .htl-when')!.closest('.sr-only'), 'drawn, not only spoken').toBeNull();
   });
 

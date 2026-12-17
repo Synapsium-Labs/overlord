@@ -66,7 +66,7 @@ function Row({ kind, outcome, disagrees = false, sentence, at, now, children }: 
       >
         <span className="htl-dot" aria-hidden="true" />
         <span className="htl-sentence">{sentence}</span>
-        {disagrees && <span className="sr-only htl-said-corr">{CORROBORATION_WORD.disagrees}</span>}
+        {disagrees && <span className="sr-only htl-said-corr">{W.saidDisagrees}</span>}
         <When at={at} now={now} />
       </button>
       {open && (

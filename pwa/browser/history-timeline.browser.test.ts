@@ -194,14 +194,22 @@ async function expectTapFloor(sheet: Locator, floor: { event: number; gap: numbe
 
 /** The colour a token resolves to inside the timeline, read off a probe, so a check can pin a tone and not only a
  *  difference (review fix round 1, F4). */
-const tone = (page: Page, token: string): Promise<string> => page.evaluate((t) => {
-  const probe = document.createElement('span');
-  probe.style.color = `var(${t})`;
-  document.querySelector('.htl')!.appendChild(probe);
-  const colour = getComputedStyle(probe).color;
-  probe.remove();
-  return colour;
-}, token);
+const tone = async (page: Page, token: string): Promise<string> => {
+  const read = await page.evaluate((t) => {
+    const htl = document.querySelector('.htl')!;
+    // A token the timeline does not define makes `var(--x)` invalid at computed-value time, so the probe reads the
+    // inherited ink instead, and a check against it would pass or fail for the wrong reason (wave 269, F16a).
+    const defined = getComputedStyle(htl).getPropertyValue(t).trim() !== '';
+    const probe = document.createElement('span');
+    probe.style.color = `var(${t})`;
+    htl.appendChild(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return { defined, colour };
+  }, token);
+  expect(read.defined, `${token} is defined in the timeline`).toBe(true);
+  return read.colour;
+};
 
 // ---- the line, read from the pixels a person sees (desktop polish wave 262) --------------------------------------------
 // A box-model read says where the line's boxes are; a person sees pixels. `lineColumn` takes real screenshots of the
@@ -407,8 +415,9 @@ async function lineColumn(page: Page): Promise<LineColumn> {
     const at = Math.min(s, maxScroll);
     const scrollTop = await scrollTo(page, at);
     const g = await geometry(page);
-    // Off its top the timeline fades its top FADE_PX by design (desktop polish wave 269); steps overlap by 40 px, so every row
-    // in that band was read unfaded by the step before, and the read starts under it.
+    // Off its top the timeline fades its top FADE_PX by design (desktop polish wave 269); steps overlap by 40 px, less that
+    // band, so what the band hides was read unfaded by the step before, with at least 28 px of overlap to spare, and the
+    // read starts under it.
     const y0 = 2 * Math.ceil((g.clientTop + (scrollTop > 0 ? FADE_PX : 0)) / 2);
     const rows = await readRows(page, geo, { scrollTop, clientTop: g.clientTop }, y0, Math.floor(g.clientTop + g.clientH - y0));
     // A content row seen by two steps keeps the lower of its two readings.
@@ -601,8 +610,9 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(gapLine.style, 'the gap is a dashed stretch').toBe('dashed');
         expect(gapLine.height).toBeGreaterThan(16);
         expect(await gap.locator('.htl-sentence').textContent()).toBe("Gap in the box's record · 3 kB lost");
-        // A disagreement is marked at rest (review fix round 1, F2): the disagreeing row's control draws a notch in the
-        // attention tone beside its dot, and no other row draws one.
+        // A disagreement is marked at rest (review fix round 1, F2; a disc since wave 269): the control of each disagreeing
+        // row, a done row and a refused one, draws a disc in the attention tone on its dot's corner, and no other row
+        // draws one.
         const attention = await tone(page, '--status-attention-text');
         const ground = await tone(page, '--bg-sheet');
         const marks = await sheet.locator('.htl-event').evaluateAll((els) => els.map((el) => {
@@ -656,11 +666,14 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           const last = [...el.querySelectorAll('.htl-event')].pop()!.getBoundingClientRect();
           const timeline = el.querySelector('.htl-scroll')!;
           const body = el.querySelector('.sheet-body')!.getBoundingClientRect();
-          const title = [...el.querySelectorAll('h2, [id]')].find((n) => n.textContent === 'What happened here')!.getBoundingClientRect();
+          const titleEl = [...el.querySelectorAll('h2, [id]')].find((n) => n.textContent === 'What happened here')!;
+          const title = titleEl.getBoundingClientRect();
           const sheetBody = el.querySelector('.sheet-body')!;
           return {
             newest: within(last, timeline.getBoundingClientRect()) && within(last, body),
-            title: title.height > 0 && within(title, body),
+            // `checkVisibility()`: a title hidden by `display`, `visibility` or `content-visibility` keeps a box that
+            // lies within the body, which a box read alone would call in view (wave 269, F16b).
+            title: titleEl.checkVisibility() && title.height > 0 && within(title, body),
             scrolled: timeline.scrollTop,
             overflows: timeline.scrollHeight > timeline.clientHeight + 1,
             bodyOverflow: sheetBody.scrollHeight - sheetBody.clientHeight,
@@ -738,6 +751,12 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(ink, 'the edge read holds ink to fade (the fixture still exercises it)').toBeGreaterThan(3 * MASK_SLACK);
         expect(worst, 'a row cut at the top edge fades into it (nothing drawn at full ink on the edge)').toBeGreaterThanOrEqual(0);
         expect(await maskOf(), "the timeline's top edge fades while scrolled").not.toBe('none');
+        // The fade's length, read off the computed gradient (Chrome serialises it as `linear-gradient(rgba(0, 0, 0, 0),
+        // rgb(0, 0, 0) 12px)`): its opaque stop stands `FADE_PX` down from the edge, so the scroll padding above is held
+        // to the fade the stylesheet really draws.
+        const stop = /^linear-gradient\(rgba\(0, 0, 0, 0\), rgb\(0, 0, 0\) ([\d.]+)px\)$/.exec(await maskOf());
+        expect(stop, 'the mask is a gradient from transparent to opaque with one length').not.toBeNull();
+        expect(parseFloat(stop![1]!), `the fade runs ${FADE_PX}px of the edge`).toBe(FADE_PX);
         // Back at its top the timeline has nothing passing under the title, and does not fade.
         await scrollTo(page, 0);
         expect(await maskOf(), 'at its top the timeline does not fade').toBe('none');
@@ -766,12 +785,16 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         const seen = await sheet.evaluate((el) => {
           const body = el.querySelector('.sheet-body')!;
           const timeline = el.querySelector('.htl-scroll')!;
+          const titleEl = [...el.querySelectorAll('h2, [id]')].find((n) => n.textContent === 'What happened here')!;
+          const title = titleEl.getBoundingClientRect();
+          const box = body.getBoundingClientRect();
           return {
             body: body.scrollHeight - body.clientHeight, timeline: timeline.scrollHeight - timeline.clientHeight,
-            scrolled: timeline.scrollTop + body.scrollTop,
+            title: titleEl.checkVisibility() && title.height > 0 && title.top >= box.top - 1 && title.bottom <= box.bottom + 1,
           };
         });
-        expect(seen, 'neither the sheet nor the timeline has anything to scroll').toEqual({ body: 0, timeline: 0, scrolled: 0 });
+        expect({ body: seen.body, timeline: seen.timeline }, 'neither the sheet nor the timeline has anything to scroll').toEqual({ body: 0, timeline: 0 });
+        expect(seen.title, "the sheet's title is in view when everything fits").toBe(true);
         expect(await sheet.locator('.htl-scroll').evaluate((el) => getComputedStyle(el).maskImage), 'when everything fits nothing fades').toBe('none');
         await page.mouse.move(1, 1);
         const col = await lineColumn(page);
