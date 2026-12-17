@@ -87,7 +87,7 @@ measured growth.
 | newer server, older ccd | the server withholds `--product` for a repository the project does not hold; an older ccd places as P2 does |
 | older server (P2 or later), newer ccd | P2's epoch already carries `repositories`, so the newer writer writes `$REG/product-repos` and the reader tests membership |
 | server before P2 | no `products` key: neither file is written, every session placed by its repository, as before |
-| newer files, older ccd (a rollback) | the older reader never reads `$REG/product-repos`, and `$REG/product-pools` is byte for byte what it reads today: P2's placement, nothing moves |
+| newer files, older ccd (a rollback) | the older reader never reads `$REG/product-repos`, and `$REG/product-pools` is byte for byte what it reads today, so the files themselves change nothing; but after Ruling 4 Q's steady state, the older reader reads the project's source tag again for every session the newer build placed by its repository, the next tick moves each back to its project's pool by the gated auto-pool swap, and a roll-forward moves them once more (accepted, call 6165) |
 | older files, newer ccd (an upgrade before the first pull) | `product-pools` present, sibling absent: membership unmeasured, today's P2 answer (the project's pool), one note per session; the first pull writes the sibling |
 | a box with no `ccd-pool-sync` timer (role `both` or `server`), or a fleet box before its first pull | no `product-pools`: every project session places by its repository, as P2 does today ("has no products projection"); the sibling is never asked |
 
@@ -106,8 +106,12 @@ moves it by the normal gated auto-pool swap, which the swap log records.
    `product-omitted:repository-not-in-product`.
 4. A box where `product-pools` stands but the sibling does not yet (the newer reader before its first pull): the
    project's pool, as today, noted once per session, never refused and never moved.
-5. A repository removed from a project after a session was minted with its `.product`: the next read places it by its
-   repository, noted once.
+5. A repository removed from a project after a session was minted with its `.product`: the next measured read places it
+   by its repository. Any unmeasured read returns it to the project's pool, and the tick re-homes it, possibly by the gated
+   auto-pool swap. Such reads come from the window between the two renames of a pull whose epoch moved, a failed sibling
+   write until it is fixed or the lease lapses, and a rollback. The next measured read moves it back. `SWAP_COOLDOWN`
+   (900 s) bounds each move, and `.productnote` keeps one reason, so each flip logs again. The same holds for a hand
+   `--product` and a session minted before this build (accepted, call 6165).
 
 ---
 
@@ -136,7 +140,8 @@ moves it by the normal gated auto-pool swap, which the swap log records.
   `textFactsOf` with a public project fact `KEY` and a ticket binding of team `BBB`: includes `{ teamKey: 'BBB', mode: 'public' }`,
   and `textRefusalOf(['see BBB-1'], …)` is `'tracker id'`. Replace the old `textFactOfTeam` cases with these (same rows).
   `plan-routes.test.ts`: the handed close of an issue in team `BBB`, its project keeping team `AAA` (public), with a why that
-  names `BBB-12`, is refused `linear-text-public`, detail `tracker id: BBB-12`.
+  names `BBB-12`, is refused `linear-text-public`, detail `tracker id: BBB-12`. (As built: this route case is in
+  `plan-inbound.test.ts`, beside the handed-close route's other cases, with issue `AAA-12` in a project of team `CCC`.)
 - [ ] **Step 2b: measure `planSyncSteps` (Ruling 3).** In `plan-sync-policy.test.ts`, a snapshot whose ticket's project
   is public with team `AAA` and whose ticket binding is `bound` in team `BBB` with a stale fingerprint (so an update is
   due), the ticket's body naming `BBB-1`: assert the ticket's step is a `skip` with `why: 'text-public'`. Do the same for a
@@ -210,8 +215,8 @@ moves it by the normal gated auto-pool swap, which the swap log records.
 - Writer: from the same answer, after `product-pools` is rendered and installed (its code path untouched). `products`
   absent → writes nothing (as today). A row whose `repositories` is absent or not a list of strings, or a body over 65535
   bytes, leaves the sibling as it was (it lapses at its lease); a repository off the grammar is skipped; the epoch, issued and
-  lease are the answer's (the same three numbers `product-pools` carries). Written on every 200 answer, epoch unchanged or
-  not (condition 4).
+  lease are the answer's (the same three numbers `product-pools` carries). Written on every accepted answer, epoch unchanged
+  or not (condition 4). An answer whose account document is not recognised writes neither file.
 - Reader: `_product_repos_member <project-id> <repository> <product-pools epoch>` → `PRODUCT_MEMBER` = `member` | `not-member`
   | `unmeasured`, with `PRODUCT_MEMBER_WHY` for `unmeasured` (`has no project membership file (<f> absent)`, `is in an
   unreadable project membership file`, `is in a malformed project membership file`, `is in a stale project membership
@@ -231,8 +236,9 @@ moves it by the normal gated auto-pool swap, which the swap log records.
   reader with an older-format file, so its pool side becomes its repository's; what does one supervisor tick do (note only,
   strand, or swap)? Write both answers in the report. **A strand or a swap stops this task:** report BLOCKED with the
   measurement, and the controller mails the coordinator before any of Steps 1 to 6.
-  **Done:** (a) the sync rewrites on every 200 answer, nothing compares the epoch; (b) a swap (case 2), so Ruling 4 replaced
-  the shape. `ccd-product-pool.test.ts` already pinned every placement (38 green).
+  **Done:** (a) the sync rewrites on every accepted answer, nothing compares the epoch; (b) a swap (case 2), so Ruling 4
+  replaced the shape. An undecidable tag is a note only on a quiet tick; at a limit, the hard-blocked path strands the
+  session (`_swap_target` rc 4, `_strand_mark`), the existing rule for that repository's tag (call 6165). `ccd-product-pool.test.ts` already pinned every placement (38 green).
 - [ ] **Step 0b: characterize `product-pools`' bytes (condition 1).** In `ccd-pool-sync.test.ts`, pin the exact bytes the
   sync renders into `$REG/product-pools` for an answer with two projects (one with a source and repositories, one with
   none), green before any change; this test is not edited afterwards.
@@ -286,11 +292,15 @@ moves it by the normal gated auto-pool swap, which the swap log records.
   is placed by its repository, as a session with no project is. A sibling that cannot answer (absent, unreadable, torn,
   stale, malformed, of another epoch than `product-pools`, or silent about the project) is membership unmeasured, and keeps
   the project's pool, P2's answer, with one note per session: never untagged and never a refusal. Keeping the project's pool
-  there, rather than reading it as undecidable, is sound because every writer of `$REG/<id>.product` has checked membership
-  before it writes: the field is written only by `ccd ws-add --product`, which the server composes in two places, dispatch
-  (through `productArgvOf`) and the console create (through its `409 repository-not-in-product`); the one other writer is
-  the operator's own `ccd ws-add --product` by hand, whose project choice is theirs. Sessions minted before this build are
-  the exception, and they are corrected once the sibling arrives.
+  there, rather than reading it as undecidable, rests on the server's writers checking membership before they write. The
+  field is written only by `ccd ws-add --product`, which the server composes in two places:
+  - dispatch, through `productArgvOf`;
+  - the console create, through its `409 repository-not-in-product`.
+
+  Two other writers check no membership: the operator's own `ccd ws-add --product` by hand, and a top-level session's own
+  `ccd ws-add --product`, since only a child is refused `ws-add`. Neither the flag parse nor the write checks membership.
+  Their sessions, and sessions minted before this build, keep the project's pool under an unmeasured read, and are placed
+  by their repository on a measured read once the sibling arrives (see Review Focus 5).
 - **D-9889** — the sibling's one reader, `_product_repos_member`, grows `ccd/lib/pool-set.sh` past the growth limit
   (+43 net code lines against the merge-base, and the ccd program row +43), a waiver entry
   (`server/test/growth-waivers/D-9889-ccd-lib-pool-set-sh.json`). It sits beside `_product_pool_source`, its pairing

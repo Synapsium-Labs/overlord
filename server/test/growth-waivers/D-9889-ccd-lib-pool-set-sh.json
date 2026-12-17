@@ -2,7 +2,7 @@
   "file": "ccd/lib/pool-set.sh",
   "maxDelta": 43,
   "d": "D-9889",
-  "reason": "the sibling project membership file's one reader, _product_repos_member, sits beside _product_pool_source, its pairing partner, in the pool-set library (D-9888); measured +43 net code lines against the merge-base, and the ccd program row +43, which this entry raises (limit 40 + 43 = 83)",
+  "reason": "the sibling project membership file's one reader, _product_repos_member, sits beside _product_pool_source, its pairing partner, in the pool-set library (D-9888); measured +43 net code lines against the merge-base, and the ccd program row +43, which this entry raises (limit 40 + 43 = 83); waived by the coordinator's call 6122",
   "added": "2026-12-17",
   "createdAt": "2026-12-17"
 }
