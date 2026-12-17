@@ -50,7 +50,7 @@ fell below 0.92. Three of the six measured views did:
 | Refined 1280 | 1.000 | 1 (0.843) | none at 1280 |
 | Instrument 390 | 0.902 | 1 (0.794) | 20 seams |
 | Instrument 1280 | 0.912 | 1 (0.824) | none at 1280 |
-| Refined 390, 1.5x | 1.000 | none | no seam (`D-TBD-refined-1p5x-no-seam`) |
+| Refined 390, 1.5x | 1.000 | none | no seam (D-9872) |
 | Instrument 390, 1.5x | 1.000 | 1 (0.736) | 11 seams |
 
 Main's worst seam, 0.82, still fails 0.85. **Edge seams** are residuals of (d). Each is the one anti-aliased device pixel at
@@ -68,7 +68,7 @@ failed, 10 passed, 1 skipped.
 | Instrument 390 | the same set: (d) 20 seams; covers 590 < 674; fits 119 < 122 |
 | Refined 1280 | (a); (b); covers 379 < 444; (c) the line is drawn under the pointer (t 0.195); a hovered gap stays dashed (0 runs); the line is 2px wide; the focus ring (both) |
 | Instrument 1280 | (a); (b); covers 379 < 441; (c); a hovered gap stays dashed; the line is 2px wide; the focus ring (both) |
-| Refined 390, 1.5x | (a); (b); covers 917 < 1018; the focus ring (both). No (d): see `D-TBD-refined-1p5x-no-seam` |
+| Refined 390, 1.5x | (a); (b); covers 917 < 1018; the focus ring (both). No (d): see D-9872 |
 | Instrument 390, 1.5x | (a); (b); (d) 11 seams; covers 912 < 1019; the focus ring (both) |
 
 **The focus case is red on main, though the plan expected it green there.** On main, the next row's own stretch of line
@@ -145,8 +145,10 @@ removing it changes no pixel of this sheet. It keeps the timeline's z-indexes in
 
 ## 8. Deviations
 
-- `D-TBD-line-drawn-once`: wave 230's first case asserted that every event row draws its own stretch of the line. That
+Defined in the wave plan's "Deviations found" section, `docs/superpowers/plans/2026-12-16-history-timeline-line.md`.
+
+- D-9871 (`line-drawn-once`): wave 230's first case asserted that every event row draws its own stretch of the line. That
   assertion was the defect's mechanism, so it is replaced by "no event row draws a stretch of the line of its own" and
   a check of the list's own `::before`.
-- `D-TBD-refined-1p5x-no-seam`: Refined at 1.5x shows no seam on main, so (d) has no red first in that view. Breaks (a)
+- D-9872 (`refined-1p5x-no-seam`): Refined at 1.5x shows no seam on main, so (d) has no red first in that view. Breaks (a)
   and (b) and the coverage count hold that view red.

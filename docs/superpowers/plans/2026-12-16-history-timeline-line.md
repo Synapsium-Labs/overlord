@@ -244,7 +244,7 @@ Expected, from the measurement:
 - The mark case (B1) and the focus case (B2, B3) PASS on main. Their red is their mutants', in Task 3.
 
 Record each failure line, by view, for the task note. Refined at 1.5x has no seam on main, so that view is red only
-through (a) and (b). The note records that as `D-TBD-refined-1p5x-no-seam` (S5): (d) is pinned red-first at 1x in
+through (a) and (b). The note records that as D-9872 (S5): (d) is pinned red-first at 1x in
 Refined and at 1x and 1.5x in Instrument.
 
 - [ ] **Step 3: Draw the line once in `history-timeline.css`**
@@ -398,11 +398,7 @@ unchanged), and keep the pictures in the temp root.
 
 `history-timeline-line.md`: what changed, the before and after figures (this plan's measured table against the
 tip's, per view), red first, the mutant table with results, the suites, and any `D-TBD-<slug>` departure with its
-reason. Two are known now:
-- `D-TBD-line-drawn-once`: wave 230's first case asserted that every event row draws its own stretch. That assertion
-  is the defect's mechanism, so it is replaced, not kept.
-- `D-TBD-refined-1p5x-no-seam`: Refined at 1.5x measured no seam on main, so (d) has no red first there. The other
-  breaks hold that view red.
+reason. Two are known now, D-9871 and D-9872 (see "Deviations found" below).
 
 The note also records, per view:
 - main's worst seam value and the tip's `lowestT`, with the `SEAM_T` chosen (S6);
@@ -416,3 +412,14 @@ git commit -m "docs(desktop-polish): wave 262 task note, the timeline's line dra
 
 Then push once (code, cases and note together), open the draft PR naming the ticket key in words, and measure the
 wave-done fingerprint after the PR's fast run on the exact tip.
+
+## Deviations found
+
+Numbers D-9871 and D-9872 were issued to this wave by the coordinator.
+
+- **D-9871** (`line-drawn-once`): wave 230's first case asserted that every event row draws its own stretch of the
+  line. That assertion was the defect's mechanism, so it is replaced by "no event row draws a stretch of the line of
+  its own" and a check of the list's own `::before`, not kept.
+- **D-9872** (`refined-1p5x-no-seam`): Refined at 1.5x measured no row-to-row seam on main, so (d) has no red first in
+  that view. Breaks (a) and (b) and the coverage count hold that view red; (d) is red first at 1x in both skins and at
+  1.5x in Instrument.
