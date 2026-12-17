@@ -235,6 +235,14 @@ export function headerTickMs(status: SessionStatus | null, session: FleetSession
   return headerBucket(liveStatus(status, session), session) === 'working' ? 1_000 : 30_000;
 }
 
+/** Whether the session title is a toggle button (review 4838 G2): only while there is something to toggle or somewhere
+ *  the keyboard already is. It is a button while it is cut (a tap shows it whole), while it is open (so the tap that closes
+ *  it, and the focus a keyboard has on it, stay on one node), and while it holds focus (so the ring is not swapped away under
+ *  the keyboard); otherwise it is plain text, no control. Pure: the layout is read by `useTitleCut`. */
+export function titleToggle(s: { open: boolean; cut: boolean; focused: boolean }): boolean {
+  return s.open || s.cut || s.focused;
+}
+
 /**
  * The words of the quiet state, gated (D-5296, D-6325): `withCoordinatorWords` for a row whose parent holds its
  * question, and only while the row's bucket reads `working`. THE ONE DERIVATION: the header's chip and the ask

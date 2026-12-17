@@ -78,19 +78,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* THE WHOLE TITLE ON A TAP (desktop polish wave 229, review fix round 1): a touch screen has no hover, so the title's box is
-   a button (`HeaderTitleText`) that shows the whole title and cuts it again. Open (`aria-expanded`), the heading wraps and
-   the title breaks wherever it must, so the header grows only while it is open. The button's text starts at the line's
-   start, as the plain box's did, and its focus ring is drawn inside its own box (`outline-offset: -2px`): with a fine
-   pointer that box is the drawn line, which the heading clips (`overflow: hidden`); on a coarse pointer it is the grown hit
-   area below, which the heading clips only at the sides, so the ring runs from just above the line to about 10 px under it. */
-.chat-title-text { text-align: start; cursor: pointer; }
+/* THE WHOLE TITLE ON A TAP, WHERE IT IS CUT (desktop polish wave 229, review fix round 1; review 4838 G2): a touch screen has
+   no hover, so a cut title's box is a button (`HeaderTitleText`) that shows the whole title and cuts it again. The box is a
+   button only while it is cut, open or focused (`titleToggle`); otherwise it is a plain span, which takes no pointer cursor
+   and no hit area below. Open (`aria-expanded`), the heading wraps and the title breaks wherever it must, so the header
+   grows only while it is open. The text starts at the line's start, as the plain box's did, and the button's focus ring is
+   drawn inside its own box (`outline-offset: -2px`): with a fine pointer that box is the drawn line, which the heading
+   clips (`overflow: hidden`); on a coarse pointer it is the grown hit area below, which the heading clips only at the
+   sides, so the ring runs from just above the line to about 10 px under it. */
+.chat-title-text { text-align: start; }
+button.chat-title-text { cursor: pointer; }
 .chat-title-text:focus-visible { outline-offset: -2px; }
 .chat-title:has(> .chat-title-text[aria-expanded='true']) { white-space: normal; }
 .chat-title > .chat-title-text[aria-expanded='true'] { overflow-wrap: anywhere; }
 /* THE TITLE'S HIT AREA ON A TOUCH SCREEN (desktop polish wave 231, carry G4 of the header wave's review): the button is one
    line of `--fs-base` at `--lh-tight`, about 18.75 px, under the 44 px tap rule. Its hit area grows, not the drawn header:
-   equal padding and negative margin on the button, so it moves nothing around it. The heading clips only sideways there
+   equal padding and negative margin on the button, so it moves nothing around it (on the button alone: a title that is not
+   cut is a span, no control, and takes no hit area; review 4838 G2). The heading clips only sideways there
    (`overflow-x: clip`, its block axis visible), so the button's padding reaches past the heading's box while the heading's
    own box stays the drawn line: the status's wrap under the title is still measured against it, and the badge's sweep
    (D-8834) still tells that wrap from a taller header (review fix round 2; with the padding on the heading too, a wrapped
@@ -106,7 +110,7 @@
    covers. */
 @media (pointer: coarse) {
   .chat-title { overflow: clip visible; }
-  .chat-title > .chat-title-text {
+  .chat-title > button.chat-title-text {
     padding-block: var(--sp-1) var(--sp-3);
     margin-block: calc(-1 * var(--sp-1)) calc(-1 * var(--sp-3));
   }

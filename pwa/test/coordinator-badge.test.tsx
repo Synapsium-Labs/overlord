@@ -25,7 +25,12 @@ import { sessionFacts } from '../src/fleet/sessionFacts';
 import { NOW, run, sess } from './rollupFixture';
 import { withRunBinding } from './runBindingFixture';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // The header case's cut stub lives on HTMLElement.prototype; jsdom's own getters are on Element.prototype beneath it.
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+  Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+});
 
 /** The text a reader SEES in a subtree: never a `title`, never an `sr-only` span, never an `aria-label`. */
 const visible = (el: Element): string => {
@@ -100,6 +105,11 @@ describe('the coordinator badge (note 2)', () => {
 
     it(`${skin}: the session header draws the badge on the title line, after the name, and not in the details row (C51)`, () => {
       act(() => setSkin(skin));
+      // The title is a button, with the whole name on hover, only while it is cut (review 4838 G2), and jsdom measures every
+      // title uncut. This file's own stub, three lines (header.test.tsx's helper is that file's): the two widths of a cut box.
+      const cutWidths = (cut: number, whole: number) => ({ configurable: true, get(this: HTMLElement) { return this.classList.contains('chat-title-text') ? cut : whole; } });
+      Object.defineProperty(HTMLElement.prototype, 'scrollWidth', cutWidths(400, 0));
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', cutWidths(100, 0));
       const session = lead();
       render(<SessionHeaderHost {...headerProps({ session, status: session.status, facts: sessionFacts({ session, now: NOW }) })} />);
       const head = document.querySelector('.chat-head')!;

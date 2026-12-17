@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
-import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
+import { fleetFrame, openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
 import { fleetSession } from '../test/fleetFixture';
 
 const THEMES = [PHOSPHOR, 'light'];
@@ -90,6 +90,19 @@ afterAll(async () => {
   await browser?.close();
   await server?.close();
 });
+
+/** 130 characters of the status-wrap case's words: a name no phone's title row holds. */
+const LONG_NAME = 'garden stone silver harbor morning cedars quiet river nimble copper lantern meadow willow granite amber falcon '
+  .repeat(2).slice(0, 130).trimEnd();
+
+/** Give `WS_DESK` the 130-character name through the fleet frame (never by editing the title's text node: the span and the
+ *  button are two elements, so an edited node is lost to a swap), and wait for the title to be the button that draws the name
+ *  whole (the rename types into the span; the swap to the button remounts the label, which draws it at once). */
+async function lengthenTitle({ page, send }: OpenedApp): Promise<void> {
+  send('/ws/fleet', fleetFrame([WS, MAIN, { ...WS_DESK, name: LONG_NAME }]));
+  await page.waitForFunction(
+    (n) => (document.querySelector('.chat-head button.chat-title-text')?.textContent ?? '').trim() === n, LONG_NAME, { timeout: 10_000 });
+}
 
 async function openSession(view: AppView, id: string) {
   const opened = await openApp(browser!, view, FIXTURE);
@@ -236,8 +249,13 @@ describe('the doors carry words at the desk and stay glyphs on a phone', () => {
 describe("the title's hit area on a phone grows, not the header (carry G4)", () => {
   for (const view of views([390])) {
     it(`taller than the drawn title, the closed header no taller, the doors still reachable (${named(view)})`, async () => {
-      const { ctx, page, errors } = await openSession(view, WS_DESK.id);
+      const opened = await openSession(view, WS_DESK.id);
+      const { ctx, page, errors } = opened;
       try {
+        // The grown hit area is the button's alone (review 4838 G2): `WS_DESK`'s name is whole at 390, so its title is a plain
+        // span, which takes none. A name no phone holds makes it cut, and so the button, through the fleet frame.
+        await lengthenTitle(opened);
+        expect(await page.locator('.chat-head .chat-title-text').evaluate((el) => el.tagName), 'a cut title is the button').toBe('BUTTON');
         const m = await page.evaluate(() => {
           const head = document.querySelector<HTMLElement>('.chat-head')!;
           const title = head.querySelector<HTMLElement>('.chat-title-text')!;
@@ -281,33 +299,58 @@ describe("the title's hit area on a phone grows, not the header (carry G4)", () 
         await ctx.close();
       }
     });
+
+    // The reach and the pointer cursor belong to the button (review 4838 G2, C11): an uncut title is a span, a control no
+    // longer, so on a phone it takes no hit area (no padding, no negative margin) and shows no pointer.
+    it(`the uncut title takes no reach and no pointer cursor on a phone (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, WS_DESK.id);
+      try {
+        const m = await page.evaluate(() => {
+          const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          const cs = getComputedStyle(title);
+          return {
+            coarse: matchMedia('(pointer: coarse)').matches, tag: title.tagName, padding: cs.paddingBlockStart,
+            margin: cs.marginBlockStart, cursor: cs.cursor,
+          };
+        });
+        expect(m.coarse, 'CONTROL: a phone has a coarse pointer').toBe(true);
+        expect(m.tag, 'the fixture draws WS_DESK\'s title uncut: a span').toBe('SPAN');
+        expect(m.padding, 'no reach above').toBe('0px');
+        expect(m.margin, 'no negative margin').toBe('0px');
+        expect(m.cursor, 'no pointer cursor on text that does nothing').not.toBe('pointer');
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
   }
 });
 
 // CARRY F1 AND F2 OF REVIEW 4935 (desktop polish wave 232): where the title's row is too narrow for the title and the status,
 // the status wraps under the title (`.chat-title-wrap`), inside the reach of the title's grown hit area (the case above). The
 // status is not a control, but it is what is drawn there, so it takes its own taps: on a coarse pointer it paints above the
-// title's button (chat.css). Measured on a phone in both skins and palettes: the title's text is replaced in place by longer
-// names until the status sits on a row of its own, then every row of the status's top 8 px (the button's reach below the
+// title's button (chat.css). Measured on a phone in both skins and palettes: the session is given a name of 130 characters
+// through the fleet frame, so the title is cut (the button) and the status sits on a row of its own, then every row of the status's top 8 px (the button's reach below the
 // drawn line is 12 px, the row gap 4) is hit-tested where the status and the title button overlap. RED FIRST: without
 // the rule, some of those taps land on the title button in both skins, at both widths and in both palettes.
 describe('a status wrapped under the title takes its own taps on a phone (review 4935 F1, F2)', () => {
   for (const view of views([360, 390])) {
     it(`the status's top rows reach the status, not the title (${named(view)})`, async () => {
-      const { ctx, page, errors } = await openSession(view, WS_DESK.id);
+      const opened = await openSession(view, WS_DESK.id);
+      const { ctx, page, errors } = opened;
       try {
-        const m = await page.evaluate(() => {
+        // The title is cut by a name no phone's row holds, made through the fleet frame (the in-place length loop is gone: the
+        // span and the button are two elements, so a node edited in place is lost to the swap), and it is the button the
+        // status's wrap is measured against (G4's reach is the button's).
+        await lengthenTitle(opened);
+        expect(await page.locator('.chat-head .chat-title-text').evaluate((el) => el.tagName), 'a cut title is the button').toBe('BUTTON');
+        const m = await page.evaluate((len) => {
           const head = document.querySelector<HTMLElement>('.chat-head')!;
           const title = head.querySelector<HTMLElement>('.chat-title')!;
           const nameEl = title.querySelector<HTMLElement>('.chat-title-text')!;
           const status = head.querySelector<HTMLElement>('.chat-status');
-          // The name's first text node, wherever it sits (a renamed session's title is a typed label, a span inside the button).
-          const nameNode = document.createTreeWalker(nameEl, NodeFilter.SHOW_TEXT).nextNode() as Text | null;
-          if (status === null || nameNode === null) return { wrapped: false, len: -1, overlap: false, misses: [] as string[], probed: 0 };
-          const WORDS = 'garden stone silver harbor morning cedars quiet river nimble copper lantern meadow willow granite amber falcon ';
-          let len = 0;
+          if (status === null) return { wrapped: false, len: -1, overlap: false, misses: [] as string[], probed: 0 };
           const below = (): boolean => status.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 0.5;
-          while (!below() && len < 130) { len += 1; nameNode.data = WORDS.repeat(2).slice(0, len).trimEnd() || 'a'; }
           if (!below()) return { wrapped: false, len, overlap: false, misses: [] as string[], probed: 0 };
           const sr = status.getBoundingClientRect();
           const tr = nameEl.getBoundingClientRect();
@@ -324,7 +367,7 @@ describe('a status wrapped under the title takes its own taps on a phone (review
             if (at === null || !status.contains(at)) misses.push(`${dy}px: ${at === null ? 'nothing' : `${at.tagName}.${at.className}`}`);
           }
           return { wrapped: true, len, overlap, misses, probed };
-        });
+        }, LONG_NAME.length);
         expect(m.wrapped, `the status wraps under a name of ${m.len} characters`).toBe(true);
         expect(m.overlap, 'CONTROL: the sampled status overlaps the title button').toBe(true);
         expect(m.probed, 'the status\'s top rows are probed').toBeGreaterThanOrEqual(7);

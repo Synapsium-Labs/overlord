@@ -29,8 +29,45 @@ const runPrDoor = (): void => {
   act(() => { window.dispatchEvent(new CustomEvent(DOOR_EVENT, { detail: 'session-pr' })); });
 };
 
+/** The cut stubs a case installed, restored after it (a case that fails must not leak a stub into the next). */
+const titleCutRestores = new Set<() => void>();
+
+/** jsdom lays nothing out, so every title measures uncut. This makes a `.chat-title-text` measure cut (its `scrollWidth`
+ *  400 over its `clientWidth` 100) or, with `false`, as jsdom does (the original getters). Returns the restore. */
+const stubTitleCut = (cut: boolean): (() => void) => {
+  const scroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth')!;
+  const client = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
+  const wide = (el: Element, own: PropertyDescriptor, cutWidth: number): number =>
+    cut && el.classList.contains('chat-title-text') ? cutWidth : (own.get as () => number).call(el) as number;
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get(this: HTMLElement) { return wide(this, scroll, 400); } });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(this: HTMLElement) { return wide(this, client, 100); } });
+  const restore = (): void => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+    Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+    titleCutRestores.delete(restore);
+  };
+  titleCutRestores.add(restore);
+  return restore;
+};
+
+/** A `ResizeObserver` stub that records its callbacks. `fire()` calls each connected one with no entries, inside `act`. A
+ *  `disconnect()` drops the observer's callback, as a real observer stops delivering, so `fire()` never reaches a callback
+ *  the component has let go of. */
+const captureResizeObservers = (): (() => void) => {
+  const live = new Set<ResizeObserverCallback>();
+  vi.stubGlobal('ResizeObserver', class {
+    private readonly cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) { this.cb = cb; }
+    observe(): void { live.add(this.cb); }
+    unobserve(): void {}
+    disconnect(): void { live.delete(this.cb); }
+  });
+  return () => { act(() => { for (const cb of [...live]) cb([], {} as ResizeObserver); }); };
+};
+
 afterEach(() => {
   cleanup();
+  for (const restore of [...titleCutRestores]) restore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(window, 'visualViewport');
@@ -727,9 +764,11 @@ describe("the session header's crumb", () => {
     // The crumb is drawn first, the separator between, then the title.
     const kids = [...container.querySelector('.chat-title')!.children].map((n) => n.className.split(' ')[0]);
     expect(kids).toEqual(['chat-crumb', 'chat-crumb-sep', 'chat-title-text']);
-    // Desktop polish wave 229: the title is cut to one line, so its box carries the whole title on hover (`title`); a screen
-    // reader reads the heading's text, the title once, and the heading has no description that would read it again.
-    expect(container.querySelector('.chat-title-text')).toHaveAttribute('title', 'ws/quiet-basin');
+    // Desktop polish wave 229: the title is cut to one line, so its box carries the whole title on hover (`title`) where it
+    // is cut; a screen reader reads the heading's text, the title once, and the heading has no description that would read
+    // it again. jsdom measures every title uncut, so the box here is the plain span, with no hover title (review 4838 G2).
+    expect(container.querySelector('.chat-title-text')?.tagName).toBe('SPAN');
+    expect(container.querySelector('.chat-title-text')).not.toHaveAttribute('title');
     const names: string[] = [];
     const descriptions: string[] = [];
     screen.getByRole('heading', {
@@ -747,6 +786,7 @@ describe("the session header's crumb", () => {
   // again cuts it to one line; it reports which to a screen reader (`aria-expanded`), and keeps the hover title. A new
   // session starts cut. The browser measures the lines and the header's height (`session-polish`).
   it('the title is a button that shows the whole title and cuts it again, saying which, the hover title kept', () => {
+    stubTitleCut(true);
     const session = (workspace: string): FleetSession => fleetSession({
       project: 'project-d', workspace, name: null, branch: `ws/${workspace}` });
     const { rerender } = render(<SessionHeaderHost {...props({ session: session('quiet-basin') })} />);
@@ -763,9 +803,118 @@ describe("the session header's crumb", () => {
     expect(toggle, 'cut again after a second').toHaveAttribute('aria-expanded', 'false');
     // Another session (the same header, given another row) starts cut, whatever the last one showed.
     fireEvent.click(toggle);
+    expect(toggle, 'whole after the third tap').toHaveAttribute('aria-expanded', 'true');
     rerender(<SessionHeaderHost {...props({ session: session('still-cove') })} />);
     expect(within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'ws/still-cove' }))
       .toHaveAttribute('aria-expanded', 'false');
+  });
+
+  // Review 4838 G2: a title that is not cut has nothing to toggle, so it is no control: a plain span, with no tab stop for a
+  // keyboard to land on, no `aria-expanded` for a screen reader to announce and no hover title repeating what is drawn. It
+  // is a button only while cut, open or focused (`titleToggle`). jsdom measures every title uncut, so no stub here.
+  describe('the title is a toggle only where it is cut', () => {
+    const wsSession = (): FleetSession => fleetSession({
+      project: 'project-d', workspace: 'quiet-basin', name: null, branch: 'ws/quiet-basin' });
+    const renderTitle = (): { h1: HTMLElement; box: () => HTMLElement } => {
+      render(<SessionHeaderHost {...props({ session: wsSession() })} />);
+      const h1 = screen.getByRole('heading', { level: 1 });
+      return { h1, box: () => h1.querySelector<HTMLElement>('.chat-title-text')! };
+    };
+
+    it('an uncut title is plain text: no button, no tab stop, no aria-expanded, no hover title', () => {
+      const { h1, box } = renderTitle();
+      expect(within(h1).queryByRole('button')).toBeNull();
+      expect(box().tagName).toBe('SPAN');
+      expect(box()).not.toHaveAttribute('aria-expanded');
+      expect(box()).not.toHaveAttribute('title');
+      expect(box()).not.toHaveAttribute('tabindex');
+      const names: string[] = [];
+      screen.getByRole('heading', { level: 1, name: (name) => { names.push(name); return true; } });
+      expect(names).toHaveLength(1);
+      expect(names[0]!.split('ws/quiet-basin').length - 1, names[0]).toBe(1);
+    });
+
+    it('an open title stays a button when it no longer measures cut, and closing reads it again', () => {
+      const fire = captureResizeObservers();
+      stubTitleCut(true);
+      const { h1, box } = renderTitle();
+      expect(box().tagName).toBe('BUTTON');
+      fireEvent.click(box());
+      expect(box()).toHaveAttribute('aria-expanded', 'true');
+      stubTitleCut(false);
+      fire();
+      expect(box().tagName, 'open holds the button').toBe('BUTTON');
+      expect(box()).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(box());
+      expect(within(h1).queryByRole('button'), 'closed and uncut, read at the close with no observer callback').toBeNull();
+      expect(box().tagName).toBe('SPAN');
+    });
+
+    it('closing a title that still measures cut keeps the same button', () => {
+      const fire = captureResizeObservers();
+      stubTitleCut(true);
+      const { h1 } = renderTitle();
+      const toggle = within(h1).getByRole('button');
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      stubTitleCut(false);
+      fire();
+      stubTitleCut(true);
+      fireEvent.click(toggle);
+      const after = h1.querySelector('.chat-title-text');
+      expect(after, 'the same node, not a span and a new button').toBe(toggle);
+      expect(after!.tagName).toBe('BUTTON');
+      expect(after).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('an open title stays a button when it is neither cut nor focused', () => {
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const fire = captureResizeObservers();
+      stubTitleCut(true);
+      const { box } = renderTitle();
+      const toggle = box();
+      act(() => { toggle.focus(); });
+      stubTitleCut(false);
+      fire();
+      expect(box().tagName, 'focus holds the button').toBe('BUTTON');
+      fireEvent.click(toggle);
+      act(() => { toggle.blur(); });
+      expect(box().tagName, 'only the open arm holds it now').toBe('BUTTON');
+      expect(box()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('a focused title stays a button until focus leaves', () => {
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const fire = captureResizeObservers();
+      stubTitleCut(true);
+      const { box } = renderTitle();
+      const toggle = box();
+      act(() => { toggle.focus(); });
+      stubTitleCut(false);
+      fire();
+      expect(box().tagName).toBe('BUTTON');
+      expect(document.activeElement).toBe(toggle);
+      act(() => { toggle.blur(); });
+      expect(box().tagName).toBe('SPAN');
+    });
+
+    it('a focused title stays a button while the window is away', () => {
+      const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const fire = captureResizeObservers();
+      stubTitleCut(true);
+      const { box } = renderTitle();
+      const toggle = box();
+      act(() => { toggle.focus(); });
+      stubTitleCut(false);
+      fire();
+      // The window loses focus: the button is blurred but keeps focus within the document.
+      hasFocus.mockReturnValue(false);
+      fireEvent.blur(toggle);
+      expect(box().tagName, 'the window is away, so focus is still the title\'s').toBe('BUTTON');
+      hasFocus.mockReturnValue(true);
+      act(() => { toggle.blur(); });
+      expect(box().tagName).toBe('SPAN');
+    });
   });
 
   it('the stylesheet wraps the title only while it is open, and rings its focus inside the clipped heading', async () => {
@@ -808,13 +957,13 @@ describe("the session header's crumb", () => {
     expect(plain).toHaveTextContent('demo');
     expect(plain).not.toHaveAttribute('role');
     expect(plain?.querySelector('[role]'), 'no TypedLabel inside').toBeNull();
-    expect(plain).toHaveAttribute('title', 'demo');
+    expect(plain).not.toHaveAttribute('title');
     unmount();
     const { container: ws } = render(<SessionHeaderHost {...props({ session: fleetSession({
       project: 'project-d', workspace: 'quiet-basin', name: null, branch: 'ws/quiet-basin' }) })} />);
-    // The typed-in label sits inside the title's box (desktop polish wave 229: the box carries the whole title on hover).
+    // The typed-in label sits inside the title's box (desktop polish wave 229); an uncut title's box carries no hover title.
     expect(ws.querySelector('.chat-title-text [role="img"]')).toHaveAttribute('aria-label', 'ws/quiet-basin');
-    expect(ws.querySelector('.chat-title-text')).toHaveAttribute('title', 'ws/quiet-basin');
+    expect(ws.querySelector('.chat-title-text')).not.toHaveAttribute('title');
   });
 
   it('prefers a chosen name over the branch, as the fleet line does', () => {

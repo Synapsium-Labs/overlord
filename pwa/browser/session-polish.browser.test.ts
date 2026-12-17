@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { DESK_QUERY, INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
-import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
+import { fleetFrame, openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
 import { fleetSession } from '../test/fleetFixture';
 import { servedSocket } from '../test/wirePairing';
 import { OVERVIEW_COLUMN_MIN } from '../src/inspector/overviewPlacement';
@@ -752,7 +752,20 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
     ...NO_PR, id: 'project-a-ws-c', workspace: 'ws-c', name: 'ws-c',
     pr: { ...SESSION.pr!, phase: 'none', number: null, checks: null, ahead: 0 },
   });
-  const HEADER_FIXTURE: AppFixture = { ...POLISH_FIXTURE, fleetFrames: [{ type: 'fleet', sessions: [SESSION, NO_PR, NONE_PR] }] };
+  /** An idle session whose 48-character name is whole at 1280 and cut at 360, in both skins (each case that relies on it asserts it). */
+  const MID = fleetSession({
+    ...NO_PR, id: 'project-a-ws-d', workspace: 'ws-d', name: 'ws-d-a-session-name-of-about-forty-characters'.padEnd(48, 'x'),
+  });
+  const HEADER_SESSIONS = [SESSION, NO_PR, NONE_PR, MID];
+  const HEADER_FIXTURE: AppFixture = { ...POLISH_FIXTURE, fleetFrames: [{ type: 'fleet', sessions: HEADER_SESSIONS }] };
+  /** The title's node, as the page draws it now. */
+  const readTitle = (page: Page) => page.evaluate(() => {
+    const box = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+    return {
+      tag: box.tagName, expanded: box.getAttribute('aria-expanded'), title: box.getAttribute('title'),
+      scroll: box.scrollWidth, client: box.clientWidth,
+    };
+  });
 
   /** Open `id`'s session screen at `view` with the transcript loaded and the fonts ready. */
   async function openHeader(view: AppView, id: string): Promise<OpenedApp> {
@@ -808,6 +821,135 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
         expect(snap, 'no description on the heading').not.toContain('/description');
         expect(await page.locator('.chat-head h1').evaluate((h) => [h.getAttribute('title'), h.getAttribute('aria-describedby')]))
           .toEqual([null, null]);
+        // The title's own node, read through Chromium's accessibility tree: its name is the whole title and it has no description
+        // (its hover `title` is its own name's words, which that tree does not repeat as a description; review 4838 G3). This is
+        // Chromium's reading only: Firefox and WebKit are unmeasured.
+        const cdp = await ctx.newCDPSession(page);
+        const { root } = await cdp.send('DOM.getDocument');
+        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.chat-head .chat-title-text' });
+        const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+        expect(nodes[0]?.name?.value, 'the title node is named by the whole title').toBe(TITLE);
+        expect(nodes[0]?.description?.value ?? '', 'and has no description repeating it').toBe('');
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // Review 4838 G2: a title that is not cut is no control. It is a plain span: no tab stop to land on, nothing for a screen
+  // reader to announce as a button, no hover title repeating what is drawn. Back is drawn before the title (at a phone), so
+  // the walk starts at the last focusable thing before the title's row and tabs on toward the doors: it must pass the title's
+  // place without stopping on it, and reach the doors (the CONTROL that the walk really passed it).
+  for (const view of SKINS.flatMap((skin) => [390, 1280].map((width) => ({ skin, theme: PHOSPHOR, width })))) {
+    it(`the uncut title is plain text and no stop on the way to the actions (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, NO_PR.id);
+      try {
+        const shown = await readTitle(page);
+        expect(shown.tag, 'an uncut title is a span').toBe('SPAN');
+        expect(shown.expanded, 'and says nothing about being expanded').toBeNull();
+        expect(shown.scroll, 'CONTROL: it is whole, not cut').toBeLessThanOrEqual(shown.client);
+        // The last drawn, focusable element before the title's row, in document order: Back at a phone, and at a desk (which
+        // hides Back) the element before the head.
+        const start = await page.evaluate(() => {
+          const wrap = document.querySelector<HTMLElement>('.chat-title-wrap')!;
+          const focusable = [...document.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+            .filter((el) => !wrap.contains(el) && (wrap.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
+              && el.checkVisibility({ checkVisibilityCSS: true }));
+          const last = focusable[focusable.length - 1];
+          if (last === undefined) return null;
+          last.focus();
+          return `${last.tagName}.${last.className}`;
+        });
+        expect(start, 'something drawn comes before the title in the tab order').not.toBeNull();
+        const stops: string[] = [];
+        let reached = false;
+        for (let press = 0; press < 10 && !reached; press += 1) {
+          await page.keyboard.press('Tab');
+          const at = await page.evaluate(() => {
+            const el = document.activeElement as HTMLElement | null;
+            return { name: el === null ? 'none' : `${el.tagName}.${el.className}`, inActions: el?.closest('.chat-head-actions') != null };
+          });
+          stops.push(at.name);
+          reached = at.inActions;
+        }
+        expect(reached, `Tab reached the actions (stops: ${stops.join(' > ')})`).toBe(true);
+        expect(stops.filter((s) => s.includes('chat-title-text')), 'no stop was the title').toEqual([]);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // A title that comes to be cut becomes the toggle, by either cause: its text grows (a rename through the fleet frame) or its
+  // row narrows (a narrower viewport). One `ResizeObserver` on the title's own box sees both, because an uncut title's box is
+  // its text's width.
+  for (const skin of SKINS) {
+    const view = { skin, theme: PHOSPHOR, width: 1280 };
+    it(`a title that comes to be cut becomes the toggle (${named(view)})`, async () => {
+      const { ctx, page, errors, send } = await openHeader(view, NO_PR.id);
+      try {
+        expect((await readTitle(page)).tag, 'short, it is plain text').toBe('SPAN');
+        send('/ws/fleet', fleetFrame([SESSION, { ...NO_PR, name: TITLE }, NONE_PR, MID]));
+        await expect.poll(async () => { const t = await readTitle(page); return [t.tag, t.expanded, t.title]; },
+          { message: 'the renamed title is cut, so a button saying it is closed, with its hover title', timeout: 5_000 })
+          .toEqual(['BUTTON', 'false', TITLE]);
+      } finally {
+        await ctx.close();
+      }
+      // The other cause, on a fresh page: the same session at 1280 holds its name whole, and narrower it is cut.
+      const mid = await openHeader(view, MID.id);
+      try {
+        const wide = await readTitle(mid.page);
+        expect(wide.tag, 'MID is whole at 1280').toBe('SPAN');
+        expect(wide.scroll, 'CONTROL: MID\'s name fits at 1280').toBeLessThanOrEqual(wide.client);
+        await mid.page.setViewportSize({ width: 360, height: 844 });
+        await expect.poll(async () => { const t = await readTitle(mid.page); return [t.tag, t.expanded, t.title, t.scroll > t.client]; },
+          { message: 'narrower, MID\'s name is cut, so the title is the closed toggle', timeout: 5_000 })
+          .toEqual(['BUTTON', 'false', MID.name, true]);
+        expect(errors).toEqual([]);
+        expect(mid.errors).toEqual([]);
+      } finally {
+        await mid.ctx.close();
+      }
+    });
+  }
+
+  // A focused cut title stays the button when the window widens and its text fits, until focus leaves: the button holds
+  // the focus it has, and the focus ring is not lost to a swap under the keyboard (C3).
+  for (const skin of SKINS) {
+    const view = { skin, theme: PHOSPHOR, width: 360 };
+    it(`a focused cut title stays the button as the window widens, then is text once focus leaves (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, MID.id);
+      try {
+        const cut = await readTitle(page);
+        expect(cut.tag, 'MID is cut at 360, so a button').toBe('BUTTON');
+        expect(cut.scroll, 'CONTROL: it is cut').toBeGreaterThan(cut.client);
+        // Focus it by keyboard, so :focus-visible matches (a pointer focus on a button does not).
+        await page.locator('.chat-head .chat-title-text').focus();
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await page.waitForFunction(() => {
+          const t = document.querySelector<HTMLElement>('.chat-head .chat-title-text');
+          return t !== null && t.scrollWidth <= t.clientWidth;
+        }, undefined, { timeout: 5_000 });
+        // The reading has had its chance to swap it: give the observer's callback a frame.
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const focused = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          return { tag: el?.tagName ?? null, cls: el?.className ?? null, visible: el?.matches(':focus-visible') ?? false };
+        });
+        expect(focused, 'the focused title is still the button, ring and all').toEqual({ tag: 'BUTTON', cls: expect.stringContaining('chat-title-text'), visible: true });
+        await page.keyboard.press('Tab');
+        await expect.poll(async () => (await readTitle(page)).tag, { message: 'focus has left, so it is text', timeout: 5_000 }).toBe('SPAN');
+        const next = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          return el !== null && el !== document.body && el.closest('.chat-head-actions') !== null;
+        });
+        expect(next, 'and focus is on the next control, not lost to the page').toBe(true);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -936,8 +1078,10 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
           dispatchEvent(new PopStateEvent('popstate'));
         }, id);
         await go(NONE_PR.id);
-        await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('title') === 'ws-c');
-        expect(await title.getAttribute('aria-expanded'), 'another session starts cut').toBe('false');
+        // ws-c is short, so its title is plain text: a span with nothing to say about being expanded.
+        await page.waitForFunction(() => (document.querySelector('.chat-head .chat-title-text')?.textContent ?? '').trim() === 'ws-c');
+        expect(await page.locator('.chat-head .chat-title-text').evaluate((el) => [el.tagName, el.getAttribute('aria-expanded')]),
+          'another session starts closed: a plain span').toEqual(['SPAN', null]);
         await go(SESSION.id);
         await page.waitForFunction((t) => document.querySelector('.chat-head .chat-title-text')?.getAttribute('title') === t, TITLE);
         expect(await title.getAttribute('aria-expanded'), 'and so does the first, back again').toBe('false');
