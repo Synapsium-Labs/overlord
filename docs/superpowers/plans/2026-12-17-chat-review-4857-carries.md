@@ -39,11 +39,27 @@ Storybook stories typechecked by `ui`'s `npm test`.
   a socket path too long). Never bare `npx vitest`.
 - No change of look except the image-only paragraph: a paragraph with text keeps the reading measure; an image-only paragraph
   takes the column, as today. The one widening: a linked image alone in its paragraph, which today reads at the measure, takes
-  the column like the plain image (F2(b)).
+  the column like the plain image (F2(b)). The one narrowing: a sentence with an inline image, which today is freed to the
+  column, goes back to the reading measure (F2(a)). Both are the coordinator's ruled look (call 6161) and the note names both.
 - The markdown goldens are never regenerated. The one reviewed change is `pwa/test/golden/markdown/images-https.html` lines 1
   and 2 (the two image-only paragraphs gain the class), edited by hand and named in `markdown-golden.test.tsx`'s header.
 - Red first: each cure's case is red on the base and green at the tip, and a named mutant of the cure turns it red. Record red,
   green and every mutant in the task note `docs/superpowers/programs/desktop-polish/chat-review-4857-carries.md`.
+- Every mutant runs in a scratch clone under the session temp root, never in the worktree (call 6161): after the task's
+  commit, `git clone` this branch to `$TMPDIR/mut268` (the session temp root, not the short browser root), `npm ci` in its
+  `ui/` then its `pwa/`, apply each mutant there, run its file there through `ccrc test`, revert it there with
+  `git checkout -- <literal path>`, and remove the clone by its literal path when the task's mutants are done. (Measurement's
+  F1 mutant ran in the worktree before this rule; it was reverted, nothing was committed, and the note records it once.)
+
+## Order (call 6161)
+
+Another wave of this programme changes `pwa/src/session/chat.css` and `pwa/browser/session-polish.browser.test.ts`. Until
+the coordinator mails that it has landed, build Task 2, Task 3 and Task 1's renderer half (Steps 1, 2, 3, 5 and the jsdom
+arms of Step 8's M2a and M2c) only, and claim and edit neither of those files nor `pwa/test/chat-width.test.ts`. On that mail:
+`git merge` main into this branch, claim those three paths, then Task 1 Steps 4 and 6 with the rest of Step 8, then Task 4.
+Reaching that point before the mail, mail the coordinator a wait question rather than editing them. F3's desk half is closed
+by wave 237 (measured: `stretch - well` 38 px in every desk view), and the note records it so; Task 4 builds only the 768
+bound and the narrow-pane premise.
 - Edit tree files only through the file tools (Edit/Write), never a shell rewrite. Commit on `ws/polish-chat-4857-carries-268`.
 - Public repository: no private names, hosts, absolute paths or tracker ids in code, comments, commits or the note.
 - A departure is written in the task note as `D-TBD-<short-slug>` with its reason; no number is invented.
@@ -121,7 +137,8 @@ Storybook stories typechecked by `ui`'s `npm test`.
   The old `image` field goes.
 - [ ] **Step 7: Run** the jsdom file, `chat-width`, `markdown-golden`, `render-hast`, `chat-links`, `markup-census`,
   `control-census`, then the browser file filtered `-t "measure"` with the short temp root. Expected: all green.
-- [ ] **Step 8: Mutants** (each applied, its file run, reverted with `git checkout -- <path>`): M2a the `p` arm returns `<p {...props} />`
+- [ ] **Step 8: Mutants** (after the commit, in the scratch clone of Global Constraints: each applied there, its file run
+  there, reverted there; the clone removed by its literal path afterwards): M2a the `p` arm returns `<p {...props} />`
   always → the five marked jsdom cases and the browser `plain`/`bare`/`linked` checks red; M2b the stylesheet rule back to
   `p:has(> .msg-img-link, > .msg-img)` → `chat-width` and the browser `sentence` and `linked` checks red; M2c the linked-image
   arm dropped from `isImageOnlyParagraph` → `'a linked image alone is marked'` and the browser `linked` check red. Record.
@@ -146,7 +163,8 @@ Storybook stories typechecked by `ui`'s `npm test`.
   card now draws its own `.tool-row` with `aria-expanded="true"`; the input well read before is connected and still
   `document.activeElement`; one `.mail-card` is in `.tool-activity-body`.
 - [ ] **Step 3: Run** both files. Expected: green on the base (these are pins of present behaviour; their red is the mutant).
-- [ ] **Step 4: Mutants:** M1 `AskOutcome`'s `useState(inPlace)` → `useState(false)` (in `ui/src/components/tool-card.tsx`) →
+- [ ] **Step 4: Mutants** (after the commit, in the scratch clone of Global Constraints: applied there, run there, reverted
+  there; the clone removed by its literal path afterwards): M1 `AskOutcome`'s `useState(inPlace)` → `useState(false)` (in `ui/src/components/tool-card.tsx`) →
   the F1 case red, then reverted; M4 `oneCall` drops `&& item.mail.length === 0` (`pwa/src/session/toolActivity.ts`) → the F4
   cases red, then reverted. Also record which existing cases each mutant reds, to show the new case is the one that pins it.
 - [ ] **Step 5: Commit** `test(chat): pin the in-place ask outcome and the fetched card's join on growth (desktop polish wave 268)`.
@@ -187,7 +205,8 @@ Storybook stories typechecked by `ui`'s `npm test`.
   ("once the host draws it as an ordinary card, `inPlace` false, when a second member joins").
 - [ ] **Step 5: Run** the new file, `tool-activity`, `tool-well`, `ask-live`, `design-system-boundary`, `control-census`,
   `contrast`; then `ccrc test -- npm test` in `ui/` (its typecheck over the stories). Expected: green.
-- [ ] **Step 6: Mutants:** M6 `GenericToolCard` calls `useCallClock` again (result unused) → the F6 case red; M5 the
+- [ ] **Step 6: Mutants** (after the commit, in the scratch clone of Global Constraints: applied there, run there, reverted
+  there; the clone removed by its literal path afterwards): M6 `GenericToolCard` calls `useCallClock` again (result unused) → the F6 case red; M5 the
   `InPlace` story's `inPlace: true` removed → the stories case red. Revert each; record.
 - [ ] **Step 7: Commit** `fix(ui): an in-place tool card runs one clock, and both in-place cards have stories (desktop polish wave 268)`.
 
@@ -200,7 +219,8 @@ Storybook stories typechecked by `ui`'s `npm test`.
   views), removing the 768 arm's `well > proseWidth`. In the 320/390 case add the premise
   `expect(m.lines, 'not vacuous: the paragraph wraps').toBeGreaterThan(3)` before the width checks (measured 17 and 14).
 - [ ] **Step 2: Run** the browser file `-t "measure"` with the short temp root. Expected: green.
-- [ ] **Step 3: Mutants:** M3a a stylesheet line capping the tool well short of the stretch but wider than the prose at 768
+- [ ] **Step 3: Mutants** (after the commit, in the scratch clone of Global Constraints, browser runs with the short temp
+  root: applied there, run there, reverted there; the clone removed by its literal path afterwards): M3a a stylesheet line capping the tool well short of the stretch but wider than the prose at 768
   (`.tool-activity .well { max-width: calc(100% - 60px); }`, measured to land between the two) → the 768 views red where the
   old check stayed green (record both runs); M3b the fixture `PARAGRAPH` cut to eight words → the narrow-pane case red on its
   premise. Revert each; record.
