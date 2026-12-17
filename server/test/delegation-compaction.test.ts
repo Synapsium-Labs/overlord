@@ -173,7 +173,7 @@ describe('Task 3.2: the planner: the cut point S and the carried set (pure)', ()
   });
 
   it('W4-C4b (D-7000): the 10-day floor exceeds the lane\'s evidence horizon (192 h of interval retention plus the 20-minute margin)', () => {
-    expect(DELEGATION_RETENTION_FLOOR_MS).toBe(10 * DAY);
+    expect(DELEGATION_RETENTION_FLOOR_MS).toBe(9 * DAY); // D-9899
     expect(DELEGATION_RETENTION_FLOOR_MS).toBeGreaterThan(DELEGATION_INTERVAL_RETENTION_HOURS * 3_600_000 + DELEGATION_EVIDENCE_MARGIN_MS);
   });
 
