@@ -1004,19 +1004,28 @@ describe("the phone: the item route's step strip is one line at 390 and two at 3
   }
 });
 
-/** The inline padding of each control a selector matches, beside the button's own (`px-3`, read from the built sheet on a
- *  probe, never written here). */
-const controlPads = (page: Page, sel: string): Promise<{ own: number; pads: number[][] }> =>
+/** The inline padding of each control a selector matches (`pads[i]`), beside the button's own (`own[i]`): the side padding of
+ *  a clone of that very control (`cloneNode(true)`), set outside the strip (in the strip's parent, hidden, which has neither
+ *  `.wi-nav` nor `.rd-strip` among its ancestors) so no strip rule reaches it and the button's own classes alone pad it. The
+ *  figure is read off the control itself, never off a stand-in element carrying a padding class written here. */
+const controlPads = (page: Page, sel: string): Promise<{ own: number[]; pads: number[][] }> =>
   page.evaluate((s) => {
-    const probe = document.createElement('span');
-    probe.className = 'px-3';
-    document.body.appendChild(probe);
-    const own = parseFloat(getComputedStyle(probe).paddingLeft);
-    probe.remove();
-    const pads = [...document.querySelectorAll(s)].map((e) => {
+    const controls = [...document.querySelectorAll(s)];
+    const own: number[] = [];
+    const pads: number[][] = [];
+    for (const e of controls) {
       const cs = getComputedStyle(e);
-      return [parseFloat(cs.paddingLeft), parseFloat(cs.paddingRight)];
-    });
+      pads.push([parseFloat(cs.paddingLeft), parseFloat(cs.paddingRight)]);
+      const parent = (e.closest('.wi-nav, .rd-strip') as HTMLElement).parentElement as HTMLElement;
+      if (parent.closest('.wi-nav, .rd-strip')) throw new Error('the clone would sit inside a strip');
+      const clone = e.cloneNode(true) as HTMLElement;
+      clone.style.position = 'absolute';
+      clone.style.visibility = 'hidden';
+      parent.appendChild(clone);
+      if (clone.parentElement!.closest('.wi-nav, .rd-strip')) throw new Error("the clone's parent has a strip among its ancestors");
+      own.push(parseFloat(getComputedStyle(clone).paddingLeft));
+      clone.remove();
+    }
     return { own, pads };
   }, sel);
 
@@ -1026,7 +1035,7 @@ const controlPads = (page: Page, sel: string): Promise<{ own: number; pads: numb
 interface StripFacts {
   sharedClass: number; display: string; background: string; ground: string; backGap: number; position: string; top: number;
   padTop: number; padBottom: number; padLeft: number; padRight: number; marginLeft: number; marginRight: number;
-  height: number; backLeft: number; backHeight: number;
+  height: number; backLeft: number; backHeight: number; stripTop: number; backTop: number;
 }
 const stripFacts = (page: Page, strip: string, groundToken: string): Promise<StripFacts> =>
   page.evaluate(([s, token]) => {
@@ -1047,11 +1056,11 @@ const stripFacts = (page: Page, strip: string, groundToken: string): Promise<Str
       padTop: parseFloat(cs.paddingTop), padBottom: parseFloat(cs.paddingBottom),
       padLeft: parseFloat(cs.paddingLeft), padRight: parseFloat(cs.paddingRight),
       marginLeft: parseFloat(cs.marginLeft), marginRight: parseFloat(cs.marginRight),
-      height: r.height, backLeft: br.left, backHeight: br.height,
+      height: r.height, backLeft: br.left, backHeight: br.height, stripTop: r.top, backTop: br.top,
     };
   }, [strip, groundToken] as const);
 
-describe("the strip's controls take --sp-2 on the phone's item strip alone:the run pages' Back and the desk keep the button's own padding (fix round 3)", () => {
+describe("the strip's controls take --sp-2 on the phone's item strip alone: the run pages' Back and the desk keep the button's own padding (fix round 3)", () => {
   for (const skin of [INSTRUMENT, REFINED]) {
     for (const width of [360, 390]) {
       it(`${skin}, ${width}x844: on a run and on Runs advanced the Back button keeps the button's own side padding, as on main (review 4044 F1)`, async () => {
@@ -1061,7 +1070,7 @@ describe("the strip's controls take --sp-2 on the phone's item strip alone:the r
             await at(page, path, '.shell-detail .rd-strip .wi-back', { back: '.shell-detail .rd-strip .wi-back' });
             const { own, pads } = await controlPads(page, '.shell-detail .rd-strip .wi-back');
             expect(pads.length, `${path}: the Back button is drawn`).toBeGreaterThan(0);
-            for (const [l, r] of pads) expect([l, r], `${path}: the Back button's side padding, against the button's own ${own}`).toEqual([own, own]);
+            pads.forEach(([l, r], i) => expect([l, r], `${path}: the Back button's side padding, against its clone's own ${own[i]}`).toEqual([own[i], own[i]]));
           }
           expect(errors).toEqual([]);
         } finally {
@@ -1075,10 +1084,16 @@ describe("the strip's controls take --sp-2 on the phone's item strip alone:the r
         try {
           await page.setViewportSize({ width, height });
           const strip = '.shell-detail .wi-nav';
-          await at(page, '/waiting/1', `${strip} .wi-step`, { step: `${strip} .wi-step` });
+          const m = await at(page, '/waiting/1', `${strip} .wi-step`, { step: `${strip} .wi-step` });
           const { own, pads } = await controlPads(page, `${strip} .wi-back, ${strip} .wi-step`);
           expect(pads.length, 'Back, Previous and Next are drawn').toBe(3);
-          for (const [l, r] of pads) expect([l, r], `a strip control's side padding, against the button's own ${own}`).toEqual([own, own]);
+          pads.forEach(([l, r], i) => expect([l, r], `a strip control's side padding, against its clone's own ${own[i]}`).toEqual([own[i], own[i]]));
+          // Review 4057's (b): the item strip's pad above at a desk is --sp-2, and Back sits on it (the strip's own role value
+          // `--strip-desk-top`; the run strip's is 0, pinned in the run pages' desk case).
+          const f = await stripFacts(page, strip, '--bg-page');
+          const { sp2 } = m.tokens;
+          expect(f.padTop, `the item strip's pad above at a desk is --sp-2 ${sp2}`).toBeCloseTo(sp2, 0);
+          expect(f.backTop - f.stripTop, `Back's top is ${f.backTop - f.stripTop} under the strip's top, against --sp-2 ${sp2}`).toBeCloseTo(sp2, 0);
           expect(errors).toEqual([]);
         } finally {
           await ctx.close();
