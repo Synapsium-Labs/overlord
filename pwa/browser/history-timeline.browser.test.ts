@@ -1,10 +1,12 @@
 // The session's History sheet as a vertical timeline (desktop polish wave 230; the session overview card design, section
 // 2.8, "History becomes a timeline"), in a real Chrome over the production build. The sheet opens from the session
-// header's More menu on a fixture journal of twenty events over three days, with one gap and one disagreement:
+// header's More menu on a fixture journal of twenty events over three days, with one gap and two disagreements (a done
+// row and a refused one):
 //   * one line runs down the left and every event draws a dot on it, its colour by the event's outcome;
 //   * a gap draws as a DASHED stretch of the line, with its span in words, never silence;
-//   * a disagreement is marked at rest, a small disc in the attention tone on its dot's corner, ringed in the sheet's
-//     ground and clear of the line, on a done dot and on a refused dot of its own tone;
+//   * a disagreement is marked at rest, a solid disc in the attention tone on its dot's corner, ringed in its row's
+//     ground (the sheet's, or a hovered or pressed row's) and clear of the line, on a done dot and on a refused dot of
+//     its own tone, and apart from its dot in forced colours;
 //   * a tap, or Enter, opens an event in place, where what was observed and what was declared stand side by side, a
 //     disagreement in the attention tone, and the exact time in plain view; the same control folds it again;
 //   * the sheet opens scrolled to the newest event with its title still in view; only the timeline scrolls, never the
@@ -624,11 +626,15 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           // The mark's ring: the last box-shadow layer's colour and its spread, the last length it names (the layer before it
           // is the disc's inset fill, wave 269).
           const ring = /^.*(rgba?\([^)]*\))\s.*?(-?[\d.]+)px$/.exec(s.boxShadow);
+          // The disc's fill: the first box-shadow layer, inset, its colour and its spread (wave 269, fix round 1, F4: the
+          // border is 0 wide, so its colour says nothing about what is drawn).
+          const fill = /^(rgba?\([^)]*\))((?:\s+-?[\d.]+px){4})\s+inset\b/.exec(s.boxShadow);
           const markLeft = head.getBoundingClientRect().left + parseFloat(s.left) - (ring === null ? 0 : parseFloat(ring[2]!));
           const lineRight = htl.getBoundingClientRect().left + parseFloat(line.left) + parseFloat(line.borderLeftWidth);
           return {
             corr: el.getAttribute('data-corr'), outcome: el.getAttribute('data-outcome'),
-            drawn: s.content !== 'none' && parseFloat(s.width) > 0, colour: s.borderTopColor,
+            drawn: s.content !== 'none' && parseFloat(s.width) > 0, fillColour: fill?.[1] ?? null,
+            fillSpread: fill === null ? 0 : parseFloat(fill[2]!.trim().split(/\s+/).pop()!), radius: parseFloat(s.width) / 2,
             ringColour: ring?.[1] ?? null, ringSpread: ring === null ? 0 : parseFloat(ring[2]!), clearsLine: markLeft >= lineRight,
           };
         }));
@@ -637,7 +643,8 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           ['disagrees', 'done'], ['disagrees', 'refused'],
         ]);
         for (const m of drawn) {
-          expect(m.colour, 'the mark is in the attention tone').toBe(attention);
+          expect(m.fillColour, 'the mark is filled in the attention tone').toBe(attention);
+          expect(m.fillSpread, 'the fill reaches the centre of the disc').toBeGreaterThanOrEqual(m.radius);
           // Review fix round 2 (F13): a ring of the sheet's own ground keeps the mark apart from its dot, even a dot of
           // the mark's own tone, and the mark with its ring stays off the line.
           expect(m.ringColour, "the mark's ring is drawn in the sheet's ground").toBe(ground);
@@ -675,7 +682,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
             // `checkVisibility` with both options: a title hidden by `display`, `visibility` (or `content-visibility`) or made
             // transparent by `opacity` keeps a box that lies within the body, which a box read alone would call in view, and
             // the bare call catches `display` only (measured: it answers true for `visibility:hidden`, `opacity:0` and
-            // `content-visibility:hidden`). Wave 269, F16b.
+            // `content-visibility:hidden`). Wave 269, F25.
             title: titleEl.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && title.height > 0 && within(title, body),
             scrolled: timeline.scrollTop,
             overflows: timeline.scrollHeight > timeline.clientHeight + 1,
