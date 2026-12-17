@@ -173,7 +173,7 @@ _product_repos_member() {   # project-id repository products-epoch -> PRODUCT_ME
   # epoch than the products file's (`$3`), a stale, absent, unreadable or malformed file are all `unmeasured`, never a no.
   local LC_ALL=C f="$REG/$PRODUCT_REPOS_NAME" body="" line k v id r now
   local numRe='^(0|[1-9][0-9]{0,17})$' repoRe='^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$' bad="is in a malformed project membership file"
-  local -A hdr=() seen=()   # hdr: each header field once; seen: `P <id>` a project line, `R <id> <repository>` a pair, `I <id>` a project with a pair
+  local -A mem_hdr=() mem_seen=()   # mem_hdr: each header field once; mem_seen: `P <id>` a project line, `R <id> <repository>` a pair, `I <id>` a project with a pair (names of their own: shellcheck types a name across the whole program)
   PRODUCT_MEMBER=unmeasured; PRODUCT_MEMBER_WHY=''
   [[ ! -e "$f" && ! -L "$f" ]] && { PRODUCT_MEMBER_WHY="has no project membership file ($f absent)"; return 0; }
   [[ -f "$f" && -r "$f" && ! -L "$f" ]] || { PRODUCT_MEMBER_WHY="is in an unreadable project membership file"; return 0; }
@@ -184,23 +184,23 @@ _product_repos_member() {   # project-id repository products-epoch -> PRODUCT_ME
     [[ -z "$line" ]] && continue
     k=${line%% *}; v=${line#* }
     case "$k" in
-      epoch|issued|lease) [[ -z "${hdr[$k]+x}" && "$v" =~ $numRe ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; hdr[$k]="$v" ;;
-      product) _product_id_valid "$v" && [[ -z "${seen[P $v]+x}" ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; seen[P $v]=1 ;;
+      epoch|issued|lease) [[ -z "${mem_hdr[$k]+x}" && "$v" =~ $numRe ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; mem_hdr[$k]="$v" ;;
+      product) _product_id_valid "$v" && [[ -z "${mem_seen[P $v]+x}" ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; mem_seen[P $v]=1 ;;
       repo)    id=${v%% *}; r=${v#* }
-               [[ "$v" == *' '* ]] && _product_id_valid "$id" && [[ "$r" =~ $repoRe && -z "${seen[R $id $r]+x}" ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }
-               seen[R $id $r]=1; seen[I $id]=1 ;;
-      end)     [[ -z "${hdr[end]+x}" && "$line" == end ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; hdr[end]=1 ;;
+               [[ "$v" == *' '* ]] && _product_id_valid "$id" && [[ "$r" =~ $repoRe && -z "${mem_seen[R $id $r]+x}" ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }
+               mem_seen[R $id $r]=1; mem_seen[I $id]=1 ;;
+      end)     [[ -z "${mem_hdr[end]+x}" && "$line" == end ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; mem_hdr[end]=1 ;;
       *)       PRODUCT_MEMBER_WHY="$bad"; return 0 ;;
     esac
   done <<< "$body"
-  (( ${#hdr[@]} == 4 )) || { PRODUCT_MEMBER_WHY="$bad"; return 0; }
-  for k in "${!seen[@]}"; do [[ "$k" == "I "* && -z "${seen[P ${k#I }]+x}" ]] && { PRODUCT_MEMBER_WHY="$bad"; return 0; }; done
+  (( ${#mem_hdr[@]} == 4 )) || { PRODUCT_MEMBER_WHY="$bad"; return 0; }
+  for k in "${!mem_seen[@]}"; do [[ "$k" == "I "* && -z "${mem_seen[P ${k#I }]+x}" ]] && { PRODUCT_MEMBER_WHY="$bad"; return 0; }; done
   _now_s_to now
-  (( now > 10#${hdr[lease]} )) && { PRODUCT_MEMBER_WHY="is in a stale project membership file"; return 0; }
-  [[ -n "$3" && "${hdr[epoch]}" == "$3" ]] || { PRODUCT_MEMBER_WHY="is in a project membership file of another epoch"; return 0; }
-  [[ -n "${seen[P $1]+x}" ]] || { PRODUCT_MEMBER_WHY="is not in the project membership file"; return 0; }
+  (( now > 10#${mem_hdr[lease]} )) && { PRODUCT_MEMBER_WHY="is in a stale project membership file"; return 0; }
+  [[ -n "$3" && "${mem_hdr[epoch]}" == "$3" ]] || { PRODUCT_MEMBER_WHY="is in a project membership file of another epoch"; return 0; }
+  [[ -n "${mem_seen[P $1]+x}" ]] || { PRODUCT_MEMBER_WHY="is not in the project membership file"; return 0; }
   PRODUCT_MEMBER=not-member
-  [[ -n "${seen[R $1 $2]+x}" ]] && PRODUCT_MEMBER=member
+  [[ -n "${mem_seen[R $1 $2]+x}" ]] && PRODUCT_MEMBER=member
   return 0
 }
 _product_note() {   # id repository reason [project-source] -> one stderr line when this session has not logged this reason yet; rc 0
