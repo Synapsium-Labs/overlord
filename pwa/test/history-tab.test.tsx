@@ -102,6 +102,40 @@ describe('HistoryTab', () => {
     expect(agrees!.querySelector('.htl-said-corr')).toBeNull();
   });
 
+  it('opens with the timeline, and only it, at its end, and marks it scrolled until it is back at the top', async () => {
+    // Desktop polish wave 269 (F14, F17): the sheet opens on the newest event by writing the timeline's own scroll
+    // position, once and nowhere else; and while that scroller is not at its top it says so (`data-scrolled`), which the
+    // stylesheet reads to fade the row passing under the sheet's title. jsdom lays nothing out, so the scroll geometry is
+    // a stand-in: a get/set pair on Element.prototype that records each write's element class.
+    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+    const at = new WeakMap<Element, number>();
+    const writes: [string, number][] = [];
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: Element) { return at.get(this) ?? 0; },
+      set(this: Element, v: number) { at.set(this, v); writes.push([this.className, v]); },
+    });
+    Object.defineProperty(Element.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: Element) { return this.classList.contains('htl-scroll') ? 640 : 0; },
+    });
+    try {
+      stub({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 })], gaps: [] });
+      tab();
+      await firstEvent();
+      const scroller = document.querySelector<HTMLElement>('.htl-scroll')!;
+      expect(writes, 'only the timeline is scrolled, once, to its end').toEqual([['htl-scroll', 640]]);
+      expect(scroller.getAttribute('data-scrolled'), 'a timeline scrolled off its top says so').toBe('true');
+      scroller.scrollTop = 0;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute('data-scrolled'), 'back at its top it does not').toBe(false);
+    } finally {
+      if (scrollTop !== undefined) Object.defineProperty(Element.prototype, 'scrollTop', scrollTop);
+      if (scrollHeight !== undefined) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+    }
+  });
+
   it('renders a gap as a stretch of the timeline with its span, not silence (D6)', async () => {
     stub({ events: [ev()], gaps: [gap({ lostFrom: 4_096, lostTo: 6_656 })] });
     tab();

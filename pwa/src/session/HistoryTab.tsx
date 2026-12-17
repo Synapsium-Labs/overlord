@@ -19,7 +19,8 @@
 // re-fetches each time it opens — history grows while the sheet is closed,
 // and a stale timeline defeats the point — and it opens scrolled to the
 // newest event. The timeline scrolls on its own under the sheet's title, so
-// the title stays in view.
+// the title stays in view, and a row passing under that title fades into the
+// timeline's top edge (`data-scrolled`) instead of being sliced.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../../shared/api';
@@ -122,6 +123,8 @@ export function HistoryTab({ id, open, onClose }: {
   const [result, setResult] = useState<LifecycleQueryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timeline = useRef<HTMLDivElement | null>(null);
+  // Whether the timeline is scrolled off its top: while it is, its top edge fades (`data-scrolled`, history-timeline.css).
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -157,7 +160,10 @@ export function HistoryTab({ id, open, onClose }: {
   // no focus, so the sheet's own focus holds.
   useLayoutEffect(() => {
     const el = timeline.current;
-    if (open && result !== null && el !== null) el.scrollTop = el.scrollHeight;
+    if (open && result !== null && el !== null) {
+      el.scrollTop = el.scrollHeight;
+      setScrolled(el.scrollTop > 0);
+    }
   }, [open, result]);
 
   let bodyNode: ReactNode;
@@ -191,7 +197,10 @@ export function HistoryTab({ id, open, onClose }: {
       else days.push({ key, at: item.at, items: [item] });
     }
     bodyNode = (
-      <div className="htl-scroll" ref={timeline}>
+      <div
+        className="htl-scroll" ref={timeline} data-scrolled={scrolled ? 'true' : undefined}
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
+      >
         <ol className="htl htl-days">
           {days.map((day) => (
             <li key={day.key}>
