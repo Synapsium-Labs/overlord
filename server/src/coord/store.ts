@@ -12752,7 +12752,8 @@ export class CoordStore {
 
   // ── the coordinator call record (D-8126, wave A3) ───────────────────────────────────────────────────────────────────
   // The SQL lives in `coordCallsStore.ts`; one writer per column (see its header).
-  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { return calls.insertCall(this.db, program, madeBy, call, build, now); }
+  // `insertCall` goes through `recordCallTx`, so a block's ticket throw never leaves a call row without its act; inside the caller's transaction it joins it.
+  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { const r = calls.recordCallTx(this.db, program, madeBy, call, build, now); if (!r.ok) throw new Error(`coordinator call: ticket ${call.ticketKey} is not in the plan of programme ${program}`); return r.id; }
   recordCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): calls.RecordedCall { return calls.recordCallTx(this.db, program, madeBy, call, build, now); }
   callsForRun(runId: number): CallRow[] { return calls.callsForRun(this.db, runId); }
   bigCallsFor(program: string | null, limit: number): CallRow[] { return calls.bigCallsFor(this.db, program, limit); }
