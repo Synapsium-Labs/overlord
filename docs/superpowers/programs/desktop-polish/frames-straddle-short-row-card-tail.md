@@ -248,9 +248,9 @@ a new refusal is put to every cure whose copy keeps the frame.
 | Corpus | Frames | `main` keeps | Kept here, refused by `main` | Stored text differs | New refusals, share of what `main` keeps, by cure |
 |---|---|---|---|---|---|
 | recorded panes, no box list | 147 | 140 | 0 | 0 | 0 |
-| recorded panes, the eleven stand-ins (rebuilt, D-TBD-standins-rebuilt) | 147 | 129 | 0 | 0 | 0 |
+| recorded panes, the eleven stand-ins (rebuilt, D-9893) | 147 | 129 | 0 | 0 | 0 |
 | 11.1's separate rows (rebuilt, D-9874) | 4,800 | 3,957 | 0 | 0 | 0 |
-| 12.8's straddle rows (rebuilt, D-TBD-straddle-corpus-rebuilt) | 23,690 | 997 | 0 | 0 | 84, 8.4%: N1 84 |
+| 12.8's straddle rows (rebuilt, D-9894) | 23,690 | 997 | 0 | 0 | 84, 8.4%: N1 84 |
 | prose, 12% sample | 387,856 | 307,989 | 0 | 0 | 33, 0.011% (1 in 9,333): N2 33 |
 | fuzz biased to N1 and N2 (seed 267) | 100,000 | 30,066 | 0 | 0 | 389, 1.29%: N2 268, N1 121 |
 | fuzz biased to F1 and F2 (seed 6225) | 50,000 | 27,472 | 0 | 0 | 3,234, 11.8%: N2 1,077, F2 572, N2 and F2 1,228, N2 and F1 164, N2, F1 and F2 147, N1 34, N1 and F2 12 |
@@ -395,9 +395,9 @@ coordinator to number:
   frames note's description (the generator, seed 4316, 300 sets per width of 3 to 12 items of 1 to 8 words, four
   drawings, 4,800 frames) with this wave's own vocabulary of about 250 words. Its frames are not byte-identical to
   11.1's.
-- **D-TBD-standins-rebuilt**: the eleven stand-ins earlier waves read the recorded panes with were never committed, so
+- **D-9893** (`standins-rebuilt`): the eleven stand-ins earlier waves read the recorded panes with were never committed, so
   the list was rebuilt (the probe table's six box strings and five neutral ones, five of the eleven with spaces).
-- **D-TBD-straddle-corpus-rebuilt**: 12.8's straddle corpus was never committed, so it was rebuilt from 12.1's and 12.8's
+- **D-9894** (`straddle-corpus-rebuilt`): 12.8's straddle corpus was never committed, so it was rebuilt from 12.1's and 12.8's
   words (seven replaced rows beside thirteen shapes, every split, UP, DOWN and over three rows, four widths, bare and
   carded). Its counts are its own, not 12.8's.
 
