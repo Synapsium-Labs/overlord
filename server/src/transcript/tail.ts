@@ -82,17 +82,27 @@ export async function readBacklog(io: FleetIO, file: string, lastN: number): Pro
     if (st.size === 0) return { events: [], offset: 0, missing: false, measured: true, scanEnd: 0 };
     const start = Math.max(0, st.size - BACKLOG_TAIL_BYTES);
     const w = await readWindow(io, file, start, st.size);
-    if (w.kind === 'decoded') return decodedBacklog(io, file, start, st.size, lastN);
+    if (w.kind === 'decoded') {
+      // A decoded read that came back short of its size is a window that was cut during the read (`decodedBacklog`, D-9860):
+      // read once more from a fresh stat, sharing the split's attempt count, so a split then a shrink is unmeasured too.
+      const d = await decodedBacklog(io, file, start, st.size, lastN);
+      if (d !== 'shrank') return d;
+      if (attempt < 2) continue;
+      return unmeasuredAfter(io, file);
+    }
     if (w.kind === 'absent') return unreadBacklog(true, st.size);
     if (w.kind === 'split' && attempt < 2) continue;
-    if (w.kind === 'split') {
-      // The offset the tailer starts at comes from a stat of the file as it stands after the split, never the first one's.
-      const now = await io.statMeasured(file);
-      if (!now.ok) return { events: [], offset: 0, missing: true, measured: now.reason === 'absent' };
-      return unreadBacklog(false, now.size);
-    }
+    if (w.kind === 'split') return unmeasuredAfter(io, file);
     return frameBacklog(w.bytes, w.ident, start, st.size, lastN);
   }
+}
+
+/** The answer when a window was read twice and not shown to be one file's bytes (a second split, or a second shrink). The
+ *  offset the tailer starts at comes from a stat of the file as it stands now, never the first one's. */
+async function unmeasuredAfter(io: FleetIO, file: string): Promise<BacklogRead> {
+  const now = await io.statMeasured(file);
+  if (!now.ok) return { events: [], offset: 0, missing: true, measured: now.reason === 'absent' };
+  return unreadBacklog(false, now.size);
 }
 
 /** The answer when the window's bytes never came. Absent HERE is a real race — the file was stat'd and then unlinked —
@@ -142,10 +152,25 @@ async function readWindow(io: FleetIO, file: string, start: number, size: number
  *  record start), and no paging. An
  *  unterminated last line is not a record: neither parsed for events nor for helper facts, and the offset is held at the
  *  end of the last whole record (`recordsEndOf`), so the tailer delivers that line whole once its newline lands. Its own
- *  failure is the window's: a file that really is unreadable stays unreadable. */
-async function decodedBacklog(io: FleetIO, file: string, start: number, size: number, lastN: number): Promise<BacklogRead> {
+ *  failure is the window's: a file that really is unreadable stays unreadable.
+ *
+ *  The read is checked against its size before it is trusted (desktop polish wave 260 item 3, D-9860: the plan's departure
+ *  from main, whose offset was worked out from the size beside data a cut file had left short), in this order, each answering
+ *  `'shrank'`, which `readBacklog` reads once more from a fresh stat:
+ *   1. the pure check: decoding never makes text shorter in bytes (a whole character keeps its length, a broken one becomes
+ *      U+FFFD, 3 bytes for 1 to 3, and `Buffer#toString('utf8')` strips no BOM), so fewer bytes than the range `[start, size)`
+ *      means the read came back short. It catches a file that shrank and then regrew past its first size, which a stat cannot see,
+ *      when the cut is above the decode's inflation margin: a cut the decode hides that then regrows past the first size
+ *      passes both checks, as on main (fix round 1, F2: closing it needs the file's identity, which no stat or length carries);
+ *   2. a second stat: not ok, or a size below the one the read measured, is a cut the decode hides (up to 6 bytes when the
+ *      read begins inside a character, 2 more when it ends inside one) or one just after the read. A size at or above it is a file that held or grew, and the
+ *      answer is built as before: growth never makes a read unmeasured. */
+async function decodedBacklog(io: FleetIO, file: string, start: number, size: number, lastN: number): Promise<BacklogRead | 'shrank'> {
   const res = await io.readFileFromMeasured(file, start);
   if (!res.ok) return unreadBacklog(res.reason === 'absent', size);
+  if (Buffer.byteLength(res.data) < res.size - start) return 'shrank';
+  const now = await io.statMeasured(file);
+  if (!now.ok || now.size < res.size) return 'shrank';
   const lastNl = res.data.lastIndexOf('\n');
   let body = lastNl >= 0 ? res.data.slice(0, lastNl + 1) : '';
   let cut: string | undefined;
@@ -173,8 +198,9 @@ const U_FFFD = String.fromCharCode(0xfffd);
  *   - `fromHead`, `start` plus the bytes of the text through its last newline: exact unless the text begins with U+FFFD
  *     (a `start` of 0 always begins on a character boundary);
  *   - `fromEnd`, `size` less the bytes of the text after its last newline: exact unless the text ends with U+FFFD, and
- *     exact only when the read covered the whole range `[start, size)`: if the file is cut during the read, the data comes
- *     back short and this count over-counts by the missing bytes, as main's answer of the size did.
+ *     exact only when the read covered the whole range `[start, size)`: a file cut during the read comes back short and this
+ *     count would over-count by the missing bytes, which `decodedBacklog` refuses above the decode's inflation margin (D-9860:
+ *     its data is checked against its size, and the size against a second stat, and the window is read again).
  *  With both edges broken it is the smaller of the two, which is `fromEnd` (a decode never makes text shorter in bytes): it
  *  under-reports by at most two bytes, landing before the newline on the end of a JSON record (its closing `}`), a
  *  fragment that parses to nothing (D-9799). An over-report would skip a record; only `fromHead` can make one, and only

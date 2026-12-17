@@ -1147,6 +1147,16 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
   const SETTINGS_SRC = 'server/src/settings';
   const FILES = [
     OWNER, 'server/src/coord/rollIdleDecide.ts', 'server/src/coord/rollIdleAct.ts',
+    // Settings S3 (part 2a): the coordination doors' deciders and acts, which read "null" through `documentValue` alone.
+    'server/src/coord/dispatchAbandonDecide.ts', 'server/src/coord/runCloseDecide.ts', 'server/src/coord/delegationAdoptDecide.ts',
+    'server/src/coord/coordSettingWriteDecide.ts', 'server/src/coord/coordSettingActs.ts',
+    // Settings S3 (part 2b): the launch-profile, workspace and pane-scope doors' deciders and acts, and the collect lane's decider.
+    'server/src/coord/plainAutoMemoryDecide.ts', 'server/src/coord/coordinatorAdvisorDecide.ts', 'server/src/coord/launchSettingActs.ts',
+    'server/src/coord/scopeSweepDecide.ts', 'server/src/coord/workspaceSettingActs.ts',
+    'server/src/coord/paneScopeStopDecide.ts', 'server/src/coord/paneScopeStopAct.ts', 'server/src/collectLaneSettingDecide.ts',
+    // Settings S3 (part 2c): renewal mode, the backstop and the update intent's deciders and acts.
+    'server/src/continuity/renewalModeDecide.ts', 'server/src/continuity/renewalBackstopDecide.ts',
+    'server/src/continuity/renewalSettings.ts', 'server/src/update/intentBody.ts', 'server/src/update/updateIntentSetting.ts',
     ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
   ];
   /**
@@ -1167,6 +1177,14 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     };
     const isSwitchRow = (e: ts.Expression): boolean => (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'SWITCHES')
       || (ts.isIdentifier(e) && boundToRow.has(e.text));
+    /** An entry's default: `x.default`, `x['default']`, or a name bound to one (review 6018's F5). */
+    const isDefault = (e: ts.Expression): boolean => defaultOf(e) !== null || (ts.isIdentifier(e) && boundToDefault.has(e.text));
+    /** `value` named by a property access or a string-literal element access, or null. */
+    const valueOf = (e: ts.Node): ts.Expression | null => {
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'value') return e.expression;
+      if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression) && e.argumentExpression.text === 'value') return e.expression;
+      return null;
+    };
     const visit = (n: ts.Node): void => {
       if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
         if (defaultOf(n.initializer) !== null) boundToDefault.add(n.name.text);
@@ -1174,14 +1192,19 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
       }
       if (ts.isBindingElement(n)) {
         const p = n.propertyName ?? n.name;
-        if ((ts.isIdentifier(p) || ts.isStringLiteralLike(p)) && p.text === 'default') out.push(n.getStart(sf));
+        const named = (ts.isIdentifier(p) || ts.isStringLiteralLike(p)) ? p.text : null;
+        if (named === 'default') out.push(n.getStart(sf));
+        // `const { value } = entry.default` (or of a name bound to one): the literal, destructured (review 6018's F5).
+        const decl = n.parent.parent;
+        if (named === 'value' && ts.isObjectBindingPattern(n.parent) && ts.isVariableDeclaration(decl)
+          && decl.initializer !== undefined && isDefault(decl.initializer)) out.push(n.getStart(sf));
       }
       if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) {
         const of = defaultOf(n);
-        const o = n.expression;
         const switchRow = of !== null && isSwitchRow(of);
-        const literal = ts.isPropertyAccessExpression(n) && n.name.text === 'value'
-          && (defaultOf(o) !== null || (ts.isIdentifier(o) && boundToDefault.has(o.text)));
+        // `….default.value`, `….default['value']`, and either read off a name bound to a default (review 6018's F5).
+        const valueBase = valueOf(n);
+        const literal = valueBase !== null && isDefault(valueBase);
         if (switchRow || literal) out.push(n.getStart(sf));
       }
       ts.forEachChild(n, visit);
@@ -1201,6 +1224,16 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     expect(defaultReads('const { default: was } = SWITCHES[ROLL_IDLE_SWITCH];')).toHaveLength(1);
     expect(defaultReads('const row = SWITCHES[ROLL_IDLE_SWITCH]; const k = row.kind; const { kind } = row;')).toEqual([]);
   });
+  it('CONTROL (review 6018 F5, settings S3 must-close): the scan sees a value entry\'s literal destructured, in brackets, and bound then indexed', () => {
+    expect(defaultReads('const { value } = entry.default;')).toHaveLength(1);
+    expect(defaultReads('const { value: v } = entry.default;')).toHaveLength(1);
+    expect(defaultReads("const v = entry.default['value'];")).toHaveLength(1);
+    expect(defaultReads("const d = entry.default; return d['value'];")).toHaveLength(1);
+    expect(defaultReads("const d = entry['default']; const { value } = d;")).toHaveLength(1);
+    // Not a default's literal: a value read off anything else, and a default's other fields.
+    expect(defaultReads("const { value } = change.to; const v = change.to['value']; const { kind } = entry.default;")).toEqual([]);
+    expect(defaultReads("const d = entry.default; const k = d['kind'];")).toEqual([]);
+  });
   it('only documentValue reads an entry\'s default value, in every file of the settings lane', () => {
     const owner = symbolOf(OWNER, 'documentValue');
     const outside = FILES.flatMap((f) => defaultReads(readFileSync(path.join(ccrcRoot, f), 'utf8'))
@@ -1213,8 +1246,26 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
       [OWNER, 'resolveChange'], ['server/src/settings/planner.ts', 'planLine'], ['server/src/settings/planner.ts', 'unchanged'],
       ['server/src/settings/direction.ts', 'settingDirection'], ['server/src/settings/compose.ts', 'defaultOf'],
       ['server/src/coord/rollIdleDecide.ts', 'decideRollWrite'],
+      // Settings S3: every writer's moved check reads the change's `from` through it.
+      ['server/src/coord/dispatchAbandonDecide.ts', 'decideDispatchAbandonWrite'], ['server/src/coord/runCloseDecide.ts', 'decideRunCloseWrite'],
+      ['server/src/coord/delegationAdoptDecide.ts', 'decideDelegationAdoptWrite'],
+      ['server/src/coord/coordSettingWriteDecide.ts', 'decideCapsWrite'], ['server/src/coord/coordSettingWriteDecide.ts', 'decideLaneArmWrite'],
+      ['server/src/coord/coordSettingWriteDecide.ts', 'decideStallLevelWrite'],
+      ['server/src/coord/plainAutoMemoryDecide.ts', 'decidePlainAutoMemoryWrite'], ['server/src/coord/coordinatorAdvisorDecide.ts', 'decideFieldWrite'],
+      ['server/src/coord/scopeSweepDecide.ts', 'decideScopeSweepWrite'], ['server/src/coord/paneScopeStopDecide.ts', 'decidePaneScopeStopWrite'],
+      ['server/src/collectLaneSettingDecide.ts', 'decideCollectLaneSettingWrite'],
+      ['server/src/continuity/renewalModeDecide.ts', 'decideRenewalModeWrite'], ['server/src/continuity/renewalBackstopDecide.ts', 'decideBackstopWrite'],
+      // The update intent's decision reads `from` through its pure moved check, which the act asks again before `setIntent`.
+      ['server/src/update/intentBody.ts', 'updateIntentMoved'], ['server/src/update/intentBody.ts', 'updateIntentLiveOf'],
     ];
     for (const [f, sym] of callers) expect(callsIn(symbolOf(f, sym)).map((c) => c.name), `${f}#${sym}`).toContain('documentValue');
+  });
+  it('the update intent\'s writers decide in L1: the decider asks the moved check, and the act file reads no default itself (review 6231 F1)', () => {
+    const decider = callsIn(symbolOf('server/src/update/intentBody.ts', 'decideUpdateIntentWrite')).map((c) => c.name);
+    expect(decider).toEqual(expect.arrayContaining(['parseIntentBody', 'updateIntentMoved', 'updateIntentLiveOf']));
+    const writers = callsIn(symbolOf('server/src/update/updateIntentSetting.ts', 'updateIntentWriters')).map((c) => c.name);
+    expect(writers).toEqual(expect.arrayContaining(['decideUpdateIntentWrite', 'updateIntentMoved']));
+    expect(writers).not.toContain('documentValue');
   });
   it('the roll idle row\'s catalogue entry takes its default from its switch row, and reads it as that row\'s default', () => {
     const entry = SETTINGS_CATALOGUE.find((e) => e.path === 'retiring.automation.rollIdle')!;

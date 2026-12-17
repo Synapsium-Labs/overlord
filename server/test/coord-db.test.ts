@@ -847,9 +847,11 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[181] (continuity_degrade_stays, a degraded renewal's notice and its streak, D-9771),
     // and MIGRATIONS[182] (claude_build_own_lists, the own-lists capture, Overlord own lists W2),
     // and MIGRATIONS[183] (products, product_repositories and programs.product, the operator's project, Projects P1),
-    // and MIGRATIONS[184] (flow_hidden_templates, the operator's hidden templates list, Kit wave 18).
-    expect(COORD_SCHEMA_VERSION).toBe(185);
-    expect(MIGRATIONS.length).toBe(185);
+    // and MIGRATIONS[184] (flow_hidden_templates, the operator's hidden templates list, Kit wave 18),
+    // and MIGRATIONS[185] (products' and plan_tickets' tracker columns, programme console C7),
+    // and MIGRATIONS[186] (admission_wake_mail.notice, the producer's word on a run notice's evidence row, run notice provenance).
+    expect(COORD_SCHEMA_VERSION).toBe(188);
+    expect(MIGRATIONS.length).toBe(188);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1090,9 +1092,10 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // admission wake's evidence table, Task 6n), and MIGRATIONS[178] (the ticket a block names), and MIGRATIONS[179] (the
     // flow pin's history, Kit wave 17), and MIGRATIONS[180] (a server item's subject, D-9770), and MIGRATIONS[181] (the
     // degrade stays, D-9771), and MIGRATIONS[182] (the own-lists capture, own lists W2), and MIGRATIONS[183] (the
-    // operator's project, Projects P1), and MIGRATIONS[184] (the hidden templates list, Kit wave 18); the migration above
-    // is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(185);
+    // operator's project, Projects P1), and MIGRATIONS[184] (the hidden templates list, Kit wave 18), and MIGRATIONS[185]
+    // (the tracker links, programme console C7), and MIGRATIONS[186] (a run notice's producer word, run notice
+    // provenance); the migration above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(188);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();

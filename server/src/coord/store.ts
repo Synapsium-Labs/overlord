@@ -23,6 +23,7 @@ import { answerActsIn } from './overlordActsStore.js';
 import * as advisor from './advisorStore.js';
 import type { CoordinatorAdvisorSetting } from '../../../shared/coordinatorAdvisor.js';
 import type { CallRow, NewCall } from './coordCalls.js';
+import type { AskFacts } from './asksMeasure.js';
 import * as planStore from './planStore.js';
 import * as lifecycle from './programmeLifecycleStore.js';
 import { identityPathUuid } from './incarnationRebindPolicy.js';
@@ -51,7 +52,8 @@ import type { LandingJournalPort, LandingJournalSnapshot } from './landingJourna
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
 import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
-import { productOfProgramme, trackerRepositoryOf } from './productsStore.js';
+import { productOfProgramme, productRepositoriesOf, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
+import type { ProductTrackerLink } from '../../../shared/products.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
 import * as framesStore from './claudeBuildFramesStore.js';
@@ -68,6 +70,7 @@ import type { DeliveryCaptureResult, DeliveryNotSent } from '../../../shared/del
 import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
+import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
 import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
@@ -141,8 +144,9 @@ import type { CoordPlacementStamp } from './placement.js';
 import type { DelegationProjectionRun } from './delegation-projection.js';
 import type { LastRun } from './released.js';
 import type { BindingRun, Incarnation, StampedRun } from './runBinding.js';
-import { boundRows, openRows, type SeriesRow } from './bindingRows.js';
-import { bindingsOver, type SessionBindings } from './bindingReads.js';
+import { boundRows, openRows, seriesByIds, type SeriesRow } from './bindingRows.js';
+import { itemTalliesOf, unreadMailCountsOf } from './runBatchStore.js';
+import { bindingsOver, bindingsOverMany, type SessionBindings } from './bindingReads.js';
 // Stall watch wave 1: the stall lane's row shapes are declared by their CONSUMER,
 // the L1 `stall.ts` (the same port rule as `CoordPlacementStamp` above); the
 // reads below implement them.
@@ -219,6 +223,7 @@ import {
   MAIL_ROLE_IDS,
   holdReasonVerdict,
   type HoldReasonVerdict,
+  type RunNoticeWord,
 } from './rundefs.js';
 // `runLastMoves`' answer is declared by its consumer, the runs frame's wire composer (D-7334).
 import { incarnationOfMark, type RunLastMovesRead } from './runWire.js';
@@ -1096,23 +1101,41 @@ export type StallObservation =
  *  cap in an idle state, whose newest refusal is still `refusedAt`; Task 6n: and whose claimant is exactly `claimedBy`, a
  *  nonempty one, and whose `program` column is exactly `program`, so a candidate that went stale in either is `run-gone`
  *  BEFORE the duplicate check and cannot stamp anything on a stale identity). The re-measurement is the observation
- *  writer's own, on its one read of the run (`admissionCandidateMatches`). */
+ *  writer's own, on its one read of the run (`observedRunMatches`).
+ *
+ *  The `active` and `episode` arms take an optional `expect` (run notice provenance, desktop polish wave 254): the
+ *  recipient the caller read, one column of the run and its programme. Absent, the arm behaves as it always did; present,
+ *  a run that no longer carries that identity is `recipient-changed`, after `run-gone` and before the duplicate check. */
 export type ObservationPredicate =
-  | { readonly kind: 'active' } | { readonly kind: 'episode'; readonly episode: number }
+  | { readonly kind: 'active'; readonly expect?: ObservedRunExpect }
+  | { readonly kind: 'episode'; readonly episode: number; readonly expect?: ObservedRunExpect }
   | { readonly kind: 'admission'; readonly refusedAt: number; readonly claimedBy: string; readonly program: string };
 
-/** The admission arm's compare-and-set (Task 6n): the ONE run the observation writer re-read inside its caller's
- *  transaction, kept only when its claimant and programme are exactly the candidate's. It decides no binding: it never asks
- *  which run a session is bound to, only whether this run still carries the identity the lane measured (`closeRun`'s
- *  `expectClaimedBy` shape). `undefined` in, or a mismatch, is `undefined` out, which the writer answers `run-gone`. */
-function admissionCandidateMatches(
-  row: { state: string; claimedBy: string; program: string } | undefined,
-  when: { readonly claimedBy: string; readonly program: string },
-): { state: string } | undefined {
-  if (row === undefined) return undefined;
-  if (row.claimedBy !== when.claimedBy || row.program !== when.program) return undefined;
-  return { state: row.state };
+/** The identity a caller read a run with: which column names its recipient (`claimedBy` for a coordinator's notice,
+ *  `sessionId` for a worker's), that column's value, and the run's programme. One object, so "both or neither" is a type. */
+export interface ObservedRunExpect {
+  readonly column: 'claimedBy' | 'sessionId';
+  readonly id: string;
+  readonly program: string;
 }
+
+/** The ONE comparison the observation writer's identity checks share: the ONE run it re-read inside its caller's
+ *  transaction, against the identity the caller measured (`closeRun`'s `expectClaimedBy` shape). It decides no binding:
+ *  it never asks which run a session is bound to, only whether this run still carries the identity read. Each column has
+ *  its own explicit comparison, so the run/session census sees each. The admission arm answers a mismatch `run-gone`,
+ *  the other two arms `recipient-changed`. */
+function observedRunMatches(
+  row: { readonly claimedBy: string | null; readonly sessionId: string | null; readonly program: string },
+  want: ObservedRunExpect,
+): boolean {
+  if (want.column === 'claimedBy' && row.claimedBy !== want.id) return false;
+  if (want.column === 'sessionId' && row.sessionId !== want.id) return false;
+  if (row.program !== want.program) return false;
+  return true;
+}
+
+/** What the observation writer re-reads of a run. */
+interface ObservedRunRow { state: string; claimedBy: string | null; sessionId: string | null; program: string }
 
 /** `delegationRunStamps`' answer: every stamp, or the one reason none is given (all-or-failure). */
 export type DelegationRunStampsResult =
@@ -1769,8 +1792,8 @@ const ABANDONED_PARK_SQL =
  *     session's mail strip would open on a kickoff briefing it to coordinate a
  *     program somebody else now holds. That is MINOR 9's own two-coordinator
  *     hazard, re-entered through the READ side after the write side closed it.
- *   `unreadMailCount(runId, sessionId)` — unaffected, and not by luck: its
- *     `WHERE m.runId = ?` cannot match a NULL `runId` at all, so no
+ *   `unreadMailCountsOf` (each run's worker) — unaffected, and not by luck: its
+ *     `WHERE m.runId IN (…)` cannot match a NULL `runId` at all, so no
  *     `RunSummary.unreadMail` ever counted the kickoff, before or after the
  *     cancellation.
  *   `mailForRecipient` (`?all=1`) — unaffected ON PURPOSE. It is the history
@@ -2406,15 +2429,28 @@ export class CoordStore {
    * a run id (`claimantsOfSession`, a child's parent when the proven series fails). An ordinal is not a run id.
    */
   bindingRunsOf(id: string, ids: 'proven' | 'ordinal' = 'proven'): BindingRunsResult {
-    const runs: (BindingRun & Pick<StampedRun, 'closedAt'>)[] = [];
-    for (const [i, r] of this.seriesRows('either', id).entries()) {
-      const n = ids === 'ordinal' ? { ok: true as const, value: i + 1 } : persistedInt(r.idText, 'run id');
-      if (!n.ok) return { ok: false, kind: 'run-unreadable', detail: n.detail };
-      runs.push({ id: n.value, sessionId: r.sessionId, claimedBy: r.claimedBy,
-        state: isRunState(r.state) ? r.state : 'unknown', openedAt: r.openedAt,
-        sessionBornAt: r.sessionBornAt, sessionBornFor: r.sessionBornFor, dispatchStartedAt: r.dispatchStartedAt, closedAt: r.closedAt });
+    return this.bindingRunsFor([id], ids).get(id)!;
+  }
+
+  /** `bindingRunsOf` for every session in `sessionIds`, in ONE statement however many there are (D-9884):
+   *  the watcher's tick asks it of every fleet row and every claimant on the runs frame, and one statement per session cost a
+   *  scan of `runs` each until `runs_by_claimed` indexed the `claimedBy` arm of the OR (D-9885). Every id asked gets its own answer, exactly the one
+   *  `bindingRunsOf` gives it alone: its series is the rows that name it in either column, by id, and an id this process
+   *  cannot represent fails that session's answer only, as it fails that session's read alone. */
+  bindingRunsFor(sessionIds: readonly string[], ids: 'proven' | 'ordinal' = 'proven'): Map<string, BindingRunsResult> {
+    const out = new Map<string, BindingRunsResult>();
+    for (const [sessionId, rows] of seriesByIds(this.seriesRows('either', [...new Set(sessionIds)]), sessionIds)) {
+      const runs: (BindingRun & Pick<StampedRun, 'closedAt'>)[] = [];
+      for (const [i, r] of rows.entries()) {
+        const n = ids === 'ordinal' ? { ok: true as const, value: i + 1 } : persistedInt(r.idText, 'run id');
+        if (!n.ok) { out.set(sessionId, { ok: false, kind: 'run-unreadable', detail: n.detail }); break; }
+        runs.push({ id: n.value, sessionId: r.sessionId, claimedBy: r.claimedBy,
+          state: isRunState(r.state) ? r.state : 'unknown', openedAt: r.openedAt,
+          sessionBornAt: r.sessionBornAt, sessionBornFor: r.sessionBornFor, dispatchStartedAt: r.dispatchStartedAt, closedAt: r.closedAt });
+      }
+      if (!out.has(sessionId)) out.set(sessionId, { ok: true, runs });
     }
-    return { ok: true, runs };
+    return out;
   }
 
   /**
@@ -2426,19 +2462,27 @@ export class CoordStore {
     return bindingsOver(this, sessionId);
   }
 
+  /** `bindingsOf` for many sessions, their series read once (`bindingsOverMany`, D-9884): the fleet assembly's every row. */
+  bindingsFor(sessionIds: readonly string[]): Map<string, SessionBindings> {
+    return bindingsOverMany(this, sessionIds);
+  }
+
   /**
-   * The ONE SQL reader of the run↔session link (ARCH-62, #797): the runs `id` works on (`'sessionId'`), claims
+   * The ONE SQL reader of the run↔session link (ARCH-62, #797): the runs each of `ids` works on (`'sessionId'`), claims
    * (`'claimedBy'`) or either (`'either'`), ANY state, by id, with every column a binding decision or a reader's row
    * needs, raw. Every session-keyed reader below projects this through `coord/bindingRows.ts`, so the rule for which run
-   * is a session's is written once, in `coord/runBinding.ts`. Synchronous, like every read on this store.
+   * is a session's is written once, in `coord/runBinding.ts`. Synchronous, like every read on this store. One statement
+   * for any number of ids (`bindingRunsFor` asks it for a whole tick's sessions); the caller splits the rows by id.
    */
-  private seriesRows(column: 'sessionId' | 'claimedBy' | 'either', id: string): (SeriesRow & { readonly closedAt: number | null })[] {
-    const where = column === 'either' ? 'sessionId = ? OR claimedBy = ?' : `${column} = ?`;
+  private seriesRows(column: 'sessionId' | 'claimedBy' | 'either', ids: readonly string[]): (SeriesRow & { readonly closedAt: number | null })[] {
+    if (ids.length === 0) return [];
+    const ph = placeholders(ids.length);
+    const where = column === 'either' ? `sessionId IN (${ph}) OR claimedBy IN (${ph})` : `${column} IN (${ph})`;
     return this.db.prepare(
       'SELECT CAST(id AS TEXT) AS idText, program, CAST(wave AS TEXT) AS waveText, ' +
       'CAST(waveOf AS TEXT) AS waveOfText, CAST(reviews AS TEXT) AS reviewsText, state, sessionId, claimedBy, ' +
       `openedAt, sessionBornAt, sessionBornFor, dispatchStartedAt, closedAt FROM runs WHERE ${where} ORDER BY id`,
-    ).all(...(column === 'either' ? [id, id] : [id])) as unknown as (SeriesRow & { readonly closedAt: number | null })[];
+    ).all(...(column === 'either' ? [...ids, ...ids] : ids)) as unknown as (SeriesRow & { readonly closedAt: number | null })[];
   }
 
   /**
@@ -2902,8 +2946,8 @@ export class CoordStore {
    *   `outstandingMailFor(<heir>)` — the point. Reached from `GET /api/mail?to=`
    *     and from `sessionws.ts`'s `checkMail`, so the heir's live socket shows
    *     it with no wire change.
-   *   `unreadMailCount(runId, sessionId)` — NOT reached, and not by luck:
-   *     `hydrateRun` calls it with `row.sessionId`, the run's WORKER, never with
+   *   `unreadMailCountsOf` — NOT reached, and not by luck:
+   *     `hydrateMeasured` asks it with `row.sessionId`, the run's WORKER, never with
    *     `claimedBy`. A delivery to the heir CHAIR therefore leaves
    *     `RunSummary.unreadMail` — the badge the MailStrip renders — exactly
    *     where it was. Measured by "the re-queue leaves the wave unread badge
@@ -3387,8 +3431,8 @@ export class CoordStore {
    * transaction of its own uses `recordStallObservation` below, so the check and
    * the insert are never split by another writer.
    */
-  insertStallObservation(runId: number, detail: string, at: number): StallObservation {
-    return this.insertObservation(runId, detail, at, { kind: 'active' });
+  insertStallObservation(runId: number, detail: string, at: number, expect?: ObservedRunExpect): StallObservation {
+    return this.insertObservation(runId, detail, at, expect === undefined ? { kind: 'active' } : { kind: 'active', expect });
   }
 
   /** The observation writer, generalised (PR landing in ccrc, stage 1): `insertStallObservation`'s body with the state
@@ -3407,23 +3451,32 @@ export class CoordStore {
     // which states are live, and `unknown` still counts as active.
     const run = when.kind === 'active'
       ? this.db.prepare(
-        `SELECT state FROM runs WHERE id = ? AND state NOT IN ${INACTIVE_RUN_STATES_SQL}`,
-      ).get(runId) as { state: string } | undefined
+        `SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state NOT IN ${INACTIVE_RUN_STATES_SQL}`,
+      ).get(runId) as ObservedRunRow | undefined
       : when.kind === 'admission'
         // D-6095: the admission waiters' own predicate (`admissionWaiters`), narrowed to the refusal being woken, so a run
         // that moved, was refused again or lost its claimant since the lane read it is `run-gone` and gets no mail.
-        // Task 6n: then a compare-and-set of that ONE re-read run against the exact claimant and programme the candidate was
-        // read with (`admissionCandidateMatches`), so a changed claimant or a wrong programme is `run-gone` before the
-        // duplicate check below and the duplicate arm cannot stamp on a stale identity.
-        ? admissionCandidateMatches(this.db.prepare(
-          `SELECT state, claimedBy, program FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} ` +
+        ? this.db.prepare(
+          `SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} ` +
           "AND admissionWaitSince IS NOT NULL AND lastRefusedAt = ? AND claimedBy <> ''",
-        ).get(runId, when.refusedAt) as { state: string; claimedBy: string; program: string } | undefined, when)
+        ).get(runId, when.refusedAt) as ObservedRunRow | undefined
         : this.db.prepare(
-          "SELECT state FROM runs WHERE id = ? AND state = 'merging' AND " +
+          "SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state = 'merging' AND " +
           "(SELECT MAX(id) FROM run_events WHERE runId = ? AND toState = 'merging' AND fromState <> 'merging') = ?",
-        ).get(runId, runId, when.episode) as { state: string } | undefined;
+        ).get(runId, runId, when.episode) as ObservedRunRow | undefined;
     if (run === undefined) return { recorded: false, why: 'run-gone' };
+    // Task 6n: the admission arm compare-and-sets that ONE re-read run against the exact claimant and programme the
+    // candidate was read with, so a changed claimant or a wrong programme is `run-gone` before the duplicate check below
+    // and the duplicate arm cannot stamp on a stale identity. The other two arms answer their caller's expectation the same
+    // way, but as `recipient-changed` (Decision 5: run-gone, then recipient-changed, then duplicate): a run that is still
+    // active, now owed to someone else, is not a run that is gone.
+    if (when.kind === 'admission') {
+      if (!observedRunMatches(run, { column: 'claimedBy', id: when.claimedBy, program: when.program })) {
+        return { recorded: false, why: 'run-gone' };
+      }
+    } else if (when.expect !== undefined && !observedRunMatches(run, when.expect)) {
+      return { recorded: false, why: 'recipient-changed' };
+    }
     const seen = this.db.prepare('SELECT 1 AS x FROM run_events WHERE runId = ? AND detail = ? LIMIT 1').get(runId, detail);
     if (seen !== undefined) return { recorded: false, why: 'duplicate' };
     const res = this.db.prepare(
@@ -4608,15 +4661,41 @@ export class CoordStore {
    *  run:null}` is "no such row"; `{ok:false}` is "the row is there and this
    *  process cannot represent its integers". See `RunReadResult`. */
   run(id: number): RunReadResult {
-    const row = this.db.prepare(
-      `SELECT ${RUN_ROW_COLUMNS} FROM runs r JOIN programs p ON p.slug = r.program WHERE r.id = ?`,
-    ).get(id) as RunRowDb | undefined;
-    if (!row) return { ok: true, run: null };
-    const m = measureRunNumbers(row);
-    if (!m.ok) return { ok: false, kind: 'run-unreadable', detail: m.detail };
-    const measured: MeasuredRunRow = { row, nums: m.nums };
-    return { ok: true, run: this.hydrateRun(measured, this.healthFor([measured]).get(m.nums.id)!,
-      this.reviewCapStates([m.nums.id])) };
+    return this.runsById([id]).get(id)!;
+  }
+
+  /** `run(id)` for every id in `ids`, read and hydrated as ONE batch (D-9884): the watcher's tick
+   *  asks it for every child's minting run, and the work map for every done ticket's evidence run, where a `run(id)` each
+   *  spent about nine statements a run. Every id asked gets exactly the answer `run(id)` gives it alone: `{ok:true,
+   *  run:null}` for no such row, `{ok:false}` for a row whose integers this process cannot represent (that id only; the
+   *  others still read), else the hydrated row. A row is matched to the id asked by the id SQLite matched it on. */
+  runsById(ids: readonly number[]): Map<number, RunReadResult> {
+    const asked = [...new Set(ids)];
+    const out = new Map<number, RunReadResult>();
+    if (asked.length === 0) return out;
+    const rows = this.db.prepare(
+      `SELECT ${RUN_ROW_COLUMNS} FROM runs r JOIN programs p ON p.slug = r.program WHERE r.id IN (${placeholders(asked.length)}) ORDER BY r.id`,
+    ).all(...asked) as unknown as RunRowDb[];
+    const measured: MeasuredRunRow[] = [];
+    const found = new Map<number, MeasuredRunRow | { ok: false; detail: string }>();
+    for (const row of rows) {
+      const m = measureRunNumbers(row);
+      // An unrepresentable id is keyed by the number SQLite compared it to, which is the number the caller asked with.
+      const key = m.ok ? m.nums.id : Number(row.idText);
+      if (found.has(key)) continue;   // `run(id)`'s `.get()` answered the first row
+      if (!m.ok) { found.set(key, { ok: false, detail: m.detail }); continue; }
+      const one = { row, nums: m.nums };
+      measured.push(one);
+      found.set(key, one);
+    }
+    const hydrated = new Map(this.hydrateMeasured(measured).map((r) => [r.id, r]));
+    for (const id of asked) {
+      const f = found.get(id);
+      out.set(id, f === undefined ? { ok: true, run: null }
+        : 'detail' in f ? { ok: false, kind: 'run-unreadable', detail: f.detail }
+          : { ok: true, run: hydrated.get(f.nums.id)! });
+    }
+    return out;
   }
 
   /** The one read of a request's runs (Overlord W2, request ids A): every run of `program` that names `requestId`, in id
@@ -4642,9 +4721,21 @@ export class CoordStore {
       if (!m.ok) return { ok: false, kind: 'run-unreadable', detail: m.detail };
       measured.push({ row, nums: m.nums });
     }
+    return { ok: true, runs: this.hydrateMeasured(measured) };
+  }
+
+  /** Measured rows -> `RunRow`s, in their order, with every per-run fact read for the WHOLE batch: health (`healthFor`, four
+   *  statements), the review cap (`reviewCapStates`), the work-item tally (`itemTallies`) and the unread mail
+   *  (`unreadMailCountsOf`), one statement each. So hydration costs the same few statements for one row or five hundred
+   *  (D-9884: the tally and the unread count were two statements per row). */
+  private hydrateMeasured(measured: readonly MeasuredRunRow[]): RunRow[] {
+    if (measured.length === 0) return [];
+    const ids = measured.map((m) => m.nums.id);
     const health = this.healthFor(measured);
-    const caps = this.reviewCapStates(measured.map((m) => m.nums.id));
-    return { ok: true, runs: measured.map((m) => this.hydrateRun(m, health.get(m.nums.id)!, caps)) };
+    const caps = this.reviewCapStates(ids);
+    const items = this.itemTallies(ids);
+    const unread = unreadMailCountsOf(this.db, measured.map((m) => ({ runId: m.nums.id, sessionId: m.row.sessionId })), OUTSTANDING_OR_ABANDONED_SQL);
+    return measured.map((m) => this.hydrateRun(m, health.get(m.nums.id)!, caps, items.get(m.nums.id)!, unread.get(m.nums.id)!));
   }
 
   /**
@@ -4905,7 +4996,7 @@ export class CoordStore {
     // The rows this returns are proven (D-2545), `RUN_ROW_COLUMNS`'s reason: its consumers are DESTRUCTIVE decision
     // points, so an unrepresentable row refuses in words rather than throwing out of a sweep or a fleet act.
     const siblings: OpenSibling[] = [];
-    const series = this.seriesRows(role === 'claimant' ? 'claimedBy' : 'sessionId', sessionId);
+    const series = this.seriesRows(role === 'claimant' ? 'claimedBy' : 'sessionId', [sessionId]);
     for (const r of role === 'claimant' ? openRows(series) : boundRows(series, sessionId, 'open', incarnation)) {
       if (r.idText === String(excludeRunId ?? -1)) continue;
       const m = measureRunNumbers(r);
@@ -4960,7 +5051,7 @@ export class CoordStore {
    *  read as one it never wrote. */
   runsNamingSession(sessionId: string, incarnation?: Incarnation): RunsNamingSessionResult {
     const runs: ChildReclaimNamingRow[] = [];
-    for (const r of boundRows(this.seriesRows('sessionId', sessionId), sessionId, 'any', incarnation)) {
+    for (const r of boundRows(this.seriesRows('sessionId', [sessionId]), sessionId, 'any', incarnation)) {
       const m = measureRunNumbers(r);
       if (!m.ok) return { ok: false, kind: 'run-unreadable', detail: m.detail };
       runs.push({ id: m.nums.id, sessionId, program: r.program, wave: m.nums.wave, waveOf: m.nums.waveOf,
@@ -5039,11 +5130,12 @@ export class CoordStore {
    *  `claimedBy` is not evidence of coordinating anything live.
    *
    *  Synchronous, like every other read on this store — its synchrony is a
-   *  stated concurrency invariant, not an oversight to be wrapped. */
+   *  stated concurrency invariant, not an oversight to be wrapped. Ordered by each claimant's first run (D-9885): with
+   *  `runs_by_claimed` a bare DISTINCT walks the index and answers alphabetically, so the order is stated, not planned. */
   openCoordinatorIds(): string[] {
     return (this.db.prepare(
-      'SELECT DISTINCT claimedBy FROM runs ' +
-      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL}`,
+      'SELECT claimedBy FROM runs ' +
+      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL} GROUP BY claimedBy ORDER BY MIN(rowid)`,
     ).all() as { claimedBy: string }[]).map((r) => r.claimedBy);
   }
 
@@ -5948,6 +6040,8 @@ export class CoordStore {
   }
   withdrawProgrammeEnd(item: ItemRow, by: string, now: number): boolean { return tx(this.db, () => acts.withdrawEndInTx(this.db, item, by, now)); }
   programmeHistory(slug: string): ReturnType<typeof acts.historyOf> { return acts.historyOf(this.db, slug); }
+  /** One page of the story with checkpoints, items and calls (programme console C4): `acts.historyPageOf`. */
+  programmeHistoryPage(slug: string, q: Parameters<typeof acts.historyPageOf>[2]): ReturnType<typeof acts.historyPageOf> { return acts.historyPageOf(this.db, slug, q); }
   programmeOpenRunIds(slug: string): number[] { return acts.openRunIdsOf(this.db, slug); }
   programmeLifecycleRows(): ReturnType<typeof acts.lifecycleRowsOf> { return acts.lifecycleRowsOf(this.db); }
   coordinatorsWithoutProgramme(): ReturnType<typeof acts.coordinatorsWithoutProgrammeOf> { return acts.coordinatorsWithoutProgrammeOf(this.db); }
@@ -6321,10 +6415,21 @@ export class CoordStore {
     return linkingFor(this.db, project, programme === null ? null : trackerRepositoryOf(this.db, programme));
   }
 
+  /** Programme console C7: a programme's project and its tracker link (the plan read's `tracker`), or null for a programme in no
+   *  project. */
+  programmeTracker(slug: string): { product: number; link: ProductTrackerLink } | null {
+    return programmeTrackerOf(this.db, slug);
+  }
+
   /** Projects P2 (call P-d): a programme's project id, which its dispatch passes to ccd as the session's project; null when
    *  it has none. */
   productOfProgramme(slug: string): number | null {
     return productOfProgramme(this.db, slug);
+  }
+
+  /** D-9887: a project's repositories, sorted; `[]` for an id the store does not hold. */
+  productRepositoriesOf(id: number): string[] {
+    return productRepositoriesOf(this.db, id);
   }
 
   /** D-8147: every stored project's linking facts in one query. */
@@ -6432,7 +6537,8 @@ export class CoordStore {
    *  persisted integers cannot arrive here unproven: the proof is a
    *  precondition of the type, not a step a future caller could skip. */
   private hydrateRun(m: MeasuredRunRow, health: RunHealth,
-    caps: ReadonlyMap<number, { rounds: number; askedAt: number | null; liftedAt: number | null }>): RunRow {
+    caps: ReadonlyMap<number, { rounds: number; askedAt: number | null; liftedAt: number | null }>,
+    items: RunItemTally, unreadMail: number): RunRow {
     const row = m.row;
     const kind = isRunKind(row.kind) ? row.kind : 'unknown';
     return {
@@ -6477,8 +6583,8 @@ export class CoordStore {
       dispatchStartedAt: row.dispatchStartedAt,
       openedAt: row.openedAt, dispatchedAt: row.dispatchedAt, closedAt: row.closedAt,
       handoffCommit: row.handoffCommit,
-      items: this.itemTally(m.nums.id),
-      unreadMail: this.unreadMailCount(m.nums.id, row.sessionId),
+      // Both from the batch's one read each, passed in on `health`'s idiom and for its reason (D-9884).
+      items, unreadMail,
       // F7. Passed IN rather than measured here, and that is the whole design:
       // `hydrateRun` runs once per row, and four more per-row reads would cost
       // the board 2,000 more statements on a `?closed=1` load. `runHealth` answers
@@ -6535,15 +6641,6 @@ export class CoordStore {
       // Migration 117 (D-6096): present exactly for a run its coordinator took in place, absent for every other.
       ...(row.inPlace === 1 ? { inPlace: true } : {}),
     };
-  }
-
-  private unreadMailCount(runId: number, sessionId: string | null): number {
-    if (sessionId === null) return 0;
-    return (this.db.prepare(
-      'SELECT count(*) AS c FROM mail_deliveries d JOIN mail m ON m.id = d.mailId ' +
-      'LEFT JOIN runs rr ON rr.id = m.runId ' +
-      `WHERE m.runId = ? AND d.toId = ? AND ${OUTSTANDING_OR_ABANDONED_SQL}`,
-    ).get(runId, sessionId) as { c: number }).c;
   }
 
   /** `runHealth` for a batch of rows already read AND MEASURED — the shape
@@ -6611,8 +6708,9 @@ export class CoordStore {
    * F7: every health fact for a set of runs, in FOUR statements TOTAL — not four
    * per row.
    *
-   * The cost is the design (D-1299). `hydrateRun` already spends two statements per
-   * row (`itemTally`, `unreadMailCount`), and `runs({includeClosed:true})` returns
+   * The cost is the design (D-1299). `hydrateRun` spent two statements per
+   * row (`itemTally`, `unreadMailCount`) until `hydrateMeasured` batched those
+   * too, and `runs({includeClosed:true})` returns
    * every open run — deliberately uncapped — plus up to 500 closed ones. Four naive
    * per-row health reads would make six statements per row: ~3,000 for one board
    * load. This spends AT MOST FOUR in total, whatever the row count.
@@ -6907,16 +7005,18 @@ export class CoordStore {
     return Number(r.changes) === 1;
   }
 
-  /** The admission wake's evidence (Task 6n; spec 2026-12-13 §2): binds the new notice's MAIL row id to the run and
-   *  programme the wake verified and to the observation row of its episode. THE ONLY WRITER of `admission_wake_mail`,
-   *  insert-only (a plain INSERT: no `OR IGNORE`, so a second row for one mail throws on the primary key instead of
-   *  vanishing), called by `admissionWakeTx.ts#queueAdmissionWake` inside its transaction alone; it OPENS NO TRANSACTION
-   *  (`tx` is not re-entrant). True when exactly one row was written. A missing row for a mail means "no verified binding
-   *  from this writer" and never "another producer": mail an older build wrote has none. */
-  insertAdmissionWakeMail(mailId: number, runId: number, program: string, eventId: number): boolean {
+  /** A run notice's evidence (Task 6n; spec 2026-12-13 §2, widened to four producers): binds the new notice's MAIL row id to
+   *  the run and programme its transaction verified, to the observation row of its episode and to the producer's word
+   *  (`RunNoticeWord`). Renamed from `insertAdmissionWakeMail` when the stall, landing and turn-report notices joined the
+   *  admission wake. THE ONLY WRITER of `admission_wake_mail`, insert-only (a plain INSERT: no `OR IGNORE`, so a second row
+   *  for one mail throws on the primary key instead of vanishing), called by `rundefsTx.ts#bindRunNoticeMailTx` inside the
+   *  producer's transaction alone; it OPENS NO TRANSACTION (`tx` is not re-entrant). True when exactly one row was written.
+   *  A missing row for a mail means "no verified binding from this writer" and never "another producer": mail an older build
+   *  wrote has none. */
+  insertRunNoticeMail(mailId: number, runId: number, program: string, eventId: number, notice: RunNoticeWord): boolean {
     const r = this.db.prepare(
-      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId) VALUES (?, ?, ?, ?)',
-    ).run(mailId, runId, program, eventId);
+      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId, notice) VALUES (?, ?, ?, ?, ?)',
+    ).run(mailId, runId, program, eventId, notice);
     return Number(r.changes) === 1;
   }
 
@@ -7227,6 +7327,9 @@ export class CoordStore {
 
   /** Every `claude_build_own_lists` row, newest build first, by digest. Throws when the table cannot be read. */
   claudeBuildOwnListRows(): OwnListsRow[] { return ownListsStore.claudeBuildOwnListRows(this.db); }
+  /** The Overlord's own lists for one launch digest and recipe `version`: the builds with a clean, current `listed` row
+   *  (`ownListsServedOf`). Throws when the table cannot be read; the caller fails closed. */
+  claudeBuildOwnLists(digest: string, version: string): ClaudeCodeOwnLists { return ownListsStore.claudeBuildOwnLists(this.db, digest, version); }
   /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `fault` (the lane's,
    *  decided by `ownListsTryIsFault`) says a sent try was a box fault the retry bound counts. */
   markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, fault = false): boolean {
@@ -7234,6 +7337,8 @@ export class CoordStore {
   }
   /** One current result, replacing an older version's; attempts and the retry clock stay. */
   recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }
+  /** The operator's reset of a given-up capture (**Capture again**): faults 0 and no retry clock, so the next pass names the build. */
+  resetOwnListsFaults(build: string, digest: string): boolean { return ownListsStore.resetOwnListsFaults(this.db, build, digest); }
 
   // ── stall watch settings (design 2026-10-05 §8, §11) ───────────────────────
 
@@ -7806,11 +7911,12 @@ export class CoordStore {
   }
 
   itemTally(runId: number): RunItemTally {
-    const total = (this.db.prepare('SELECT count(*) AS c FROM work_items WHERE runId = ?')
-      .get(runId) as { c: number }).c;
-    const done = (this.db.prepare("SELECT count(*) AS c FROM work_items WHERE runId = ? AND state = 'done'")
-      .get(runId) as { c: number }).c;
-    return { done, total };
+    return this.itemTallies([runId]).get(runId)!;
+  }
+
+  /** `itemTally` for every run in `runIds`, in ONE statement (`runBatchStore.ts`, D-9884). */
+  itemTallies(runIds: readonly number[]): Map<number, RunItemTally> {
+    return itemTalliesOf(this.db, runIds);
   }
 
   // ── mail (rows only; ingress validation is routes.ts, delivery is watch.ts) ─
@@ -12616,6 +12722,7 @@ export class CoordStore {
     return bound === undefined ? res : { ...res, row: row as outbox.BoundRowRef | null };
   }
   itemHistory(id: number): ItemEventRow[] { return ledgers.itemHistory(this.db, id); }
+  askFactsSince(program: string, since: number): AskFacts[] { return ledgers.askFactsSince(this.db, program, since); }
   setSpecPin(program: string, specPath: string, inShort: string, now: number, doneWhen: readonly string[] | null, source: WrittenSource): void { ledgers.setSpecPin(this.db, program, specPath, inShort, now, doneWhen, source); }
   setDoneWhen(program: string, doneWhen: readonly string[], now: number, modId: number): void { ledgers.setDoneWhen(this.db, program, doneWhen, now, modId); }
   addModification(program: string, m: { text: string; ruling: string | null; itemId: number | null; pr: number | null; doneWhen?: readonly string[] | null; requestId?: number | null }, now: number): number { return ledgers.addModification(this.db, program, m, now); }
@@ -12652,6 +12759,7 @@ export class CoordStore {
   bigCallsIn(fromMs: number, toMs: number): CallRow[] { return calls.bigCallsIn(this.db, fromMs, toMs); }
   callsForOperator(now: number): { open: CallRow[]; cleared: CallRow[] } { return calls.callsForOperator(this.db, now); }
   bigCalls(): CallRow[] { return calls.bigCalls(this.db); }
+  programmeCalls(program: string, perClass: number): CallRow[] { return calls.programmeCalls(this.db, program, perClass); }
   /** The Overlord's answers made in `[from, to)` (Overlord W2 act reads, `callsFor.ts`), through the act rows' one SQL owner. */
   answerActsIn(from: number, to: number): ReturnType<typeof answerActsIn> { return answerActsIn(this.db, from, to); }
   liveBlocksOf(madeBy: string, now: number): CallRow[] { return calls.liveBlocksOf(this.db, madeBy, now); }

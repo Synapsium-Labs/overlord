@@ -16,10 +16,11 @@
 // PROGRAMME CONSOLE C5 (spec 2026-12-15 §5.3, §5.3a). With `onOpenRun`, a ticket's current run is a live chip (its run state, its
 // worker's state and its last move, `chips`) that opens the run drawer; with `onOpenBrief`, a ticket's name opens the ticket (its
 // Linear issue, else its brief). A ticket, a checkpoint and an epic each carry a badge per open operator item that blocks it or a
-// node under it (`blockingItemsOf`). Every decision is `liveChipWords.ts`'.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+// node under it (`blockingItemsOf`). Every decision is `liveChipWords.ts`'. D-9877: a chip whose run carries the stall watch's
+// last alarm (`LiveChip.fallback`) has a secondary "Abandon run…" beside it, opening the run drawer at the abandon confirmation.
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Button, TEXT_LINK, TextInput, TextLink, cn, useNow } from '@overlord/ui';
-import type { WorkItemView, WorkMapView } from '../../../shared/plan';
+import type { PlanView, WorkItemView, WorkMapView } from '../../../shared/plan';
 import { inAppClick } from '../fleet/settingsText';
 import {
   CHECKPOINT_KIND_WORD, LAST_RUN_FAILED, NOTES, NOT_IN_PHASE_WORD, OPEN_EPIC, OPEN_IN_LINEAR, beforePlanLine, carriedTargetsOf,
@@ -28,7 +29,7 @@ import {
 } from './workMapWords';
 import {
   CLEAR_FILTER, EVIDENCE_WORD, FILTER_LABEL, FILTER_TEXT_LABEL, FILTER_WORDS, NOTHING_MATCHES, OTHER_TICKETS, RUNNING_MARK, WORK_MAP_NEEDS_SERVER,
-  epicCarriedWords, epicFigures, exactWhen, metAgoWords, phaseEpicsWords, pillWords, syncWords, wavesWords, type StateFilter,
+  earlierRunsWords, epicCarriedWords, epicFigures, exactWhen, metAgoWords, phaseEpicsWords, pillWords, syncWords, wavesWords, type StateFilter,
 } from './workTreeWords';
 import { toneOf } from './stateTone';
 import {
@@ -40,9 +41,11 @@ import { doneWhenSourceOf, heldViewOf, type DoneWhenSource, type WorkMapRead } f
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { openExternal } from '../lib/markdown';
 import type { BriefTarget } from './BriefDrawer';
+import { KeryxDrawer, type KeryxTarget } from './KeryxDrawer';
+import { ticketNameLabel, ticketTargetOf } from './ticketTargetWords';
 import type { DrawerTicket } from './RunDrawer';
 import {
-  blockingBadgeWords, blockingItemsOf, chipLabel, chipParts, ticketNameLabel, ticketTargetOf, WORKER_STATE_TONE, type LiveChip,
+  RUN_DRAWER_WORDS, blockingBadgeWords, blockingItemsOf, chipLabel, chipParts, fallbackAbandonLabel, WORKER_STATE_TONE, type LiveChip,
 } from './liveChipWords';
 import './programmeWork.css';
 
@@ -70,8 +73,9 @@ export interface WorkMapTabProps {
   documents?: ReactNode;
   /** Programme console C5: the live chip of each run the runs frame holds (`liveChipOf`), by run id. */
   chips?: ReadonlyMap<number, LiveChip>;
-  /** Opens the run drawer from a ticket's chip; absent, the run pill links the run page as before. */
-  onOpenRun?: (runId: number, ticket: DrawerTicket | null) => void;
+  /** Opens the run drawer from a ticket's chip (with `'abandon'` from the chip's fallback act, at the abandon confirmation);
+   *  absent, the run pill links the run page as before. */
+  onOpenRun?: (runId: number, ticket: DrawerTicket | null, act?: 'abandon') => void;
   /** Opens a ticket's brief from its name when no Linear issue can be opened; absent, the name is text. */
   onOpenBrief?: (target: BriefTarget) => void;
 }
@@ -101,6 +105,9 @@ interface Ctx {
   readonly chips: ReadonlyMap<number, LiveChip>;
   readonly onOpenRun: WorkMapTabProps['onOpenRun'];
   readonly onOpenBrief: WorkMapTabProps['onOpenBrief'];
+  /** C7: the programme's project's tracker (the plan read's), and the Keryx drawer's opener, which this tab hosts. */
+  readonly tracker: PlanView['tracker'] | null;
+  readonly onOpenKeryx: (t: KeryxTarget) => void;
 }
 
 const NO_CHIPS: ReadonlyMap<number, LiveChip> = new Map();
@@ -129,16 +136,19 @@ function TicketName({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
   const title = it.title ?? untitledWords(it);
   if (ctx.onOpenBrief === undefined) return <span className="wk-ticket-title">{title}</span>;
   const open = ctx.onOpenBrief;
-  const target = ticketTargetOf(t.ticket);
-  if (target.kind === 'linear') {
+  // C7 (D-9818): the one reader, with the programme's project's tracker.
+  const target = ticketTargetOf(t.ticket, ctx.tracker);
+  if (target.kind === 'linear' || target.kind === 'jira') {
     const url = target.url;
     return <TextLink href={url} onClick={(e) => openExternal(e, url)} className="wk-ticket-link" aria-label={ticketNameLabel(it.key, target)}>{title}</TextLink>;
   }
   return (
     <button type="button" className={cn(TEXT_LINK, 'wk-ticket-name')} aria-label={ticketNameLabel(it.key, target)}
-      onClick={() => open({
-        key: it.key, title, epic: it.epic?.title ?? null, checkpoint: t.ticket?.checkpoint ?? null, runId: it.runId, note: target.note,
-      })}>{title}</button>
+      onClick={() => (target.kind === 'keryx'
+        ? ctx.onOpenKeryx({ product: target.product, key: target.key, title, href: target.href })
+        : open({
+          key: it.key, title, epic: it.epic?.title ?? null, checkpoint: t.ticket?.checkpoint ?? null, runId: it.runId, note: target.note,
+        }))}>{title}</button>
   );
 }
 
@@ -202,20 +212,31 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
       <Badges ids={blockingItemsOf(it.itemIds, [])} ctx={ctx} />
       {t.pills.length > 0 && (
         <span className="pw-pills">
+          {/* The pills run oldest first, so the count of the runs older than the first one drawn leads them. */}
+          {t.earlierRuns > 0 && <span className="pw-earlier">{earlierRunsWords(t.earlierRuns)}</span>}
           {t.pills.map((p) => {
             // C5: the ticket's current run is its live chip, opening the run drawer, when the screen gave a drawer.
             const chip = ctx.chips.get(p.runId);
             const openRun = ctx.onOpenRun;
             if (openRun !== undefined && p.runId === it.runId) {
               const parts = chip === undefined ? [pillWords(p)] : chipParts(chip, ctx.now);
+              const drawerTicket: DrawerTicket = { key: it.key, title: it.title ?? untitledWords(it), state: t.ticket?.state ?? null };
               return (
-                <Button key={p.runId} variant="ghost" size="fit" className="pw-chip" data-chip={p.runId}
-                  aria-label={chipLabel(p.runId, parts)}
-                  onClick={() => openRun(p.runId, { key: it.key, title: it.title ?? untitledWords(it), state: t.ticket?.state ?? null })}>
-                  <span data-tone={toneOf(chip?.state ?? p.state ?? 'unknown')} className="pw-run-label">{parts[0]}</span>
-                  {chip !== undefined && <span data-tone={toneOf(WORKER_STATE_TONE[chip.worker])} className="pw-run-label" data-worker={chip.worker}>{parts[1]}</span>}
-                  {chip !== undefined && parts[2] !== undefined && <span className="pw-run-label">{parts[2]}</span>}
-                </Button>
+                <Fragment key={p.runId}>
+                  <Button variant="ghost" size="fit" className="pw-chip" data-chip={p.runId}
+                    aria-label={chipLabel(p.runId, parts)}
+                    onClick={() => openRun(p.runId, drawerTicket)}>
+                    <span data-tone={toneOf(chip?.state ?? p.state ?? 'unknown')} className="pw-run-label">{parts[0]}</span>
+                    {chip !== undefined && <span data-tone={toneOf(WORKER_STATE_TONE[chip.worker])} className="pw-run-label" data-worker={chip.worker}>{parts[1]}</span>}
+                    {chip !== undefined && parts[2] !== undefined && <span className="pw-run-label">{parts[2]}</span>}
+                  </Button>
+                  {chip?.fallback === true && (
+                    <Button variant="danger-ghost" size="fit" className="pw-chip-abandon" data-fallback={p.runId}
+                      aria-label={fallbackAbandonLabel(p.runId)} onClick={() => openRun(p.runId, drawerTicket, 'abandon')}>
+                      {RUN_DRAWER_WORDS.abandonFallback}
+                    </Button>
+                  )}
+                </Fragment>
               );
             }
             // A run pill is a stand-alone control, so it is built as the Waiting card's ghost anchors are (`GHOST_ANCHOR`): the
@@ -499,6 +520,7 @@ function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref, chi
   const now = useNow(30_000);
   const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
   const tree = useMemo(() => workTreeOf(view, plan, runs), [view, plan, runs]);
+  const [keryx, setKeryx] = useState<KeryxTarget | null>(null);
   const initial = useMemo(() => initialOpen(tree), [tree]);
   const running = useMemo(() => firstStarted(tree), [tree]);
   const shown = useMemo(() => filterTree(tree, filter), [tree, filter]);
@@ -510,7 +532,7 @@ function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref, chi
     toggle: (k) => toggle(k, isOpenRow(k, initial, stored)),
     runHref, itemHref, epicHref,
     carriedTo: (k) => carried.get(k) ?? [],
-    chips: chips ?? NO_CHIPS, onOpenRun, onOpenBrief,
+    chips: chips ?? NO_CHIPS, onOpenRun, onOpenBrief, tracker: plan?.tracker ?? null, onOpenKeryx: setKeryx,
   };
   // The first started ticket is scrolled into view once on arrival (per programme), never again on a re-read.
   const scrolled = useRef<string | null>(null);
@@ -553,6 +575,7 @@ function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref, chi
       )}
       {view.beforePlan !== null && <p className="wk-before">{beforePlanLine(view.beforePlan.runs)}</p>}
       <Initiatives view={view} />
+      <KeryxDrawer target={keryx} onClose={() => setKeryx(null)} />
     </>
   );
 }

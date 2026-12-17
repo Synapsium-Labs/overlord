@@ -44,6 +44,9 @@ const count = (html: string, token: string): number => html.split(token).length 
 const BACKUP_SLOT = '<div class="banner-slot" data-banner="backup"></div>';
 const DISK_SLOT = '<div class="banner-slot" data-banner="disk"></div>';
 /** The fleet header's three doors to places the bottom bar holds (PL10): Docs, Account and Mail, each one button. */
+/** The bar's bell, the Waiting on you counter (programme console C2): a head-only addition the base never drew (its push switch
+ *  drew nothing where push is unsupported), stripped from today's markup like the other declared additions. */
+const WAITING_BELL = /<button type="button" class="[^"]*\bwaiting-bell\b[^"]*"[^>]*>[\s\S]*?<\/button>/g;
 const HEAD_DOORS = /<button[^>]*(?:class="docs-door"|accounts-door|class="mail-badge")[^>]*>.*?<\/button>/g;
 /** The strip's no-lane placeholder, a door to the Accounts place, which a phone no longer draws: the bottom bar's Accounts door is
  *  that door (PL10 fix round 1, review 1466 F3, the coordinator's ruling on 15104). jsdom renders a phone. */
@@ -150,7 +153,7 @@ describe('an older server: no delegation frame, the base\'s fleet (delegation br
       const old = html.split(MARKED).join(LIST).split(BACKUP_SLOT).join('').split(HEAD_ROW_CLASS).join('class="').replace(TITLE_DOOR, '$1').replace(PROJECTS_HEAD, '')
         .replace(PG_REPOS, '')
         .replace(FACE_MARK, '').replace(FACE_GROUP, BASE_WORDMARK).split(CARD_TABINDEX).join(BASE_CARD)
-        .replace(CHOOSER, '').replace(STATUS_TITLE, '$1').replace(STATUS_DESCRIPTION, '');
+        .replace(CHOOSER, '').replace(WAITING_BELL, '').replace(STATUS_TITLE, '$1').replace(STATUS_DESCRIPTION, '');
       expect(baseline.views[view].match(ROLE_CELL), `${view}: the base drew no role cell`).toBeNull();
       // The badge is stripped below as a declared head-only addition, so it is counted FIRST: the world has two coordinators
       // (`coord`, `coord-e`) and each view draws exactly two badges, each on one of their rows, so a badge drawn on a worker's

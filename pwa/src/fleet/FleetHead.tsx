@@ -13,7 +13,7 @@
 // reach settings" should land in a file that is only about that.
 import type { ReactNode } from 'react';
 import { Door, Lockup, SETTINGS_GLYPH } from '@overlord/ui';
-import { NotificationBell } from '../fleet/NotificationBell';
+import { WaitingBell } from '../fleet/WaitingBell';
 import { PoolLag } from './poolLag';
 import { navigate } from '../lib/router';
 import { FaceMark } from '../face/FaceMark';
@@ -72,7 +72,7 @@ export function FleetHead(
               >
                 Settings
               </Door>
-              <NotificationBell />
+              <WaitingBell />
             </>
           )}
         </div>

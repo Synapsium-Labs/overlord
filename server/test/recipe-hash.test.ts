@@ -1,7 +1,7 @@
-// Characterization of the recipes' FNV-1a and the two recipe versions it makes (own lists W1c final fix wave, finding I2).
-// `fnv1a` moves from `shared/framesCapture.ts` to the leaf `shared/recipeHash.ts` so the own-lists result, which the console
-// bundles, does not pull the frames recipe's draft texts and reducer into the console. This file is green on the old code and
-// on the move: the outputs and the two versions never change with where the hash lives.
+// The recipes' FNV-1a, the two recipe versions it makes and the console's module graph (own lists W1c final fix wave, finding I2).
+// `fnv1a` lives in the leaf `shared/recipeHash.ts` so the own-lists result, which the console bundles, does not pull the frames
+// recipe's draft texts and reducer into the console. This file pins the hash's outputs and the frames and own-lists versions'
+// values: a version is moved on purpose, in the commit that changes a recipe input, and this pin moves with it.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,9 +37,12 @@ describe('the recipes\' FNV-1a', () => {
     expect(fnv1a('é', 0x811c9dc5)).not.toBe(fnv1a('Ã©', 0x811c9dc5));
     expect(fnv1a('x', 0xffffffff + 1)).toBe(fnv1a('x', 0));
   });
-  it('the two recipe versions are what they were (a moved hash changes neither)', () => {
-    expect(FRAMES_RECIPE_VERSION).toBe('f8fec5d143bee0ed');
-    expect(ownListsRecipeVersion).toBe('74b15f0dd20f7cc1');
+  it('the frames and own-lists recipe versions have the values pinned here (moved on purpose when a recipe input changes)', () => {
+    // Moved once by wave 258's seven heavy-bar probes (it was f8fec5d143bee0ed); the shape version did not move.
+    // Moved once by wave 267's six probes, four and then two from its fix round 1 (it was 398707bad9712e6e on main, and
+    // 8164e5b045eb0494 at the wave's first head); the shape version did not move.
+    expect(FRAMES_RECIPE_VERSION).toBe('2b6c3cf228001afe');
+    expect(ownListsRecipeVersion).toBe('e90adc903c5b747c');
   });
 });
 

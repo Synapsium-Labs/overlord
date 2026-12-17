@@ -182,7 +182,9 @@ describe('the two doors that can arm stall-unattended pass the count of the lane
   // `registerLedgerOperatorRoutes`. Each enclosing function's source is read by symbol; where `sourceOfSymbol` cannot key a
   // nested name the enclosing function stands for it, and the decider's call is then read by `callsIn`.
   const DOORS = [
-    { name: 'lane-arm route', file: 'server/src/coord/routes.ts', symbol: 'registerCoordRoutes', decider: 'decideLaneArmPost', lane: 'lane' },
+    // Settings S3 (Task 2): the route's `decideLaneArmPost` call moved into `laneArmAnswer.ts#laneArmVerdictOf`, which the route and
+    // the settings writer both ask, so the one call is read there and its lane is the request's.
+    { name: 'lane-arm route (via laneArmVerdictOf)', file: 'server/src/coord/laneArmAnswer.ts', symbol: 'laneArmVerdictOf', decider: 'decideLaneArmPost', lane: 'request.lane' },
     { name: 'switch-item act', file: 'server/src/coord/ledgersRoutes.ts', symbol: 'registerLedgerOperatorRoutes', decider: 'decideSwitchItemAct', lane: 'action.lane' },
   ] as const;
 

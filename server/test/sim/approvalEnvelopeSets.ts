@@ -116,7 +116,7 @@ export const ITEM_OF_SET: MutantSet<UntrustedBuildItemModule> = {
     { id: 'UB-5 the action carries no key', old: 'action: { verb: UNTRUSTED_BUILD_VERB, build: version },', new: 'action: null,' },
     { id: 'UB-6 another programme', old: 'export const UNTRUSTED_BUILD_ITEM_PROGRAMME = OVERLORD_PROJECT;', new: "export const UNTRUSTED_BUILD_ITEM_PROGRAMME = 'linear-sync';" },
     { id: 'UB-7 the item blocks', old: "neededBy: 'soon'", new: "neededBy: 'now'" },
-    { id: 'UB-9 the step links nothing', old: '`Open ${UNTRUSTED_BUILD_SETTINGS_PATH} and find', new: '`Open Settings › Automation and find' },
+    { id: 'UB-9 the step links nothing', old: '`Open ${UNTRUSTED_BUILD_SETTINGS_PATH} and find', new: '`Open Settings › Debug and find' },
     { id: 'UB-10 the operator\'s act is not named', old: "'Once the cause is fixed (the test box, the replay tests, or ccrc\\'s readers for this build), choose Capture again. '", new: "'Once the cause is fixed, ccrc captures it again. '" },
     { id: 'UB-11 the count is not said', old: 'failed its capture ${times(row.fails)}, and ccrc', new: 'failed its capture, and ccrc' },
     { id: 'RA-1 a build no session runs raises', old: 'const input = givenUpToTell(r, versions) ?', new: 'const input = captureGivenUp(r) ?' },

@@ -71,6 +71,7 @@ describe('the migration (the plan\'s F15)', () => {
     const file = path.join(mkTmp('ccrc-limit-samples-up-'), '.ccrc', 'coord.db');
     const first = openCoordDb(file);
     first.exec("CREATE TABLE kept_fixture (x TEXT); INSERT INTO kept_fixture VALUES ('kept')");
+    first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     first.exec('DROP TABLE limit_samples');
     // Undo the forty-two later migrations too: programme lifecycle (127), timers (128), invariant findings (129),
     // paste delivery (130), Docs settings (131), the readiness word's two tables (132), the account holds (133), box
@@ -93,6 +94,7 @@ describe('the migration (the plan\'s F15)', () => {
     // W15), the produced clock's tip table and its stall-produced row (167, collaboration 6.1 A), and the automatic
     // rollout's two tables and startedBy column (168), the done-ticket word (169), and the stored checkpointed entry (170,
     // overlord wave 358), the temp-root cleanup stop's latch (171) and the plan act record (172), undone newest first, after
+    // a run notice's producer word (187, run notice provenance), the tracker links (186, programme console C7),
     // flow_hidden_templates (185, Kit wave 18), the operator's project (184, Projects P1), the own-lists capture (183, own lists W2), the degrade stays (182, D-9771), a server item's subject (181, D-9770), flow_pin_moves (180, Kit wave 17), the block ticket column (179, coordinator unattended work U4-1), the admission
     // wake's evidence table (178, Task 6n), the coordinator-kickoff read's index (177, D-9772), the start scope record (176,
     // coordinator unattended work M2-3), the gate item's link on flow_outcomes (175, Kit wave 16) and the unattended lane's
@@ -101,8 +103,10 @@ describe('the migration (the plan\'s F15)', () => {
     // builds table's login-refused words (173, overlord wave 197) need no undo line: that entry rebuilds claude_builds from
     // its own rows, so it replays over the wider table as over the narrower one. The rows are deleted, as cap-adaptive's
     // is, and read back after the
-    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all sixty from the
+    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all sixty-two from the
     // version before limit samples.
+    first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
+    first.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
     first.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     first.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
     first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
@@ -167,7 +171,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 60);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 63);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

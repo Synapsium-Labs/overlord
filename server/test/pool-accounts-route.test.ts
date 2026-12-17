@@ -459,7 +459,9 @@ describe('C1 — the writer\'s output through the REAL renderer and the REAL rea
     const body = (await get(app, { 'x-ccrc-mail-token': TOKEN })).body;
     h = makeCcdHarness('pools-cross-side-products');
     syncInto(h.home, body);
-    expect(h.sh(`_product_pool_source ${a.product.id}; printf '%s|%s' "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY"`)).toBe('repo-a|');
+    expect(h.sh(`_product_pool_source ${a.product.id} repo-a; printf '%s|%s|%s' "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY" "$PRODUCT_POOL_NOTE"`)).toBe('repo-a||');
+    // The membership file rides the same real sync: a repository the project holds is a member, any other is not.
+    expect(h.sh(`_product_pool_source ${a.product.id} repo-z; printf '%s|%s' "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY"`)).toBe('|does not hold repository repo-z');
   });
 
   it('the LIVE writer\'s fresh output reads as current, not stale', async () => {

@@ -12,6 +12,7 @@
 //   * `mergeProducts`    moves a project's repositories and programmes into another, writes the kept `poolOf`/`trackerOf`,
 //                        and is the only DELETE of a project;
 //   * `setSources`       the operator's choice of `poolOf`/`trackerOf` (Projects P2): one of the project's repositories, or none;
+//                        and its tracker link (programme console C7: `trackerKind`, `trackerBase`, `trackerProjectKey`);
 //   * `assignProgramme`  the operator's assignment of `programs.product`;
 //   * `inferProductInTx` the start's inference of `programs.product`, called by `programmeLifecycleStore.ts#mintInTx` alone.
 // `poolOf` and `trackerOf` are always one of the project's own repositories or null: `setSources` refuses any other, and
@@ -19,11 +20,15 @@
 // Nothing here touches a pool, a linking row or ccd. P2 makes the two choices effective by reading them: the pool sync's
 // read carries `productPoolSources` (ccd places a project's sessions by the `poolOf` repository's tag, D-9813), and
 // `trackerRepositoryOf` names the repository whose tracker facts a programme's reads take (`linkingStore.ts#linkingFor`).
+// C7: `programmeTrackerOf` answers a programme's project and its tracker link, which the plan read serves for a ticket's name.
 import type { DatabaseSync } from 'node:sqlite';
 import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import { LINEAR_SYNC_PROGRAMME } from '../../../shared/plan.js';
 import { PROGRAMME_ENDED_STATES } from '../../../shared/programmeLifecycle.js';
-import type { ProductDoorRefusal, ProductMergeKeep, ProductProgrammeWire, ProductWire } from '../../../shared/products.js';
+import {
+  DEFAULT_TRACKER_LINK, PRODUCT_TRACKERS, isKeyedTracker,
+  type ProductDoorRefusal, type ProductMergeKeep, type ProductProgrammeWire, type ProductTrackerLink, type ProductWire,
+} from '../../../shared/products.js';
 import { tx } from './tx.js';
 
 const ENDED_SQL = `('${PROGRAMME_ENDED_STATES.join("','")}')`;
@@ -37,7 +42,17 @@ export type ProgrammeAssign =
   | { readonly ok: true }
   | { readonly ok: false; readonly refusal: 'unknown-product' | 'unknown-programme' };
 
-interface ProductRow { id: number; name: string; createdAt: number; poolOf: string | null; trackerOf: string | null }
+interface TrackerCols { trackerKind: string | null; trackerBase: string | null; trackerProjectKey: string | null }
+interface ProductRow extends TrackerCols { id: number; name: string; createdAt: number; poolOf: string | null; trackerOf: string | null }
+const TRACKER_COLS = 'trackerKind, trackerBase, trackerProjectKey';
+
+/** The one reading of the three tracker columns (C7, D-9816): NULL (never set) is today's, Linear; a keyed tracker keeps its base
+ *  and project key, the other two none. A kind this build does not know (a newer build's) reads as unset, never as a guess. */
+function trackerLinkOfRow(r: TrackerCols): ProductTrackerLink {
+  const kind = PRODUCT_TRACKERS.find((k) => k === r.trackerKind);
+  if (kind === undefined) return DEFAULT_TRACKER_LINK;
+  return isKeyedTracker(kind) ? { kind, base: r.trackerBase, projectKey: r.trackerProjectKey } : { kind, base: null, projectKey: null };
+}
 interface ProgrammeRow { slug: string; title: string; state: string; homeProject: string | null; product: number | null }
 
 const PROGRAMME_COLS = 'slug, title, state, homeProject, product';
@@ -47,7 +62,7 @@ const isEnded = (state: string): boolean => (PROGRAMME_ENDED_STATES as readonly 
 /** Every project by name with its repositories, programmes and counts, and the programmes in none that have not ended (no
  *  placeholder, never the system backlog). One read of each table: the wire is assembled here, not by a query per row. */
 export function listProducts(db: DatabaseSync): { products: ProductWire[]; unassigned: ProductProgrammeWire[] } {
-  const rows = db.prepare('SELECT id, name, createdAt, poolOf, trackerOf FROM products ORDER BY name, id').all() as unknown as ProductRow[];
+  const rows = db.prepare(`SELECT id, name, createdAt, poolOf, trackerOf, ${TRACKER_COLS} FROM products ORDER BY name, id`).all() as unknown as ProductRow[];
   const repos = db.prepare('SELECT product, repository FROM product_repositories ORDER BY repository').all() as unknown as
     { product: number; repository: string }[];
   const programmes = db.prepare(`SELECT ${PROGRAMME_COLS} FROM programs WHERE slug != ? ORDER BY slug`)
@@ -70,7 +85,7 @@ export function listProducts(db: DatabaseSync): { products: ProductWire[]; unass
 function assemble(p: ProductRow, repositories: string[], programmes: ProgrammeRow[], openRuns: number): ProductWire {
   return {
     id: p.id, name: p.name, createdAt: p.createdAt, repositories, programmes: programmes.map(programmeWire),
-    poolOf: p.poolOf, trackerOf: p.trackerOf,
+    poolOf: p.poolOf, trackerOf: p.trackerOf, trackerLink: trackerLinkOfRow(p),
     counts: {
       repositories: repositories.length, programmes: programmes.length,
       liveProgrammes: programmes.filter((g) => !isEnded(g.state)).length, openRuns,
@@ -135,22 +150,23 @@ export function setRepository(db: DatabaseSync, id: number, repository: string, 
 
 /** Merges `source` into `target` in one transaction (call P-b): the source's repositories join the target's, its programmes
  *  move, the target keeps the chosen side's `poolOf` and `trackerOf` (the operator picks; the target's by default, which the
- *  door decides), and the source is deleted. */
+ *  door decides), with the same side's tracker link (C7: the tracker choice is one choice), and the source is deleted. */
 export function mergeProducts(
   db: DatabaseSync, source: number, target: number, keep: { readonly pool: ProductMergeKeep; readonly tracker: ProductMergeKeep },
 ): ProductWrite {
   if (source === target) return { ok: false, refusal: 'merge-into-self' };
   const ok = tx(db, () => {
-    const row = (id: number) => db.prepare('SELECT poolOf, trackerOf FROM products WHERE id = ?').get(id) as
-      { poolOf: string | null; trackerOf: string | null } | undefined;
+    const row = (id: number) => db.prepare(`SELECT poolOf, trackerOf, ${TRACKER_COLS} FROM products WHERE id = ?`).get(id) as
+      ({ poolOf: string | null; trackerOf: string | null } & TrackerCols) | undefined;
     const src = row(source);
     const dst = row(target);
     if (src === undefined || dst === undefined) return false;
     db.prepare('INSERT OR IGNORE INTO product_repositories (product, repository) SELECT ?, repository FROM product_repositories WHERE product = ?')
       .run(target, source);
     db.prepare('UPDATE programs SET product = ? WHERE product = ?').run(target, source);
-    db.prepare('UPDATE products SET poolOf = ?, trackerOf = ? WHERE id = ?').run(
-      keep.pool === 'source' ? src.poolOf : dst.poolOf, keep.tracker === 'source' ? src.trackerOf : dst.trackerOf, target);
+    const tracker = keep.tracker === 'source' ? src : dst;
+    db.prepare('UPDATE products SET poolOf = ?, trackerOf = ?, trackerKind = ?, trackerBase = ?, trackerProjectKey = ? WHERE id = ?').run(
+      keep.pool === 'source' ? src.poolOf : dst.poolOf, tracker.trackerOf, tracker.trackerKind, tracker.trackerBase, tracker.trackerProjectKey, target);
     db.prepare('DELETE FROM product_repositories WHERE product = ?').run(source);
     db.prepare('DELETE FROM products WHERE id = ?').run(source);
     return true;
@@ -158,11 +174,18 @@ export function mergeProducts(
   return ok ? written(db, target) : { ok: false, refusal: 'unknown-product' };
 }
 
+/** What `setSources` takes: each side absent (unchanged). */
+export interface ProductSources {
+  readonly poolOf?: string | null;
+  readonly trackerOf?: string | null;
+  /** C7: the tracker link, already shaped by the door (`productsDoor.ts#parseSources`); a bare kind's base and key are not stored. */
+  readonly trackerLink?: ProductTrackerLink;
+}
+
 /** The operator's choice of whose pool and whose Linear team the project keeps (Projects P2, Settings › Projects): each side
- *  absent (unchanged), null (none) or one of the project's own repositories; any other is `repository-not-in-product`. */
-export function setSources(
-  db: DatabaseSync, id: number, sources: { readonly poolOf?: string | null; readonly trackerOf?: string | null },
-): ProductWrite {
+ *  absent (unchanged), null (none) or one of the project's own repositories; any other is `repository-not-in-product`. And its
+ *  tracker link (C7). */
+export function setSources(db: DatabaseSync, id: number, sources: ProductSources): ProductWrite {
   const refusal = tx(db, () => {
     if (!exists(db, id)) return 'unknown-product' as const;
     const member = (r: string): boolean =>
@@ -170,6 +193,12 @@ export function setSources(
     for (const r of [sources.poolOf, sources.trackerOf]) if (typeof r === 'string' && !member(r)) return 'repository-not-in-product' as const;
     if (sources.poolOf !== undefined) db.prepare('UPDATE products SET poolOf = ? WHERE id = ?').run(sources.poolOf, id);
     if (sources.trackerOf !== undefined) db.prepare('UPDATE products SET trackerOf = ? WHERE id = ?').run(sources.trackerOf, id);
+    const link = sources.trackerLink;
+    if (link !== undefined) {
+      const keyed = isKeyedTracker(link.kind);
+      db.prepare('UPDATE products SET trackerKind = ?, trackerBase = ?, trackerProjectKey = ? WHERE id = ?')
+        .run(link.kind, keyed ? link.base : null, keyed ? link.projectKey : null, id);
+    }
     return null;
   });
   return refusal === null ? written(db, id) : { ok: false, refusal };
@@ -194,11 +223,32 @@ export function trackerRepositoryOf(db: DatabaseSync, slug: string): string | nu
   return row?.t ?? null;
 }
 
+/** A programme's project and its tracker link (programme console C7), or null when the programme is in no project or there is
+ *  no such programme: what a ticket's name opens (the plan read's `tracker`). */
+export function programmeTrackerOf(db: DatabaseSync, slug: string): { product: number; link: ProductTrackerLink } | null {
+  const row = db.prepare('SELECT p.id AS id, p.trackerKind AS trackerKind, p.trackerBase AS trackerBase, p.trackerProjectKey AS trackerProjectKey '
+    + 'FROM programs g JOIN products p ON p.id = g.product WHERE g.slug = ?').get(slug) as ({ id: number } & TrackerCols) | undefined;
+  return row === undefined ? null : { product: Number(row.id), link: trackerLinkOfRow(row) };
+}
+
+/** One project's tracker link, or null when there is no such project (the Keryx read's, C7). */
+export function trackerLinkOfProduct(db: DatabaseSync, id: number): ProductTrackerLink | null {
+  const row = db.prepare(`SELECT ${TRACKER_COLS} FROM products WHERE id = ?`).get(id) as TrackerCols | undefined;
+  return row === undefined ? null : trackerLinkOfRow(row);
+}
+
 /** A programme's project id, or null (call P-d: what its dispatch passes to ccd as the session's project). */
 export function productOfProgramme(db: DatabaseSync, slug: string): number | null {
   const row = db.prepare('SELECT p.id AS id FROM programs g JOIN products p ON p.id = g.product WHERE g.slug = ?').get(slug) as
     { id: number } | undefined;
   return row === undefined ? null : Number(row.id);
+}
+
+/** A project's repositories, sorted; none for an id the store does not hold (D-9887). */
+export function productRepositoriesOf(db: DatabaseSync, id: number): string[] {
+  const rows = db.prepare('SELECT repository FROM product_repositories WHERE product = ? ORDER BY repository').all(id) as unknown as
+    { repository: string }[];
+  return rows.map((r) => r.repository);
 }
 
 /** The operator's Assign: the programme belongs to this project from now on (whatever it belonged to before). */
@@ -233,7 +283,8 @@ export function productsStoreOver(db: DatabaseSync) {
     merge: (source: number, target: number, keep: { readonly pool: ProductMergeKeep; readonly tracker: ProductMergeKeep }) =>
       mergeProducts(db, source, target, keep),
     assign: (slug: string, product: number) => assignProgramme(db, slug, product),
-    setSources: (id: number, sources: { readonly poolOf?: string | null; readonly trackerOf?: string | null }) => setSources(db, id, sources),
+    setSources: (id: number, sources: ProductSources) => setSources(db, id, sources),
+    trackerLink: (id: number) => trackerLinkOfProduct(db, id),
     exists: (id: number) => exists(db, id),
   };
 }

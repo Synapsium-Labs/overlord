@@ -333,19 +333,20 @@ describe.each(SKINS)('every programme box opens its view and links its spec in %
   }
 });
 
-// PL5b, as PL11 (D-7986; spec §2, D29) left it: the chip is a door to the one Waiting on you list, filtered to the programme,
+// PL5b, as PL11 (D-7986; spec §2, D29) left it and programme console C2 moved it: the chip is a door to the one Waiting on you list
+// (now at `/programmes/all/waiting`), filtered to the programme,
 // with every one of the programme's rows on it and the rail's filter set; the programme's own page is its Goals page, reached
 // from the box's title, laid out as the prototype's view 2 with no list of its own: Goals beside a "N waiting on you" link to
 // that filtered list. No sideways scroll at any width, no page error, the programme's name in its hue on the surface.
 describe.each(SKINS)('the chip opens the filtered list in %s (PL11)', (skin) => {
   for (const width of WIDTHS) {
-    it(`at ${width}: the chip opens /waiting?programme=billing, its items and question, with the rail's filter set`, async () => {
+    it(`at ${width}: the chip opens /programmes/all/waiting?programme=billing, its items and question, with the rail's filter set`, async () => {
       const { ctx, page, errors } = await open(skin, 'light', width);
       try {
         await page.click('section.pg-box[data-hue="cyan"] .pg-waiting');
         await page.waitForSelector('.wl-groups .wl-item', { timeout: 10_000 });
         await page.waitForTimeout(300);
-        expect(await page.evaluate(() => location.pathname + location.search)).toBe('/waiting?programme=billing');
+        expect(await page.evaluate(() => location.pathname + location.search)).toBe('/programmes/all/waiting?programme=billing');
         const m = await page.evaluate(() => ({
           sideScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           rows: document.querySelectorAll('.wl-groups .wl-item').length,
@@ -370,7 +371,7 @@ describe.each(SKINS)('the chip opens the filtered list in %s (PL11)', (skin) => 
 describe.each(SKINS)('the programme\'s Goals page, opened from the title in %s', (skin) => {
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
-      it(`at ${width} (${theme}): the title opens /programmes/billing, with Goals and a link to its 101 on the list, and no sideways scroll`, async () => {
+      it(`at ${width} (${theme}): the title opens /programmes/billing, with Goals, and its Waiting tab draws its 101 on the one list, no sideways scroll`, async () => {
         const { ctx, page, errors } = await open(skin, theme, width);
         try {
           await page.click('section.pg-box[data-hue="cyan"] a.pg-title-door');
@@ -415,23 +416,29 @@ describe.each(SKINS)('the programme\'s Goals page, opened from the title in %s',
           expect(m.sideScroll, 'sideways scroll').toBe(0);
           expect(m.overflowing, 'a panel wider than its frame').toEqual([]);
           expect(m.title).toBe('Billing rework');
-          // The Waiting card moved to its own tab with the programme page's header and tabs (desktop polish wave 234): open it.
-          await page.getByRole('tab', { name: /^Waiting/ }).click();
-          await page.waitForSelector('.ph-panel[data-panel="waiting"] .pv-card', { timeout: 10_000 });
+          // Programme console C2 (spec 2026-12-15 §5.3, D29): the Waiting on you tab draws the one list held to this programme, the
+          // 100 open items and the asking worker's question as its rows, with no rail and no list heading of its own (the tab names
+          // it); the tab counts what the combined list counts.
+          const tab = page.getByRole('tab', { name: /^Waiting/ });
+          expect(await tab.locator('.ph-tab-count').textContent()).toBe('101');
+          await tab.click();
+          await page.waitForSelector('.ph-panel[data-panel="waiting"] .wl-groups .wl-item', { timeout: 10_000 });
           const w = await page.evaluate(() => ({
             sideScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            heading: document.querySelector('.ph-panel .pv-card .pv-h')?.textContent ?? '',
-            rows: document.querySelectorAll('.pv .wl-item').length,
-            waitingLink: [document.querySelector('.pv a.pv-waiting')?.textContent ?? '', document.querySelector('.pv a.pv-waiting')?.getAttribute('href') ?? ''],
-            overflowing: [...document.querySelectorAll<HTMLElement>('.ph-panel, .pv-card')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className),
+            rows: document.querySelectorAll('.ph-panel .wl-groups .wl-item').length,
+            groups: [...document.querySelectorAll('.ph-panel .wl-groups .wl-group')].map((g) => g.getAttribute('data-program')),
+            rail: document.querySelectorAll('.ph-panel .wl-rail').length,
+            listHeading: document.querySelectorAll('.ph-panel h1').length,
+            overflowing: [...document.querySelectorAll<HTMLElement>('.ph-panel, .ph-panel .wl, .ph-panel .wl-grid')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className),
           }));
           expect(w.sideScroll, 'sideways scroll on the Waiting tab').toBe(0);
           expect(w.overflowing, 'a panel wider than its frame on the Waiting tab').toEqual([]);
-          // The page draws no list of its own; it counts what the combined list counts, the 100 open items and the asking
-          // worker's question, as a link to that list filtered to the programme.
-          expect(w.heading).toBe('Waiting on you');
-          expect(w.rows, 'no row of the list on the Goals page').toBe(0);
-          expect(w.waitingLink).toEqual(['101 waiting on you', '/waiting?programme=billing']);
+          expect(w.rows, 'every open item of the programme is a row, and the question').toBe(101);
+          expect(w.groups).toEqual(['billing']);
+          expect(w.rail, 'the held list draws no rail').toBe(0);
+          expect(w.listHeading, 'the tab names the list: no second heading').toBe(0);
+          // The tab is an address of the programme's page (programme console C1's `/programmes/<slug>/<tab>`).
+          expect(new URL(page.url()).pathname, 'the tab stays on the programme\'s page').toBe('/programmes/billing/waiting');
           expect(m.nameColour, 'the icon is drawn in the programme\'s hue').toBe(m.hueColour);
           expect(m.nameRatio, 'the icon on the surface').toBeGreaterThanOrEqual(4.5);
           expect(m.inShortRatio).toBeGreaterThanOrEqual(4.5);

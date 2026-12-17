@@ -484,6 +484,13 @@ describe('plan verbs judge a ticket by its own project', () => {
     expect(plan.planOf('prog-a').epics[0]!.tickets[0]!.title).toBe('clean');
   });
 
+  it('a text naming the project\'s own tracker id is refused with the class and the ids in the detail (D-9886 characterization)', async () => {
+    modes();
+    const res = await put(withTicket({ project: 'project-b', title: 'tracker id: KEY-1' }));
+    expect([res.statusCode, errorOf(res)]).toEqual([409, 'linear-text-public']);
+    expect((res.json() as { detail?: string }).detail).toBe('tracker id: KEY-1');
+  });
+
   it('ticket-move to a public project re-judges the stored title and body', async () => {
     modes();
     expect((await put(withTicket({ title: T }))).statusCode).toBe(200);
@@ -652,7 +659,7 @@ describe('plan show carries the work map', () => {
     await put(PLAN);
     const runId = holdT1();
     step(runId, 'dispatched', 'closing', 'done');
-    const failed = vi.spyOn(coord, 'run').mockReturnValue({ ok: false, kind: 'run-unreadable', detail: 'x' } as never);
+    const failed = vi.spyOn(coord, 'runsById').mockImplementation((ids) => new Map(ids.map((id) => [id, { ok: false, kind: 'run-unreadable', detail: 'x' } as const])));
     const res = await read();
     failed.mockRestore();
     expect([res.statusCode, view(res).epics.length, workOf(res)]).toEqual([200, 2, { unreadable: 'run-unreadable' }]);
@@ -810,7 +817,7 @@ describe('plan show carries the work map', () => {
     const runId = holdT1();
     step(runId, 'dispatched', 'closing', 'done');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const failed = vi.spyOn(coord, 'run').mockReturnValue({ ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as never);
+    const failed = vi.spyOn(coord, 'runsById').mockImplementation((ids) => new Map(ids.map((id) => [id, { ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as const])));
     try {
       const res = await read();
       expect([res.statusCode, view(res).epics.length, workOf(res)]).toEqual([200, 2, { unreadable: 'run-unreadable' }]);

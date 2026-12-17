@@ -554,6 +554,14 @@ export const SECURITY_MOVED_TEXT = {
   link: 'Open Integrations',
 } as const;
 
+/** Automation's pointer for a link that still opens it for the cards polish wave 214 moved to Debug: a Waiting on you item
+ *  written before that wave names `/settings/automation` in its text. The note names the three cards by their own titles;
+ *  the section's name stays a literal, held to `SETTINGS_SECTIONS` by a case. */
+export const AUTOMATION_MOVED_TEXT = {
+  note: `${SETTINGS_CARDS.automation.shadowLanes.title}, ${SETTINGS_CARDS.automation.testbox.title} and ${SETTINGS_CARDS.automation.transcripts.title} are now in Debug.`,
+  link: 'Open Debug',
+} as const;
+
 /** Box token's head without its purpose line (above). */
 export const BOX_TOKEN_CARD = { scope: SETTINGS_SCOPE.box, title: 'Box token' } as const;
 

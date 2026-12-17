@@ -43,6 +43,13 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   // The hidden templates list (Kit wave 18, D-9801), banner slot 185 (renumbered from 181 when D-9770, D-9771, the
   // own-lists capture and then Projects P1 landed first).
   [184, 'CREATE TABLE flow_hidden_templates'],
+  // Programme console C7: a project's tracker link and a ticket's tracker key (D-9816).
+  [185, 'ALTER TABLE products ADD COLUMN trackerKind TEXT'],
+  // Run notice provenance: the producer's word on a run notice's evidence row, banner slot 187 (renumbered from 185
+  // when Kit wave 18 landed first, then from 186 when programme console C7 did).
+  [186, 'ALTER TABLE admission_wake_mail ADD COLUMN notice'],
+  // The run series' claimant index (D-9885).
+  [187, 'CREATE INDEX runs_by_claimed ON runs (claimedBy)'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

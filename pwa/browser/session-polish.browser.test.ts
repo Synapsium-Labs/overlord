@@ -13,13 +13,13 @@
 // figures to `polish-figures.json` there. Pictures come only from this fixture; none is committed.
 //
 // Run: `( cd pwa && CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/session-polish.browser.test.ts )`.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { DESK_QUERY, INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
-import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
+import { fleetFrame, openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
 import { fleetSession } from '../test/fleetFixture';
 import { servedSocket } from '../test/wirePairing';
 import { OVERVIEW_COLUMN_MIN } from '../src/inspector/overviewPlacement';
@@ -752,7 +752,29 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
     ...NO_PR, id: 'project-a-ws-c', workspace: 'ws-c', name: 'ws-c',
     pr: { ...SESSION.pr!, phase: 'none', number: null, checks: null, ahead: 0 },
   });
-  const HEADER_FIXTURE: AppFixture = { ...POLISH_FIXTURE, fleetFrames: [{ type: 'fleet', sessions: [SESSION, NO_PR, NONE_PR] }] };
+  /** An idle session whose 48-character name is whole at 1280 and cut at 360, in both skins (each case that relies on it asserts it). */
+  const MID = fleetSession({
+    ...NO_PR, id: 'project-a-ws-d', workspace: 'ws-d', name: 'ws-d-a-session-name-of-about-forty-characters'.padEnd(48, 'x'),
+  });
+  /** An idle workspace whose name is one unbroken run of 93 characters (no space, no hyphen after `ws-`): review 4838 G12b. */
+  const UNBROKEN = fleetSession({
+    ...NO_PR, id: 'project-a-ws-f', workspace: 'ws-f', name: `ws-${'a'.repeat(90)}`,
+  });
+  /** A coordinator's main checkout: its title is its project, 130 characters, and the badge follows it (review 4838 G12c). */
+  const COORD_PROJECT = `project-a-${'coordinated-programme-'.repeat(6)}`.slice(0, 130);
+  const COORD = fleetSession({
+    ...NO_PR, id: 'project-a-coord', project: COORD_PROJECT, workspace: null, name: null, role: 'coordinator',
+  });
+  const HEADER_SESSIONS = [SESSION, NO_PR, NONE_PR, MID, UNBROKEN, COORD];
+  const HEADER_FIXTURE: AppFixture = { ...POLISH_FIXTURE, fleetFrames: [{ type: 'fleet', sessions: HEADER_SESSIONS }] };
+  /** The title's node, as the page draws it now. */
+  const readTitle = (page: Page) => page.evaluate(() => {
+    const box = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+    return {
+      tag: box.tagName, expanded: box.getAttribute('aria-expanded'), title: box.getAttribute('title'),
+      scroll: box.scrollWidth, client: box.clientWidth,
+    };
+  });
 
   /** Open `id`'s session screen at `view` with the transcript loaded and the fonts ready. */
   async function openHeader(view: AppView, id: string): Promise<OpenedApp> {
@@ -808,6 +830,135 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
         expect(snap, 'no description on the heading').not.toContain('/description');
         expect(await page.locator('.chat-head h1').evaluate((h) => [h.getAttribute('title'), h.getAttribute('aria-describedby')]))
           .toEqual([null, null]);
+        // The title's own node, read through Chromium's accessibility tree: its name is the whole title and it has no description
+        // (its hover `title` is its own name's words, which that tree does not repeat as a description; review 4838 G3). This is
+        // Chromium's reading only: Firefox and WebKit are unmeasured.
+        const cdp = await ctx.newCDPSession(page);
+        const { root } = await cdp.send('DOM.getDocument');
+        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.chat-head .chat-title-text' });
+        const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+        expect(nodes[0]?.name?.value, 'the title node is named by the whole title').toBe(TITLE);
+        expect(nodes[0]?.description?.value ?? '', 'and has no description repeating it').toBe('');
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // Review 4838 G2: a title that is not cut is no control. It is a plain span: no tab stop to land on, nothing for a screen
+  // reader to announce as a button, no hover title repeating what is drawn. Back is drawn before the title (at a phone), so
+  // the walk starts at the last focusable thing before the title's row and tabs on toward the doors: it must pass the title's
+  // place without stopping on it, and reach the doors (the CONTROL that the walk really passed it).
+  for (const view of SKINS.flatMap((skin) => [390, 1280].map((width) => ({ skin, theme: PHOSPHOR, width })))) {
+    it(`the uncut title is plain text and no stop on the way to the actions (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, NO_PR.id);
+      try {
+        const shown = await readTitle(page);
+        expect(shown.tag, 'an uncut title is a span').toBe('SPAN');
+        expect(shown.expanded, 'and says nothing about being expanded').toBeNull();
+        expect(shown.scroll, 'CONTROL: it is whole, not cut').toBeLessThanOrEqual(shown.client);
+        // The last drawn, focusable element before the title's row, in document order: Back at a phone, and at a desk (which
+        // hides Back) the element before the head.
+        const start = await page.evaluate(() => {
+          const wrap = document.querySelector<HTMLElement>('.chat-title-wrap')!;
+          const focusable = [...document.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+            .filter((el) => !wrap.contains(el) && (wrap.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
+              && el.checkVisibility({ checkVisibilityCSS: true }));
+          const last = focusable[focusable.length - 1];
+          if (last === undefined) return null;
+          last.focus();
+          return `${last.tagName}.${last.className}`;
+        });
+        expect(start, 'something drawn comes before the title in the tab order').not.toBeNull();
+        const stops: string[] = [];
+        let reached = false;
+        for (let press = 0; press < 10 && !reached; press += 1) {
+          await page.keyboard.press('Tab');
+          const at = await page.evaluate(() => {
+            const el = document.activeElement as HTMLElement | null;
+            return { name: el === null ? 'none' : `${el.tagName}.${el.className}`, inActions: el?.closest('.chat-head-actions') != null };
+          });
+          stops.push(at.name);
+          reached = at.inActions;
+        }
+        expect(reached, `Tab reached the actions (stops: ${stops.join(' > ')})`).toBe(true);
+        expect(stops.filter((s) => s.includes('chat-title-text')), 'no stop was the title').toEqual([]);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // A title that comes to be cut becomes the toggle, by either cause: its text grows (a rename through the fleet frame) or its
+  // row narrows (a narrower viewport). One `ResizeObserver` on the title's own box sees both, because an uncut title's box is
+  // its text's width.
+  for (const skin of SKINS) {
+    const view = { skin, theme: PHOSPHOR, width: 1280 };
+    it(`a title that comes to be cut becomes the toggle (${named(view)})`, async () => {
+      const { ctx, page, errors, send } = await openHeader(view, NO_PR.id);
+      try {
+        expect((await readTitle(page)).tag, 'short, it is plain text').toBe('SPAN');
+        send('/ws/fleet', fleetFrame([SESSION, { ...NO_PR, name: TITLE }, NONE_PR, MID]));
+        await expect.poll(async () => { const t = await readTitle(page); return [t.tag, t.expanded, t.title]; },
+          { message: 'the renamed title is cut, so a button saying it is closed, with its hover title', timeout: 5_000 })
+          .toEqual(['BUTTON', 'false', TITLE]);
+      } finally {
+        await ctx.close();
+      }
+      // The other cause, on a fresh page: the same session at 1280 holds its name whole, and narrower it is cut.
+      const mid = await openHeader(view, MID.id);
+      try {
+        const wide = await readTitle(mid.page);
+        expect(wide.tag, 'MID is whole at 1280').toBe('SPAN');
+        expect(wide.scroll, 'CONTROL: MID\'s name fits at 1280').toBeLessThanOrEqual(wide.client);
+        await mid.page.setViewportSize({ width: 360, height: 844 });
+        await expect.poll(async () => { const t = await readTitle(mid.page); return [t.tag, t.expanded, t.title, t.scroll > t.client]; },
+          { message: 'narrower, MID\'s name is cut, so the title is the closed toggle', timeout: 5_000 })
+          .toEqual(['BUTTON', 'false', MID.name, true]);
+        expect(errors).toEqual([]);
+        expect(mid.errors).toEqual([]);
+      } finally {
+        await mid.ctx.close();
+      }
+    });
+  }
+
+  // A focused cut title stays the button when the window widens and its text fits, until focus leaves: the button holds
+  // the focus it has, and the focus ring is not lost to a swap under the keyboard (C3).
+  for (const skin of SKINS) {
+    const view = { skin, theme: PHOSPHOR, width: 360 };
+    it(`a focused cut title stays the button as the window widens, then is text once focus leaves (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, MID.id);
+      try {
+        const cut = await readTitle(page);
+        expect(cut.tag, 'MID is cut at 360, so a button').toBe('BUTTON');
+        expect(cut.scroll, 'CONTROL: it is cut').toBeGreaterThan(cut.client);
+        // Focus it by keyboard, so :focus-visible matches (a pointer focus on a button does not).
+        await page.locator('.chat-head .chat-title-text').focus();
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await page.waitForFunction(() => {
+          const t = document.querySelector<HTMLElement>('.chat-head .chat-title-text');
+          return t !== null && t.scrollWidth <= t.clientWidth;
+        }, undefined, { timeout: 5_000 });
+        // The reading has had its chance to swap it: give the observer's callback a frame.
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const focused = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          return { tag: el?.tagName ?? null, cls: el?.className ?? null, visible: el?.matches(':focus-visible') ?? false };
+        });
+        expect(focused, 'the focused title is still the button, ring and all').toEqual({ tag: 'BUTTON', cls: expect.stringContaining('chat-title-text'), visible: true });
+        await page.keyboard.press('Tab');
+        await expect.poll(async () => (await readTitle(page)).tag, { message: 'focus has left, so it is text', timeout: 5_000 }).toBe('SPAN');
+        const next = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          return el !== null && el !== document.body && el.closest('.chat-head-actions') !== null;
+        });
+        expect(next, 'and focus is on the next control, not lost to the page').toBe(true);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -936,11 +1087,213 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
           dispatchEvent(new PopStateEvent('popstate'));
         }, id);
         await go(NONE_PR.id);
-        await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('title') === 'ws-c');
-        expect(await title.getAttribute('aria-expanded'), 'another session starts cut').toBe('false');
+        // ws-c is short, so its title is plain text: a span with nothing to say about being expanded.
+        await page.waitForFunction(() => (document.querySelector('.chat-head .chat-title-text')?.textContent ?? '').trim() === 'ws-c');
+        expect(await page.locator('.chat-head .chat-title-text').evaluate((el) => [el.tagName, el.getAttribute('aria-expanded')]),
+          'another session starts closed: a plain span').toEqual(['SPAN', null]);
         await go(SESSION.id);
         await page.waitForFunction((t) => document.querySelector('.chat-head .chat-title-text')?.getAttribute('title') === t, TITLE);
         expect(await title.getAttribute('aria-expanded'), 'and so does the first, back again').toBe('false');
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // Review 4838 G5: a button's text is not selectable in Chromium by default, and the name shows only here for a named
+  // session. The title's text selects by a drag, and the click that ends the drag does not open the title.
+  for (const view of views([390, 1280])) {
+    it(`a drag across the title selects its text and does not open it (${named(view)})`, async () => {
+      for (const [session, isButton] of [[SESSION, true], [NO_PR, false]] as const) {
+        const { ctx, page, errors } = await openHeader(view, session.id);
+        try {
+          const title = page.locator('.chat-head .chat-title-text');
+          const box = (await title.boundingBox())!;
+          expect(box, 'the title is drawn').not.toBeNull();
+          expect(await title.evaluate((el) => el.tagName), `${session.id}: a button only where cut`)
+            .toBe(isButton ? 'BUTTON' : 'SPAN');
+          const y = box.y + box.height / 2;
+          await page.mouse.move(box.x + 2, y);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width / 2, y, { steps: 8 });
+          await page.mouse.move(box.x + box.width - 2, y, { steps: 8 });
+          await page.mouse.up();
+          const selected = await page.evaluate(() => getSelection()?.toString() ?? '');
+          const text = (session === SESSION ? TITLE : 'ws-b');
+          expect(selected, `${session.id}: the drag selected something`).not.toBe('');
+          expect(text.startsWith(selected.trim()), `${session.id}: "${selected}" is a prefix of the title`).toBe(true);
+          if (isButton) {
+            expect(await title.getAttribute('aria-expanded'), 'the drag did not open the title').toBe('false');
+            await page.evaluate(() => getSelection()?.removeAllRanges());
+            await title.click();
+            expect(await title.getAttribute('aria-expanded'), 'a plain click still opens it').toBe('true');
+          }
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }
+    });
+  }
+
+  // Review 4838 G6's ring, G12b and G12c: browser pins on what the title draws.
+  /** Record a measured figure to the file `CCRC_FIGURES` names, when set (the console of a browser run is not shown). */
+  const figure = (line: string): void => {
+    const file = process.env['CCRC_FIGURES'];
+    if (file !== undefined) appendFileSync(file, `${line}\n`);
+  };
+  /** Open the title the way the view taps or clicks it, and wait for `aria-expanded` to say so. */
+  async function openTitle(page: Page, view: AppView): Promise<void> {
+    const title = page.locator('.chat-head .chat-title-text');
+    expect(await title.evaluate((el) => el.tagName), 'the title is cut, so a button').toBe('BUTTON');
+    if (view.width < 900) await title.tap(); else await title.click();
+    await expect.poll(() => title.getAttribute('aria-expanded'), { timeout: 5_000 }).toBe('true');
+  }
+
+  for (const view of views([390, 1280])) {
+    it(`the title's focus ring draws on all four sides inside its box, at 3:1 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, SESSION.id);
+      try {
+        const title = page.locator('.chat-head .chat-title-text');
+        expect(await title.evaluate((el) => el.tagName), 'the title is cut, so a button').toBe('BUTTON');
+        /** The four pixels, 1 px inside each edge at its midpoint, from a screenshot of the box plus 6 px, decoded in the page. */
+        const sides = async (): Promise<{ colours: Record<string, number[]>; box: { x: number; y: number; width: number; height: number } }> => {
+          const box = (await title.boundingBox())!;
+          const x0 = Math.max(0, Math.floor(box.x) - 6);
+          const y0 = Math.max(0, Math.floor(box.y) - 6);
+          const clip = { x: x0, y: y0, width: Math.ceil(box.x + box.width) + 6 - x0, height: Math.ceil(box.y + box.height) + 6 - y0 };
+          const png = (await page.screenshot({ clip })).toString('base64');
+          const colours = await page.evaluate(async ({ png, clip, box }) => {
+            const bin = atob(png);
+            const bytes = new Uint8Array(bin.length);
+            for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
+            const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+            const k = bmp.width / clip.width;
+            const c = document.createElement('canvas');
+            c.width = bmp.width; c.height = bmp.height;
+            const g = c.getContext('2d')!;
+            g.drawImage(bmp, 0, 0);
+            const at = (x: number, y: number): number[] => {
+              const d = g.getImageData(Math.round((x - clip.x) * k), Math.round((y - clip.y) * k), 1, 1).data;
+              return [d[0]!, d[1]!, d[2]!];
+            };
+            const mx = box.x + box.width / 2, my = box.y + box.height / 2;
+            return {
+              top: at(mx, box.y + 1), bottom: at(mx, box.y + box.height - 1),
+              left: at(box.x + 1, my), right: at(box.x + box.width - 1, my),
+            };
+          }, { png, clip, box });
+          return { colours, box };
+        };
+        const diff = (a: number[], b: number[]): number => Math.abs(a[0]! - b[0]!) + Math.abs(a[1]! - b[1]!) + Math.abs(a[2]! - b[2]!);
+
+        // Before the focus: no side is the ring's colour (the control). The ring's colour is read after the focus.
+        const before = await sides();
+        // Focus by keyboard: focus it, Shift+Tab off it, Tab back on.
+        await title.focus();
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        expect(await title.evaluate((el) => [el.tagName, el.matches(':focus-visible')]), 'the keyboard focus is a focus-visible one')
+          .toEqual(['BUTTON', true]);
+        const ring = await title.evaluate((el) => {
+          const lum = (rgb: number[]): number => {
+            const [r, g, b] = rgb.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+            return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+          };
+          const rgb = (s: string): number[] => (s.match(/[\d.]+/g) ?? []).map(Number);
+          const out = getComputedStyle(el);
+          const head = getComputedStyle(document.querySelector('.chat-head')!);
+          const o = rgb(out.outlineColor), g = rgb(head.backgroundColor);
+          const [a, b] = [lum(o), lum(g)];
+          return { outline: o.slice(0, 3), alpha: o[3] ?? 1, ground: g.slice(0, 3), groundAlpha: g[3] ?? 1,
+            contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), width: out.outlineWidth, style: out.outlineStyle };
+        });
+        expect(ring.alpha, 'the ring is opaque').toBe(1);
+        expect(ring.groundAlpha, "the header's surface is opaque").toBe(1);
+        expect(ring.contrast, `the ring ${ring.outline} against the header ${ring.ground}`).toBeGreaterThanOrEqual(3);
+        for (const [side, px] of Object.entries(before.colours)) {
+          expect(diff(px, ring.outline), `before the focus the ${side} pixel ${px} is not the ring ${ring.outline}`).toBeGreaterThan(60);
+        }
+        const after = await sides();
+        figure(`RING${named(view)} outline=${ring.outline} ground=${ring.ground} contrast=${ring.contrast.toFixed(2)} `
+          + Object.entries(after.colours).map(([s, px]) => `${s}:${diff(px, ring.outline)}`).join(' '));
+        for (const [side, px] of Object.entries(after.colours)) {
+          expect(diff(px, ring.outline), `the ${side} pixel ${px} is the ring's ${ring.outline}`).toBeLessThanOrEqual(60);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // Review 4838 G12b: the open title's text is one unbroken run, so it wraps by `overflow-wrap: anywhere`, not by a hyphen.
+  for (const view of views([390])) {
+    it(`an open title of one unbroken run wraps inside the header (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, UNBROKEN.id);
+      try {
+        await openTitle(page, view);
+        const m = await page.evaluate(() => {
+          const text = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const tops = [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top));
+          const doc = document.documentElement;
+          return { lines: new Set(tops).size, scroll: text.scrollWidth, client: text.clientWidth, text: text.textContent,
+            sideways: doc.scrollWidth > doc.clientWidth };
+        });
+        figure(`G12b${named(view)} lines=${m.lines} scroll=${m.scroll} client=${m.client}`);
+        expect(m.text, 'the title is the whole run').toBe(UNBROKEN.name);
+        expect(m.lines, 'one run of 93 characters wraps').toBeGreaterThan(1);
+        expect(m.scroll, 'nothing of it is cut').toBeLessThanOrEqual(m.client);
+        expect(m.sideways, 'no sideways scroll').toBe(false);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // Review 4838 G12c: a coordinator's badge follows its name while the title is open.
+  for (const view of views([390, 1280])) {
+    it(`a coordinator's badge stays after the name while the title is open (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openHeader(view, COORD.id);
+      try {
+        await openTitle(page, view);
+        const m = await page.evaluate(() => {
+          const head = document.querySelector<HTMLElement>('.chat-head')!.getBoundingClientRect();
+          const name = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          const badge = document.querySelector<HTMLElement>('.chat-head .chat-title-role');
+          const n = name.getBoundingClientRect();
+          const b = badge?.getBoundingClientRect() ?? null;
+          const range = document.createRange();
+          range.selectNodeContents(name);
+          const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+          const lastLine = rects.length === 0 ? null : Math.max(...rects.map((r) => r.top));
+          const firstLine = rects.length === 0 ? null : Math.min(...rects.map((r) => r.top));
+          return {
+            head: { l: head.left, r: head.right, t: head.top, b: head.bottom },
+            name: { l: n.left, r: n.right, t: n.top, b: n.bottom },
+            badge: b === null ? null : { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height },
+            next: badge !== null && badge.previousElementSibling === name,
+            firstLine, lastLine,
+          };
+        });
+        figure(`G12c${named(view)} ${JSON.stringify(m)}`);
+        expect(m.badge, 'the badge is drawn').not.toBeNull();
+        const b = m.badge!;
+        expect(b.w * b.h, 'the badge has a box').toBeGreaterThan(0);
+        expect(b.l, 'inside the header, left').toBeGreaterThanOrEqual(m.head.l);
+        expect(b.r, 'inside the header, right').toBeLessThanOrEqual(m.head.r + 0.01);
+        expect(b.t, 'inside the header, top').toBeGreaterThanOrEqual(m.head.t);
+        expect(b.b, 'inside the header, bottom').toBeLessThanOrEqual(m.head.b + 0.01);
+        expect(m.next, "the badge is the heading's item right after the name").toBe(true);
+        expect(b.l, "the badge's left edge is at or after the name's left").toBeGreaterThanOrEqual(m.name.l);
+        // The name's box is the open title's block; the badge sits beside it, after its right edge, on its first line.
+        expect(b.l, "the badge is after the name's box").toBeGreaterThanOrEqual(m.name.r - 0.01);
+        expect(b.t, "the badge sits within the name's box, below its top").toBeGreaterThanOrEqual(m.name.t);
+        expect(b.b, "the badge sits within the name's box, above its bottom").toBeLessThanOrEqual(m.name.b);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

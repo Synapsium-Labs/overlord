@@ -508,7 +508,7 @@ describe('FleetScreen', () => {
     const pushing = makeStore();
     renderFleet(<FleetScreen store={pushing} />);
     seed(pushing, { conn: 'open', sessions: [], fleetFrameSeen: true });
-    expect(within(document.querySelector<HTMLElement>('.fleet-head-right')!).getByRole('button', { name: /^Notifications (on|off)$/ })).toBeInTheDocument();
+    expect(within(document.querySelector<HTMLElement>('.fleet-head-right')!).getByRole('button', { name: /^Notifications(, \d+ waiting on you)?$/ })).toBeInTheDocument();
   });
 
   // The runs line says what it counts (T2d, D-6330): "N active" is the runs in `ACTIVE_RUN_STATES`, "N open" is what

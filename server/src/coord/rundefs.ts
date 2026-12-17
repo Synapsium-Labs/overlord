@@ -366,3 +366,18 @@ export function actsOnClaimant(
 ): boolean {
   return run.inPlace === true || (run.sessionId !== null && run.sessionId === run.claimedBy);
 }
+
+/** The run notices whose mail is bound to the run, programme and observation that were verified for it (desktop polish
+ *  wave 254, spec 2026-12-15 "Run notice provenance"), one word per producer: `admission-wake` is the admission wake's
+ *  (`admissionWakeTx.ts#queueAdmissionWake`), `stall` the stall watch's run notice (`rundefsTx.ts#queueStallNotice`),
+ *  `landing` every notice through `rundefsTx.ts#queueLandingNoticeTx` (the checks lane's mailed row, and the next-to-land and
+ *  head-held cues, `landingControlTx.ts`) and `turn-report` the turn-end report's send
+ *  (`turnReportTx.ts#turnReportAct`). A closed vocabulary, defined here once: no wire carries the words. The notice word is
+ *  a separate vocabulary from a lane's name (`TURN_REPORT_LANE` happens to spell the same) and from a mail's subject; one
+ *  never stands for another. */
+export const RUN_NOTICE_WORDS = ['admission-wake', 'stall', 'landing', 'turn-report'] as const;
+export type RunNoticeWord = (typeof RUN_NOTICE_WORDS)[number];
+/** True for a run notice word. `mail-routes.test.ts`'s kebab scan admits the hyphenated ones through it. */
+export function isRunNoticeWord(token: string): boolean {
+  return (RUN_NOTICE_WORDS as readonly string[]).includes(token);
+}

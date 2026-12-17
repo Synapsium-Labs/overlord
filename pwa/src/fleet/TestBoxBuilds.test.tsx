@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { BuildLoginRefusalTry, ClaudeBuildRecord } from '../../../shared/claudeBuildTrust';
-import { TESTBOX_BUILDS_TEXT, TestBoxBuilds, buildVerdict } from './TestBoxBuilds';
+import { TESTBOX_BUILDS_TEXT, TestBoxBuilds, buildVerdict, readOwnListsGivenUp } from './TestBoxBuilds';
 import { TESTBOX_UNANSWERED } from './testboxFailure';
 
 const T = TESTBOX_BUILDS_TEXT;
@@ -326,5 +326,81 @@ describe('the build list (D-8289)', () => {
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
     await settle();
     expect(seen.at(-1)).toEqual({ word: 'admin-login-refused', build: '2.1.346', at: 20 });
+  });
+});
+
+// Own lists W3 step 1: the builds read carries `ownLists`, and a build whose own-lists capture ccrc stopped asking for (the lane's
+// retry bound) says so in plain words and offers Capture again, which resets it.
+describe('a given-up own-lists capture', () => {
+  const view = (build: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    build, word: null, version: null, at: null, attempts: 3, lastAttemptAt: 1, notSent: null, faults: 3, givenUp: true, ...over,
+  });
+  const read = (ownLists: unknown, builds: ClaudeBuildRecord[] = BUILDS): Response => json({ ok: true, claudeBuilds: builds, ownLists });
+
+  it('says so in plain words on that build\'s row, and the row offers Capture again; other rows say nothing new', async () => {
+    stub(() => read([view('2.1.310')]));
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
+    await settle();
+    expect(rowOf('2.1.310')).toHaveTextContent(T.ownListsGivenUp(3));
+    expect(T.ownListsGivenUp(3)).toMatch(/stopped asking the test box for the Overlord's own lists of this build after 3 tries with no answer/);
+    expect(T.ownListsGivenUp(3)).toMatch(/Capture again asks again/);
+    expect(within(rowOf('2.1.310')).getByRole('button', { name: T.again })).toBeEnabled();
+    for (const b of ['2.1.320', '2.1.302']) {
+      expect(rowOf(b)).not.toHaveTextContent(/own lists/);
+    }
+    expect(within(rowOf('2.1.320')).queryByRole('button')).toBeNull();
+  });
+
+  it('Capture again posts {build}, and the answer\'s own-lists view takes the words away', async () => {
+    const calls = stub((url) => (url.endsWith('/capture') ? read([view('2.1.310', { faults: 0, givenUp: false, attempts: 3 })]) : read([view('2.1.310')])));
+    render(<TestBoxBuilds band="phone" versions={RUN} />);
+    await settle();
+    fireEvent.click(within(rowOf('2.1.310')).getByRole('button', { name: T.again }));
+    await settle();
+    const sent = calls.filter((c) => c.url.endsWith('/api/testbox/builds/capture'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.init?.method).toBe('POST');
+    expect(JSON.parse(String(sent[0]!.init?.body))).toEqual({ build: '2.1.310' });
+    expect(screen.getByText(T.queuedAgain)).toBeInTheDocument();
+    expect(rowOf('2.1.310')).not.toHaveTextContent(/stopped asking/);
+    expect(within(rowOf('2.1.310')).queryByRole('button')).toBeNull();
+  });
+
+  it('a build that also failed its trust capture keeps one Capture again, and says both', async () => {
+    stub(() => read([view('2.1.321', { faults: 1 })]));
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
+    await settle();
+    expect(rowOf('2.1.321')).toHaveTextContent(T.failed);
+    expect(rowOf('2.1.321')).toHaveTextContent(T.ownListsGivenUp(1));
+    expect(T.ownListsGivenUp(1)).toContain('after 1 try with');
+    expect(within(rowOf('2.1.321')).getAllByRole('button', { name: T.again })).toHaveLength(1);
+  });
+
+  it('an older server (no ownLists, or no givenUp in it) shows nothing new', async () => {
+    for (const ownLists of [undefined, [], 'garbled', [{ build: '2.1.310', word: null, faults: 3 }], [view('2.1.310', { givenUp: 'yes' })]]) {
+      stub(() => (ownLists === undefined ? json({ ok: true, claudeBuilds: BUILDS }) : read(ownLists)));
+      render(<TestBoxBuilds band="laptop" versions={RUN} />);
+      await settle();
+      expect(rowOf('2.1.310'), JSON.stringify(ownLists)).not.toHaveTextContent(/stopped asking/);
+      expect(within(rowOf('2.1.310')).queryByRole('button'), JSON.stringify(ownLists)).toBeNull();
+      expect(rowOf('2.1.320')).not.toHaveTextContent(/stopped asking/);
+      cleanup();
+    }
+  });
+
+  it('a view that is not given up shows nothing', async () => {
+    stub(() => read([view('2.1.310', { givenUp: false, faults: 2 })]));
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
+    await settle();
+    expect(rowOf('2.1.310')).not.toHaveTextContent(/stopped asking/);
+    expect(within(rowOf('2.1.310')).queryByRole('button')).toBeNull();
+  });
+
+  it('readOwnListsGivenUp: the given-up builds with their faults, from a guarded read of the field', () => {
+    expect([...readOwnListsGivenUp([view('2.1.310'), view('2.1.320', { givenUp: false }), view('2.1.330', { faults: 4 }), null, 7])])
+      .toEqual([['2.1.310', 3], ['2.1.330', 4]]);
+    expect(readOwnListsGivenUp(undefined).size).toBe(0);
+    expect(readOwnListsGivenUp({ build: '2.1.310', givenUp: true, faults: 3 }).size).toBe(0);
+    expect(readOwnListsGivenUp([view('2.1.310', { faults: -1 }), view('2.1.311', { faults: 1.5 }), view('2.1.312', { build: 4 })]).size).toBe(0);
   });
 });

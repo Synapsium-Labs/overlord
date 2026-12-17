@@ -127,7 +127,7 @@ import { delegationCarrierHealthShown } from './coord/delegation-carrier.js';
 import { applyCarrierJournalStep, emptyCarrierLaneMemory, markLeaseCarrier, noteCarrierMark, planCarrierPass } from './coord/delegationCarrierMark.js';
 import { adoptionAlive, adoptionHealthShown, emptyAdoptLaneMemory, runAdoptStep } from './coord/delegationAdoptStep.js';
 import { DELEGATION_RETENTION_FLOOR_MS } from './coord/delegation-journal.js';
-import { delegationCompactionLine } from './coord/delegation-compaction.js';
+import { delegationCompactionBoundLine, delegationCompactionLine } from './coord/delegation-compaction.js';
 import { nodeDelegationFilePort } from './coord/delegation-file-port.js';
 import {
   DelegationIngestError, delegationBucketDurabilityOf, delegationBucketUtcHour, ingestAndApplyDelegationBucket, readDelegationBucket,
@@ -917,6 +917,9 @@ export class FleetWatcher {
    *  connection's own try/catch (e.g. inside `resolveAndProject`'s own
    *  queueing, which `sweepThenProject` already handles separately). */
   private readonly inventoryRejectWarn = changeLatch<string>();
+  /** fleet-tick-catch-1: whether `dispatchTick` already warned about this episode of failed ticks. One constant key,
+   *  never the message: a tick that fails on every beat with a changing message would otherwise warn every beat. */
+  private readonly tickFailedWarn = changeLatch<'failed'>();
   /** C3 (final fix wave): the (label,nodeId,why) tuples this lane already
    *  warned about — a `node-id-collision` or a `refused` sweep outcome is
    *  otherwise named nowhere but the discarded `SweepOutcome[]` (D-3211's
@@ -1491,7 +1494,7 @@ export class FleetWatcher {
   /** D-8285: the worker heartbeat (`coord/workerSeen.ts`). The stall sweep's own marker read is its one writer; the run
    *  answers `withVerdicts` stamps read it (`withWorkerSeen`). */
   readonly workerSeen: WorkerSeenBoard = createWorkerSeen();
-  /** Programme console C5: the stall watch's escalations to the operator (`coord/stallEscalation.ts`), filled by the stall
+  /** Programme console C5: the stall watch's last alarms that offer the fallback (`coord/stallEscalation.ts`), filled by the stall
    *  sweep from the notices it already reads, stamped beside the heartbeat (`withStallEscalation`). */
   readonly stallEscalations: StallEscalationBoard = createStallEscalations();
   private deadCoordinatorState = new Map<string, DeadCoordinatorEntry>();
@@ -1609,9 +1612,27 @@ export class FleetWatcher {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => { void this.tick(); }, this.intervalMs);
+    this.timer = setInterval(() => { this.dispatchTick(); }, this.intervalMs);
     this.timer.unref();
-    void this.tick();
+    this.dispatchTick();
+  }
+
+  /** `start()`'s one dispatch of a tick (fleet-tick-catch-1): the tick's rejection is caught HERE, so an error that
+   *  escapes one tick cannot end the server process, and the next interval's tick still runs (`tick()`'s own `finally`
+   *  has already released `ticking`). The warning speaks once per episode of failure (`tickFailedWarn`) and re-arms
+   *  when a tick that ran completes; a call that found a tick in flight ran nothing, so it proves no recovery. L4:
+   *  it decides nothing and writes no state but the latch. The per-step guards inside `tick()` stay: they keep one
+   *  bad step from skipping the rest of the tick, which this catch cannot do. */
+  private dispatchTick(): void {
+    const runs = !this.ticking;
+    void this.tick().then(
+      () => { if (runs) this.tickFailedWarn.clear(); },
+      (err: unknown) => {
+        if (this.tickFailedWarn.changed('failed')) {
+          console.warn(`ccrc-server: a fleet watcher tick failed, and the next tick still runs (said once until a tick completes): ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+        }
+      },
+    );
   }
 
   stop(): void {
@@ -2878,7 +2899,7 @@ export class FleetWatcher {
       // and the dialog detector must not wait behind it. Its clock is the `diskAlarm` row (D-7895).
       void this.sweepDisk().catch(() => { /* one bad sweep must not kill the poll */ });
       // D-8955: the disk-lane stall alert, on the disk alarm's block, the last coord frame and listing. Its row is `diskLaneStall`.
-      void this.runLane('diskLaneStall', () => { this.diskLaneStall.pass(this.diskAlarm.block(), this.coord, this.lastFleet); });
+      void this.runLane('diskLaneStall', () => { this.diskLaneStall.pass(this.diskAlarm.block(), this.coord, this.lastFleet); })?.catch((err: unknown) => { console.warn(`ccrc-server: the disk-lane stall lane failed, and the next pass still runs: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`); });
       // The host-pressure beat (#1170), above the fail-shut return for the same reason: a thrash is when that read fails.
       void this.sweepPressure();
       // The adaptive run cap's sample (collaboration design 2026-12-01 section 5), above the fail-shut return too: a strained box is
@@ -2887,7 +2908,7 @@ export class FleetWatcher {
       // The backup-health beat (D-7858) reads no registry either, so it sits with the two above and never waits behind it.
       void this.sweepBackup();
       // The test box's poll (D-7411), above the fail-shut return too: it lists the registry itself. Own clock, never awaited.
-      void this.testboxLane.sweep();
+      void this.testboxLane.sweep().catch((err: unknown) => { console.warn(`ccrc-server: the test box lane's pass failed, and the next pass still runs: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`); });
       // The tmp sweep's census (D-6624) sits beside it for the same reason: a file read, and the holders are wanted
       // exactly when the registry read fails. Its clock is the `tmpCensus` row (D-7895), never awaited.
       void this.sweepTmpSweepCensus().catch(() => { /* one bad sweep must not kill the poll */ });
@@ -3279,13 +3300,16 @@ export class FleetWatcher {
         // throws SYNCHRONOUSLY — a full disk (this fleet already ships a 10G
         // floor check, so it is not hypothetical) or a second connection
         // holding coord.db's write lock (`BEGIN IMMEDIATE` takes it eagerly,
-        // no busy timeout) is enough. `tick()` is fired by `start()` as `void
+        // no busy timeout) is enough. `tick()` was fired by `start()` as `void
         // this.tick()` with no `unhandledRejection` handler anywhere in this
-        // tree, so an unguarded throw here would kill the whole process over a
+        // tree, so an unguarded throw here would have killed the whole process over a
         // fault every NEIGHBOURING lane already survives (sweepPr/sweepNames/
         // sweepMail's `void …().catch(…)`, saveSnapshot's try/catch below,
         // readRegistry's swallow-by-construction) — these two were the
-        // exception, not the rule this file otherwise keeps.
+        // exception, not the rule this file otherwise keeps. Since
+        // fleet-tick-catch-1 `start()` dispatches through `dispatchTick`, which
+        // catches, so such a throw ends this tick, not the process; the guards
+        // stay, so one bad step does not skip the rest of the tick either.
         try { this.pushNewMail(projects, sessionProjects); }
         catch (err) {
           console.warn(`ccrc-server: pushNewMail failed (${err instanceof Error ? err.message : String(err)}) — one bad sweep must not kill the poll`);
@@ -3869,7 +3893,7 @@ export class FleetWatcher {
       const coordinator = c.id;
       const told = coordinator !== null && coordinator !== b.toId
         ? queueStallNotice(store, { id: b.runId, program: b.program, wave: b.wave, waveOf: b.waveOf }, {
-          detail: BRIEF_NOTICE_DETAIL, at: now, toId: coordinator, kind: 'status', subject,
+          detail: BRIEF_NOTICE_DETAIL, at: now, toId: coordinator, kind: 'status', subject, recipient: 'claimedBy',
           body: briefNotTakenBody(b.toId, b.runId, reason, b.state === 'rejected') }).queued
         : store.recordStallObservation(b.runId, BRIEF_NOTICE_DETAIL, now).recorded;
       if (!told) continue;
@@ -7669,7 +7693,12 @@ export class FleetWatcher {
     };
     for (const run of subject.runs) uj.runs.set(run.id, { input, row: run });   // one entry a run, each its own row (§6.1)
     uj.sessions.set(id, si);
-    for (const sv of [...stallRestartedVerdicts(si, now), stallOrphanEVerdict(si, now), stallFailedVerdict(si, now), ...stallMailStuckVerdicts(si, now), stallOrphanDVerdict(si, now)]) {
+    // The restarted pair in rung order: rung 2's heads-up says the worker was sent its own notice, so a refused rung 1
+    // ends the pair for this pass and the next pass judges the run afresh (`stallRestartedRungs`).
+    for (const sv of stallRestartedVerdicts(si, now)) {
+      if (this.applyStallSession(store, si, primary.project, sv, now) === 'refused') break;
+    }
+    for (const sv of [stallOrphanEVerdict(si, now), stallFailedVerdict(si, now), ...stallMailStuckVerdicts(si, now), stallOrphanDVerdict(si, now)]) {
       this.applyStallSession(store, si, primary.project, sv, now);
     }
     this.providerRetry.judge(store, si, s, tick.records.find((x) => x.id === id), now);
@@ -7968,7 +7997,8 @@ export class FleetWatcher {
    *  - Send to the worker (r1) or the coordinator (r2, or a frozen or dead report): one `queueStallNotice`
    *    transaction (the row, then the mail).
    *  - Send to the operator: record the row first, then push, and only when the row is new.
-   *  A refused write (`duplicate`, or `run-gone`: absent or no longer active, D-3584) sends and warns nothing. */
+   *  A refused write (`duplicate`; `run-gone`: absent or no longer active, D-3584; or `recipient-changed`: the run no longer
+   *  names the recipient read) sends and warns nothing. */
   private applyStall(store: WatcherCoordPort, input: StallInput, n: StallNotify | StallAsleepNotify, now: number): void {
     const primary = input.subject.primary;
     const worker = primary.sessionId;
@@ -7981,13 +8011,13 @@ export class FleetWatcher {
     const facts = stallFacts(input);
     if (n.to === 'worker') {
       const text = stallCheckMail(input, facts, now);
-      queueStallNotice(store, primary, { detail, at: now, toId: worker, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, primary, { detail, at: now, toId: worker, kind: 'status', subject: text.subject, body: text.body, recipient: 'sessionId' });
       return;
     }
     if (n.to === 'coordinator') {
       if (n.arm !== 'quiet') {
         const report = n.arm === 'asleep' ? stallAsleepReportMail(input, facts, n, now) : stallW2ReportMail(input, facts, n, now);
-        queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: report.subject, body: report.body });
+        queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: report.subject, body: report.body, recipient: 'claimedBy' });
         return;
       }
       // r2's body cites r1: `stallCitedCheck` (L1, M7a) picks its earliest LIVE row when one exists, else its
@@ -8007,7 +8037,7 @@ export class FleetWatcher {
       const r1Delivery = r1Mail === null || r1Row === null ? null
         : { queuedAt: r1Mail.at, deliveredAt: r1Row.deliveredAt, ackedAt: r1Row.ackedAt };
       const text = stallReportMail(input, facts, r1, r1Delivery, now);
-      queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: text.subject, body: text.body, recipient: 'claimedBy' });
       return;
     }
     const obs = store.recordStallObservation(primary.id, detail, now);
@@ -8031,56 +8061,58 @@ export class FleetWatcher {
    *    failed rung 2 included, and a marker-unreadable push re-keys on each side of a clock drop. L1's
    *    `stallPushRoute` names the push's kind and tag, which is also the latch key. */
   /** `pushText` words an operator push whose arm reads more than the session's facts (coord-blocked's claimed runs);
-   *  absent, `stallSessionPushText` does. */
+   *  absent, `stallSessionPushText` does. It answers `refused` when a notice's mail write was refused (`recipient-changed`,
+   *  `run-gone`, `duplicate`) and `applied` otherwise, so the restarted pair's caller can stop at a refused rung 1. */
   private applyStallSession(store: WatcherCoordPort, si: StallSessionInput, project: string, v: StallVerdict, now: number,
-    pushText: (n: StallNotify) => { readonly title: string; readonly body: string } = (n) => stallSessionPushText(si, n, now)): void {
+    pushText: (n: StallNotify) => { readonly title: string; readonly body: string } = (n) => stallSessionPushText(si, n, now)): 'applied' | 'refused' {
     const id = si.sessionId;
     if (v.act === 'hold' && v.why === 'failed-unknown') {
       const stopAt = si.mark.ok ? si.mark.stopAt : null;
       const err = si.mark.ok ? si.mark.err : null;
       this.stallWarnOnce(id, `failed-unknown-${stopAt}`, `ccrc-server: stall-watch unknown StopFailure ${err} on ${id} — held, never guessed into a self-wake`);
-      return;
+      return 'applied';
     }
-    if (v.act !== 'notify') return;
+    if (v.act !== 'notify') return 'applied';
     const run = si.run;
     if (stallNotifyDelivery(v.arm, v.to, si.arming, v.rung) === 'shadow') {
       if (run === null) {
         this.stallWarnOnce(id, `shadow-${v.arm}-${v.rung}-${v.key}`, `ccrc-server: stall-watch shadow ${v.arm} r${v.rung} ${id} (run-less) key ${v.key}`);
-        return;
+        return 'applied';
       }
       const obs = store.recordStallObservation(run.id, stallDetail('shadow', v.arm, v.rung, v.key), now);
       if (obs.recorded) console.warn(`ccrc-server: stall-watch shadow ${v.arm} r${v.rung} run ${run.id} ${id}`);
-      return;
+      return 'applied';
     }
     const detail = stallDetail('live', v.arm, v.rung, v.key);
     if (v.to === 'worker') {
       const text = stallSessionMail(si, v, now);
-      queueStallNotice(store, run, { detail, at: now, toId: id, kind: 'status', subject: text.subject, body: text.body });
-      return;
+      const q = queueStallNotice(store, run, { detail, at: now, toId: id, kind: 'status', subject: text.subject, body: text.body, recipient: 'sessionId' });
+      return q.queued ? 'applied' : 'refused';
     }
     if (v.to === 'coordinator') {
       const text = stallSessionMail(si, v, now);
-      queueStallNotice(store, run, { detail, at: now, toId: v.coordinatorId, kind: 'status', subject: text.subject, body: text.body });
-      return;
+      const q = queueStallNotice(store, run, { detail, at: now, toId: v.coordinatorId, kind: 'status', subject: text.subject, body: text.body, recipient: 'claimedBy' });
+      return q.queued ? 'applied' : 'refused';
     }
     const route = stallPushRoute(v, id, run === null ? null : run.id);
     if (run !== null) {
       const obs = store.recordStallObservation(run.id, detail, now);
-      if (!obs.recorded) return;
+      if (!obs.recorded) return 'applied';
       const text = pushText(v);
       this.pushOne({
         kind: route.kind, sessionId: id, project, title: text.title, body: text.body,
         runId: run.id, tag: route.tag, recordAlways: true,
       }, this.activeProjects);
-      return;
+      return 'applied';
     }
-    if (this.stallLatch.has(route.tag)) return;
+    if (this.stallLatch.has(route.tag)) return 'applied';
     this.stallLatch.set(route.tag, id);
     const text = pushText(v);
     this.pushOne({
       kind: route.kind, sessionId: id, project, title: text.title, body: text.body,
       tag: route.tag, recordAlways: true,
     }, this.activeProjects);
+    return 'applied';
   }
 
   /**
@@ -8465,7 +8497,7 @@ export class FleetWatcher {
    *
    * ONLY THEN `sendPrompt`, with its whole proof discipline — echo verified,
    * a draft stashed and restored, `dialog-open` refused — inside the session's own
-   * `KeyedQueue` slot, injecting `renderMailNudge(d.toId)` — a tiny, single-
+   * `KeyedQueue` slot, injecting `renderMailNudge(d.toId)` — a single-
    * line, ID-AGNOSTIC reference (robust-mail-delivery spec §1), NEVER
    * `d.envelope` — with `resumeIfOwn: true` (F3 / bug #21, fix-round): a box
    * already holding this session's own un-submitted nudge (a prior sweep's
@@ -8484,10 +8516,9 @@ export class FleetWatcher {
    * stash gives it back too (D-6010). A draft is therefore no reason to wait:
    * there is no `draft-present` back-off and no "unsent text" sender notice on
    * this lane. The two stash refusals (`stash-failed`, `stash-occupied`) are
-   * gates that back off and park like `dialog-open`. `clearMailResidue` IS passed, but
-   * only once this delivery has provably been attempted before (spec §2.2) —
-   * see the send site's own comment — and it can never clear a human draft
-   * either (`isMailResidue`'s own docstring, `inject/send.ts`).
+   * gates that back off and park like `dialog-open`. A paste chip or a
+   * ```ccrc-mail fence in the box is a draft like any other (wave 266): a person
+   * can paste a chip, so it is stashed and given back, never cleared by its shape.
    * `ownStrandedClear` IS passed too (Task 407), and it is the one clear this
    * lane makes on PROOF rather than on shape: `CoordStore.strandedClear` is a
    * durable `clear-refused:enter-ignored` run event saying this system typed
@@ -9254,11 +9285,18 @@ export class FleetWatcher {
         // The REFERENCE NUDGE (robust-mail-delivery spec §1), not `d.envelope`
         // — the lane no longer types the whole stored envelope into the pane.
         // `renderMailNudge` is a pure, ID-AGNOSTIC function of `d.toId` alone
-        // (never called with the delivery id): a single-line, ~40-byte
-        // reference that cannot wrap, cannot verify-fail on size and cannot
-        // collapse to a paste chip. The body/ack instructions still live in
-        // the stored envelope, unrendered here, served verbatim over
-        // `GET /api/mail/:id` for the worker to fetch.
+        // (never called with the delivery id): a single-line reference to the
+        // stored envelope, never the envelope itself. MEASURED size: 639
+        // characters plus 2 per character of the session id, so it stays at or
+        // under Claude Code's 800-character collapse floor up to an 80-character
+        // id and first exceeds it at 81 (`mail-prompt-forms.test.ts` pins the
+        // floor). Above that crossing the box can show the lane's OWN chip,
+        // which the in-call chip proof (`ownPasteChip`) submits; a chip left
+        // from before is a draft, never cleared: after an `enter-ignored` park
+        // the park probe below first holds it (the box is not the nudge and has
+        // not changed), and once the box changes it is stashed and given back. The
+        // body/ack instructions still live in the stored envelope, unrendered
+        // here, served verbatim over `GET /api/mail/:id` for the worker to fetch.
         //
         // `resumeIfOwn: true` (F3 / bug #21): if a PRIOR sweep's Enter for
         // this session's nudge was lost, the box now holds our own
@@ -9268,16 +9306,11 @@ export class FleetWatcher {
         // no per-delivery identity, resuming it is always correct regardless
         // of which due row this sweep is actually attempting.
         //
-        // `clearMailResidue: prior` (spec §2.2): safe to clear ONLY when this
-        // delivery has provably been attempted before (a failed send on
-        // record, or a prior successful delivery now replaying) — the new
-        // lane never types a multi-line payload, so a paste-chip or
-        // ```ccrc-mail fence in the box of a delivery that has NEVER been
-        // attempted is far likelier a human's own paste than our residue, and
-        // is left untouched. `isMailResidue` itself also never matches human
-        // text (send.ts's own docstring) — this is belt AND suspenders, not
-        // either alone.
-        const prior = d.attempts > 0 || d.deliveredAt !== null;
+        // A paste chip or a ```ccrc-mail fence already in the box is a draft like
+        // any other (wave 266): `onDraft: 'stash'` below holds it around the
+        // nudge and gives it back. Nothing here reads whether this delivery was
+        // attempted before: no attempt count makes a chip ours, so none opens a
+        // clear.
         // An operator message's nudge types its own fixed line and resumes only that line (`mailNudgeOf`, the private store's
         // mail branch); every other mail is the id-agnostic line above, as before.
         const origin = store.mailOrigin(d.mailId);
@@ -9301,7 +9334,7 @@ export class FleetWatcher {
         // so the licence covers the delivery that inherits the wedge and
         // nothing after it (review, W4c finding 1).
         //
-        // NOT an `isMailResidue` rung, and the difference is the whole gate:
+        // NOT a shape rung, and the difference is the whole gate:
         // `/clear` is four characters an operator plausibly types and leaves
         // sitting, so the TEXT proves nothing and a text-only recogniser
         // would have put this lane's C-u onto a human's own slash command.
@@ -9337,7 +9370,7 @@ export class FleetWatcher {
         // where the line wraps, and on a `--remote-control` pane, which never
         // renders it.
         const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now).line,
-          { onDraft: 'stash', ...nudge.rule, clearMailResidue: prior, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
+          { onDraft: 'stash', ...nudge.rule, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
             refuseIfTurnRunning: turn.via !== 'idle' });
         if (res.ok) {
           this.mailCooldown.set(d.toId, now);
@@ -10211,6 +10244,10 @@ export class FleetWatcher {
             ...(ask.cause !== undefined ? { cause: ask.cause } : {}), ...(failing !== null && ask.word === 'red' ? { failing } : {}) }),
         });
         if (!q.queued && q.why === 'run-gone') gone = true;
+        // The coordinator was replaced between the read above and this write: nothing was mailed. Held, as a missing
+        // recipient is: nothing latched, the fast cadence, and the next pass reads the run again (the fold's unmailed rows
+        // are already written, so it mails the same edge once to the fresh coordinator).
+        if (!q.queued && q.why === 'recipient-changed') held = true;
       }
     }
     if (held) return true;
@@ -11478,6 +11515,8 @@ class DelegationLane {
    *  cadences, so never rows of `LANE_SCHEDULE` (recorded exceptions, D-8614; `delegation-clocks.test.ts` pins when each fires). */
   private lastUpkeepHour = -1;
   private lastCompactDay = -1;
+  /** D-9880: whether this process has read the applier's day file (once, at its first attempt). */
+  private compactDayRead = false;
   private cursorsPruned = 0;
   private warnedUnparseableCursors = false;
   private evidenceLoaded = false;
@@ -12225,18 +12264,31 @@ class DelegationLane {
     }
   }
 
-  /** D-7022: armed on landing; spend the UTC day before the queued attempt, including one that rejects. */
+  /** D-7022: armed on landing; spend the UTC day before the queued attempt, including one that rejects. D-9880: the spent day is also kept
+   *  in the applier's day file, and the first attempt of a process reads it, so a restart on a day already spent does not plan again. A day
+   *  file that cannot be read or written is warned and never stops an attempt: the cost of losing it is one more plan. */
   private async compact(pass: LanePass, durable: DelegationDurability): Promise<void> {
     const day = Math.floor(laneHourOf(pass.now) / (24 * DELEGATION_HOUR_MS));
     if (pass.signal.aborted || !durable.pruningEnabled() || day === this.lastCompactDay) return;
+    if (!this.compactDayRead) {
+      this.compactDayRead = true;
+      const kept = await durable.readCompactionDay();
+      if (kept.kind === 'unreadable') console.warn(`ccrc-server: delegation compaction day file unreadable (${kept.detail}); planning as if no day were spent`);
+      else if (kept.kind === 'day' && kept.day === day) { this.lastCompactDay = day; return; }
+      if (pass.signal.aborted) return;
+    }
     this.lastCompactDay = day;
+    try { await durable.recordCompactionDay(day); } catch (err) {
+      console.warn(`ccrc-server: delegation compaction day file not written: ${err instanceof Error ? err.message : String(err)}`);
+    }
     try {
       const out = await durable.compactJournal(pass.now, DELEGATION_RETENTION_FLOOR_MS);
       if (out.kind === 'compacted') {
         for (const [k, n] of [['cutRecords', out.plan.cutRecords], ['cutBytes', out.plan.cutBytes], ['carried', out.plan.carried.length],
           ['carriedBytes', out.plan.carriedBytes], ['eventsCut', out.eventsDeleted], ['rowsRetired', out.retired]] as const) this.size(pass, k, n);
         console.warn(delegationCompactionLine(out.plan, out));
-      } else if (out.plan !== null && out.reason !== 'not-ready') console.warn(delegationCompactionLine(out.plan, out));
+      } else if (out.kind === 'bounded') console.warn(delegationCompactionBoundLine(out.reason, out.bound));
+      else if (out.plan !== null && out.reason !== 'not-ready') console.warn(delegationCompactionLine(out.plan, out));
     } catch (err) { console.warn(`ccrc-server: delegation compaction failed: ${err instanceof Error ? err.message : String(err)}`); }
   }
 

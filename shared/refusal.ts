@@ -199,6 +199,9 @@ export const LEDGER_ROUTE_REFUSALS = {
   // row an open switch item already names (`switch-item-open`), and an actor the act's decider does not entrust
   // (`actor-not-entrusted`; only the account-gated operator today).
   laneAlready: 'lane-already', switchItemOpen: 'switch-item-open', actorNotEntrusted: 'actor-not-entrusted',
+  // "Decide this yourself" (programme console C2, spec 2026-12-15 §5.4 item 1): an O1, O2 or O4 item, a class this build cannot
+  // read, or a secret is the operator's to decide, so it is never sent back (`decideYourselfRefusal`, shared/ledgers.ts).
+  yoursToDecide: 'yours-to-decide',
 } as const;
 export type LedgerRouteRefusal = (typeof LEDGER_ROUTE_REFUSALS)[keyof typeof LEDGER_ROUTE_REFUSALS];
 
@@ -492,7 +495,12 @@ export type AskClassRefusal = keyof typeof ASK_CLASS_REFUSALS;
 /** The Flows doors' own word (Flows wave 2, D-9211): `DELETE /api/flows/:id` on a flow a programme pins, refused with
  *  "pinned by N programmes" and nothing deleted. CHOSEN, not measured: 409, a state that exists and is not this caller's to
  *  change. Its own word, not `conflict`, which the same doors answer for a document that breaks the flow rules. */
-export const FLOW_DOOR_REFUSALS = { 'flow-pinned': 409 } as const;
+export const FLOW_DOOR_REFUSALS = {
+  'flow-pinned': 409,
+  // Kit wave 19: a publish whose requirements the store cannot meet (a package it does not hold, holds from several sources or
+  // from an untrusted one). CHOSEN, not measured, as `flow-pinned`'s: 409, a state that exists and is not this caller's to change.
+  'needs-packages': 409,
+} as const;
 export type FlowDoorRefusal = keyof typeof FLOW_DOOR_REFUSALS;
 
 /** The name pool's own words (delegated rulings PR 13; design 2026-12-02 section 6.1), each with its one status, spread into
@@ -944,6 +952,9 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   // Switch items (overlord wave 311): CHOSEN, not measured. 409 for the two raise refusals, as `lane-gated`: the row or the item
   // is there, in a state this raise does not fit; 403 for an actor the act does not entrust, as `sign-in-unarmed`.
   [LEDGER_ROUTE_REFUSALS.laneAlready]: 409, [LEDGER_ROUTE_REFUSALS.switchItemOpen]: 409,
+  // "Decide this yourself" (programme console C2): CHOSEN, not measured. 409 as `not-open`: the item is there, of a class this
+  // door does not act on.
+  [LEDGER_ROUTE_REFUSALS.yoursToDecide]: 409,
   [LEDGER_ROUTE_REFUSALS.actorNotEntrusted]: 403,
   // The Linear proxy (#1444, spec §6.8): CHOSEN, not measured — new words, the statuses the spec's table gives them. 400
   // for a body or query field the caller can fix; 404 for a team, a workspace or a name no slot or directory holds; 409

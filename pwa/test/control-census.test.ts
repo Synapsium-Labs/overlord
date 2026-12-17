@@ -152,12 +152,6 @@ const TWIN_FLOORS: Record<string, string> = {
   '.settings-bell-row .bell':
     'NotificationBell in SETTINGS, which has both floors. The fleet header copy '
     + 'is the one the `.bell` entry is about, and it is UNDER on main.',
-  '.ref-bar-doors > .bell':
-    "NotificationBell in REFINED'S DESK BAR, which has both floors (W2 Task S4b, D-5471). The fleet header copy, "
-    + 'still drawn on the phone and in Instrument, is the one the `.bell` entry is about.',
-  '.ins-bar-doors > .bell':
-    "NotificationBell in INSTRUMENT'S DESK BAR, which has both floors (desk-nav Task A, D-8100). The fleet header copy, "
-    + 'still drawn on the phone, is the one the `.bell` entry is about.',
 };
 
 /** Does the rule with exactly this selector declare the floor token? */
@@ -356,6 +350,10 @@ const CONTROLS: Record<string, string> = {
   'screens/StuckBand.tsx <button> stuck-head-toggle': 'TOKEN. A Stuck head\'s fold toggle (D-8074): `.stuck-head .stuck-head-toggle` declares the floor.',
   'screens/StuckBand.tsx <a> run-waiting-line': 'TOKEN. The "Waits behind a stuck run." link on a Waiting row (D-8074): `.run-row .run-waiting-line` declares the floor.',
   'screens/StuckBand.tsx <a> run-coordinator': 'TOKEN. A Waiting row\'s Open the coordinator link (D-8074): `.run-row .run-coordinator` declares the floor.',
+  'flows/FlowsScreen.tsx <a> (computed)':
+    'VARIANT buttonVariants. The Flows editor\'s Open Kit (Kit wave 19): the link under a flow\'s needs to the Kit page, where a source '
+    + 'is trusted: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, because '
+    + 'it navigates; it stands alone, so it is no in-sentence TextLink.',
   'screens/StuckBand.tsx <button> stuck-head-group': 'TOKEN. A Stuck head\'s group control (D-8074): `.stuck-head .stuck-head-group` declares the floor.',
   'screens/ProgrammeCard.tsx <a> programme-card-marker': 'TOKEN. A card\'s "needs you · N" link (D-8075): `.programme-card .programme-card-marker` declares the floor.',
   'screens/ProgrammeCard.tsx <a> programme-card-name': 'TOKEN. A programme\'s name, the door to its page, on a card and a Finished row (D-8075): `.programme-card .programme-card-name` and `.programme-finished-row .programme-card-name` declare the floor.',
@@ -442,10 +440,6 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The three link doors of a refused-close item (the runs rebuild, Task 27, D-8077): "Open the PR", "Open the '
     + 'worker" and "Open the coordinator": `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. Anchors, '
     + 'not buttons, because they navigate; each stands alone on the row, so none is an in-sentence TextLink.',
-  'ledgers/ProgrammeScreen.tsx <a> (computed)':
-    'VARIANT buttonVariants. The Goals page\'s "N waiting on you" link to the one Waiting on you list, filtered to the '
-    + 'programme (desktop-polish PL11, D-7986): `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this '
-    + 'census checks. An anchor, not a button, because it navigates; it stands alone, so it is no in-sentence TextLink.',
   'ledgers/ProgrammeHeader.tsx <a> (computed)':
     'VARIANT buttonVariants. The programme header\'s picker rows (desktop polish wave 234): each row links to that programme\'s '
     + 'page: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
@@ -465,6 +459,14 @@ const CONTROLS: Record<string, string> = {
   'ledgers/EpicBody.tsx <button> (computed)':
     'SELECTOR .wk-ticket-name. A ticket\'s name on the epic page when it opens the ticket\'s brief (programme console C5), as on the '
     + 'work map, wearing the same rule, which declares the floor.',
+  'ledgers/ProgrammeHistoryTab.tsx <a> (computed)':
+    'VARIANT buttonVariants. The History tab\'s rows (programme console C4): each event\'s line opens its object (a run, an epic, '
+    + 'an item, a call): `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
+    + 'because it navigates; it stands alone as the row\'s line, so it is no in-sentence TextLink.',
+  'ledgers/ProgrammeMailSection.tsx <a> (computed)':
+    'VARIANT buttonVariants. The Mail section\'s rows (programme console C4): each delivery\'s subject opens the Inbox: `GHOST_ANCHOR`, '
+    + 'the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, because it navigates; it stands '
+    + 'alone in its row, so it is no in-sentence TextLink.',
   'ledgers/RunsPanel.tsx <a> (computed)':
     'VARIANT buttonVariants. The Runs & claims tab\'s run rows (desktop polish wave 235): the row\'s run, the run a review reviews, '
     + 'its tickets\' epics and the run it waits on: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census '

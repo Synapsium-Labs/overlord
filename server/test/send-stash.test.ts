@@ -990,15 +990,16 @@ describe("onDraft: 'stash' (D-5911)", () => {
   });
 
   describe('precedence', () => {
-    it('`resumeIfOwn`, `clearMailResidue` and `ownStrandedClear` still win over `stash`', async () => {
+    it('`resumeIfOwn` and `ownStrandedClear` still win over `stash`; a fence is stashed', async () => {
       const own = fakeCc({ box: ['hello world'] });
       expect(await send(own, 'hello world', { ...STASH, resumeIfOwn: true })).toEqual({ ok: true });
       expect(own.keys).toEqual(['Enter']);
 
       const residue = fakeCc({ box: ['```ccrc-mail'] });
-      await send(residue, 'hi', { ...STASH, clearMailResidue: true });
-      expect(residue.keys[0]).toBe('C-u');
-      expect(residue.keys).not.toContain('C-s');
+      await send(residue, 'hi', { ...STASH });
+      // Desktop polish wave 266: nothing proves who typed the fence, so it is a person's draft, stashed and never cleared.
+      expect(residue.keys[0]).toBe('C-s');
+      expect(residue.keys).not.toContain('C-u');
 
       const stranded = fakeCc({ box: ['/clear'] });
       expect(await send(stranded, '/clear', { ...STASH, ownStrandedClear: true })).toEqual({ ok: true });

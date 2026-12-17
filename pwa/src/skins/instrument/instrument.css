@@ -39,8 +39,11 @@
      tall) is centred in a `--head-h` band from the pane's top, as a page's title is in its head row: the toggle, the door
      and every detail title share one line across the desk. Tokens only, so a touch screen at a desk (44 and 44) starts
      the row at the pane's top, as its title row does. */
+  .ins-frame .shell-nav {
+    --ins-band-inset: calc((var(--head-h) - var(--row-h)) / 2);
+  }
   .ins-frame .shell-nav .fleet {
-    padding-top: calc((var(--head-h) - var(--row-h)) / 2);
+    padding-top: var(--ins-band-inset);
     padding-inline: var(--gutter);
   }
   /* A banner on top of the column keeps the group gap above it, as the item route's stack has it (`.wl-banners`): the head
@@ -48,11 +51,17 @@
   .ins-frame .shell-nav .fleet:has(> .banner-slot:not([hidden]) > *, > .banner-more) {
     padding-top: var(--sp-3);
   }
-  /* Under the head row the first line is the scaffold's --sp-2 down, in both modes (wave 182, ruling 4): the first group or
-     the lag line in Status mode (the table's --sp-1 gap plus this margin; the lag line drops its own pad above), and the
-     bucket counts' line in Project mode, the class chooser at its start (desktop polish wave 227; it had a line of its own,
-     which padded itself to the same --sp-2). Pressing the switch moves nothing under the row. */
-  .ins-frame .shell-nav .ins-head-row + * { margin-block-start: calc(var(--sp-2) - var(--sp-1)); }
+  /* The first line sits --sp-2 under the head band, in both modes: the line every detail screen's first line is on (wave 263,
+     call 6037; the row is centred in the band, so the band's half-difference `--ins-band-inset` is added to the margin). It
+     is the first group or the lag line in Status mode (the table's --sp-1 gap plus this margin; the lag line drops its own
+     pad above), and the bucket counts' line in Project mode, the class chooser at its start (desktop polish wave 227; it had
+     a line of its own, which padded itself to the same --sp-2). Pressing the switch moves nothing under the row. Under a
+     banner there is no band to centre in, so the first line is --sp-2 under the row (the second rule, the same test as the
+     padding above). */
+  .ins-frame .shell-nav .ins-head-row + * { margin-block-start: calc(var(--sp-2) - var(--sp-1) + var(--ins-band-inset)); }
+  .ins-frame .shell-nav .fleet:has(> .banner-slot:not([hidden]) > *, > .banner-more) .ins-head-row + * {
+    margin-block-start: calc(var(--sp-2) - var(--sp-1));
+  }
   .ins-frame .shell-nav .ins-head-row + .ins-lag { padding-block-start: 0; }
   .ins-frame .shell-status {
     grid-column: 1 / -1;
@@ -162,8 +171,10 @@
   order: 2;
 }
 /* The current door: a 2px accent underline on its bottom edge, beside `aria-current="page"`, as the list column's chosen
-   tab is drawn (`.ins-tab[aria-selected='true']::after`). It takes no room, so choosing moves no door. */
-.ins-door[aria-current='page']::after {
+   tab is drawn (`.ins-tab[aria-selected='true']::after`). It takes no room, so choosing moves no door. The Machinery menu's
+   button is drawn so while the page is one of its rows (`data-here`, programme console C6): it is no page itself. */
+.ins-door[aria-current='page']::after,
+.ins-door[data-here]::after {
   content: '';
   position: absolute;
   inset: auto 0 0;
@@ -207,9 +218,9 @@
   align-items: center;
   gap: var(--sp-1);
 }
-/* The bell is the fleet head's own control, 28 square there; in the bar it is a finger's square like its neighbours, as in
-   Refined's bar (`.ref-bar-doors > .bell`). */
-.ins-bar-doors > .bell {
+/* The bell (the Waiting on you counter since programme console C2) is a finger's square in the bar like its neighbours, as in
+   Refined's bar (`.ref-bar-doors > .waiting-bell`). */
+.ins-bar-doors > .waiting-bell {
   display: inline-flex;
   align-items: center;
   justify-content: center;

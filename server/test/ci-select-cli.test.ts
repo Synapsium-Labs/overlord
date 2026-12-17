@@ -450,6 +450,33 @@ describe('select.mjs CLI — pull_request', () => {
     expect(daily.summary).toMatch(/lower bound[^\n]*600 s/);
   });
 
+  it('a quarantined file is packed as solo: it runs alone after its shard\'s Test step, so it costs its time at every worker (D-9878)', () => {
+    // Measured on #5108's runs: a quarantined file of 651 s was charged at most its plain time, and at the median
+    // once its time had left `testtimes`, and two server shards were cancelled at the 45-minute limit while it ran.
+    const { repo, mapFile } = buildMainFixture();
+    const times = path.join(mkTmp('ccrc-ci-select-times-'), 'times.json');
+    // 1,200 s of file time at 2 workers is one linuxFull shard (600 s); b alone at both workers is 1,200 s of load,
+    // so the plan is two shards, and b holds one of them by itself.
+    writeFileSync(times, JSON.stringify({ 'server/test/a.test.ts': 300_000, 'server/test/b.test.ts': 600_000, 'server/test/c.test.ts': 200_000, 'server/test/d.test.ts': 100_000 }));
+    const entry = { issue: '#1', added: '2999-12-20', expires: '2999-12-31', reason: 'a timing flake' };
+    const rows = (m: string): string[][] => (JSON.parse(m) as { include: Array<{ files: string }> }).include.map((r) => r.files.split(' ').sort());
+    const plain = runSelect(repo, { event: 'schedule', selection: 'enforce', mapFile, timesFile: times });
+    expect(rows(plain.outputs.server_matrix), 'with no list, nothing is solo').toEqual([['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts', 'test/d.test.ts']]);
+    writeFile(repo, '.github/ci/quarantine.json', JSON.stringify([
+      { ...entry, file: 'server/test/b.test.ts' },
+      { ...entry, file: 'server/test/c.test.ts', added: '2000-01-01', expires: '2000-01-10' },
+    ]));
+    const daily = runSelect(repo, { event: 'schedule', selection: 'enforce', mapFile, timesFile: times });
+    expect(daily.status, daily.stderr).toBe(0);
+    expect(rows(daily.outputs.server_matrix), 'b alone; the expired entry (c) packs as usual')
+      .toEqual([['test/b.test.ts'], ['test/a.test.ts', 'test/c.test.ts', 'test/d.test.ts']]);
+    // The macOS shards quarantine nothing, so their plan is the one with no list.
+    expect(daily.outputs.macos_matrix).toBe(plain.outputs.macos_matrix);
+    writeFile(repo, '.github/ci/quarantine.json', '{');
+    const torn = runSelect(repo, { event: 'schedule', selection: 'enforce', mapFile, timesFile: times });
+    expect(torn.status, 'a list that cannot be read is no plan, never a plan with nothing solo').not.toBe(0);
+  });
+
   it('--workers on a dispatch with a count the input does not offer fails the job, writing no matrix', () => {
     const { repo, mapFile } = buildMainFixture();
     const bad = runSelect(repo, { event: 'workflow_dispatch', inputMode: 'full', selection: 'enforce', mapFile, workers: '3' });

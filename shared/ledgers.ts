@@ -10,7 +10,7 @@
 // never compares states itself. The one rule the table cannot carry is the programme context: the
 // operator may dismiss only while the programme has no open run (spec D15), and `nextItemState` is
 // where that is decided.
-import { ACTIVE_RUN_STATES, OUTSTANDING_DELIVERY_STATES, TERMINAL_RUN_STATES, isStuckReason, shapeProgramSlug, type CallView, type MailDeliveryState, type Presence, type RunKind, type RunState, type StuckReason } from './api.js';
+import { ACTIVE_RUN_STATES, OUTSTANDING_DELIVERY_STATES, TERMINAL_RUN_STATES, isStuckReason, shapeProgramSlug, type CallView, type MailDeliveryState, type MailSummary, type Presence, type RunKind, type RunState, type StuckReason } from './api.js';
 import { type ParkedApprovalView } from './approval-park.js';
 import { isBuildLoginRefusal, type BuildLoginRefusal } from './claudeBuildTrust.js';
 import { DOC_SECTIONS, DOC_SECTION_SLUGS } from './docs.js';
@@ -58,14 +58,16 @@ const ITEM_ACTOR_MAP: Record<ItemActor, true> = { operator: true, coordinator: t
 export const ITEM_ACTORS = Object.keys(ITEM_ACTOR_MAP) as readonly ItemActor[];
 
 /** Spec Figure 2. The operator moves an item only by ticking it, or by dismissing it while its
- *  programme has no open run; every other move is the coordinator's. */
+ *  programme has no open run; every other move is the coordinator's. `also` opens one move to a second actor from its own
+ *  states: the operator's withdraw of an open item is "Decide this yourself" (programme console spec 2026-12-15 §5.4 item 1,
+ *  `decideYourselfRefusal`), recorded as a withdraw so every reader of the act reads it as one. */
 export const ITEM_TRANSITIONS: Readonly<Record<ItemAct, {
-  actor: ItemActor; from: readonly ItemState[]; to: ItemState;
+  actor: ItemActor; from: readonly ItemState[]; to: ItemState; also?: { actor: ItemActor; from: readonly ItemState[] };
 }>> = {
   tick: { actor: 'operator', from: ['open'], to: 'checking' },
   confirm: { actor: 'coordinator', from: ['checking'], to: 'done' },
   return: { actor: 'coordinator', from: ['checking'], to: 'open' },
-  withdraw: { actor: 'coordinator', from: ['open', 'checking'], to: 'withdrawn' },
+  withdraw: { actor: 'coordinator', from: ['open', 'checking'], to: 'withdrawn', also: { actor: 'operator', from: ['open'] } },
   dismiss: { actor: 'operator', from: ['open', 'checking'], to: 'dismissed' },
   // Spec §10: none of the three takes `programme-live`, because `nextItemState` asks that of `dismiss` alone.
   act: { actor: 'operator', from: ['open'], to: 'done' },
@@ -223,6 +225,20 @@ export function actionAdmits(action: ItemAction | null, act: ItemAct): boolean {
   return !(act === 'dismiss' && (action.verb === 'linear-drift' || action.verb === 'end-programme'
     || action.verb === 'linear-map' || action.verb === 'linear-report'));
 }
+/** The classes "Decide this yourself" is never offered on (programme console spec 2026-12-15 §5.4 item 1): O1, O2 and O4, whose
+ *  texts are `shared/overlord.ts`'s. `unknown`, a class this build cannot read, may be one of them, so it is refused with them. */
+const OPERATOR_ONLY_CLASSES: readonly string[] = ['O1', 'O2', 'O4', 'unknown'];
+/** Why an item may not be sent back to its coordinator to decide, or null when it may: the one rule, which the console asks
+ *  before it offers the act and the door asks before it acts. `not-open`: the item is not open, or it carries an action (its own
+ *  controls answer it). `yours-to-decide`: an O1, O2 or O4 item, a class this build cannot read, or a secret (O4 by its kind). An
+ *  unclassed item, or one raised before the class column, is offered: the operator reads it before the tap. */
+export function decideYourselfRefusal(
+  item: { readonly state: ItemState; readonly kind: ItemKind; readonly action?: ItemAction | null; readonly operatorClass?: string | null },
+): 'not-open' | 'yours-to-decide' | null {
+  if (item.state !== 'open' || (item.action ?? null) !== null) return 'not-open';
+  if (item.kind === 'secret' || OPERATOR_ONLY_CLASSES.includes(item.operatorClass ?? '')) return 'yours-to-decide';
+  return null;
+}
 /** Reads a stored action column; null when it is not an `ItemAction`. The one reader of the column's JSON. */
 export function parseItemAction(text: string): ItemAction | null {
   let v: unknown;
@@ -329,11 +345,13 @@ export type ItemMove =
 export function nextItemState(
   state: ItemState, act: ItemAct, actor: ItemActor, ctx: { programmeHasOpenRun: boolean },
 ): ItemMove {
-  const row = ITEM_TRANSITIONS[act];
+  const table = ITEM_TRANSITIONS[act];
+  // The clause that names this actor: the row's `also`, else the row itself (programme console C2).
+  const row = table.also?.actor === actor ? table.also : table;
   if (!row.from.includes(state)) return { ok: false, why: 'not-open' };
   if (row.actor !== actor) return { ok: false, why: 'wrong-actor' };
   if (act === 'dismiss' && ctx.programmeHasOpenRun) return { ok: false, why: 'programme-live' };
-  return { ok: true, to: row.to };
+  return { ok: true, to: table.to };
 }
 
 /** How long a server item's subject stays quiet after its last item closed (D-9770): 24 hours, the start lane's own window. */
@@ -559,6 +577,20 @@ export interface GoalsRead {
   bigCalls: CallView[];
 }
 
+/** How far back the asks measure reaches (programme console spec 2026-12-15 §5.4 item 3): the last 7 days. */
+export const ASKS_WINDOW_MS = 7 * 86_400_000;
+/** The most calls of each class the Decisions read answers, newest first (programme console C3). */
+export const DECISIONS_CALLS_PER_CLASS = 50;
+
+/** The asks measure (spec §5.4 item 3; decided by `server/src/coord/asksMeasure.ts#asksMeasureOf`, the one reader): over the
+ *  programme's items the operator was shown, raised at or after `since`, how many were `raised`, how many the operator
+ *  `answered`, how many the operator `sentBack` with "Decide this yourself", and how many were `withdrawn` unanswered. */
+export interface AsksMeasure { since: number; raised: number; answered: number; sentBack: number; withdrawn: number }
+
+/** What the Decisions tab reads of one programme (`GET /api/programmes/:slug/decisions`, programme console C3): its coordinator
+ *  calls of every class, newest first, at most `DECISIONS_CALLS_PER_CLASS` of each class, and the asks measure. */
+export interface DecisionsRead { program: string; calls: CallView[]; asks: AsksMeasure }
+
 export interface WaitingView {
   items: ItemView[];
   cleared: ItemView[];
@@ -754,6 +786,17 @@ export interface StoredSecretsAnswer {
   readonly ok: true;
   readonly program: string;
   readonly slots: readonly StoredSecret[];
+}
+/** The newest deliveries of a programme's mail the console's read answers (programme console C4). CHOSEN: a folded section's
+ *  worth; older mail is the Inbox's. */
+export const PROGRAMME_MAIL_LIMIT = 40;
+/** What the programme's mail read (`GET /api/programmes/:slug/mail`, programme console C4) answers: the newest
+ *  `PROGRAMME_MAIL_LIMIT` deliveries of mail naming one of the programme's runs, every state, newest first, as the
+ *  `MailSummary` rows the wire defines. NO body: a row opens the Inbox. */
+export interface ProgrammeMailAnswer {
+  readonly ok: true;
+  readonly program: string;
+  readonly mail: readonly MailSummary[];
 }
 /** What the Remove door (`DELETE /api/programmes/:slug/secrets/:slot`) answers on success: the slot it removed, and nothing of
  *  its value. */

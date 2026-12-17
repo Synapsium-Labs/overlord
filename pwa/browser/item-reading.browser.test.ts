@@ -22,6 +22,13 @@ const MIN = 60_000;
 const COMMAND = 'ccrc doctor --json | grep -c "fail"\nccrc version';
 const HUGE = `echo ${'x'.repeat(1800)}`;
 const IMAGE_HOST = 'images.example.test';
+/** Wave 261: a recommended why's fenced block, with a language and (as `FENCE_PLAIN`) without one. */
+const FENCE = 'Run this first:\n\n```bash\nnpm test\n```\n\nThen land it.';
+const FENCE_PLAIN = 'Run this first:\n\n```\nnpm test\n```\n\nThen land it.';
+/** Fix round 1 of wave 261: a fenced block of two lines. */
+const FENCE_TWO_LINES = '```bash\nnpm ci\nnpm test\n```';
+/** The words a code block's bar draws: its language label (as it is drawn, and as the text reads) and its Copy button. */
+const BAR_WORDS = ['bash', 'BASH', 'text', 'TEXT', 'Copy', 'Copy code'];
 
 const session = (id: string, role: string): object => ({
   id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: `/w/project-a/${id}`,
@@ -70,6 +77,22 @@ const ITEMS = [
   // Wave 200 (review 4219 F12): a map item whose migration cannot be read (no answer is routed for it, so the read is `{}`):
   // the route draws its "could not be read" note in its list wrapper, as it draws the saved line.
   base(5, { title: 'Approve the map for project-a', how: [], action: { verb: 'linear-map', migrationId: 9 },
+    history: [{ at: NOW - 30 * MIN, act: 'raise', note: null }] }),
+  // Wave 261: a decide item whose recommended why holds a worded link and a fenced block. Item 6's fence names a language
+  // (`bash`), item 7's names none (its bar says the plain-text word).
+  base(6, { kind: 'decide', title: 'Choose how the sync step treats a box that is *behind*', how: [],
+    options: ['Wait for the box to update', 'Skip the box and mark the run `partial`', 'Stop the run'], recommended: 0,
+    recommendedWhy: `Read [the runbook](https://runbooks.example.com/x) first.\n\n${FENCE}`,
+    history: [{ at: NOW - 30 * MIN, act: 'raise', note: null }] }),
+  base(7, { kind: 'decide', title: 'Choose how the sync step treats a box that is *behind*', how: [],
+    options: ['Wait for the box to update', 'Skip the box and mark the run `partial`', 'Stop the run'], recommended: 0,
+    recommendedWhy: `Read [the runbook](https://runbooks.example.com/x) first.\n\n${FENCE_PLAIN}`,
+    history: [{ at: NOW - 30 * MIN, act: 'raise', note: null }] }),
+  // Fix round 1 of wave 261: a recommended why whose fence holds two lines (item 8), so a twin that drew only the first line
+  // would show in Chrome's description.
+  base(8, { kind: 'decide', title: 'Choose how the sync step treats a box that is *behind*', how: [],
+    options: ['Wait for the box to update', 'Skip the box and mark the run `partial`', 'Stop the run'], recommended: 0,
+    recommendedWhy: `Run this first:\n\n${FENCE_TWO_LINES}\n\nThen land it.`,
     history: [{ at: NOW - 30 * MIN, act: 'raise', note: null }] }),
 ];
 const WAITING = { items: ITEMS, cleared: [], goals: [] };
@@ -370,6 +393,158 @@ describe.each([REFINED, INSTRUMENT] as const)('fix round 2, in %s', (skin) => {
       expect(await page.getByRole('link', { name: 'the runbook for the test box update', exact: true }).count()).toBe(1);
       expect(await sideways(page), 'sideways scroll').toBe(0);
       expect(errors).toEqual([]);
+    } finally { await ctx.close(); }
+  });
+});
+
+// Wave 261: the choices of a decide item are described by the recommended why, and Chrome's accessibility tree is the measure.
+// The description must read the why's words and the block's code, never the block's bar (its language label and its Copy
+// button), and the visible why itself must stay what the reader sees, found once and with its link and button in the tree once.
+interface AxNode {
+  nodeId: string; ignored: boolean; role?: { value: string }; name?: { value: string }; description?: { value: string };
+  backendDOMNodeId?: number;
+}
+interface DomNode { backendNodeId: number; children?: DomNode[] }
+const EXPECTED_DESCRIPTION = 'Read the runbook (runbooks.example.com) first. Run this first: npm test Then land it.';
+
+async function axTree(page: Page): Promise<AxNode[]> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    return ((await cdp.send('Accessibility.getFullAXTree')) as unknown as { nodes: AxNode[] }).nodes;
+  } finally { await cdp.detach(); }
+}
+/** The backend node ids of an element and everything under it, read over CDP. */
+async function backendIdsUnder(page: Page, id: string): Promise<number[]> {
+  const selector = await page.evaluate((v) => `#${CSS.escape(v)}`, id);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = (await cdp.send('DOM.getDocument', { depth: 0 })) as unknown as { root: { nodeId: number } };
+    const { nodeId } = (await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })) as unknown as { nodeId: number };
+    if (nodeId === 0) return [];
+    const { node } = (await cdp.send('DOM.describeNode', { nodeId, depth: -1 })) as unknown as { node: DomNode };
+    const out: number[] = [];
+    const walk = (n: DomNode): void => { out.push(n.backendNodeId); for (const c of n.children ?? []) walk(c); };
+    walk(node);
+    return out;
+  } finally { await cdp.detach(); }
+}
+
+describe.each([REFINED, INSTRUMENT] as const)('wave 261, in %s', (skin) => {
+  for (const [id, language] of [[6, 'BASH'], [7, 'TEXT']] as const) {
+    describe(`item ${id} (${language} bar)`, () => {
+      it('wave 261: the choices\' description is the why\'s words and the block\'s code, with none of the bar\'s words', async () => {
+        const { ctx, page } = await open(skin, 1440, id, false);
+        try {
+          const nodes = await axTree(page);
+          const groups = nodes.filter((n) => !n.ignored && n.role?.value === 'group' && n.name?.value === 'Your decision');
+          expect(groups.length, 'one unignored group named "Your decision" (its legend and text nodes are not the group)').toBe(1);
+          const description = groups[0]!.description?.value ?? '';
+          expect(description, `the description Chrome computes (${JSON.stringify(description)})`).toBe(EXPECTED_DESCRIPTION);
+          for (const word of BAR_WORDS) {
+            expect(description.includes(word), `the description holds the bar word ${JSON.stringify(word)}: ${JSON.stringify(description)}`).toBe(false);
+          }
+        } finally { await ctx.close(); }
+      });
+
+      it('wave 261: the radios are named by their options, the recommended one saying so, then "Your own answer"', async () => {
+        const { ctx, page } = await open(skin, 1440, id, false);
+        try {
+          const nodes = await axTree(page);
+          const names = nodes.filter((n) => !n.ignored && n.role?.value === 'radio').map((n) => n.name?.value ?? '');
+          expect(names).toEqual(['Wait for the box to update Recommended', 'Skip the box and mark the run partial', 'Stop the run', 'Your own answer']);
+        } finally { await ctx.close(); }
+      });
+
+      it('wave 261: the description\'s twin is hidden and not in the accessibility tree', async () => {
+        const { ctx, page } = await open(skin, 1440, id, false);
+        try {
+          const twin = await page.evaluate(() => {
+            const describedBy = document.querySelector('.wi-act fieldset')?.getAttribute('aria-describedby') ?? null;
+            const el = describedBy === null ? null : document.getElementById(describedBy);
+            return { describedBy, found: el !== null, hidden: el?.getAttribute('hidden') ?? null, display: el === null ? null : getComputedStyle(el).display };
+          });
+          expect(twin.describedBy, 'the group names a description').not.toBeNull();
+          expect(twin.found, `the described element exists: ${JSON.stringify(twin)}`).toBe(true);
+          expect(twin.hidden, `the twin carries the hidden attribute: ${JSON.stringify(twin)}`).toBe('');
+          expect(twin.display, `the twin's computed display: ${JSON.stringify(twin)}`).toBe('none');
+          const backend = new Set(await backendIdsUnder(page, twin.describedBy!));
+          expect(backend.size, 'the twin\'s subtree resolves to backend nodes').toBeGreaterThan(0);
+          const nodes = await axTree(page);
+          const inTree = nodes.filter((n) => !n.ignored && n.backendDOMNodeId !== undefined && backend.has(n.backendDOMNodeId))
+            .map((n) => `${n.role?.value ?? ''}:${n.name?.value ?? ''}`);
+          expect(inTree, 'unignored accessibility nodes under the twin').toEqual([]);
+        } finally { await ctx.close(); }
+      });
+
+      it('wave 261: the tree holds one Copy code button and one runbook link', async () => {
+        const { ctx, page } = await open(skin, 1440, id, false);
+        try {
+          const nodes = await axTree(page);
+          const live = nodes.filter((n) => !n.ignored);
+          expect(live.filter((n) => n.role?.value === 'button' && n.name?.value === 'Copy code').length, 'unignored buttons named "Copy code"').toBe(1);
+          expect(live.filter((n) => n.role?.value === 'link' && n.name?.value === 'the runbook').length, 'unignored links named "the runbook"').toBe(1);
+        } finally { await ctx.close(); }
+      });
+
+      it('wave 261: Tab from the visible link to a radio never lands inside the hidden twin', async () => {
+        const { ctx, page } = await open(skin, 1440, id, false);
+        try {
+          await page.locator('.wi-why-rec').getByRole('link', { name: 'the runbook', exact: true }).focus();
+          let reached = false;
+          for (let step = 0; step < 20 && !reached; step += 1) {
+            await page.keyboard.press('Tab');
+            const at = await page.evaluate(() => {
+              const active = document.activeElement;
+              const describedBy = document.querySelector('.wi-act fieldset')?.getAttribute('aria-describedby') ?? null;
+              const twin = describedBy === null ? null : document.getElementById(describedBy);
+              return {
+                radio: active instanceof HTMLInputElement && active.type === 'radio',
+                twinHidden: twin !== null && twin.hasAttribute('hidden'),
+                inTwin: twin !== null && active !== null && twin.contains(active),
+                active: active === null ? null : `${active.tagName.toLowerCase()}.${active.className}`,
+              };
+            });
+            expect(at.twinHidden, `step ${step + 1}: the described element carries hidden (${JSON.stringify(at)})`).toBe(true);
+            expect(at.inTwin, `step ${step + 1}: focus is inside the twin (${JSON.stringify(at)})`).toBe(false);
+            reached = at.radio;
+          }
+          expect(reached, 'Tab reaches a radio within 20 presses').toBe(true);
+        } finally { await ctx.close(); }
+      });
+
+      it('wave 261: "land it" is found once on the page', async () => {
+        const { ctx, page } = await open(skin, 1440, id, false);
+        try {
+          const found = await page.evaluate(() => {
+            const find = (window as unknown as { find: (s: string, c: boolean, b: boolean, w: boolean) => boolean }).find;
+            getSelection()?.removeAllRanges();
+            let n = 0;
+            while (n < 5 && find.call(window, 'land it', false, false, false)) n += 1;
+            return n;
+          });
+          expect(found, 'matches of "land it" found from the top of the page').toBe(1);
+        } finally { await ctx.close(); }
+      });
+    });
+  }
+});
+
+// Fix round 1 of wave 261 (review run 6207): a fence of two lines keeps both, in order, in the description Chrome computes.
+// Measured in Chrome: the fence's line break reads as one space, as the prose's does.
+const EXPECTED_TWO_LINES = 'Run this first: npm ci npm test Then land it.';
+
+describe.each([REFINED, INSTRUMENT] as const)('fix round 261-1, in %s', (skin) => {
+  it('fix round 261-1: a two-line fence is described with both lines, in order, and none of the bar\'s words', async () => {
+    const { ctx, page } = await open(skin, 1440, 8, false);
+    try {
+      const nodes = await axTree(page);
+      const groups = nodes.filter((n) => !n.ignored && n.role?.value === 'group' && n.name?.value === 'Your decision');
+      expect(groups.length, 'one unignored group named "Your decision"').toBe(1);
+      const description = groups[0]!.description?.value ?? '';
+      expect(description, `the description Chrome computes (${JSON.stringify(description)})`).toBe(EXPECTED_TWO_LINES);
+      for (const word of BAR_WORDS) {
+        expect(description.includes(word), `the description holds the bar word ${JSON.stringify(word)}: ${JSON.stringify(description)}`).toBe(false);
+      }
     } finally { await ctx.close(); }
   });
 });

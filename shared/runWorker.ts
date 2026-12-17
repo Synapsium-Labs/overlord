@@ -13,12 +13,13 @@ export interface RunWorkerTurn {
   readonly endedAt: number | null;
 }
 
-/** Programme console C5: the stall rung that escalated a run to the operator, and when it was recorded. */
+/** Programme console C5: the stall rung that raised the watch's last alarm on a run's worker, and when it was recorded. */
 export interface RunStallEscalation { readonly arm: StallArm; readonly rung: 1 | 2 | 3; readonly at: number }
 
 export interface RunStallEscalationField {
-  /** Programme console C5: the stall watch escalated this run to the operator at its arm's last rung, and nothing has moved on
-   *  the run since (`server/src/coord/stallEscalation.ts`). Absent means not escalated, or not measured (before the first sweep,
+  /** Programme console C5: the stall watch raised its arm's last alarm that this run's worker is not moving, and nothing has
+   *  moved on the run since (`server/src/coord/stallEscalation.ts#STALL_FALLBACK_RUNG`; D-9877 added frozen, dead and failed,
+   *  which reach the coordinator or the operator). Absent means not escalated, or not measured (before the first sweep,
    *  the watch disabled, the last move unread): both offer the operator nothing, so they are one answer. Read it ONLY through
    *  `fallbackActsOf` and `workerStateOf` (`pwa/src/ledgers/liveChipWords.ts`). */
   stallEscalation?: RunStallEscalation;

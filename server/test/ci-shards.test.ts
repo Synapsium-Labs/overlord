@@ -24,6 +24,8 @@ import {
   serverProfile,
   shardLowerBound,
 } from '../../.github/ci/shards.mjs';
+import { activeQuarantine, quarantinedFiles } from '../../.github/ci/quarantine.mjs';
+import { activeQuarantine as retryActiveQuarantine } from '../../.github/ci/retry.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
@@ -575,4 +577,55 @@ describe('a nested vitest run checks only what it started (D-6112)', () => {
       }
     }
   }, 60_000);
+});
+
+// D-9878: a quarantined file runs alone after its shard's Test step, so a plan charges it `duration · workers` (its
+// wall time, in the load units of files that share the workers). Charged plainly, the 651 s file of #5108's runs held
+// its shard 325 s past its plan; at the median (its time was not kept) 648 s past, and two shards were cancelled.
+describe('planShards: a solo (quarantined) file costs its time on every worker (D-9878)', () => {
+  const profile = { targetMs: 600_000, min: 1, max: 24, workers: 2, defaultMs: 5000 };
+  const durations = { q: 600_000, a: 300_000, c: 200_000, d: 100_000 };
+  const files = ['a', 'c', 'd', 'q'];
+
+  it('a solo file holds a shard by itself where it would otherwise share one, and the shard count counts it twice', () => {
+    expect(planShards(files, durations, profile).map((s) => s.files)).toEqual([['q', 'a', 'c', 'd']]);
+    expect(planShards(files, durations, profile, { solo: new Set(['q']) }).map((s) => s.files)).toEqual([['q'], ['a', 'c', 'd']]);
+  });
+
+  it('every shard\'s planned wall time (load over workers, a solo file\'s whole time) stays within one file of the others', () => {
+    // The measured case: a selected plan capped at twelve shards of shared files, and the 651 s quarantined file.
+    const many = Array.from({ length: 600 }, (_, i) => `f${i}`);
+    const times: Record<string, number> = Object.fromEntries(many.map((f, i) => [f, 10_000 + (i % 4) * 10_000]));
+    times.q = 651_000;
+    const { workers } = PROFILES.linux;
+    const spread = (plan: ReturnType<typeof planShards>): number => {
+      const wall = plan.map((s) => s.files.reduce((t, f) => t + (f === 'q' ? times[f]! : times[f]! / workers), 0));
+      return Math.max(...wall) - Math.min(...wall);
+    };
+    const solo = planShards([...many, 'q'], times, PROFILES.linux, { solo: new Set(['q']) });
+    expect(solo).toHaveLength(PROFILES.linux.max);
+    expect(spread(solo), 'within the longest shared file over the workers').toBeLessThanOrEqual(40_000 / workers);
+    // Packed plainly, the shard that runs it alone runs about half its time past the others.
+    expect(spread(planShards([...many, 'q'], times, PROFILES.linux))).toBeGreaterThan(300_000);
+  });
+
+  it('a solo file with no recorded time costs the median at every worker; the hash-shard fallback is unchanged', () => {
+    const plan = planShards(['a', 'b', 'q'], { a: 100_000, b: 100_000 }, { ...profile, targetMs: 100_000 }, { solo: new Set(['q']) });
+    expect(plan.map((s) => s.files)).toEqual([['q'], ['a', 'b']]);
+    expect(planShards(files, null, profile, { solo: new Set(['q']) })).toEqual(planShards(files, null, profile));
+  });
+
+  it('quarantine.mjs is the one reader: retry.mjs decides with the same rule, and a tree with no list quarantines nothing', () => {
+    expect(retryActiveQuarantine).toBe(activeQuarantine);
+    const e = { file: 'server/test/x.test.ts', expires: '2026-12-17' };
+    expect(activeQuarantine([e], '2026-12-17')).toEqual([e]);
+    expect(activeQuarantine([e], '2026-12-18')).toEqual([]);
+    const dir = mkTmp('ccrc-ci-qread-');
+    expect(quarantinedFiles(dir)).toEqual(new Set());
+    mkdirSync(path.join(dir, '.github', 'ci'), { recursive: true });
+    writeFileSync(path.join(dir, '.github', 'ci', 'quarantine.json'), JSON.stringify([e, { ...e, file: 'server/test/y.test.ts', expires: '2026-12-01' }]));
+    expect(quarantinedFiles(dir, '2026-12-10')).toEqual(new Set(['server/test/x.test.ts']));
+    writeFileSync(path.join(dir, '.github', 'ci', 'quarantine.json'), '{}');
+    expect(() => quarantinedFiles(dir, '2026-12-10')).toThrow(/not a JSON array/);
+  });
 });

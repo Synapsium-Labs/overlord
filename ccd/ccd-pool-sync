@@ -110,8 +110,11 @@ tmp="$REG/.pool-epoch.$$.tmp"
 # The products projection (Projects P2): its name once, a variable so the account document's filename scans count that alone.
 PRODUCTS_NAME=product-pools
 ptmp="$REG/.$PRODUCTS_NAME.$$.tmp"
-trap 'rm -f -- "$body_tmp" "$tmp" "$ptmp"' EXIT
-rm -f -- "$body_tmp" "$tmp" "$ptmp"
+# The project membership file (Ruling 4), the sibling of the products projection: its name once, as above.
+REPOS_NAME=product-repos
+rtmp="$REG/.$REPOS_NAME.$$.tmp"
+trap 'rm -f -- "$body_tmp" "$tmp" "$ptmp" "$rtmp"' EXIT
+rm -f -- "$body_tmp" "$tmp" "$ptmp" "$rtmp"
 # `-K -` reads the header from stdin: never argv, never environ.
 status="$(printf 'header = "x-ccrc-mail-token: %s"\n' "$tok" \
   | curl -sS -K - -o "$body_tmp" -w '%{http_code}' --max-filesize 1048576 \
@@ -469,5 +472,53 @@ if [ "$prc" -eq 0 ]; then
   else rm -f -- "$ptmp"; say "WARN: could not install the products projection — $REG/$PRODUCTS_NAME is UNCHANGED"; fi
 elif [ "$prc" -ne 3 ]; then
   say "WARN: the products in the answer are not renderable — $REG/$PRODUCTS_NAME is UNCHANGED; sessions with a project place by their repository's pool once it lapses"
+fi
+
+# THE PROJECT MEMBERSHIP FILE (Ruling 4), from the same answer, after the products projection and independent of it: which
+# repositories each project holds, for ccd's `_product_repos_member` (ccd/lib/pool-set.sh), in a file of its own so the
+# products projection above keeps its bytes. Its grammar:
+#   epoch <n> / issued <n> / lease <n> / product <id> ... / repo <id> <repository> ... / end
+# It names EVERY project of the answer (`product <id>`), so a reader tells "this project holds nothing" from "this file does
+# not say". Written on every accepted answer, whether or not the epoch moved: a membership change does not move it. A row
+# whose `repositories` is absent or not a list of strings, or a document over 65535 bytes, leaves the file as it was (it
+# lapses at its lease and its readers then say unmeasured); a repository off ccd's grammar, or a repeat, is skipped. An
+# answer with no `products` writes nothing here.
+rrendered=$(LC_ALL=C.UTF-8 python3 -c '
+import json, re, sys
+PID = re.compile(r"^[1-9][0-9]{0,15}$")
+REPO = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+try:
+    d = json.loads(sys.stdin.buffer.read(1048577))
+    if "products" not in d: sys.exit(3)
+    prods = d["products"]
+    if not isinstance(prods, dict): raise ValueError("products must be an object")
+    lines = ["epoch %d" % d["epoch"], "issued %d" % d["issuedAt"], "lease %d" % d["leaseUntil"]]
+    for k in sorted(prods, key=lambda x: (len(x), x)):
+        if not PID.fullmatch(k): raise ValueError("product id %r" % k[:40])
+        row = prods[k]
+        if not isinstance(row, dict): raise ValueError("product %s must be an object" % k)
+        repos = row.get("repositories")
+        if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
+            raise ValueError("product %s repositories must be a list of strings" % k)
+        lines.append("product %s" % k)
+        seen = set()
+        for r in repos:
+            if REPO.fullmatch(r) and r not in seen:
+                seen.add(r)
+                lines.append("repo %s %s" % (k, r))
+    lines.append("end")
+    doc = "\n".join(lines) + "\n"
+    if len(doc.encode("utf-8")) >= 65536: raise ValueError("the membership document is over 65535 bytes")
+    sys.stdout.write(doc)
+except SystemExit: raise
+except Exception as ex:
+    sys.stderr.write(str(ex)[:200] + "\n"); sys.exit(1)
+' < "$body_tmp"); rrc=$?
+if [ "$rrc" -eq 0 ]; then
+  if printf '%s\n' "$rrendered" 2>/dev/null > "$rtmp" && { [ -L "$REG/$REPOS_NAME" ] || [ ! -d "$REG/$REPOS_NAME" ]; } \
+    && python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$rtmp" "$REG/$REPOS_NAME"; then :
+  else rm -f -- "$rtmp"; say "WARN: could not install the project membership file — $REG/$REPOS_NAME is UNCHANGED"; fi
+elif [ "$rrc" -ne 3 ]; then
+  say "WARN: the repositories in the answer are not renderable — $REG/$REPOS_NAME is UNCHANGED; sessions place by their project's pool, with a note, once it lapses"
 fi
 exit 0

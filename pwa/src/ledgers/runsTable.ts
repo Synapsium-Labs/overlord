@@ -7,14 +7,13 @@
 // close first, their reviews nested the same way; the fold starts open only when no run is live.
 //
 // EACH ROW'S FACTS, each from its one existing reader, or absent with the reason. No read carries a run's ticket (it is joined
-// from the plan read: each ticket's current run and last failed run, `runTicketsOf`), a live branch tip (the hand-off commit is drawn, and called that), or, for a closed run, its items, rounds
+// from the plan read: each ticket's run history, `runTicketsOf`), a live branch tip (the hand-off commit is drawn, and called that), or, for a closed run, its items, rounds
 // or hand-off commit (`find` is a slim read): those say so in their title rather than reading as zero.
 import type { RunHit, RunSignals, RunSummary, SuiteWord } from '../../../shared/api';
 import type { WorkMapView } from '../../../shared/plan';
-import { closeWords } from '../fleet/closeWords';
 import { reviewCapOf } from '../fleet/reviewCapWords';
 import {
-  RUN_WORD, crossingNote, itemTallyLabel, itemTallyTitle, runItems, runKindChip, runLastMove, runState, runStateWord, runWaitLine,
+  RUN_WORD, crossingNote, endedBySomeone, itemTallyLabel, itemTallyTitle, runItems, runKindChip, runLastMove, runState, runStateWord, runWaitLine,
   type CrossingNote,
 } from '../fleet/runWords';
 import {
@@ -22,6 +21,7 @@ import {
 } from './runsClaimsWords';
 import { toneOf, type Tone } from './stateTone';
 import { heldViewOf, type WorkMapRead } from './workRead';
+import { runHistoryOf } from './workTree';
 
 /** A row's run: a live one as the runs frame has it, or a closed one as `find` answered it. */
 export type TableRun = { readonly live: true; readonly run: RunSummary } | { readonly live: false; readonly run: RunHit };
@@ -66,13 +66,17 @@ export function runsTableOf(open: readonly RunSummary[], closed: readonly RunHit
 /** One ticket a run worked, and its epic when the plan names one. */
 export interface RunTicket { readonly key: string; readonly epic: string | null }
 
-/** The plan read's run-to-ticket join (no read carries a run's ticket): each run to the tickets whose current run or last
- *  failed run it is, in plan order, each once. The no-plan fallback's rows are runs, not tickets, so it joins nothing. */
+/** The plan read's run-to-ticket join (no read carries a run's ticket): each run to the tickets whose run history holds it (the
+ *  whole history, not the newest pills the Work map draws) or whose current run it is, in plan order, each once; a server that
+ *  sends no history is joined by each ticket's current run and last failed run. The no-plan fallback's rows are runs, not
+ *  tickets, so it joins nothing. */
 export function ticketsByRun(view: WorkMapView | null): ReadonlyMap<number, readonly RunTicket[]> {
   const out = new Map<number, RunTicket[]>();
   if (view === null || view.source === 'runs') return out;
   for (const item of view.items) {
-    for (const runId of new Set([item.runId, item.lastFailedRunId])) {
+    const history = runHistoryOf(item);
+    const ids = history === null ? [item.runId, item.lastFailedRunId] : [...history.map((r) => r.runId), item.runId];
+    for (const runId of new Set(ids)) {
       if (runId === null) continue;
       const list = out.get(runId) ?? [];
       if (!list.some((t) => t.key === item.key)) list.push({ key: item.key, epic: item.epic?.key ?? null });
@@ -150,11 +154,12 @@ const CLOSED_ABSENT: Cell = { text: ABSENT, title: CLOSED_ABSENT_TITLE };
  *  a reviewed run waiting on its coordinator warning; otherwise its state's own tone. */
 function stateOf(row: TableRun): { word: string; tone: Tone } {
   if (!row.live) {
-    const closed = closeWords(row.run);
-    return closed === null ? { word: RUN_WORD[runState(row.run)], tone: toneOf(runState(row.run)) } : { word: closed, tone: 'neutral' };
+    // `runStateWord` leads with `closeWords`, so for an ended run it is the close words.
+    if (endedBySomeone(row.run)) return { word: runStateWord(row.run), tone: 'neutral' };
+    return { word: RUN_WORD[runState(row.run)], tone: toneOf(runState(row.run)) };
   }
   const word = runStateWord(row.run);
-  if (closeWords(row.run) !== null) return { word, tone: 'neutral' };
+  if (endedBySomeone(row.run)) return { word, tone: 'neutral' };
   if (word === 'stuck') return { word, tone: toneOf('stuck') };
   if (word === 'reviewed') return { word, tone: toneOf('awaiting-review') };
   return { word, tone: toneOf(runState(row.run)) };

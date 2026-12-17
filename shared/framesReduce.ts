@@ -30,16 +30,46 @@ export const FRAMES_DECORATION: readonly string[] = Object.freeze([
 ]);
 const DECOR = new Set(FRAMES_DECORATION);
 
-/** A row's three spans by code point: the decoration it starts with, its content, the decoration it ends with. Exported
- *  for the shape rule's other-row class (`framesShape.ts`, wave 198), which reads a row's edges by this one rule. */
-export function spans(row: string): { readonly lead: string; readonly content: string; readonly tail: string } {
+/** The heavy vertical bar (U+2503): the one spelling of it in this module. A card may be drawn with it. */
+const HEAVY_BAR = '┃';
+
+/** The double vertical bar (U+2551): the one spelling of it in this module. A card may be drawn with it too (review run
+ *  6225's F2, desktop polish wave 267). */
+const DOUBLE_BAR = '║';
+
+/** THE JOIN DECORATION: the decoration list, the heavy bar and the double bar. It is the set that readings of a break
+ *  strip (`joinSpans`): the wrapped-shape reading's chains, the wrap rule's stripped reading, the two straddle tests'
+ *  next-row reading, `pathTail`, `endsInToken` and the masker's reading of the row breaks; the card arm reads each bar
+ *  off the decoration list by its own set (`cardWrapsInto`). Everything else reads the decoration list. It is a second
+ *  list beside it on purpose: the decoration list decides which rows are OURS (rule 2) and where the shape rule's
+ *  other-row class reads a row's edges (`spans`, exported), and a heavy or double bar on that list would make a row of
+ *  our text between two such bars ours, kept byte for byte, where today the later rules read it. A card drawn with
+ *  either bar needs its border stripped for a shape across its break to be read, and that is all this set is for. Each
+ *  of its readers but the masker's (new in wave 267) also reads a row by the decoration list. With the double bar added,
+ *  a row's join reading differs from main's only where the double bar stands in a run of decoration at its end. */
+export const FRAMES_JOIN_DECORATION: readonly string[] = Object.freeze([...FRAMES_DECORATION, HEAVY_BAR, DOUBLE_BAR]);
+const JOIN_DECOR = new Set(FRAMES_JOIN_DECORATION);
+
+type RowSpans = { readonly lead: string; readonly content: string; readonly tail: string };
+
+/** A row's three spans by code point, the decoration being `decor`: what it starts with, its content, what it ends with. */
+function spansBy(row: string, decor: ReadonlySet<string>): RowSpans {
   const cps = Array.from(row);
   let a = 0;
-  while (a < cps.length && DECOR.has(cps[a]!)) a++;
+  while (a < cps.length && decor.has(cps[a]!)) a++;
   let b = cps.length;
-  while (b > a && DECOR.has(cps[b - 1]!)) b--;
+  while (b > a && decor.has(cps[b - 1]!)) b--;
   return { lead: cps.slice(0, a).join(''), content: cps.slice(a, b).join(''), tail: cps.slice(b).join('') };
 }
+
+/** A row's three spans by code point: the decoration it starts with, its content, the decoration it ends with. Exported
+ *  for the shape rule's other-row class (`framesShape.ts`, wave 198), which reads a row's edges by this one rule. */
+export function spans(row: string): RowSpans {
+  return spansBy(row, DECOR);
+}
+
+/** A row's three spans with the heavy bar a decoration too: what the wrapped-shape reading joins a chain by. */
+const joinSpans = (row: string): RowSpans => spansBy(row, JOIN_DECOR);
 
 /** RULE 2: a row is ours when, SGR removed and the decoration stripped from its two ends, what is left is not empty and,
  *  squashed, is a run of one of `ours` (squashed). One foreign character anywhere and it is not. A wrapped turn's
@@ -75,9 +105,30 @@ export function statusRowOf(plainRows: readonly string[]): number | 'refused' {
   return at;
 }
 
+/** THE PATH TAIL (review 4448's N2, desktop polish wave 267): the component after the slash of a cut-short head, as a
+ *  pattern source, repeated. It is a FIXED class, built from `\uXXXX` members (four hex digits each, so a member that is a
+ *  bracket, a backslash, a caret or a hyphen cannot corrupt it) and asked of no engine (review 4161's A4): an ASCII word
+ *  character, `.` or `-`, or any code point above U+007F except
+ *  - the non-ASCII white space (U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF);
+ *  - the non-ASCII members of the join decoration list, read from `FRAMES_JOIN_DECORATION` and never copied here;
+ *  - U+2500 to U+259F, the rules and box drawing;
+ *  - the two guillemets the tokens are drawn with (U+2039, U+203A).
+ *  So a letter of any script, a code point no table assigns yet included, is a component, and a rule row, a border or a
+ *  token never is. The class has no `u` flag, so every member must lie in the BMP: an astral member would exclude one
+ *  surrogate half and not the code point (a case asserts that of every join decoration member). A component that starts
+ *  with an ASCII character other than a word character, `.` or `-` (`@`, `+`, `$`, `#` …) is not read (a stated
+ *  residual). */
+const NON_ASCII_JOIN_MEMBERS = FRAMES_JOIN_DECORATION.filter((c) => c.codePointAt(0)! > 0x7f)
+  .map((c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`).join('');
+const PATH_TAIL = String.raw`(?:[\w.-]|[^\u0000-\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\u2500-\u259f\u2039\u203a`
+  + NON_ASCII_JOIN_MEMBERS + String.raw`])*`;
+
 /** RULE 4: a path-like run, whole or cut short (the owner's condition 2). It is two or more components around `/`, a
- *  leading `/` before two components, or an ellipsis or a home mark followed by `/`. */
-export const PATH_LIKE = /(?:[\w.-]+\/){2,}|(?:\/[\w.-]+){2,}|(?:…|\.\.\.|~)\//;
+ *  leading `/` before two components, or an ellipsis or a home mark followed by `/` and the component after it, if any
+ *  (`PATH_TAIL`). The tail only lengthens a match from a start that already matched, so every reader that asks whether
+ *  a row matches answers as before; the one reader that asks where a match ENDS, the straddle, now sees a cut-short head
+ *  reach across a break into the next row's first component. No `u` flag. */
+export const PATH_LIKE = new RegExp(String.raw`(?:[\w.-]+\/){2,}|(?:\/[\w.-]+){2,}|(?:…|\.\.\.|~)\/` + PATH_TAIL);
 
 /** RULE 5: a model's name, as a word, case-insensitive (the stand-in's own model name included). The classes are
  *  `shared/models.ts`'s `CLASSES`, never a second list of them. */
@@ -151,8 +202,8 @@ export const holdsPrivate = (text: string, privates: readonly string[]): boolean
 const replacesPrivate = (text: string, privates: readonly string[]): boolean => heldIn(text, privates, false);
 
 /** A row less the decoration at its end, and a row less the decoration at its start. */
-const lessTail = (row: string): string => { const s = spans(row); return s.lead + s.content; };
-const lessLead = (row: string): string => { const s = spans(row); return s.content + s.tail; };
+const lessTail = (row: string, spansOf: (row: string) => RowSpans = spans): string => { const s = spansOf(row); return s.lead + s.content; };
+const lessLead = (row: string, spansOf: (row: string) => RowSpans = spans): string => { const s = spansOf(row); return s.content + s.tail; };
 
 /** THE WRAP RULE, on the box (review 4069's F2): a private string whose head ends one row and whose tail starts the next,
  *  at any split point, read on the rows as drawn and again with the decoration at the break stripped, so padding or a
@@ -176,25 +227,32 @@ const lessLead = (row: string): string => { const s = spans(row); return s.conte
  *  the squashed head. A string of three characters or fewer, squashed, is not read so: it keeps the whole-word rule on the
  *  readings above (`bo` is not read in `therob` then `otruns`). The length is the SQUASHED one, so a string of four or
  *  more as written and three or fewer squashed (`Al B`), wrapped at its space, is kept (review 4225's A2). This reading
- *  only refuses. */
+ *  only refuses.
+ *
+ *  THE HEAVY BAR (wave 258): the stripped reading is made twice, with the decoration list and with that list and the heavy
+ *  bar (`joinSpans`), so a string wrapped inside a card drawn with the heavy bar, or across a middle row of bars only, is
+ *  read through. The stop at an empty or border-only row keeps main's reading. */
 function privateFrom(rows: readonly string[], i: number, privates: readonly string[]): boolean {
   const longest = Math.max(...privates.map((p) => p.length));
-  for (const strip of [false, true]) {
+  // THREE STRIP MODES: none, the decoration list (`spans`) and that list with the heavy bar (`joinSpans`), so the bar of a
+  // card drawn with it is stripped from a break too, beside the reading main has always made.
+  for (const stripWith of [null, spans, joinSpans] as const) {
     for (const bare of [false, true]) {
       for (const sq of [false, true]) {
         const read = (s: string): string => { const t = bare ? lessMarks(s) : s; return sq ? squash(t) : t; };
         const ps = (bare ? privates.map(lessMarks) : privates).map((p) => (sq ? squash(p) : p))
           .filter((p) => p !== '' && (!sq || Array.from(p).length > FRAMES_SHORT_PRIVATE_MAX));
-        const head = read(strip ? lessTail(rows[i]!) : rows[i]!);
+        const head = read(stripWith ? lessTail(rows[i]!, stripWith) : rows[i]!);
         let joined = head;
         for (let j = i + 1; j < rows.length; j++) {
-          const upTo = joined + read(strip ? lessLead(rows[j]!) : rows[j]!);
+          const upTo = joined + read(stripWith ? lessLead(rows[j]!, stripWith) : rows[j]!);
           for (const p of ps) if (privateAt(upTo, p).some((k) => k < head.length && k + p.length > head.length)) return true;
           // R3: never read through an empty or border-only row. After the check above, so that row is read once (review
           // 4225's O3, a case); at the end of this body instead it would answer the same, since `joined` is read only by
           // the next pass (the task note's 11.2).
+          // The stop reads main's content in every mode, so a heavy middle row of bars only does not end it earlier than main.
           if (spans(rows[j]!).content === '') break;
-          joined += read(strip ? spans(rows[j]!).content : rows[j]!);
+          joined += read(stripWith ? stripWith(rows[j]!).content : rows[j]!);
           if (joined.length - head.length >= longest) break;
         }
       }
@@ -206,8 +264,10 @@ function privateFrom(rows: readonly string[], i: number, privates: readonly stri
 /** The first run of a row's content (after its leading decoration and any further leading whitespace), and whether it
  *  reads as the tail of a path: it holds a `/`. The whitespace skip is review 4168's F1: a content that begins with a
  *  Unicode space off the decoration list (U+3000, U+2000 to U+200A, U+202F, U+205F, U+1680) read as no run at all, so a
- *  path after it was kept. Those spaces stay off the decoration list, so the straddle test still sees U+3000 first. */
-const pathTail = (row: string): boolean => (/^\s*(\S+)/u.exec(spans(row).content)?.[1] ?? '').includes('/');
+ *  path after it was kept. Those spaces stay off the decoration list, so the straddle test still sees U+3000 first.
+ *  Read both ways (wave 258): with the decoration list and with the heavy bar a decoration too, since stripping the bar
+ *  can change which run is first (a heavy bar, a space, then `/x`), and either holding a `/` is a path's tail. */
+const pathTail = (row: string): boolean => [spans, joinSpans].some((spansOf) => (/^\s*(\S+)/u.exec(spansOf(row).content)?.[1] ?? '').includes('/'));
 
 /** THE ONE-CELL TABLE (review 4109's R1, the coordinator's rulings 1 and 2 on wave 195, and on review 4133's F2): every
  *  code point the Unicode Character Database file EastAsianWidth-17.0.0.txt lists as N (neutral), Na (narrow), H
@@ -446,23 +506,33 @@ function firstCells(content: string): number {
   return frameCellWidth(cps[0]);
 }
 
-/** THE ONE READER OF THE NEXT ROW (the coordinator's ruling on review 4133's F1): its content after the leading
- *  decoration (`spans`), which both the straddle test and the tail are read from, so the two cannot disagree. */
+/** THE READER OF THE NEXT ROW AS MAIN READS IT (the coordinator's ruling on review 4133's F1): its content after the
+ *  leading decoration (`spans`). `pathOffTheEdge`'s tail and full-row arm and the token-row arm's slash test read it alone;
+ *  the two straddle tests read it beside the join reading (`nextRowContents`, wave 258). The join content is a substring
+ *  of this one, so a `/` found in it is found here too: `pathOffTheEdge`'s full-row arm (which refuses any `/`) and the
+ *  token-row arm's slash test answer the same either way, which is why those two readers are not read both ways. */
 const nextRowContent = (next: string): string => spans(next).content;
+
+/** The next row's content read both ways, for the two straddle tests only (wave 258): main's (`nextRowContent`) and the
+ *  one with the heavy bar a decoration too, duplicates dropped. A wide character behind a heavy bar is a straddle, as it
+ *  is behind the light one. `pathOffTheEdge` and the token-row arm's slash test keep reading `nextRowContent` alone: the
+ *  join content is a substring of main's, so a `/` found in it is found in main's too. */
+const nextRowContents = (next: string): string[] => [...new Set([nextRowContent(next), joinSpans(next).content])];
 
 /** Whether a row's text runs to its last column (review 4086's F-B, review 4109's R1): measured in screen cells AFTER its
  *  trailing spaces are dropped, its last character is neither the decoration nor a rule's `─`, and it either fills the
- *  pane's width, or it ends ONE CELL SHORT and the next row's content (after its leading decoration, the one reader)
- *  begins with a two-cell character. That is a STRADDLE: a wide character that does not fit in the last cell is wrapped
- *  whole to the next row, and the last cell is left blank, which a read of the pane may give as a trailing space or as
- *  nothing (ruling 3). Measured on the row as drawn, a row that keeps that blank cell as a space would read as full but
- *  ending in a space, and the rule would keep the path it continues: the wrong direction. */
+ *  pane's width, or it ends ONE CELL SHORT and the next row's content (after its leading decoration, read both ways by
+ *  `nextRowContents`: as `nextRowContent` reads it, and with the heavy bar stripped too, the straddle test's one reader of
+ *  the next row) begins with a two-cell character. That is a STRADDLE: a wide character that does not fit in the last
+ *  cell is wrapped whole to the next row, and the last cell is left blank, which a read of the pane may give as a
+ *  trailing space or as nothing (ruling 3). Measured on the row as drawn, a row that keeps that blank cell as a space
+ *  would read as full but ending in a space, and the rule would keep the path it continues: the wrong direction. */
 export function runsToTheEdge(row: string, next: string, pane: FramesPane): boolean {
   const cps = Array.from(row.replace(/\s+$/u, ''));
   const last = cps[cps.length - 1];
   if (last === undefined || DECOR.has(last) || last === '─') return false;
   const cells = cellsOf(cps);
-  return cells >= pane.cols || (cells === pane.cols - 1 && firstCells(nextRowContent(next)) === 2);
+  return cells >= pane.cols || (cells === pane.cols - 1 && nextRowContents(next).some((c) => firstCells(c) === 2));
 }
 
 /** THE FULL-WIDTH RULE, on both hosts (review 4069's F2): a token holding a `/` that runs to a full-width row's last
@@ -488,7 +558,8 @@ function pathOffTheEdge(a: string, b: string, pane: FramesPane): boolean {
  *  drawn, SGR removed and its trailing spaces KEPT (trimmed, every token row would read short): its last code point is
  *  not a decoration character other than the two spaces (a border closes the row), and its width in screen cells is at
  *  least the pane's, or one cell short with the next row's first character two cells (the straddle, as `runsToTheEdge`
- *  reads it). A row whose source had trailing spaces drawn out to the edge reads as at the edge too: that only refuses,
+ *  reads it: the next row's content both ways, `nextRowContents`). Its last-character test keeps main's reading
+ *  (`DECOR`). A row whose source had trailing spaces drawn out to the edge reads as at the edge too: that only refuses,
  *  and the recorded cost is 0 of 147. */
 const SPACES = new Set([' ', String.fromCodePoint(0xa0)]);
 function tokenRowAtTheEdge(a: string, b: string, pane: FramesPane): boolean {
@@ -496,7 +567,7 @@ function tokenRowAtTheEdge(a: string, b: string, pane: FramesPane): boolean {
   const last = cps[cps.length - 1];
   if (last === undefined || (DECOR.has(last) && !SPACES.has(last))) return false;
   const cells = cellsOf(cps);
-  return cells >= pane.cols || (cells === pane.cols - 1 && firstCells(nextRowContent(b)) === 2);
+  return cells >= pane.cols || (cells === pane.cols - 1 && nextRowContents(b).some((c) => firstCells(c) === 2));
 }
 
 /** Each token less its opening quote (what follows a `‹`), and less its closing quote (what precedes a `›`). */
@@ -526,7 +597,7 @@ function cutToken(plain: string): boolean {
   }
   return false;
 }
-const endsInToken = (row: string): boolean => TOKENS.some((t) => lessTail(row).endsWith(t));
+const endsInToken = (row: string): boolean => [spans, joinSpans].some((spansOf) => TOKENS.some((t) => lessTail(row, spansOf).endsWith(t)));
 
 /** A row with its content replaced by `token`, padded with spaces to the content's width, its two decoration spans kept,
  *  its SGR gone with its content: every row keeps its width on screen, both measured in screen cells (review 4109's F5),
@@ -541,9 +612,10 @@ function replaced(plainRow: string, token: string): string | null {
 
 /** RULE 9's private shapes, on rows not ours, after reduction: an absolute path under a home or a mount, a home-relative
  *  path, an email, an IPv4 address other than loopback, a dotted host name with a public suffix, and a run of 32 or more
- *  hex characters (an id or a token). */
+ *  hex characters (an id or a token). The home-head shape takes the component after `/home/` (`PATH_TAIL`, as `PATH_LIKE`
+ *  does after its cut-short heads), so the straddle sees it cross a break; whether a row matches is as before. */
 export const PRIVATE_SHAPES: readonly RegExp[] = Object.freeze([
-  /\/(?:home|Users|root|mnt)(?:\/|\b)/, /~\//, /[\w.+-]+@[\w-]+\.[\w.-]+/,
+  new RegExp(String.raw`\/(?:home|Users|root|mnt)(?:\/` + PATH_TAIL + String.raw`|\b)`), /~\//, /[\w.+-]+@[\w-]+\.[\w.-]+/,
   /\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b/,
   /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|ai|app|cloud|ts\.net|duckdns\.org)\b/i,
   /[0-9a-f]{32,}/i,
@@ -556,9 +628,17 @@ export const PRIVATE_SHAPES: readonly RegExp[] = Object.freeze([
  *  - THE CARD ARM: the row is a card row whose content runs to its closing border (its end decoration is the border
  *    alone or one space and the border), and the next row opens with the border too. A card of several columns (a
  *    border inside the content) is not chained by this arm: its next row's text belongs to each column, not to the row,
- *    and a wrap inside one of its cells is kept (a stated limit). A border off the decoration list (U+2503, say) is not a
- *    border to `spans`, so such a card is chained only by the edge arm, and a wrap inside it is kept too (review 4225's
- *    A8, carried).
+ *    and a wrap inside one of its cells is kept (a stated limit). The border is the light bar (U+2502), the heavy bar
+ *    (U+2503) or the double bar (U+2551, review run 6225's F2), a card drawn with the heavy or the double bar on both
+ *    its rows being read by the same conditions with that bar as the border. The heavy and double bars are borders for
+ *    these readings only (`cardWrapsInto`, `joinSpans`), never a decoration of the list rule 2 reads. A row whose content
+ *    ends ONE CELL SHORT of its card's padding space, the next row opening with a two-cell character, is chained too
+ *    (review run 6225's F1): the wide character did not fit, as the edge arm reads it at the pane's edge. An arm reads
+ *    the first row's two borders and the next row's lead only, never the next row's closing border: a first row of one
+ *    weight on one side and another on the other is chained by no arm (a stated limit), and a next row closed with
+ *    another weight than its first row's is chained, so refused more, the safe direction. A card whose two rows are of
+ *    two weights (a light card row over a heavy one, or the reverse) is chained by no arm (a stated limit, review run
+ *    6225's F4). A heavy or double card as wide as the pane is chained by the edge arm, not by this one (a stated limit).
  *  A CHAIN is a run of rows each of which but the last continues into the next, so a shape across three rows or more is
  *  one chain. Each chain is read joined two ways, the decoration at the breaks stripped (a next row's indent, its card
  *  border): with nothing at each break, and with one space, since a word wrap takes out the space it breaks at (the two-
@@ -568,11 +648,33 @@ export const PRIVATE_SHAPES: readonly RegExp[] = Object.freeze([
  *  The card end is one ASCII space and the border: a card whose content is followed by a no-break space before its border
  *  (U+00A0 is decoration to `spans`) is not chained by the card arm, and a wrap inside it is kept (a stated limit). */
 type WrapChain = readonly string[];
-const CARD_END = /^ ?│$/;
+/** Whether a card row's end decoration closes its content at the border `bar`: the border alone, or one space and the
+ *  border; or, ONE CELL SHORT (review run 6225's F1), two spaces and the border when the next row's content (`next`)
+ *  opens with a two-cell character: a wide character that did not fit in the card's last cell was wrapped whole and
+ *  left that cell blank, as the edge arm reads a row one cell short of the pane (`runsToTheEdge`). */
+const cardEnds = (tail: string, bar: string, next: string): boolean =>
+  tail === bar || tail === ` ${bar}` || (tail === `  ${bar}` && firstCells(next) === 2);
+/** The card weights drawn with a bar off the decoration list, each read by the decoration list and its own bar, and the
+ *  bars its rows' content may not hold. The heavy arm is read as main read it (the decoration list and the heavy bar,
+ *  never the double bar, so a heavy card whose content ends in a double bar is chained as on main). The double arm's
+ *  content may hold none of the three bars. */
+const CARD_WEIGHTS: readonly { readonly bar: string; readonly decor: ReadonlySet<string>; readonly notIn: readonly string[] }[] = [
+  { bar: HEAVY_BAR, decor: new Set([...FRAMES_DECORATION, HEAVY_BAR]), notIn: [HEAVY_BAR, '│'] },
+  { bar: DOUBLE_BAR, decor: new Set([...FRAMES_DECORATION, DOUBLE_BAR]), notIn: [DOUBLE_BAR, HEAVY_BAR, '│'] },
+];
 function cardWrapsInto(a: string, b: string): boolean {
   const [sa, sb] = [spans(a), spans(b)];
-  return sa.lead.includes('│') && CARD_END.test(sa.tail) && sb.lead.includes('│')
-    && !sa.content.includes('│') && !sb.content.includes('│');
+  if (sa.lead.includes('│') && cardEnds(sa.tail, '│', sb.content) && sb.lead.includes('│')
+    && !sa.content.includes('│') && !sb.content.includes('│')) return true;
+  // The heavy and double arms: the same conditions, that bar the border, read by the decoration list and that bar.
+  // Neither row's content holds the bars `notIn` names, so a card of several columns is not chained, nor is one whose
+  // first row is of one weight on one side and another on the other; the next row's closing border is not read, so a
+  // next row of another weight there is chained.
+  return CARD_WEIGHTS.some(({ bar, decor, notIn }) => {
+    const [ja, jb] = [spansBy(a, decor), spansBy(b, decor)];
+    return ja.lead.includes(bar) && cardEnds(ja.tail, bar, jb.content) && jb.lead.includes(bar)
+      && ![ja.content, jb.content].some((c) => notIn.some((x) => c.includes(x)));
+  });
 }
 const wrapsInto = (a: string, b: string, pane: FramesPane): boolean => runsToTheEdge(a, b, pane) || cardWrapsInto(a, b);
 /** Each chain's first and last row, by index. */
@@ -588,11 +690,16 @@ function wrapRuns(rows: readonly string[], pane: FramesPane): (readonly [number,
   return out;
 }
 const wrapChains = (rows: readonly string[], pane: FramesPane): WrapChain[] => wrapRuns(rows, pane).map(([i, k]) => rows.slice(i, k + 1));
-/** A run of rows read joined, the decoration at its breaks stripped: with nothing and with one space at each break. */
+/** A run of rows read joined, the decoration at its breaks stripped: with nothing and with one space at each break. Each
+ *  reading is made twice, by the decoration list and by the join decoration (the heavy bar a border too), and a reading
+ *  the two share is answered once. */
 function joinedReadings(rows: readonly string[]): string[] {
   const last = rows.length - 1;
-  const pieces = rows.map((r, j) => { const s = spans(r); return j === 0 ? s.lead + s.content : j === last ? s.content + s.tail : s.content; });
-  return [pieces.join(''), pieces.join(' ')];
+  const readings = (spansOf: (row: string) => RowSpans): string[] => {
+    const pieces = rows.map((r, j) => { const s = spansOf(r); return j === 0 ? s.lead + s.content : j === last ? s.content + s.tail : s.content; });
+    return [pieces.join(''), pieces.join(' ')];
+  };
+  return [...new Set([...readings(spans), ...readings(joinSpans)])];
 }
 /** Whether a check hits across a break of a chain. A row that hits the check on its own keeps its own rule (rules 5 and
  *  6 replace that row, rule 9 refuses), and joined with its neighbours it would hit every reading, so it is left out: the
@@ -650,6 +757,15 @@ export const credentialShaped = (text: string): boolean => CREDENTIAL_RES.some((
  *  the prose frames `main` keeps in all, the first push's refusals and its head-and-tail test included; the blanket test's
  *  own price was not measured alone (review 4448's W6).
  *
+ *  THE PATH TAIL (review 4448's N2, wave 267): `PATH_LIKE`'s cut-short alternative and the home-head private shape end
+ *  with the component after their slash (`PATH_TAIL`), so a head ending a card row at its border (`~/`, `…/`, `.../`,
+ *  `/home/`) is read into the next row's first component. A match from a start that already matches only gets longer, so
+ *  every reader that asks yes or no (rule 4 and rule 7's leak test per row, rule 9 over the joined rows not ours, the
+ *  reduced-row chains) answers as before, and only this reader moves. It moves in one more shape: the edge arm's
+ *  full-width rule is skipped when the next row is ours, so a replaced row ending in `~/` at the edge over a row of ours is
+ *  now refused. The tail is a fixed class that asks no engine; a component that starts with an ASCII character other than
+ *  a word character, `.` or `-` (`@`, `+`, `$`, `#` …) is not read (a stated residual).
+ *
  *  The engine's preferred match at each start is read, which for these shapes (greedy, their alternatives with distinct
  *  heads) is the longest. It runs inside the reducer, before the box checks its own result, so a frame that check would
  *  refuse `not-a-frame` (a token row padded too wide) is refused with the straddle's word instead (review 4430's F10). */
@@ -671,11 +787,13 @@ function withContext(re: RegExp): RegExp {
   return re;
 }
 const straddleOf = (re: RegExp): RegExp => stickyOf(withContext(re));
+/** The masker's shapes as `straddleOf` reads them: the straddle's masked check and `maskerAcrossRows` read these. */
+const CREDENTIAL_STRADDLE: readonly RegExp[] = CREDENTIAL_RES.map(straddleOf);
 const STRADDLE_CHECKS: readonly { readonly res: readonly RegExp[]; readonly refusal: FramesRefusal }[] = [
   { res: PRIVATE_SHAPES.map(straddleOf), refusal: 'private-shape' },
   { res: [straddleOf(MODEL_WORD)], refusal: 'private-shape' },
   { res: [straddleOf(ACCOUNT_WORD)], refusal: 'private-shape' },
-  { res: CREDENTIAL_RES.map(straddleOf), refusal: 'masked' },
+  { res: CREDENTIAL_STRADDLE, refusal: 'masked' },
   { res: [straddleOf(PATH_LIKE)], refusal: 'private-shape' },
 ];
 /** Whether a check's match in a drawn chain takes characters from a replaced row and a stored row (`token`: which rows of
@@ -684,12 +802,12 @@ function straddlesTheChain(rows: readonly string[], token: readonly boolean[], r
   const last = rows.length - 1;
   // Whether rows `r` to the chain's end hold both kinds: a match starting in a row where they do not cannot mix them.
   const canMix = rows.map((_, r) => token.slice(r).includes(true) && token.slice(r).includes(false));
-  for (const bare of [false, true]) {
+  for (const spansOf of [spans, joinSpans]) for (const bare of [false, true]) {
     for (const gap of ['', ' ']) {
       let text = '';
       const owner: number[] = [];
       rows.forEach((r, j) => {
-        const s = spans(r);
+        const s = spansOf(r);
         const piece = j === 0 ? s.lead + s.content : j === last ? s.content + s.tail : s.content;
         if (j > 0) { text += gap; for (let g = 0; g < gap.length; g++) owner.push(-1); }
         const p = bare ? lessMarks(piece) : piece;
@@ -714,6 +832,63 @@ function straddlesTheChain(rows: readonly string[], token: readonly boolean[], r
           const r2 = rowAt(s + m[0].length - 1, false);
           if (r2 > r1 && token.slice(r1, r2 + 1).includes(true) && token.slice(r1, r2 + 1).includes(false)) return true;
         }
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether the masker's credential shapes match across the frame's row breaks, as the whole-frame mask reads them (review 4448,
+ *  N1; desktop polish wave 267): a match whose characters come from two rows or more, at least one of them not replaced
+ *  (`token`: which rows rules 3 to 7 replaced). `rows` are the rows as drawn, SGR removed.
+ *
+ *  The whole-frame mask reads a bare frame's rows joined by a newline, whatever their widths, and a newline is the one
+ *  whitespace a credential field's `\s*` takes: it is how a field over a short row is refused when both rows are stored and
+ *  bare. A field escaped it three ways: a card's border sat between the rows, the context row was replaced before the mask
+ *  read the reduced text, or a decoration character sat at the break. So each row's content, its join decoration stripped at
+ *  both ends, is joined by `\n`, as drawn and less its marks, and the shapes are read by position. A match inside one row is
+ *  that row's own rules' (rule 9's masker, the caller's `mask`); a match over replaced rows only stores nothing and is kept.
+ *
+ *  It is a reading of its own, not a widened `wrapsInto`, and legitimately different from the straddle: another join (the
+ *  newline, not a wrap's join or a space), and no width bound, because a field breaks at any row's end. Widening the chains
+ *  to short rows would chain every word-wrapped paragraph for every check on both hosts and close 11.1's limit, the multi-word
+ *  account word on a short row, which is not this wave's. A newline stops every masker shape but the field's, so it chains
+ *  no key, no JWT and no `sk-` run. It reads `joinSpans` alone: its decoration list is the decoration list plus the heavy
+ *  and double bars, and a match across a break needs a field, space, colon or quote character on each side of it, never a
+ *  bar.
+ *
+ *  A ROW OF OURS IS A STORED ROW here (review run 6225's F10): it is kept byte for byte, so `token` is false for it, and a
+ *  model row ending in a field name over a row of ours that opens with a quoted value is refused `masked`, where main
+ *  keeps it (the safe direction).
+ *
+ *  Which host runs which form: both run it. On the box it reads the drawn rows with the replaced rows marked (the bare
+ *  forms); on the server's check the rows as drawn are the received text, its `token` holding nothing, so there it
+ *  refuses a field and its value both stored, bare or in a card (review run 6225's F9), and passes a token row over the
+ *  value row, since a token holds no field; the box's check of its own result keeps the hosts alike.
+ *  Residuals, stated (review run 6225's F3): a field value split at a space inside it; a field opened at the end of the
+ *  upper row (its value's opening quote there) with the value on the next; and a value hard-wrapped across rows whose
+ *  head rows are replaced. The value shape stops at the newline, as the whole-frame mask's does. */
+function maskerAcrossRows(rows: readonly string[], token: readonly boolean[]): boolean {
+  for (const bare of [false, true]) {
+    let text = '';
+    // The row of each character, or -1 for a newline.
+    const owner: number[] = [];
+    rows.forEach((r, j) => {
+      if (j > 0) { text += '\n'; owner.push(-1); }
+      const c = joinSpans(r).content;
+      const p = bare ? lessMarks(c) : c;
+      text += p;
+      for (let g = 0; g < p.length; g++) owner.push(j);
+    });
+    if (!CREDENTIAL_RES.some((re) => re.test(text))) continue;
+    for (const re of CREDENTIAL_STRADDLE) {
+      for (let s = 0; s < text.length; s++) {
+        if (owner[s] === -1) continue;
+        re.lastIndex = s;
+        const m = re.exec(text);
+        if (m === null || m[0] === '') continue;
+        const from = new Set(owner.slice(s, s + m[0].length).filter((o) => o >= 0));
+        if (from.size > 1 && [...from].some((o) => !token[o])) return true;
       }
     }
   }
@@ -837,6 +1012,8 @@ function reduceOnce(
     .map(([i, k]) => ({ rows: plains.slice(i, k + 1), token: tokenRow.slice(i, k + 1) }));
   if (mixed.some((c) => joinedReadings(c.rows).some((t) => scan(t) || scan(lessMarks(t))))) return { kind: 'refused', refusal: 'private-name' };
   for (const c of STRADDLE_CHECKS) if (mixed.some((m) => straddlesTheChain(m.rows, m.token, c.res))) return { kind: 'refused', refusal: c.refusal };
+  // The masker's reading of the frame's row breaks (review 4448, N1), after the straddle's checks.
+  if (maskerAcrossRows(plains, tokenRow)) return { kind: 'refused', refusal: 'masked' };
   return { kind: 'reduced', text, replaced: count };
 }
 
@@ -929,6 +1106,36 @@ export function reducerFingerprint(): string {
     'x'.repeat(29) + ' opus 4 eyJ\n' + 'hbGciOiJIUzI1NiJ9abc'.padEnd(40, 'q') + '\n.eyJzdWIiOiIxIn0.sig',
     'x'.repeat(21) + ' opus 4 "access_tok\nen": "Zq9opaq" rest',
     '│ ' + 'opus 4 /home/'.padStart(20) + ' │\n│ ' + 'annlee rest'.padEnd(20) + ' │',
+    // Wave 258 (the heavy bar read where decoration joins rows), one probe per changed rule, none asking the engine, each
+    // kept before the change: the heavy card arm (a key wrapped inside a heavy card, refused masked); the chain's join
+    // readings (a model word split at the edge, the next row led by the bar); the straddle's join loop (a model row's path
+    // head at a heavy card's border, its tail in the next card row); the wrap rule's join mode (a box string wrapped across
+    // the bar); the edge test's next row (a wide character behind the bar); the token-row test's next row (the same, after
+    // a token row); and `pathTail`'s join half (a path's tail behind the bar). `endsInToken`'s join half answers only on
+    // the server's check of a received text, so a case holds it, not this table.
+    `${HEAVY_BAR} key sk-ant-ap ${HEAVY_BAR}\n${HEAVY_BAR} i03-abcdefgh  ${HEAVY_BAR}`,
+    'x'.repeat(36) + ` Son\n${HEAVY_BAR}net 4 here`,
+    `${HEAVY_BAR} ` + 'opus 4 /home/'.padStart(20) + ` ${HEAVY_BAR}\n${HEAVY_BAR} ` + 'annlee rest'.padEnd(20) + ` ${HEAVY_BAR}`,
+    `seen Ann ${HEAVY_BAR}\n${HEAVY_BAR} Lee here`,
+    'x'.repeat(35) + ` /pr\n${HEAVY_BAR}` + String.fromCodePoint(0x6F22) + 'ject rest',
+    'Haiku 9' + ' '.repeat(32) + `\n${HEAVY_BAR}` + String.fromCodePoint(0x6F22) + 'ne Doe/pro rest',
+    `Haiku 9 here\n${HEAVY_BAR} /x tail`,
+    // Wave 267 (review 4448's N1 and N2), one probe per changed rule, none asking the engine, each kept before the change:
+    // N2's card arm (a row ending in `~/` at its card's border, the path's first component in the next card row, refused
+    // `private-shape`); N2's non-ASCII head (a model row's `/home/` at the border over a row opening with a letter beyond
+    // ASCII, refused `private-shape`); N1's bare form (a short model row over the value row of a credential field, refused
+    // `masked`); and N1's card (the field and its value both stored in a card, the upper row short of its border, refused
+    // `masked`).
+    '│ ' + 'xxxxxxxxx see opus 4 ~/'.padStart(36) + ' │\n│ ' + 'annlee rest'.padEnd(36) + ' │',
+    '│ ' + 'opus 4 /home/'.padStart(20) + ' │\n│ ' + (String.fromCodePoint(0x17d) + 'ofie rest').padEnd(20) + ' │',
+    'xxxx opus 4 "refresh_token":\n"Zq9opaqueValue77abc" rest',
+    '│ ' + 'see "refresh_token":'.padEnd(26) + ' │\n│ ' + '"Zq9opaqueValue77abc" rest'.padEnd(26) + ' │',
+    // Wave 267's fix round 1 (review run 6225), one probe per changed rule, none asking the engine, each kept before the
+    // change: F1 (a card row ending in `~/` one cell short of its border, the next card row opening with a wide character,
+    // refused `private-shape`); and F2 (a card drawn with the double bar, the field and its value both stored, refused
+    // `masked`).
+    '│ ' + 'xxxxxxxxx see opus 4 ~/'.padStart(35) + '  │\n│ ' + (String.fromCodePoint(0x6F22) + 'ject rest').padEnd(35) + ' │',
+    `${DOUBLE_BAR} ` + 'see "refresh_token":'.padEnd(26) + ` ${DOUBLE_BAR}\n${DOUBLE_BAR} ` + '"Zq9opaqueValue77abc" rest'.padEnd(26) + ` ${DOUBLE_BAR}`,
   ];
   // Each probe drawn as a box draws it: between two rules, the capture's status row under the lower one (rule 8). And the
   // status rule's own probes: no rule, another status text, the text twice.

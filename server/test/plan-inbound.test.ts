@@ -30,6 +30,7 @@ import { requestIdOf, uuidOf } from '../src/linear/planSyncPolicy.js';
 import { linearServicesFake, memCoordDb } from './linearServicesFake.js';
 import { seedSlot, WS } from './linearProxyRig.js';
 import { mkTmp } from './tmpHelpers.js';
+import { assignProgramme, createProduct, setSources } from '../src/coord/productsStore.js';
 
 const T = 1_800_000_000_000;
 const U = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -2727,5 +2728,22 @@ describe('a team key two workspaces hold, on rows that name no workspace, raises
     await passAt(r, T + 1);
     expect(shared(r)).toEqual([]);
     expect(rowOf(r, 12)).toMatchObject({ state: 'mailed', mailedTo: OWNER });
+  });
+});
+
+describe('a handed close is judged against every team key that speaks for it (D-9886)', () => {
+  it('a programme whose project keeps another repository\'s team is refused for a text naming the issue\'s own team id', async () => {
+    const r = await rig({ mode: 'public', progs: true });
+    r.db.prepare('INSERT INTO project_linking (project, teamKey, override) VALUES (?, ?, ?)').run('project-c', 'CCC', 'public');
+    const made = createProduct(r.db, 'product-a', ['project-a', 'project-c'], T);
+    if (!made.ok) throw new Error('fixture');
+    assignProgramme(r.db, 'prog-b', made.product.id);
+    setSources(r.db, made.product.id, { trackerOf: 'project-c' });
+    await detect(r, [node(12)]);
+    await triage(r, { issue: 'AAA-12', decision: 'hand', programme: 'prog-b' });
+    const res = await take(r, 'prog-b', { issue: 'AAA-12', close: { why: 'dup of AAA-77' } }, OTHER);
+    expect([res.statusCode, errorOf(res)]).toEqual([409, 'linear-text-public']);
+    expect((res.json() as { detail?: string }).detail).toBe('tracker id: AAA-77');
+    expect(rowOf(r, 12)!.state).toBe('handed');
   });
 });

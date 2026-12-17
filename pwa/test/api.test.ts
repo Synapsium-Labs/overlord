@@ -877,15 +877,16 @@ describe('apiErrorText and the code translators that compose with it', () => {
 
 // TASK 410 — `verify-failed`'s sentence was false twice after this build.
 describe('send-failure copy', () => {
-  it("box-unreadable names the ONE remedy the app cannot perform itself", () => {
-    // Every other send failure is answerable from the PWA — answer the dialog,
-    // replace the draft, tap Send it, retry. This one is not: the box has grown
-    // taller than the capture window, and nothing typed from here can shrink it
-    // (before the server-side refusal, every attempt made it taller). So the
-    // sentence has to carry the terminal, and it is the only one that may.
+  it("box-unreadable sends the person to the terminal, the one check the app cannot perform itself", () => {
+    // Most send failures are answerable from the PWA — answer the dialog,
+    // replace the draft, tap Send it, retry. This one is not: the server cannot
+    // read the box, so what it holds has to be checked in the terminal, which
+    // the app cannot do from here. So the sentence has to carry the terminal.
+    // It is not the only one that does: `draft-clear-failed`, and the submit
+    // table's `enter-ignored` and `blank-first-row`, name it too.
     expect(sendErrorText('box-unreadable')).toMatch(/terminal/i);
     expect(sendErrorText('box-unreadable')).not.toBe('box-unreadable');
-    // `submitEnter`'s own refusal is a different question with the same remedy.
+    // `submitEnter`'s own refusal is a different question with the same check.
     expect(submitErrorText('box-unreadable')).toMatch(/terminal/i);
     expect(submitErrorText('box-unreadable')).not.toBe('box-unreadable');
   });
@@ -1862,5 +1863,38 @@ describe('the item acts (Task 24, spec 2026-11-04 §10; D-8076)', () => {
     expect(url).toBe('/api/items/41/act');
     expect(init.method).toBe('POST');
     expect(init.body).toBeUndefined();
+  });
+});
+
+// Kit wave 19, final review: the needs a flow read or a draft save answers go through the one shared reviver (`reviveFlowNeedsView`),
+// never a cast; a value that does not revive is dropped, so the page renders as it did against an older server.
+describe('the flow reads revive their needs (Kit wave 19)', () => {
+  const need = { package: 'package-a', source: 'source-a', why: 'absent', from: 'requires' };
+  const flow = { flow: { id: 1, title: 'Flow A' }, draft: { ok: true }, problems: [], versions: [] };
+
+  it('getFlow keeps needs and defaultNeeds that revive', async () => {
+    const body = { ...flow, needs: { state: 'read', needs: [need] }, defaultNeeds: { state: 'unreadable', detail: 'x' } };
+    const a = createApi(vi.fn().mockResolvedValue(jsonResponse(200, body)) as unknown as typeof fetch);
+    const got = await a.getFlow(1);
+    expect(got.needs).toEqual({ state: 'read', needs: [need] });
+    expect(got.defaultNeeds).toEqual({ state: 'unreadable', detail: 'x' });
+  });
+
+  it('getFlow drops a needs value with an unknown why, and one that is no view; the rest of the answer stays', async () => {
+    const body = { ...flow, needs: { state: 'read', needs: [{ ...need, why: 'newer-word' }] }, defaultNeeds: 'x' };
+    const a = createApi(vi.fn().mockResolvedValue(jsonResponse(200, body)) as unknown as typeof fetch);
+    const got = await a.getFlow(1);
+    expect('needs' in got).toBe(false);
+    expect('defaultNeeds' in got).toBe(false);
+    expect(got.flow).toEqual(flow.flow);
+  });
+
+  it('saveFlowDraft keeps needs that revive and drops ones that do not', async () => {
+    const a = createApi(vi.fn().mockResolvedValue(jsonResponse(200, { ok: true, problems: [], needs: { state: 'read', needs: [need] } })) as unknown as typeof fetch);
+    expect((await a.saveFlowDraft(1, {} as never)).needs).toEqual({ state: 'read', needs: [need] });
+    const b = createApi(vi.fn().mockResolvedValue(jsonResponse(200, { ok: true, problems: [], needs: { state: 'read', needs: [{ ...need, why: 'newer-word' }] } })) as unknown as typeof fetch);
+    const got = await b.saveFlowDraft(1, {} as never);
+    expect('needs' in got).toBe(false);
+    expect(got.ok).toBe(true);
   });
 });

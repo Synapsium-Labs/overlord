@@ -56,6 +56,16 @@ describe('a start from a project passes the session\'s project (Projects P2)', (
     await app.close();
   });
 
+  it('a project that does not hold the path\'s repository is refused 409 repository-not-in-product, running no ccd (D-9887)', async () => {
+    const { app, calls, product } = await appWith(['ws-add', ACTOR_FLAGS_CAP, PRODUCT_ARGV_CAP, WS_TITLE_CAP]);
+    for (const payload of [{ product }, { name: 'quiet mesa', product }]) {
+      const res = await app.inject({ method: 'POST', url: '/api/projects/project-b/workspaces', payload: payload as never });
+      expect([res.statusCode, res.json().error]).toEqual([409, 'repository-not-in-product']);
+    }
+    expect(calls).toEqual([]);
+    await app.close();
+  });
+
   it('refuses a bad value 400, an unknown project 404 and a box without the token 501, running nothing', async () => {
     const { app, calls, product } = await appWith(['ws-add', ACTOR_FLAGS_CAP, PRODUCT_ARGV_CAP]);
     expect((await post(app, { product: 'one' })).statusCode).toBe(400);

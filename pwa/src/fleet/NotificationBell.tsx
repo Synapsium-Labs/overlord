@@ -1,6 +1,8 @@
-// A one-tap toggle in the fleet header to enable/disable phone push
-// notifications (a session raising a question, or finishing a turn). Hidden
-// where the browser can't do Web Push.
+// A one-tap toggle to enable/disable phone push notifications (a session
+// raising a question, or finishing a turn). Hidden where the browser can't do
+// Web Push. Settings › Notifications draws it alone since programme console C2:
+// the bars' bell is the Waiting on you counter (`WaitingBell`, spec 2026-12-15
+// call 6), and the pushes themselves are unchanged.
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, toast } from '@overlord/ui';

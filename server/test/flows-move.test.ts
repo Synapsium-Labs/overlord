@@ -1,7 +1,7 @@
 // Kit wave 17 Task 3: the move's pure deciders, one case per rule (plan 2026-12-15-kit-flows-move-vn, Decisions 3 to 6).
 import { describe, expect, it } from 'vitest';
 import { flowMoveSeenOf, skeletonFlowDoc, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition } from '../../shared/flows.js';
-import { decideMoveBody } from '../src/flows/doors.js';
+import { decideMoveBody, needsRefusalOf } from '../src/flows/doors.js';
 import {
   currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, type MoveBody,
 } from '../src/flows/move.js';
@@ -13,6 +13,22 @@ const withBlocks = (extra: FlowBlock[], drop: string[] = []): FlowDoc => {
   return { ...d, blocks: [...d.blocks.filter((b) => !drop.includes(b.id)), ...extra] };
 };
 const pos = (blockId: string | null, why = 'run 1 is working (wave 1)'): FlowPosition => ({ blockId, blockTitle: null, why });
+
+describe('needsRefusalOf (Kit wave 19)', () => {
+  const need = (p: string) => ({ package: p, source: null, why: 'absent' as const, from: 'skill' as const });
+  it('no needs reads as no refusal', () => expect(needsRefusalOf({ state: 'read', needs: [] })).toBeNull());
+  it('one need is needs-packages, singular, carrying the needs', () => {
+    expect(needsRefusalOf({ state: 'read', needs: [need('package-z')] }))
+      .toEqual({ ok: false, refusal: 'needs-packages', detail: 'needs 1 plugin', needs: [need('package-z')] });
+  });
+  it('two needs are plural', () => {
+    expect(needsRefusalOf({ state: 'read', needs: [need('package-y'), need('package-z')] })).toMatchObject({ detail: 'needs 2 plugins' });
+  });
+  it('an unreadable view is store-unreadable with its detail, never no refusal', () => {
+    expect(needsRefusalOf({ state: 'unreadable', detail: 'the kit store could not be read' }))
+      .toEqual({ ok: false, refusal: 'store-unreadable', detail: 'the kit store could not be read' });
+  });
+});
 
 describe('ledBlockOf', () => {
   it('the newer record leads: an outcome, a move, the move on a tie, null for none', () => {
@@ -105,7 +121,7 @@ describe('decideMove', () => {
     ({ apply: true, from: 1, to: 3, ...flowMoveSeenOf(p), block: null, ...over });
   const apply = (over: Partial<Extract<MoveBody, { apply: true }>> = {}): MoveBody => applyOf(maps, over);
   const ask = (over: Partial<Parameters<typeof decideMove>[0]> = {}) => decideMove({
-    pinVersion: 1, programmeState: 'active', published: [1, 2, 3], body: apply(), preview: maps, openGateItem: null, ...over,
+    pinVersion: 1, programmeState: 'active', published: [1, 2, 3], body: apply(), preview: maps, openGateItem: null, toNeeds: null, ...over,
   });
   const refused = (r: ReturnType<typeof decideMove>) => (r.ok ? null : { refusal: r.refusal, detail: r.detail });
 
@@ -124,6 +140,31 @@ describe('decideMove', () => {
   it('an open gate item', () => {
     expect(refused(ask({ openGateItem: { itemId: 7, blockId: 'gate', version: 1 } }))).toEqual({
       refusal: 'conflict', detail: 'item 7 waits on the approval gate gate of version 1: answer or dismiss it, then move' });
+  });
+  // Kit wave 19: the target version's needs refuse the move through `needsRefusalOf`, the one rule the three doors ask. Red when
+  // `decideMove` drops the check: the move to a version the kit store cannot serve would answer ok.
+  it('a target version with needs refuses needs-packages, preview and apply alike, carrying the needs', () => {
+    const need = { package: 'package-z', source: null, why: 'absent' as const, from: 'skill' as const };
+    const toNeeds = { state: 'read' as const, needs: [need] };
+    for (const body of [apply(), { apply: false as const, from: 1, to: 3 }]) {
+      expect(ask({ toNeeds, body })).toEqual({ ok: false, refusal: 'needs-packages', detail: 'needs 1 plugin', needs: [need] });
+    }
+  });
+  it('a target version whose needs cannot be read refuses store-unreadable', () => {
+    expect(refused(ask({ toNeeds: { state: 'unreadable', detail: 'the kit store could not be read' } })))
+      .toEqual({ refusal: 'store-unreadable', detail: 'the kit store could not be read' });
+  });
+  it('a target version with no needs, or no needs read, moves', () => {
+    expect(ask({ toNeeds: { state: 'read', needs: [] } })).toMatchObject({ ok: true });
+    expect(ask({ toNeeds: null })).toMatchObject({ ok: true });
+  });
+  it('the needs come after the checks that name the programme, and before the preview', () => {
+    const toNeeds = { state: 'read' as const, needs: [{ package: 'package-z', source: null, why: 'absent' as const, from: 'skill' as const }] };
+    expect(refused(ask({ toNeeds, pinVersion: null }))?.refusal).toBe('conflict');
+    expect(refused(ask({ toNeeds, programmeState: 'done' }))?.refusal).toBe('programme-ended');
+    expect(refused(ask({ toNeeds, published: [1, 2] }))?.refusal).toBe('not-found');
+    expect(refused(ask({ toNeeds, openGateItem: { itemId: 7, blockId: 'gate', version: 1 } }))?.refusal).toBe('conflict');
+    expect(refused(ask({ toNeeds, preview: null }))?.refusal).toBe('needs-packages');
   });
   it('no preview, with every earlier check passing, is a conflict by name and never ok', () => {
     expect(refused(ask({ preview: null }))).toEqual({ refusal: 'conflict', detail: 'the move to version 3 has no preview' });

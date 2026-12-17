@@ -8,6 +8,7 @@ import type { Deps } from './deps.js';
 import type { WatcherCoordPort } from './coord/ports.js';
 import type { NotifyLog } from './notifylog.js';
 import type { MeasuredPressure } from './io.js';
+import { changeLatch } from './changeLatch.js';
 import { CAPS_FEED_TITLE, capAutomaticNotice } from './coord/caps.js';
 import { capNow } from './coord/dispatch.js';
 import { notify } from './notice.js';
@@ -29,6 +30,8 @@ export class PressureLane {
   private state: PressureState = EMPTY_PRESSURE;
   /** The key `noteAutomaticCap` last recorded or found recorded, or null. */
   private capNoticeSettled: string | null = null;
+  /** fleet-tick-catch-1: whether `sweep` already warned about this episode of failed passes. */
+  private readonly passFailedWarn = changeLatch<'failed'>();
 
   constructor(private readonly deps: () => PressureLaneDeps, private readonly now: () => number = Date.now) {}
 
@@ -64,15 +67,27 @@ export class PressureLane {
     this.state = { ...this.state, inflightSince: at };
     let read: MeasuredPressure;
     try { read = await this.deps().io.pressureMeasured(); } catch { read = { ok: false, reason: 'unanswered', machine: { kind: 'unmeasured', why: 'no-reading' } }; }
-    const done = this.now();
-    // D-8920: the size rides every answer, with or without a PSI reading (`machineAfter` decides).
-    const machine = machineAfter(this.state.machine, read.machine);
-    // D-9334: and the test slots' queue, read in one place (`testQueueAfter`), on every answer.
-    const testQueue = testQueueAfter(this.state, read, done);
-    if (read.ok) this.state = { last: { at: done, psi: read.psi, headroomBytes: read.headroomBytes ?? null, scopes: read.scopes ?? { kind: 'unmeasured', why: 'agent-older' } }, unansweredAt: null, inflightSince: null, machine, testQueue };
-    else if (read.reason === 'unanswered') this.state = { ...this.state, unansweredAt: done, inflightSince: null, machine, testQueue };
-    else this.state = { ...this.state, inflightSince: null, machine, testQueue };
-    this.noteAutomaticCap();
+    try {
+      const done = this.now();
+      // D-8920: the size rides every answer, with or without a PSI reading (`machineAfter` decides).
+      const machine = machineAfter(this.state.machine, read.machine);
+      // D-9334: and the test slots' queue, read in one place (`testQueueAfter`), on every answer.
+      const testQueue = testQueueAfter(this.state, read, done);
+      if (read.ok) this.state = { last: { at: done, psi: read.psi, headroomBytes: read.headroomBytes ?? null, scopes: read.scopes ?? { kind: 'unmeasured', why: 'agent-older' } }, unansweredAt: null, inflightSince: null, machine, testQueue };
+      else if (read.reason === 'unanswered') this.state = { ...this.state, unansweredAt: done, inflightSince: null, machine, testQueue };
+      else this.state = { ...this.state, inflightSince: null, machine, testQueue };
+      this.noteAutomaticCap();
+      this.passFailedWarn.clear();
+    } catch (err) {
+      // fleet-tick-catch-1: a throw past the guarded read would reject this pass, which `tick()` never awaits, and would
+      // leave the ask marked in flight, so no beat would ask again. The ask is released, and the warning is said once until
+      // a pass completes. A throw before the reading is written to the state records nothing; one after it (from
+      // `noteAutomaticCap`) keeps the reading, and this catch only clears `inflightSince`.
+      this.state = { ...this.state, inflightSince: null };
+      if (this.passFailedWarn.changed('failed')) {
+        console.warn(`ccrc-server: the host-pressure lane's pass failed, and the next beat asks again (said once until a pass completes): ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+      }
+    }
   }
 
   /** D-8920: ONE feed row when the cap in force is the derived one and differs from the stored number

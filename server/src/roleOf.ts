@@ -1,12 +1,13 @@
 import type { ChildMark, RunKind, SessionRole } from '../../shared/api.js';
 import { FLEET_ROLES, type FleetRole } from '../../shared/fleetRoles.js';
-import type { DesignationRead, PendingKind } from '../../shared/overlord-designation.js';
+import { OVERLORD_PROJECT, OVERLORD_TITLE, type DesignationRead, type PendingKind } from '../../shared/overlord-designation.js';
 
 /** L1 policy, context C3 (Session Conversation): decides a fleet session's role from measured facts, with no
  *  I/O. The table it reads is `FLEET_ROLES` (L0); the decision order is Overlord design spec §3.3.9
  *  (`docs/superpowers/specs/2026-11-09-overlord-design.md`), Table 3.3.9a plus its typed undecided answers.
  *  An unmeasured fact is never read as `no`: it yields an undecided reading naming the two roles it cannot
- *  tell apart. */
+ *  tell apart. It also decides, from the same designation fact, which of the Overlord's bodies the console's
+ *  fleet list shows (`fleetListed`, Overlord wave 392). */
 export type RoleFactWord = 'yes' | 'no' | 'unmeasured';
 
 export interface RoleFacts {
@@ -64,15 +65,19 @@ export function sessionRoleOfReading(r: RoleReading): SessionRole {
   return FLEET_ROLES[role].sessionRole;
 }
 
-/** What the fleet frame measures for the role today: the `.child` axis only. The designation and the lanes have no
- *  reader before their waves; claim and intent are not read on this path, so they are 'unmeasured'. */
+/** What the fleet frame measures for the role: the `.child` axis, and the designation `sessionRoleOf`'s caller passes
+ *  (Overlord wave 392; `none` here). The lanes have no reader before their waves; claim and intent are not read on this
+ *  path, so they are 'unmeasured'. */
 export const ROLE_FACTS_CHILD_AXIS: Omit<RoleFacts, 'child'> = {
   designation: 'none', auditBody: false, replayBody: false, researchBody: false,
   childRunKind: 'unmeasured', claimsOpenRun: 'unmeasured', declaredIntent: 'unmeasured',
 };
 
-/** THE ONE DERIVATION of the wire's role, from the registry's reading of `.child` and nothing else: the
- *  `SessionRole` column of `roleOf` over the child axis (`ROLE_FACTS_CHILD_AXIS`). `none` reads undecided
+/** THE ONE DERIVATION of the wire's role, from the registry's reading of `.child` and the row's place in the
+ *  designation (`designationFactOf`; Overlord wave 392): the `SessionRole` column of `roleOf` over the child axis
+ *  (`ROLE_FACTS_CHILD_AXIS`) with that place. The bound and the pending body read `overlord` (`FLEET_ROLES.overlord`'s
+ *  column), whatever their `.child`, as `roleOf` decides; with no place given (`none`, the default, which the stall watch's
+ *  coordinator test reads) only the child axis decides, as before. `none` reads undecided
  *  coordinator-or-plain, whose view is `coordinator`; `child` (its run kind not measured here) and `unreadable` read
  *  undecided worker-or-reviewer, whose view is `child`. `unreadable` is a child: the marker file exists, which is
  *  what the start card (`session-hook.sh`'s `_hook_role_card`) tests, so the badge
@@ -82,8 +87,8 @@ export const ROLE_FACTS_CHILD_AXIS: Omit<RoleFacts, 'child'> = {
  *  badge does not read: a held row (`$REG/<id>.hold`), the card-off switch, and
  *  a `resume`/`fork` start. So a held row with no `.child` shows the coordinator
  *  badge although it was never given the card; both are as spec §8 asks. */
-export const sessionRoleOf = (child: ChildMark): SessionRole =>
-  sessionRoleOfReading(roleOf({ ...ROLE_FACTS_CHILD_AXIS, child }));
+export const sessionRoleOf = (child: ChildMark, designation: RoleFacts['designation'] = 'none'): SessionRole =>
+  sessionRoleOfReading(roleOf({ ...ROLE_FACTS_CHILD_AXIS, child, designation }));
 
 /** What a caller reads about one session, before it is assembled into `RoleFacts`. */
 export interface RoleFactInputs {
@@ -138,7 +143,27 @@ export function designationFactFrom(r: DesignationRead): DesignationFact | 'unme
   };
 }
 
-const word = (v: boolean | 'unmeasured'): RoleFactWord => (v === 'unmeasured' ? 'unmeasured' : v ? 'yes' : 'no');
+/** A body some Overlord start created, as its create made it: a workspace of `OVERLORD_PROJECT` titled `OVERLORD_TITLE`
+ *  (`server/src/coord/overlordBody.ts`, `ws-add` with that title). A renamed body, or the project's main checkout, is not one.
+ *  D-9849: nothing durable lists every attempt's id (the row keeps the last attempt, the sequence is pruned), so the body is
+ *  told by what its create wrote. */
+function isOverlordBodyRow(r: { readonly project: string; readonly workspace: string | null; readonly title: string | null }): boolean {
+  return r.project === OVERLORD_PROJECT && r.workspace !== null && r.title === OVERLORD_TITLE;
+}
+
+/** Overlord wave 392 (`overlord-failed-start-leftovers`): the rows the console's fleet list shows, in the order given. An
+ *  Overlord body is listed only while the designation binds it or waits on it (`designationFactOf` names its place), so a
+ *  start that never went live, a retired attempt and a body a rebind replaced (D-9848) leave no row, and the Overlord's body appears
+ *  once (twice only while a rebind's new body waits beside the bound one). Every other row is listed as it is. A designation
+ *  this read could not narrow (`unmeasured`), or no row at all, hides nothing: a row is never hidden on a guess. The list is
+ *  the console's view only: the server's own lanes read the whole assembly. */
+export function fleetListed<R extends { readonly id: string; readonly project: string; readonly workspace: string | null;
+  readonly title: string | null }>(rows: readonly R[], d: DesignationFact | 'unmeasured'): R[] {
+  if (d === 'unmeasured' || d.kind === 'none') return [...rows];
+  return rows.filter((r) => !isOverlordBodyRow(r) || designationFactOf(r.id, d) !== 'none');
+}
+
+const word =(v: boolean | 'unmeasured'): RoleFactWord => (v === 'unmeasured' ? 'unmeasured' : v ? 'yes' : 'no');
 
 /** THE ONE DECIDER of "this session claims an open run" (`RoleFacts.claimsOpenRun`): its id among the open claimants
  *  (`openCoordinatorIds`), or 'unmeasured' when they could not be read, never `no`. `roleFactsOf` and the linking suggest

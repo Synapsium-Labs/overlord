@@ -19,13 +19,13 @@ import { refuseRoute } from '../refuse.js';
 import { REG_GENERATION_SHAPE, shapeProgramSlug, type ChildMark } from '../../../shared/api.js';
 import { CARD_BUDGET_TOKENS, isAnchorForm, type AnchorForm, type Fact } from '../../../shared/continuity-card.js';
 import {
-  PROBE_ROUND_MAX, RENEWAL_MODES, RENEWAL_MODE_DEFAULT, isNoteKeyKind, isNoteKind, isRenewalMode, noteKeyText, readHandoverNote, type ContinuityReadDoor,
+  PROBE_ROUND_MAX, RENEWAL_MODES, RENEWAL_MODE_DEFAULT, isNoteKeyKind, isNoteKind, noteKeyText, readHandoverNote, type ContinuityReadDoor,
   type HandoverNote, type KeyFact, type NoteKey, type RenewalModeView,
 } from '../../../shared/continuity.js';
 import {
   TIMER_FIRED_SHOWN_MS, overlordTimerStamp, timerNoteFits, type FiredTimerView, type OverlordTimersRead, type TimerDoor, type TimerOwner, type TimerView,
 } from '../../../shared/continuity-timers.js';
-import { BACKSTOP_ZONE_MAX, isBackstopHour, isBackstopZone, type BackstopRead } from '../../../shared/renewal-readings.js';
+import type { BackstopRead } from '../../../shared/renewal-readings.js';
 import { ACCOUNT_ID_RE } from '../../../shared/roster.js';
 import { timerCapOf } from '../../../shared/fleetRoles.js';
 import { ANCHOR_SLOT_LANE, CONTINUITY_LANE, laneArmGate } from '../../../shared/lane-arm.js';
@@ -39,6 +39,9 @@ import {
   RENEW_REQUESTS_CURSOR, effectiveGeneration, newestMintedStartOf, sessionLiveGeneration, startByNonce, type TimerRow,
 } from './continuityStore.js';
 import { renewDoorVerdict, renewalModeOf, type RenewDoorFacts } from './renewNow.js';
+import { decideRenewalMode } from './renewalModeDecide.js';
+import { decideBackstop } from './renewalBackstopDecide.js';
+import { applyBackstop, applyRenewalMode } from './renewalSettings.js';
 import type { NoticeSink } from '../notice.js';
 import { designationReadOf, liveGenerationOf } from './liveGeneration.js';
 import { callerIncarnation, noteKeyReader } from './noteKeys.js';
@@ -93,7 +96,8 @@ export interface ReplyRecord {
  *  coordination serialiser, so a settle never interleaves with a designate or a retire. */
 export interface SandboxSettlePort {
   serial<T>(fn: () => Promise<T>): Promise<T>;
-  /** The Overlord's expected surface: `expectedSurfaceOf('overlord')` with the release's own lists (a test's isolated ones). */
+  /** The Overlord's expected surface: `overlordExpectedSurface` (`overlordExpectedSurface.ts`), the own-lists table's lists read
+   *  for the Overlord's launch digest, or a test's isolated ones through the seam that replaces the table. */
   expected(): ExpectedSurface | null;
   read(): DesignationRead;
   /** The pending attempt becomes the binding; `ok: false` names why (the authority journal refused it, a row it cannot read).
@@ -1183,18 +1187,10 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
   app.post('/api/coord/renewal-mode', async (req, reply) => {
     const coord = deps.coord;
     if (coord === undefined) return refuseRoute(reply, 'unavailable');
-    const body = req.body as { mode?: unknown } | null | undefined;
-    const mode = body !== null && typeof body === 'object' ? body.mode : undefined;
-    if (!isRenewalMode(mode)) return refuseRoute(reply, 'bad-request', { detail: `mode must be one of ${RENEWAL_MODES.join(', ')}` });
-    let before: ReturnType<typeof renewalModeOf>;
-    try { before = renewalModeOf(coord.setRenewalMode(mode, deps.wall()).before); } catch {
-      return refuseRoute(reply, 'write-failed', { detail: 'renewal_mode_settings could not be written' });
-    }
-    if (before !== mode) {
-      deps.notice?.({ kind: 'coord', sessionId: '', title: 'renewal mode changed', runId: null,
-        body: `when soft renewals happen: ${before ?? 'unreadable'} -> ${mode}; by ${deps.operatorActor?.(req) ?? 'flag-off'}` },
-      'record-only', { degraded: 'renewal mode written, feed archive degraded' });
-    }
+    const d = decideRenewalMode(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    const wrote = applyRenewalMode({ coord, notice: deps.notice, wall: deps.wall }, d.next, deps.operatorActor?.(req) ?? 'flag-off');
+    if (!wrote.ok) return refuseRoute(reply, 'write-failed', { detail: 'renewal_mode_settings could not be written' });
     return reply.code(200).send({ ok: true, ...renewalModeView(coord) });
   });
 
@@ -1219,14 +1215,11 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
    *  not a whole number from 0 to 23, or a zone `Intl` does not take; `write-failed` when the store could not write it; then
    *  the row read back, as the `GET` answers it. `setBackstop` is the row's one writer. */
   app.post('/api/continuity/renewal-backstop', async (req, reply) => {
-    const body = req.body as { hour?: unknown; zone?: unknown } | null | undefined;
-    const hour = body !== null && typeof body === 'object' ? body.hour : undefined;
-    const zone = body !== null && typeof body === 'object' ? body.zone : undefined;
-    if (!isBackstopHour(hour)) return refuseRoute(reply, 'bad-request', { detail: 'hour must be a whole number from 0 to 23' });
-    if (!isBackstopZone(zone)) return refuseRoute(reply, 'bad-request', { detail: `zone must be an IANA time zone name of at most ${BACKSTOP_ZONE_MAX} characters` });
+    const d = decideBackstop(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
     const coord = deps.coord;
     if (coord === undefined) return refuseRoute(reply, 'unavailable');
-    if (!coord.setBackstop({ hour, zone, at: deps.wall() }).ok) return refuseRoute(reply, 'write-failed', { detail: 'renewal_backstop_settings could not be written' });
+    if (!applyBackstop({ coord, notice: deps.notice, wall: deps.wall }, d.next).ok) return refuseRoute(reply, 'write-failed', { detail: 'renewal_backstop_settings could not be written' });
     const r = coord.backstopRead();
     if (!r.ok) return refuseRoute(reply, 'unavailable', { detail: r.detail });
     return reply.code(200).send(backstopView(r));

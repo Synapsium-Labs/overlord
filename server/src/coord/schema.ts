@@ -5738,8 +5738,8 @@ export const MIGRATIONS: readonly string[] = [
   // Admission wake provenance (Task 6n, spec `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md` §2): the
   // evidence of which run a NEW admission-wake notice verified. One row a notice, keyed by the MAIL row's id (the primary key makes
   // one row per mail a mechanism), naming the verified run, its programme and the observation row of that wake's episode.
-  // ONE writer, `store.ts#CoordStore.insertAdmissionWakeMail`, insert-only, called by `admissionWakeTx.ts#queueAdmissionWake` inside its
-  // transaction alone. A missing row means "no verified binding from this writer", never "another producer": mail an older build
+  // ONE writer, `store.ts#CoordStore.insertAdmissionWakeMail` (since renamed `insertRunNoticeMail`, the run notice entry below), insert-only,
+  // called today only by `rundefsTx.ts#bindRunNoticeMailTx`, inside each producer's own transaction. A missing row means "no verified binding from this writer", never "another producer": mail an older build
   // writes has none. No seed row, no CHECK: a word a newer build writes must not stop an older one opening the file. ONE NEW TABLE:
   // an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be
   // ahead): slot 175 was Kit wave 16's, 176 the start scope record's (M2-3) and 177 the kickoff read's index (D-9772), so this
@@ -5819,8 +5819,10 @@ export const MIGRATIONS: readonly string[] = [
   // section 4.3): `claude_build_own_lists`, one row per (build, profile digest), beside the trust, delivery and frames tables and
   // never in them. ONE writer, the capture lane, through `coord/claudeBuildOwnListsStore.ts` (`CoordStore` keeps the delegates).
   // `version`, `word`, the three name lists (JSON arrays, `listed` only), `evidence` (JSON) and `at` are set together, and null on
-  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the tries sent since the last
-  // stored result under recipe version `faultVersion` (the retry bound, review 6098 F1). A NEW TABLE only: an older build opening a file
+  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the box faults (sent tries the
+  // box gave no answer to: no result, a deadline, a lost link or an op error; `shared/ownListsLane.ts#ownListsTryIsFault`)
+  // since the last stored result under recipe version `faultVersion` (the retry bound, review 6098 F1).
+  // A NEW TABLE only: an older build opening a file
   // at this entry's version takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever lands
   // later renumbers; RE-MEASURE before merge (it must print 182 before this entry is counted):
   //     git fetch origin main
@@ -5893,6 +5895,57 @@ export const MIGRATIONS: readonly string[] = [
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  `,
+
+  // ── 186: user_version 185 -> 186 ──────────────────────────────────────────
+  // Programme console C7 (plan `docs/superpowers/plans/2026-12-16-programme-console-c7.md`, D-9816; design
+  // `2026-12-15-programme-console-design.md` §5.3a): a project's tracker link, `products.trackerKind` (`PRODUCT_TRACKERS`;
+  // NULL is unset and reads `linear`, today's behaviour), `trackerBase` and `trackerProjectKey` (Jira's and Keryx's base address
+  // and project key, NULL for the other two), and a plan ticket's key in that tracker, `plan_tickets.trackerKey` (NULL for none).
+  // ONE writer of each: `productsStore.ts` (`setSources`, and `mergeProducts`, which keeps the chosen side's with `trackerOf`)
+  // and `planStore.ts`'s ticket writers. No CHECK: the doors shape every value. FOUR NEW COLUMNS: an older build opening a file
+  // at this `user_version` takes `db.ts` rule 3 and never names them; its INSERTs name their own columns, so its rows read
+  // unset. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print
+  // 185 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE products ADD COLUMN trackerKind TEXT;
+  ALTER TABLE products ADD COLUMN trackerBase TEXT;
+  ALTER TABLE products ADD COLUMN trackerProjectKey TEXT;
+  ALTER TABLE plan_tickets ADD COLUMN trackerKey TEXT;
+  `,
+
+  // ── 187: user_version 186 -> 187 ──────────────────────────────────────────
+  // Run notice provenance, second slice (plan `docs/superpowers/plans/2026-12-16-run-notice-provenance-second-slice.md`; spec
+  // `2026-12-15-run-notice-provenance-design.md`): `admission_wake_mail.notice`, the word of the producing
+  // transaction that bound a NEW run notice's mail row (the vocabulary is `rundefs.ts#RUN_NOTICE_WORDS`: the admission wake, the
+  // stall watch, the landing notices and the turn report). The one writer is `store.ts#CoordStore.insertRunNoticeMail` (the
+  // admission arm's writer, renamed and widened), and the one helper that calls it is `rundefsTx.ts#bindRunNoticeMailTx`, inside
+  // the producer's own transaction. Every row written before this entry reads the default, `admission-wake`, which is true of
+  // it: that producer was the table's only writer. A mail with no row is "no verified binding", never another producer. NO CHECK:
+  // a word a later build writes must not stop this one opening the file or reading it. An older build's four-column INSERT
+  // still works against this file and is labelled by the default (it was the admission wake's, as it always was). The table
+  // must never be dropped or renamed: an older build's wake would throw on a missing table. ONE COLUMN: an older build opening
+  // a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): Kit
+  // wave 18's hidden templates list landed first at 185 and programme console C7's tracker links at 186, so this entry
+  // moved to 187; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE admission_wake_mail ADD COLUMN notice TEXT NOT NULL DEFAULT 'admission-wake';
+  `,
+
+  // ── 188: user_version 187 -> 188 ──────────────────────────────────────────
+  // D-9885: the run series' second index. `CoordStore.seriesRows` reads a session's runs as
+  // `sessionId … OR claimedBy …`, and only the worker arm had an index (`runs_by_session`), so every one-session series read
+  // (`bindingRunsOf`: the generations, renewal, coordinator-ball, card and lease lanes ask it per session) scanned the whole
+  // `runs` table. With both arms indexed SQLite plans the OR as a MULTI-INDEX OR: measured on a copy of one fleet's runs,
+  // 98 one-session reads 220 ms before, 47 ms after; the tick's batched read of every session is unchanged (about 35 ms,
+  // dominated by the rows it returns). ONE INDEX, no column: an older build opening a file at this `user_version` takes
+  // `db.ts` rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE
+  // before merge (it must print 187 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX runs_by_claimed ON runs (claimedBy);
   `,
 ];
 

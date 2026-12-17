@@ -26,6 +26,7 @@ import { readMap, FAILED_UNDER_TRACE } from './testmap.mjs';
 import { readChanges, liveTestFiles, unsafeTestPaths, gitExistsAt, selectTests, gitStaleChanges, selectIgnoringUncertainty, uncertainTests, vitestFollows, RULE_NAMES } from './select-tests.mjs';
 import { planMacosShards, planShards, planTraceBatch, toMatrix, PROFILES, serverProfile, shardLowerBound } from './shards.mjs';
 import { queueScope } from './reach.mjs';
+import { quarantinedFiles } from './quarantine.mjs';
 
 /** @typedef {import('./testmap.mjs').TestMap} TestMap */
 /** @typedef {import('./select-tests.mjs').Selection} Selection */
@@ -586,7 +587,9 @@ function main() {
   // dispatch's `workers` input (2 or 4) plans the server shards at that many vitest workers; every other event keeps
   // the profile's (serverProfile). Resolved before anything is written, so a refused count writes no matrix.
   const linuxProfile = serverProfile(event, opt.workers, testsOut);
-  const serverPlan = planShards(testFileList, durations, linuxProfile);
+  // A quarantined file runs alone after its shard's Test step, so it is packed as solo (D-9878). The macOS shards
+  // quarantine nothing, so their plan does not.
+  const serverPlan = planShards(testFileList, durations, linuxProfile, { solo: quarantinedFiles(repoDir) });
   const macosPlan = planMacosShards(testFileList, durations, macosTimes, macosProfile);
   // `durations ?? {}`, never null: trace-run.mjs takes an exact list and has
   // no --shard, so the trace plan must always be a real partition (LPT at

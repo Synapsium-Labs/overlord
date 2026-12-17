@@ -11,7 +11,8 @@ import fastifyStatic from '@fastify/static';
 import { pwaNotFound, pwaStaticOptions } from './pwaStatic.js';
 import { configDirFor, fleetRebootTarget } from './config.js';
 import type { Deps } from './deps.js';
-import { assembleFleet, dropStaleLandings, fleetNow } from './fleet.js';
+import { assembleFleet, dropStaleLandings, fleetNow, readDesignationOnce } from './fleet.js';
+import { fleetListed } from './roleOf.js';
 import { liveStateReaderOver, readLiveState } from './livestate.js';
 import { readLaneStates, readLimits, projectHome, projectPlacement } from './limits.js';
 import { loadFactsOf } from './accountLoad.js';
@@ -95,13 +96,15 @@ import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js'
 import { registerSettingsApplyRoutes } from './settings/applyRoutes.js';
 import { registerSettingWriters, type SettingWriter } from './settings/ports.js';
 import { rollIdleWriters } from './coord/rollIdleAct.js';
+import { renewalSettingWriters } from './continuity/renewalSettings.js';
+import { updateIntentWriters } from './update/updateIntentSetting.js';
 import { authorityFold } from './coord/overlordAuthority.js';
 import { boxSourceOf, gatherReadings } from './settings/readings.js';
 import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
-import { routeWithKit } from './kit/kitDispatch.js';
+import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
 import { promptTargetVerdict, type PromptTargetVerdict } from './operatorModel/messages.js';
@@ -153,7 +156,7 @@ import { registerContinuityRoutes, settleFactOf, settleLoads, type SandboxSettle
 import { registerWorkStateRoutes } from './continuity/workStateRoutes.js';
 import { workStateOf } from './continuity/workState.js';
 import { workStateEntriesOf } from './continuity/workStateStore.js';
-import { expectedSurfaceOf } from './continuity/sandboxCheck.js';
+import { overlordExpectedSurface } from './continuity/overlordExpectedSurface.js';
 import { registerQuizRoutes } from './continuity/quizRoutes.js';
 import { witnessPorts } from './continuity/witnessPorts.js';
 import { markOperatorPrompt } from './continuity/promptHandoffs.js';
@@ -213,7 +216,7 @@ import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
-import { classifyAddFailure, planCreate, planCreateProduct, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
+import { classifyAddFailure, planCreate, planCreateProduct, productArgvOf, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
 import type { LinkingMode } from '../../shared/linking.js';
 import { classifyProjectAddFailure, planProjectAdd } from './projectAdd.js';
 import type { ProjectAddAnswer } from '../../shared/projectAdd.js';
@@ -367,6 +370,10 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/history',
   // The operator's projects (Projects P1): programme titles a coordinator wrote.
   '/api/products',
+  // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
+  '/api/programmes/:slug/mail',
+  // A Keryx ticket for the drawer (programme console C7): its title, description, status and comments are a third party's text.
+  '/api/products/:id/keryx/tickets/:key',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',
@@ -374,6 +381,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/items',
   // The operator's reads of the same text (plan PL4): the waiting list, and one programme's goals (an In short copy a session wrote).
   '/api/waiting', '/api/programmes/:slug/goals',
+  // Programme console C3: the Decisions tab's read carries the coordinators' call text (question, options, chosen, why, note).
+  '/api/programmes/:slug/decisions',
   // One item by its id (D-8194): the same session-written title, reason, steps and history.
   '/api/items/:id',
   // The stored-secrets read (the PL6 follow-up, programme item 9): no value, but each slot's asking item's title, which a session wrote.
@@ -1440,13 +1449,30 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     throw maskedError(deps.masker ?? SHAPE_ONLY_MASKER, err);
   });
 
+  // Overlord wave 392 (`overlord-failed-start-leftovers`): the console's list, the one seam both `GET /api/fleet` and every
+  // `/ws/fleet` frame pass through. The rows are the assembly's whole; which of the Overlord's bodies are listed is
+  // `roleOf.ts#fleetListed`'s decision, over the designation read here by the assembly's own reader, once per answer or frame.
+  // No store, no row: nothing is hidden. A read that fails is `unmeasured`, which hides nothing. The per-session socket and
+  // the server's lanes read every row.
+  const consoleListed = (sessions: FleetSession[]): FleetSession[] => {
+    const read = readDesignationOnce(deps.coord);
+    return fleetListed(sessions, read.ok ? read.fact : 'unmeasured');
+  };
+
   // Degraded mode: while the remote fleet host is unreachable, serve the
   // last-known-good snapshot (fleetstate.ts, written by FleetWatcher on every
   // successful poll) instead of a live assemble that would otherwise read as
   // an empty fleet. `stale`/`downSince` let the PWA bannner explain why.
   // D-5995: session text in a fleet answer (an ask summary, a task's active form) is masked before it is serialized,
   // on every arm of the route; each row's server-built identity fields (its id, its names) are kept as they are.
-  app.get('/api/fleet', async () => {
+  // Overlord wave 392: every arm's rows become the console's list (`consoleListed`) in the route's own `preSerialization`
+  // hook, which runs after the masking hook above, so no arm, present or added later, can list an Overlord body the
+  // designation no longer holds. Every arm answers `sessions`; an answer without them (an error's) passes as it is.
+  const listedFleetAnswer = (answer: unknown): unknown => {
+    if (typeof answer !== 'object' || answer === null || !Array.isArray((answer as { sessions?: unknown }).sessions)) return answer;
+    return { ...answer, sessions: consoleListed((answer as { sessions: FleetSession[] }).sessions) };
+  };
+  app.get('/api/fleet', { preSerialization: (_req, _reply, answer, done) => done(null, listedFleetAnswer(answer)) }, async () => {
     const linkDown = deps.cfg.fleetMode === 'remote' && deps.fleetState !== undefined && !deps.fleetState.connected;
     if (linkDown && deps.fleetState) {
       const snap = await loadSnapshot(stateCachePath);
@@ -1888,8 +1914,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const beat = setInterval(() => socket.send(JSON.stringify({ type: 'beat', at: Date.now() } satisfies FleetMsg)), BEAT_MS).unref();
     // D-5995: the session-derived frames (fleet, notice, runs, coord) are masked before they are serialized, once per
     // broadcast (`maskedFrame`); a fleet row's server-built identity fields are kept as they are (`maskFleetFrame`).
+    // Overlord wave 392: the frame carries the console's list (`consoleListed`), built inside the cached builder, so the
+    // designation is read and the list decided once per broadcast, like the masking, and every socket gets the same rows.
     const sendFleet = (sessions: FleetSession[]) =>
-      socket.send(maskedFrame(sessions, (mk) => maskFleetFrame(mk, { type: 'fleet', sessions } satisfies FleetMsg)));
+      socket.send(maskedFrame(sessions, (mk) => maskFleetFrame(mk, { type: 'fleet', sessions: consoleListed(sessions) } satisfies FleetMsg)));
     // THE COLD FRAME IS THE WATCHER'S LAST BROADCAST once there is one
     // (`currentFleet`), less any landing past its window (`dropStaleLandings`,
     // D-7481), and a snapshot is assembled only before it. The watcher
@@ -2390,6 +2418,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // `auth-gate.test.ts`'s `ROUTES` and the box-token census (`PRODUCT_DOORS`) read by name.
   registerProductsRoutes(app, {
     store: () => (deps.coord === undefined ? undefined : productsStoreOver(deps.coord.db)), now: () => deps.time.clock.wall(),
+    keryx: () => deps.keryx,
   });
   // The one-time pass over the delegation broker's unmeasured records (session helpers S2, D-8874): its dry run, pass and undo, session-gated,
   // no box token, registered from its own file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`DELEGATION_BACKFILL_DOORS`) read.
@@ -2600,7 +2629,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const overlordKitRoute = (route: RouteFields): RouteFields => routeWithKit(deps.coord, deps.fleetState, 'overlord', OVERLORD_PROJECT, route) ?? route;
   // The loads door's settle step (W1 sandbox B, Task 9): the designation's writers and its one drain, on the serialiser.
   const settlePort: SandboxSettlePort | undefined = designationStore === undefined ? undefined : { serial: coordRoutes.serial, read: () => designationStore.coord.designationRead(),
-      expected: () => expectedSurfaceOf('overlord', deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
+      expected: () => overlordExpectedSurface(deps.coord, deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
       goLive: (id, g, at) => {
         const r = designationStore.coord.goLive(designationStore.journal, id, g, at);
         if (!r.ok) return { ok: false, detail: r.detail };
@@ -2816,7 +2845,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The face door serves the unused pool names checked under the private-name list in force (delegated rulings PR 13).
   registerFaceRoutes(app, { coord: deps.coord, list: () => readPrivateNameList(deps.operatorModel, deps.cfg.ccrcDir) });
   // Kit wave 15 PR A: every Flows write asks the account gate first (`flows/routes.ts`'s header).
-  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate });
+  // Kit wave 19: Publish, the default and a move ask the kit store whether it can serve a flow's packages (`needs-packages`).
+  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db) });
   // Comments on a document section's reader doors (spec 2026-11-30 §5, §6): the destination read (SC1), the send and the list
   // (SC2), behind the account gate, over the Docs index the server reads itself, the committed whole read, the store file's
   // functions (its one writer's transaction among them), bound here to the open store's handle, since binding is the
@@ -3334,6 +3364,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const settingWriters = new Map<string, SettingWriter>();
   if (deps.coord !== undefined) {
     registerSettingWriters(settingWriters, rollIdleWriters({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, now: () => Date.now() }));
+    // Settings S3: the Automation rows, the workers cap and the Shadow lanes rows (registerCoordRoutes'), renewal mode and
+    // the backstop, and the update intent's fleet fields.
+    registerSettingWriters(settingWriters, coordRoutes.settingWriters);
+    registerSettingWriters(settingWriters, renewalSettingWriters({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, wall: () => Date.now() }));
+    if (deps.updateIntentLog !== undefined) {
+      registerSettingWriters(settingWriters, updateIntentWriters({ coord: deps.coord, updateIntentLog: deps.updateIntentLog, cfg: deps.cfg, watcher }));
+    }
   }
   registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
     operator: (a) => identity.operator(a), serial: coordRoutes.serial,
@@ -3349,6 +3386,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The kit's six operator doors (Kit W1 A8): the store is coord.db's, the fleet and the launch-profile lane's roles are the watcher's.
   // The hand run's kit read (Kit W3 PR B, `GET /api/kit/route`) checks the box token.
   registerKitRoutes(app, { gate: accountGate, db: () => deps.coord?.db, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
+    // Kit wave 19: the flow layer's reads, for `GET /api/kit`'s `flowLayers` and the drift's flow line.
+    flowReads: () => deps.coord,
     fleet: () => watcher?.currentFleetListing()?.sessions ?? null, kitPins: () => watcher?.currentKitPins() ?? null,
     profileRoles: () => watcher?.lastProfileRoles() ?? null, now: () => deps.time.clock.wall(), gateway: () => gateway.ring.view(),
     // The passthrough record, with each service's last failed catalog fetch beside it from the composition that owns that fact
@@ -3388,7 +3427,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     itemBound: coordRoutes.itemBound,
     authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     // Overlord wave 311: a switch item's act records the Shadow lanes change in the feed, as the lane-arm door does.
-    notice,
+    notice, build: deps.build?.version ?? null,
     registerSecret: (laneId, value, o) => deps.masker?.ingestSecret(laneId, value, o) ?? 'unregistered',
     retireSecret: (laneId) => { deps.masker?.retireSecret(laneId); },
     ...(deps.plan === undefined ? {} : { plan: deps.plan }),
@@ -3966,6 +4005,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     if (productPlan.kind === 'refuse') return refuseRoute(reply, productPlan.refusal.error, productPlan.refusal.extra);
     const product = productPlan.kind === 'product' ? productPlan.product : null;
     if (product !== null && (deps.coord === undefined || !productsStoreOver(deps.coord.db).exists(product))) return refuseRoute(reply, 'unknown-product');
+    // D-9887: a project is named only for one of its own repositories; `productArgvOf` decides, before any ccd run.
+    // The literal `true`: `planCreateProduct` already refused a box without `product-argv-v1` (501), so only membership is asked here.
+    if (product !== null && deps.coord !== undefined
+      && productArgvOf({ product, repositories: deps.coord.productRepositoriesOf(product) }, project, true).omitted === 'repository-not-in-product') {
+      return refuseRoute(reply, 'repository-not-in-product');
+    }
     // NAMED WORKSPACES (S5): what to do with `name`/`wrapper` is `planCreate`'s (L1, `workspaceCreate.ts`), decided
     // before any argv exists; this handler only acts on it. `plain` is today's create, below, untouched.
     const plan = planCreate(project, body, {
@@ -4308,7 +4353,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const nowS = Math.floor(Date.now() / 1000);
     // THE PRODUCTS (Projects P2, call P-a; D-9812, D-9813): each operator's project, the repository whose tag is its pool
     // (`poolOf`) and its repositories, ADDITIVE: an older `ccd-pool-sync` reads `accounts` only and ignores this key, and the
-    // newer one writes it to `$REG/product-pools`, never into the account document. A read that throws omits the key rather
+    // newer one writes it to two files of their own, `$REG/product-pools` (each project's source) and `$REG/product-repos`
+    // (each project's repositories, which says whether a project holds a session's repository), never into the account
+    // document. A read that throws omits the key rather
     // than failing the route: the account document must never be held hostage by the projects, and a fleet box with no
     // products projection places every session by its repository, as before projects.
     let products: ReturnType<typeof productPoolSources> | undefined;

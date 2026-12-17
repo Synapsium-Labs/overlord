@@ -61,6 +61,8 @@ interface HarnessCfg {
   sessionId?: string;
   /** Put programme `p` in a project first. */
   inProduct?: boolean;
+  /** The project's repositories (default: the run's own). */
+  productRepos?: string[];
 }
 
 const harness = (cfg: HarnessCfg) => {
@@ -80,7 +82,7 @@ const harness = (cfg: HarnessCfg) => {
   if (!('id' in opened)) throw new Error(`fixture openRun refused: ${JSON.stringify(opened)}`);
   let product: number | null = null;
   if (cfg.inProduct === true) {
-    const made = createProduct(coord.db, 'product-a', [PROJECT], 1);
+    const made = createProduct(coord.db, 'product-a', cfg.productRepos ?? [PROJECT], 1);
     if (!made.ok) throw new Error('fixture product');
     product = made.product.id;
     assignProgramme(coord.db, 'p', product);
@@ -138,6 +140,26 @@ describe('dispatch passes the programme\'s project as the session\'s (Projects P
     expect(await h.dispatch()).toMatchObject({ ok: true });
     expect(h.wsAdds()[0]).not.toContain('--product');
     expect(h.events()).not.toContain(OMITTED);
+  });
+
+  it('a project that does not hold the run\'s repository is not passed, with or without the token, and the omission is journalled (D-9887)', async () => {
+    for (const ccdVerbs of [WITH_PRODUCT, WITHOUT_PRODUCT]) {
+      const h = harness({ ccdVerbs, inProduct: true, productRepos: ['repo-a'] });
+      expect(await h.dispatch()).toMatchObject({ ok: true });
+      expect(h.wsAdds()[0]).not.toContain('--product');
+      expect(h.events()).toContain('product-omitted:repository-not-in-product');
+      expect(h.events()).not.toContain(OMITTED);
+    }
+  });
+
+  it('a project that holds no repository is not passed, with or without the token, and the omission is journalled (D-9887)', async () => {
+    for (const ccdVerbs of [WITH_PRODUCT, WITHOUT_PRODUCT]) {
+      const h = harness({ ccdVerbs, inProduct: true, productRepos: [] });
+      expect(await h.dispatch()).toMatchObject({ ok: true });
+      expect(h.wsAdds()[0]).not.toContain('--product');
+      expect(h.events()).toContain('product-omitted:repository-not-in-product');
+      expect(h.events()).not.toContain(OMITTED);
+    }
   });
 
   it('the resume arm mints nothing, so it passes no project', async () => {

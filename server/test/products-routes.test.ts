@@ -6,7 +6,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { openCoordDb } from '../src/coord/db.js';
 import { registerProductsRoutes } from '../src/coord/productsRoutes.js';
-import { productsStoreOver } from '../src/coord/productsStore.js';
+import { productRepositoriesOf, productsStoreOver } from '../src/coord/productsStore.js';
+import { productArgvOf } from '../src/workspaceCreate.js';
 import type { ProductAnswer, ProductsAnswer } from '../../shared/products.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -47,6 +48,16 @@ describe('the project doors (Projects P1)', () => {
     const body = list.json() as ProductsAnswer;
     expect(body.products.map((p) => p.name)).toEqual(['product-b']);
     expect(body.unassigned.map((p) => p.slug)).toEqual(['programme-a']);
+  });
+
+  it('a repository added through the door is read back as the same string, and the decider answers the project (D-9887)', async () => {
+    const db = fresh();
+    const app = appWith(db);
+    const a = ((await post(app, '/api/products', { name: 'product-a' })).body as unknown as ProductAnswer).product;
+    expect((await post(app, `/api/products/${a.id}/repositories`, { repository: 'repo-a', member: true })).status).toBe(200);
+    expect(productRepositoriesOf(db, a.id)).toEqual(['repo-a']);
+    expect(productArgvOf({ product: a.id, repositories: productRepositoriesOf(db, a.id) }, 'repo-a', true))
+      .toEqual({ product: a.id, omitted: null });
   });
 
   it('an unknown or malformed project id is unknown-product (404)', async () => {

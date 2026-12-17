@@ -7,11 +7,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import { LINEAR_SYNC_PROGRAMME } from '../../../shared/plan.js';
-import { OPEN_ITEM_STATES, endProgrammeAction, isEndProgrammeAction } from '../../../shared/ledgers.js';
+import { ITEM_STATES, OPEN_ITEM_STATES, endProgrammeAction, isEndProgrammeAction } from '../../../shared/ledgers.js';
 import {
   type CoordinatorWithoutProgramme, type NoProgrammeWhy, type ProgrammeClaimConflict, type ProgrammeEndOutcome,
-  type ProgrammeHistoryEntry,
+  type ProgrammeHistoryEntry, type ProgrammeHistoryEvent,
 } from '../../../shared/programmeLifecycle.js';
+import { HISTORY_RANK, mergePage, windowOf, type HistoryPageQuery, type HistoryRank, type HistoryWindow, type RankedEvent } from './programmeHistoryPolicy.js';
 import * as lifecycle from './programmeLifecycleStore.js';
 import type { LifecycleRowFacts } from './programmeLifecycleView.js';
 import { itemById, moveItemInTx, raiseItemCheckedInTx, type ItemRow } from './ledgersStore.js';
@@ -147,28 +148,92 @@ export function openRunIdsOf(db: DatabaseSync, slug: string): number[] {
 
 // ── reads ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+// The story's two sources, read by the whole story (`historyOf`) and by its pages (`historyPageOf`) alike: one SELECT and one
+// row mapping each, so the two answers never read a table two ways. `PROGRAMME_EVENTS_OF` binds the slug twice (the programme's
+// own events and those of every placeholder filed into it); `RUN_EVENTS_OF` once.
+const PROGRAMME_EVENTS_OF = 'SELECT id, program, at, edge, fromState, toState, actorKind, actor, why, session, detail FROM programme_events ' +
+  'WHERE (program = ? OR program IN (SELECT slug FROM programs WHERE filedInto = ?))';
+const RUN_EVENTS_OF = 'SELECT e.id AS id, e.at AS at, e.runId AS runId, r.wave AS wave, r.kind AS kind, e.fromState AS fromState, ' +
+  'e.toState AS toState, e.causedBy AS actor FROM run_events e JOIN runs r ON r.id = e.runId WHERE r.program = ?';
+type ProgrammeEventRow = { id: number; program: string; at: number; edge: string; fromState: string | null; toState: string | null;
+  actorKind: string; actor: string; why: string; session: string | null; detail: string | null };
+type RunEventRow = { id: number; at: number; runId: number; wave: number; kind: string; fromState: string | null; toState: string; actor: string };
+const programmeLine = (e: ProgrammeEventRow): Extract<ProgrammeHistoryEntry, { source: 'programme' }> => ({ source: 'programme', at: e.at,
+  program: e.program, edge: e.edge, fromState: e.fromState, toState: e.toState, actorKind: e.actorKind, actor: e.actor, why: e.why,
+  session: e.session, detail: e.detail === null ? null : JSON.parse(e.detail) as unknown });
+const runLine = (r: RunEventRow): Extract<ProgrammeHistoryEntry, { source: 'run' }> => ({ source: 'run', at: r.at, runId: r.runId,
+  wave: r.wave, kind: r.kind, fromState: r.fromState, toState: r.toState, actor: r.actor });
+
 /** A programme's story (spec §11): its own events and those of every placeholder filed into it, with its runs' transitions,
  *  oldest first (a tie keeps the programme event before the run's, then insertion order). Null when there is no such row. */
 export function historyOf(db: DatabaseSync, slug: string): ProgrammeHistoryEntry[] | null {
   if (lifecycle.programmeRowOf(db, slug) === null) return null;
-  const events = db.prepare(
-    'SELECT id, program, at, edge, fromState, toState, actorKind, actor, why, session, detail FROM programme_events ' +
-    'WHERE program = ? OR program IN (SELECT slug FROM programs WHERE filedInto = ?) ORDER BY at, id',
-  ).all(slug, slug) as { id: number; program: string; at: number; edge: string; fromState: string | null; toState: string | null;
-    actorKind: string; actor: string; why: string; session: string | null; detail: string | null }[];
-  const runs = db.prepare(
-    'SELECT e.id AS id, e.at AS at, e.runId AS runId, r.wave AS wave, r.kind AS kind, e.fromState AS fromState, ' +
-    'e.toState AS toState, e.causedBy AS actor FROM run_events e JOIN runs r ON r.id = e.runId WHERE r.program = ? ORDER BY e.at, e.id',
-  ).all(slug) as { id: number; at: number; runId: number; wave: number; kind: string; fromState: string | null; toState: string; actor: string }[];
+  const events = db.prepare(`${PROGRAMME_EVENTS_OF} ORDER BY at, id`).all(slug, slug) as ProgrammeEventRow[];
+  const runs = db.prepare(`${RUN_EVENTS_OF} ORDER BY e.at, e.id`).all(slug) as RunEventRow[];
   const out: (ProgrammeHistoryEntry & { readonly k: number; readonly id: number })[] = [
-    ...events.map((e) => ({ source: 'programme' as const, k: 0, id: e.id, at: e.at, program: e.program, edge: e.edge,
-      fromState: e.fromState, toState: e.toState, actorKind: e.actorKind, actor: e.actor, why: e.why, session: e.session,
-      detail: e.detail === null ? null : JSON.parse(e.detail) as unknown })),
-    ...runs.map((r) => ({ source: 'run' as const, k: 1, id: r.id, at: r.at, runId: r.runId, wave: r.wave, kind: r.kind,
-      fromState: r.fromState, toState: r.toState, actor: r.actor })),
+    ...events.map((e) => ({ ...programmeLine(e), k: 0, id: e.id })),
+    ...runs.map((r) => ({ ...runLine(r), k: 1, id: r.id })),
   ];
   out.sort((a, b) => a.at - b.at || a.k - b.k || a.id - b.id);
   return out.map(({ k: _k, id: _id, ...e }) => e as ProgrammeHistoryEntry);
+}
+
+/** One window (`programmeHistoryPolicy.ts#windowOf`) as SQL over a source's instant and id columns, with its values. */
+function windowSql(w: HistoryWindow, at: string, id: string): { sql: string; args: number[] } {
+  switch (w.kind) {
+    case 'all': return { sql: '', args: [] };
+    case 'atMost': return { sql: ` AND ${at} <= ?`, args: [w.at] };
+    case 'below': return { sql: ` AND ${at} < ?`, args: [w.at] };
+    case 'tie': return { sql: ` AND (${at} < ? OR (${at} = ? AND ${id} < ?))`, args: [w.at, w.at, w.id] };
+    default: { const _exhaustive: never = w; return _exhaustive; }
+  }
+}
+
+const CLOSED_ITEM_SQL = `('${ITEM_STATES.filter((s) => !OPEN_ITEM_STATES.includes(s)).join("','")}')`;
+
+/** One page of a programme's history (programme console C4): each asked kind's newest rows after `before`, `limit` at most per
+ *  source, merged and cut by `mergePage`. Null when there is no such programme (the whole story's answer). */
+export function historyPageOf(db: DatabaseSync, slug: string, q: HistoryPageQuery): { events: ProgrammeHistoryEvent[]; next: string | null } | null {
+  if (lifecycle.programmeRowOf(db, slug) === null) return null;
+  const read = <R>(rank: HistoryRank, select: string, at: string, id: string, args: readonly (string | number)[]): R[] => {
+    const w = windowSql(windowOf(rank, q.before), at, id);
+    return db.prepare(`${select}${w.sql} ORDER BY ${at} DESC, ${id} DESC LIMIT ?`).all(...args, ...w.args, q.limit) as R[];
+  };
+  const sources: RankedEvent[][] = [];
+  if (q.kinds.has('lifecycle')) {
+    sources.push(read<ProgrammeEventRow>(HISTORY_RANK.lifecycle, PROGRAMME_EVENTS_OF, 'at', 'id', [slug, slug])
+      .map((e) => ({ at: e.at, rank: HISTORY_RANK.lifecycle, id: e.id, event: { kind: 'lifecycle', at: e.at, line: programmeLine(e) } })));
+  }
+  if (q.kinds.has('run')) {
+    sources.push(read<RunEventRow>(HISTORY_RANK.run, RUN_EVENTS_OF, 'e.at', 'e.id', [slug])
+      .map((r) => ({ at: r.at, rank: HISTORY_RANK.run, id: r.id, event: { kind: 'run', at: r.at, line: runLine(r) } })));
+  }
+  if (q.kinds.has('checkpoint')) {
+    sources.push(read<{ id: number; at: number; key: string; title: string; epicKey: string }>(HISTORY_RANK.checkpoint,
+      'SELECT c.id AS id, c.metAt AS at, c.key AS key, c.title AS title, e.key AS epicKey FROM plan_checkpoints c ' +
+      'JOIN plan_epics e ON e.id = c.epicId WHERE e.program = ? AND c.metAt IS NOT NULL', 'c.metAt', 'c.id', [slug])
+      .map((c) => ({ at: c.at, rank: HISTORY_RANK.checkpoint, id: c.id,
+        event: { kind: 'checkpoint', at: c.at, checkpoint: { id: c.id, key: c.key, title: c.title, epicKey: c.epicKey } } })));
+  }
+  if (q.kinds.has('item')) {
+    type ItemEventRow = { id: number; at: number; title: string; kind: string; operatorClass: string | null; state: string };
+    const item = (rank: HistoryRank, step: 'raised' | 'settled') => (i: ItemEventRow): RankedEvent => ({ at: i.at, rank, id: i.id,
+      event: { kind: 'item', at: i.at, item: { id: i.id, title: i.title, step, itemKind: i.kind, class: i.operatorClass,
+        outcome: step === 'settled' ? i.state : null } } });
+    const cols = 'SELECT id, title, kind, operatorClass, state, ';
+    sources.push(read<ItemEventRow>(HISTORY_RANK.itemRaised, `${cols}raisedAt AS at FROM operator_items WHERE program = ?`,
+      'raisedAt', 'id', [slug]).map(item(HISTORY_RANK.itemRaised, 'raised')));
+    sources.push(read<ItemEventRow>(HISTORY_RANK.itemSettled,
+      `${cols}closedAt AS at FROM operator_items WHERE program = ? AND state IN ${CLOSED_ITEM_SQL} AND closedAt IS NOT NULL`,
+      'closedAt', 'id', [slug]).map(item(HISTORY_RANK.itemSettled, 'settled')));
+  }
+  if (q.kinds.has('call')) {
+    sources.push(read<{ id: number; at: number; class: string; chosen: string; runId: number | null }>(HISTORY_RANK.call,
+      'SELECT id, at, class, chosen, runId FROM coordinator_calls WHERE program = ?', 'at', 'id', [slug])
+      .map((c) => ({ at: c.at, rank: HISTORY_RANK.call, id: c.id,
+        event: { kind: 'call', at: c.at, call: { id: c.id, class: c.class, chosen: c.chosen, runId: c.runId } } })));
+  }
+  return mergePage(sources, q.limit);
 }
 
 /** The lifecycle facts of every programme row but the reserved one, for the programmes read (spec §15). */

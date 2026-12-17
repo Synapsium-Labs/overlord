@@ -1,5 +1,6 @@
-// Calls made for you in a real Chrome (D-8126): at 390, 1280 and 1920 wide, both skins, the group heading, a call line and the
-// Overturn sheet fit without sideways scroll, the sheet's Confirm is reachable, and nothing truncates the chosen option; the run
+// A coordinator's calls in a real Chrome (D-8126): at 390, 1280 and 1920 wide, both skins, on the programme's Decisions tab
+// (programme console C3, where the calls moved off Waiting on you), the tab's header, the big calls' heading, a call line, the
+// routine fold and the Overturn sheet fit without sideways scroll, the sheet's Confirm is reachable, and nothing truncates the chosen option; the run
 // page's Calls and the digest's call line fit the same widths. jsdom lays nothing out, so what fits is measured here, over the
 // production build. Names are neutral: the repository is public.
 //
@@ -73,6 +74,11 @@ const FIXTURE: AppFixture = {
     '/api/runs/100/items': { ok: true, items: [] },
     '/api/runs/100/signals': { ok: true, signals: { signals: { suite: { ok: false, why: 'absent' }, failure: { ok: false, why: 'absent' } } } },
     '/api/digest': DIGEST,
+    // The Decisions tab's read (programme console C3): two big calls and one routine call, and the asks measure.
+    '/api/programmes/prog-a/decisions': { ok: true, decisions: { program: 'prog-a', calls: [call(1), call(2), call(3, { class: 'routine', question: null, options: null })],
+      asks: { since: NOW - 7 * 86_400_000, raised: 4, answered: 2, sentBack: 0, withdrawn: 1 } } },
+    '/api/programmes/prog-a/plan': { ok: true, plan: { program: 'prog-a', planned: false, initiatives: [], epics: [], doneWhen: [] } },
+    '/api/programmes/prog-a/secrets': { ok: true, program: 'prog-a', slots: [] },
     '/api/programmes/prog-a/goals': { ok: true, goals: { program: 'prog-a', specPath: null, inShort: null, inShortAt: null, modifications: [] } },
   },
   fleetFrames: [
@@ -117,22 +123,29 @@ const truncated = (page: Page, selector: string): Promise<boolean> => page.evalu
   return k.textOverflow === 'ellipsis' || el.scrollWidth > el.clientWidth + 1 || (k.webkitLineClamp !== 'none' && k.webkitLineClamp !== '');
 }, selector);
 
-describe.each(SKINS)('calls made for you in %s', (skin) => {
+describe.each(SKINS)('the calls on the Decisions tab in %s', (skin) => {
   for (const width of WIDTHS) {
     it(`at ${width}: the heading, a call line and the Overturn sheet fit, Confirm is reachable, the chosen option is whole`, async () => {
       const { ctx, page, errors } = await openApp(browser!, { skin, theme: 'light', width }, FIXTURE);
       try {
-        await page.goto(`${server!.origin}/waiting`);
-        await page.waitForSelector('.wl-calls', { timeout: 20_000 });
+        await page.goto(`${server!.origin}/programmes/prog-a/decisions`);
+        await page.waitForSelector('.pv-decisions [data-group="big"] .wl-call-line', { timeout: 20_000 });
         await page.evaluate(async () => { await document.fonts.ready; });
-        expect(await page.textContent('.wl-calls-sum')).toBe('Calls made for you (2)');
-        expect(await inside(page, '.wl-calls-sum'), 'the heading').toBe(true);
-        await page.click('.wl-calls-sum');
-        await page.waitForSelector('.wl-call-line', { state: 'visible' });
-        expect(await inside(page, '.wl-call-line'), 'a call line').toBe(true);
-        expect(await truncated(page, '.wl-call-line'), 'the call line is whole').toBe(false);
-        expect(await page.textContent('.wl-call-line')).toContain(LONG_CHOSEN);
-        expect(await sideways(page), 'sideways scroll with the group open').toBe(0);
+        expect(await inside(page, '.pv-decisions [data-decisions-head]'), 'the header line').toBe(true);
+        expect(await truncated(page, '.pv-decisions [data-decisions-head]'), 'the header line is whole').toBe(false);
+        expect(await inside(page, '.pv-decisions [data-asks]'), 'the asks measure').toBe(true);
+        expect(await page.textContent('.pv-decisions [data-group="big"] h3')).toBe('Big calls');
+        expect(await inside(page, '.pv-decisions [data-group="big"] h3'), 'the heading').toBe(true);
+        const line = '.pv-decisions [data-group="big"] .wl-call-line';
+        expect(await inside(page, line), 'a call line').toBe(true);
+        expect(await truncated(page, line), 'the call line is whole').toBe(false);
+        expect(await page.textContent(line)).toContain(LONG_CHOSEN);
+        expect(await page.textContent('.pv-decisions .wl-calls-sum')).toBe('Routine calls (1)');
+        expect(await inside(page, '.pv-decisions .wl-calls-sum'), 'the routine fold').toBe(true);
+        await page.click('.pv-decisions .wl-calls-sum');
+        await page.waitForSelector('.pv-decisions [data-group="routine"] .wl-call-line', { state: 'visible' });
+        expect(await inside(page, '.pv-decisions [data-group="routine"] .wl-call-line'), 'a routine call line').toBe(true);
+        expect(await sideways(page), 'sideways scroll with the fold open').toBe(0);
 
         await page.getByRole('button', { name: 'Overturn…' }).first().click();
         await page.locator('.sheet-panel[data-state="open"]').waitFor({ timeout: 20_000 });

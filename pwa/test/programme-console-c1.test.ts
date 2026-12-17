@@ -227,7 +227,8 @@ describe('the routes (§5.6)', () => {
     expect(matchRoute('/projects/project-a/upkeep')?.route.id).toBe('upkeep');
     expect(matchRoute('/programmes/prog-a/runs')).toMatchObject({ route: { id: 'programme-tab' }, param: 'prog-a', rest: ['runs'] });
     expect(matchRoute('/programmes/prog-a/nope')).toBeNull();
-    expect(matchRoute('/programmes/all/waiting')?.route.id).toBe('programmes-all-waiting');
+    // Programme console C2 moved the one Waiting on you list to the scope's path: it is the `waiting` row itself, no redirect.
+    expect(matchRoute('/programmes/all/waiting')?.route.id).toBe('waiting');
     expect(matchRoute('/programmes/all/runs')?.route.id).toBe('programmes-all-runs');
     expect(matchRoute('/programmes/all')).toBeNull();
     expect(isProgrammeSlug('all')).toBe(false);

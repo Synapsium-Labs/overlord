@@ -18,8 +18,10 @@ call 4713). The follow-up `bundles-3` was issued 9530 and found no deviation, so
 is unused; 9531 is the follow-up sizing-4's; 9532 is follow-up `bootstrap-4`'s (call 4990). Wave 8's review round 1
 numbered its departures 9566 to 9573, and wave 8 defines all eight (call 4898). Later waves were each issued a block of
 their own at run-open: wave 13 9638 to 9641 (all four defined in its plan), the settings plan wave 9650 to 9659, wave 14
-9667 to 9669, settings S1 9664 to 9666 and, in its fix round, 9676, and settings S2 9689 to 9691. A wave that needs
-another number asks the coordinator.
+9667 to 9669, settings S1 9664 to 9666 and, in its fix round, 9676, settings S2 9689 to 9691, and settings S3 9851 to
+9853. Follow-up `masker-length-1` was issued 9742 and 9743: wave 18 defines 9743, and wave 19 defines 9742, which wave 18
+left unused (call 6002). Follow-up `masker-header-1` defines none. A wave that needs another number asks the
+coordinator.
 
 ## Goals and definition of done
 
@@ -62,8 +64,12 @@ Definition of done (spec §5, copied verbatim in meaning):
 | 14 | Follow-up: on a box whose `/tmp` is a tmpfs, session temp moves to a disk-backed root, so Fedora's doctor reads no disk WARN (ticket `proof-tmpfs-1`; D-9598, call 5146); a quiet pre-setup doctor (call 5390); wave 13's review carry | #4905 | done: merged 2026-12-14 at 192a15affd (head 84438c84) after review runs 5952 and 5965 and two fix rounds (run 5945); review 5965 accepted with F1 to F6 and F8 to F10 carried to follow-up `tmpfs-review-5965-1`. D-9667 to D-9669 are its | proof |
 | 15 | The settings-file implementation plan: the spec's waves S1 to S8 inside this programme (ticket `settings-plan`, run 5924; item 1075, modification 219) | #4883 | done: merged 2026-12-14 at 7b1860a726 after review runs 5926 and 5931 and two fix rounds, landed as one document by waiver (call 5439). D-9650 to D-9659 are its plan's | settings |
 | 16 | Settings S1: the catalogue, the document, `GET /api/settings` and Edit as JSON, read only (ticket `settings-1`, run 5942) | #4907 | done: merged 2026-12-14 at 2c89336080 (head 6084e98b) after four review rounds, the last (run 5968) accepted with A1 and A2 to the settings follow-up; D-9664 to D-9666 and D-9676 are its | settings |
-| 17 | Settings S2: roll idle as the proving writer, the planner, Check and Apply, Edit as JSON with Apply (ticket `settings-2`, run 5963) | #4959 | building: draft; fix round 1 takes Task 1 (the `roll-idle-targets` row default in `shared/switches.ts`) out of the PR, because the consolidation path guard forbids that file beside `pwa/` paths in one diff, and S3 carries it as its first task (call 5572) | settings |
-| 18 to 23 | Settings S3 to S8, as the settings plan orders them; S8 stays narrow (item 1167) | | planned | settings |
+| 17 | Settings S2: roll idle as the proving writer, the planner, Check and Apply, Edit as JSON with Apply (ticket `settings-2`, run 5963) | #4959 | done: merged 2026-12-15 at aa7121a3de (head 99ed3d754a) after review runs 5989, 6005, 6018 and 6030 and four fix rounds. Task 1 (the `roll-idle-targets` row default in `shared/switches.ts`) left the PR, because the consolidation path guard forbids that file beside `pwa/` paths in one diff, and S3 carries it as its first task (call 5572). Review 6030 found nothing blocking: it landed with F1 to F5 in S3's "Must close" (call 5661). D-9689 to D-9691 are its | settings |
+| 17 | Follow-up: the redactor's `header` rule reads a whitespace run after the colon once (ticket `masker-header-1`, run 6024, plan `2026-12-15-redact-header-rule-bound.md`) | #5027 | done: merged 2026-12-16 at 349aa1abdc (head 0c84a62af3) after review runs 6031, 6100 and 6108 and two fix rounds (call 5659); full run 49702748018. It defines no deviation | settings |
+| 18 | Follow-up: bound the redactor's cost on very long values (ticket `masker-length-1`, run 6114, plan `2026-12-16-redact-long-values-bound.md`) | #5123 | done: merged 2026-12-16 at 41dff24c9f (head 3599786b5e) after review runs 6129, 6140 and 6144 and two fix rounds; full run 49785887096. Every egress and linear-egress text rule is in it; three more readers are follow-ups (call 5842). Five commit messages the squash carries to `main` were kept as they stand, a known limit (calls 5863 and 5916). D-9743 is its | settings |
+| 19 | Follow-up: the fleet watcher's tick catches its own errors, so one bad read cannot end the server process (ticket `fleet-tick-catch-1`, run 6148, plan `2026-12-16-fleet-tick-catch.md`) | #5134 | done: merged 2026-12-16 at ca8db85ffc (head 0643586488) after review runs 6173 and 6185 and one fix round; full run 49863565430. Three lanes that `tick()` starts without waiting joined it (call 5933). `watch.ts` was held by another programme's claim, whose holder agreed to three named edits without the claim (call 5936). D-9742 is its (call 6002) | settings |
+| 20 | Settings S3: the other Automation rows, the workers cap, the update intent's fleet fields and the renewal backstop (ticket `settings-2b`, run 6186) | | building: dispatched 2026-12-16 | settings |
+| 21 to 25 | Settings S4 to S8, as the settings plan orders them; S8 stays narrow (item 1167) | | planned | settings |
 
 ## Decisions & deviations
 
@@ -324,6 +330,22 @@ Definition of done (spec §5, copied verbatim in meaning):
   `shared/switches.ts` (owned by another programme) beside `pwa/` paths in one diff. The guard is another programme's
   rule and stands, as a 2026-11-08 precedent ruled for another PR. Task 1, one self-contained commit, is reverted out of
   the PR, and S3 carries the `roll-idle-targets` default as its first task (call 5572).
+- 2026-12-15, the order of the remaining work: the masker header follow-up, then the masker long-values follow-up, then
+  the settings waves, then the proof. S3 re-derives a bound on the masker's pin, and settings S5 changes the bootstrap,
+  so the final proof runs after the settings waves (call 5690).
+- 2026-12-15, settings S2's review round 4 (run 6030) found nothing blocking. Its invariant holds and every mutant reds;
+  F1 is a load-only red of a time arm that the call-ratio pin backs, and F2 to F5 are wording or a dead guard. S2 landed,
+  and F1 to F5 are S3's "Must close" (call 5661).
+- 2026-12-15, `masker-header-1`'s review 6031: fix round 1 takes F1 and the small F2, F4 and F5 (call 5659).
+- 2026-12-16, `masker-length-1`: every egress and linear-egress text rule is bounded in this wave, and three other
+  readers are follow-ups (call 5842). Commit messages already pushed were not
+  rewritten; the squash carries them to `main` as they stand (calls 5863 and 5916).
+- 2026-12-16, `fleet-tick-catch-1` runs straight after wave 18, as wave 19, before S3 (call 5843). The two lanes that
+  `tick()` starts without waiting (the disk-stall lane and the test box sweep), and the pressure sweep's catch, join it,
+  each with its own test (call 5933). `watch.ts` was held by another programme's claim; its holder agreed to three named
+  edits without the claim, and was sent the merge commit (call 5936). Review 6173's io.ts tail loop, the same unguarded
+  shape outside the watcher's tick, joins follow-up `session-stream-catch-1` (call 5982). D-9742 was issued with
+  D-9743 and left unused by wave 18, so wave 19 defines it once (call 6002).
 
 ## Carried constraints
 
@@ -364,20 +386,25 @@ Definition of done (spec §5, copied verbatim in meaning):
   call 5519; the call is 5524); review 5965's F1 to F6 and F8 to F10 on wave 14 (ticket `tmpfs-review-5965-1`); the
   session temp layout's follow-up (ticket `tmpfs-s-layout-1`); review 5968's A1 and A2 on S1; and the Overlord's
   Automation rows (ticket `settings-automation-overlord`). `defaults-1` and `defaults-2` are in the settings epic now.
+  From waves 17 to 19: three follow-ups for the readers wave 18 left (call 5842); `session-stream-catch-1` (the session stream and feed, and io.ts's tail loop, call
+  5982); `tick-comments-1` (review 6173's F3); and `update-kept-budget-1` (a time budget in the kept-version update
+  suite, red once under load on wave 19's fast run and green on its re-run). Kept as known limits: review 6173's F4 and
+  review 6185's three task-note wording points on wave 19.
 - Kept as residuals in `bootstrap-2.md` (wave 8): A3 (the runbook's eleven-asset count is not tied to the release
   workflow), A11 (the "doctor exited 3" report string, kept because `rollout` matches it), A13, the TLS-only trust of
   Claude Code's and Homebrew's installers, and linger inside the grant.
 
 ## Next-wave brief
 
-State on 2026-12-14: waves 13 (#4861) and 14 (#4905), the settings plan (#4883) and settings S1 (#4907) have merged.
-Done-when 1's Apple silicon leg is green end to end, and Fedora's doctor no longer reads the tmpfs disk WARN. Settings
-S2 (run 5963, #4959) is in its first fix round. Waves left: 7 to 10 (S2 to S8, and the follow-ups the settings waves
-take on).
+State on 2026-12-16: settings S2 (#4959) and the follow-ups `masker-header-1` (#5027), `masker-length-1` (#5123) and
+`fleet-tick-catch-1` (#5134) have merged. Settings S3 (run 6186) is building. Waves left: 5 to 8 (the settings waves
+from S3, the defaults follow-ups and the final proof).
 
 S3's brief carries, first, the `roll-idle-targets` row default (`coordinators` to `all`, the default in force since
-D-8276), in a diff that touches no `pwa/` path (call 5572). The settings waves keep the plan's file-owner table; a file
-another programme's guard owns goes in a PR of its own, or in a wave with no `pwa/` path.
+D-8276), in a diff that touches no `pwa/` path (call 5572), and S2's review F1 to F5 as its "Must close" (call 5661).
+Two of its paths are held by other programmes' claims (the architecture spec and `server/src/server.ts`): it edits them
+last, once the coordinator has agreed an order with each holder's coordinator. The settings waves keep the plan's
+file-owner table; a file another programme's guard owns goes in a PR of its own, or in a wave with no `pwa/` path.
 
 Waves 2, 4, 7 and 9 were dispatched together on 2026-12-06, each on a fresh workspace, routed as the matrix's
 "worker executing a spec'd plan" row (Opus · high, Sonnet · high subagents, no workflow, compact at 40). Each brief

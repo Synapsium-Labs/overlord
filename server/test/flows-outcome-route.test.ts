@@ -11,7 +11,7 @@ import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { EXEMPT } from '../src/auth/gate.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
 import { decideOutcome, refusedBeforePrRead, wouldSendOf } from '../src/flows/outcome.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { testDeps } from './helpers.js';
@@ -20,7 +20,7 @@ import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 const HEADERS = { 'x-ccrc-mail-token': ID_GATE_TOKEN };
 const as = (who = 'lane-a') => ({ byId: who, byUuid: `u-${who}` });
 const URL_A = '/api/coord/programmes/prog-a/flow-outcome';
-const ccrc = () => structuredClone(findTemplate('ccrc')!.doc);
+const ccrc = () => structuredClone(findIn(templateCatalogueOf([]), 'ccrc')!.doc);
 
 let app: FastifyInstance | null = null;
 afterEach(async () => { await app?.close(); app = null; removeTmpFixtures(); });

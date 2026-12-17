@@ -3,6 +3,8 @@
 // rename, merge (with whose pool and Linear team the result keeps), add or remove a repository from the box's repositories,
 // make a project of a repository in none, and assign a programme in none. Projects P2: each project's Pool from and Linear team
 // from, one of its repositories or none, which placement and its programmes' tracker reads follow.
+// Programme console C7: each project's tracker (Linear, Jira, Keryx or none, with Jira's and Keryx's base address and project key),
+// what a ticket's name opens.
 //
 // Ring L4: it draws and calls. What it offers and every sentence are `projectsWords.ts`'s; the box's repositories are the
 // section's one `GET /api/projects` read (`useProjectList`). Every write re-reads the list on its answer, so the screen shows
@@ -10,14 +12,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, QC_ACTIONS, Section, Select, Sheet, TextInput } from '@overlord/ui';
-import type { ProductMergeKeep, ProductsAnswer, ProductWire } from '../../../../shared/products';
+import { isKeyedTracker, type ProductMergeKeep, type ProductsAnswer, type ProductTracker, type ProductWire } from '../../../../shared/products';
 import { ResultLine, SETTINGS_CARDS, useResultLine } from '../../fleet/settingsText';
 import { api } from '../../lib/api';
 import { onAuthRegained } from '../../lib/auth';
 import { CardField } from './overlordCards';
 import {
-  MERGE_KEEP_CHOICES, PROJECTS_TEXT as W, mergeTargets, nameToSend, productLine, productsOf, projectsRefusal,
-  repositoriesInNoProject, repositoriesToAdd, sourceOptions, sourceToSend,
+  MERGE_KEEP_CHOICES, PROJECTS_TEXT as W, TRACKER_CHOICES, mergeTargets, nameToSend, productLine, productsOf, projectsRefusal,
+  repositoriesInNoProject, repositoriesToAdd, sourceOptions, sourceToSend, trackerDraftOf, trackerLinkToSend, type TrackerDraft,
 } from './projectsWords';
 import { useProjectList } from './useProjectList';
 
@@ -208,6 +210,7 @@ function ProductRow({ product: p, products, box, busy, act, productsApi }: {
           </CardField>
         </div>
       )}
+      <TrackerCard product={p} busy={busy} act={act} productsApi={productsApi} />
       {p.programmes.length > 0 && (
         <p className="settings-note" data-product-programmes>{`${W.programmes}: ${p.programmes.map((g) => g.slug).join(', ')}`}</p>
       )}
@@ -252,6 +255,44 @@ function ProductRow({ product: p, products, box, busy, act, productsApi }: {
         </Sheet>
       )}
     </li>
+  );
+}
+
+/** A project's tracker (programme console C7): Linear, Jira, Keryx or none, and for Jira and Keryx the base address and the project
+ *  key. Saved as one write through the sources door; the list read again shows what the server kept. */
+function TrackerCard({ product: p, busy, act, productsApi }: {
+  product: ProductWire; busy: boolean; act: Act; productsApi: ProjectsApi;
+}): ReactNode {
+  const [draft, setDraft] = useState<TrackerDraft>(() => trackerDraftOf(p));
+  const body = trackerLinkToSend(draft);
+  const keyed = isKeyedTracker(draft.kind);
+  return (
+    <div className="ovs-fields" data-product-tracker>
+      <p className="settings-note">{W.trackerWhy}</p>
+      <CardField label={W.tracker}>
+        <Select value={draft.kind} disabled={busy} data-settings-input="project-tracker-kind"
+          onChange={(e) => { const kind = e.currentTarget.value as ProductTracker; setDraft((d) => ({ ...d, kind })); }}>
+          {TRACKER_CHOICES.map((c) => <option key={c.kind} value={c.kind}>{c.label}</option>)}
+        </Select>
+      </CardField>
+      {keyed && (
+        <>
+          <CardField label={W.trackerBase}>
+            <TextInput value={draft.base} disabled={busy} data-settings-input="project-tracker-base"
+              onChange={(e) => { const base = e.currentTarget.value; setDraft((d) => ({ ...d, base })); }} />
+          </CardField>
+          <CardField label={W.trackerProjectKey}>
+            <TextInput value={draft.projectKey} disabled={busy} data-settings-input="project-tracker-key"
+              onChange={(e) => { const projectKey = e.currentTarget.value; setDraft((d) => ({ ...d, projectKey })); }} />
+          </CardField>
+          {body === null && <p className="settings-note" data-product-tracker-needs>{W.trackerKeyedNeeds}</p>}
+        </>
+      )}
+      <Button variant="ghost" size="fit" disabled={busy || body === null} data-settings-control="project-tracker-save"
+        onClick={() => act(() => productsApi.setProductSources(p.id, { trackerLink: body! }), () => W.saved)}>
+        {W.trackerSave}
+      </Button>
+    </div>
   );
 }
 

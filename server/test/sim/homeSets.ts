@@ -60,6 +60,8 @@ interface PlacesModule {
   placesFor(shown: boolean, d: DesignationState, consent?: ConsentHome): readonly Place[];
   deskPlacesFor(shown: boolean, d: DesignationState, consent?: ConsentHome): readonly Place[];
   phoneDoorsFit(widthPx: number, places: readonly Place[]): readonly Place[];
+  machineryPlaceOf(top: string | null): Place | null;
+  readonly MACHINERY_PLACES: readonly Place[];
 }
 
 // `sinceWords.ts` (Overlord W1 home B, Task 6): "Since you were last here", Table 4.1b's order, its cap of seven, and the rule that a
@@ -91,15 +93,18 @@ const S: Readonly<Record<DesignationState['kind'], DesignationState>> = {
 const OFF: RungRead = { kind: 'rung', rung: 'off' };
 const CHAT: RungRead = { kind: 'rung', rung: 'chat' };
 const UNREAD: RungRead = { kind: 'unmeasured' };
-/** The phone's places with no Overlord's door (programme console C1, design 2026-12-15 §6 call 11): Projects first. */
-const TODAY = ['projects', 'waiting', 'fleet', 'inbox', 'runs', 'accounts', 'docs'];
+/** The phone bar's places with no Overlord's door (programme console C6, design 2026-12-15 §6 call 11): Projects, Waiting, the
+ *  Fleet; More and Search follow them and are no places. */
+const TODAY = ['projects', 'waiting', 'fleet'];
 /** The phone's places with the door: the Throne Room after Waiting. */
-const PHONE_DOOR = ['projects', 'waiting', 'overlord', 'fleet', 'inbox', 'runs', 'accounts', 'docs'];
-/** A desk's places with no Overlord's door: the phone's less the fleet (D25), with Flows, a desk-only place (flows design
- *  2026-11-19 §9, D-8889), after Runs. The phone's list (`TODAY`) never holds it. */
-const DESK = ['projects', 'waiting', 'inbox', 'runs', 'flows', 'accounts', 'docs'];
-/** A desk's places with the door: the Throne Room second, after Projects, and still no Fleet (C1 retires F5's desk Fleet door). */
-const DESK_DOOR = ['projects', 'overlord', 'waiting', 'inbox', 'runs', 'flows', 'accounts', 'docs'];
+const PHONE_DOOR = ['projects', 'waiting', 'overlord', 'fleet'];
+/** A desk's places with no Overlord's door: Projects alone, then the Machinery menu (C6). Waiting is the bell's (C2) and the
+ *  Fleet the side panel's (D25). */
+const DESK = ['projects'];
+/** A desk's places with the door: the Throne Room second, after Projects, and still no Fleet. */
+const DESK_DOOR = ['projects', 'overlord'];
+/** The Machinery menu's places, in its order (design §5.1; Doctor left out, D-9819). */
+const MACHINERY = ['runs', 'inbox', 'flows', 'archive', 'accounts', 'docs'];
 const ids = (ps: readonly Place[]): string[] => ps.map((p) => p.id);
 
 export function designationCases(m: HomeModule): Record<string, SuiteCase> {
@@ -359,21 +364,38 @@ export function deskCases(m: PlacesModule): Record<string, SuiteCase> {
 }
 
 export function phoneCases(m: PlacesModule): Record<string, SuiteCase> {
-  const eight = (): readonly Place[] => m.placesFor(true, S.bound!);
+  const four = (): readonly Place[] => m.placesFor(true, S.bound!);
+  const three = (): readonly Place[] => m.placesFor(false, S.none!);
   return {
-    'five doors at 320 px and six at 360 and 390, dropped from the end': () => {
-      expect(ids(m.phoneDoorsFit(320, eight()))).toEqual(PHONE_DOOR.slice(0, -3));
-      expect(ids(m.phoneDoorsFit(360, eight()))).toEqual(PHONE_DOOR.slice(0, -2));
-      expect(ids(m.phoneDoorsFit(390, eight()))).toEqual(PHONE_DOOR.slice(0, -2));
+    // Programme console C6: the bar's places sit beside two fixed doors, More and Search (D-9820).
+    'all four from 300 px, and Waiting drops at 299': () => {
+      for (const w of [300, 320, 390]) expect(ids(m.phoneDoorsFit(w, four()))).toEqual(PHONE_DOOR);
+      expect(ids(m.phoneDoorsFit(299, four()))).toEqual(['projects', 'overlord', 'fleet']);
     },
-    'seven from 400 px, all eight from 450': () => {
-      expect(ids(m.phoneDoorsFit(400, eight()))).toEqual(PHONE_DOOR.slice(0, -1));
-      expect(ids(m.phoneDoorsFit(450, eight()))).toEqual(PHONE_DOOR);
+    'all three from 250 px, and Waiting drops at 249': () => {
+      expect(ids(m.phoneDoorsFit(250, three()))).toEqual(TODAY);
+      expect(ids(m.phoneDoorsFit(249, three()))).toEqual(['projects', 'fleet']);
     },
     'Projects, the Overlord and the Fleet are never dropped': () => {
-      expect(ids(m.phoneDoorsFit(132, eight()))).toEqual(['projects', 'overlord', 'fleet']);
-      expect(ids(m.phoneDoorsFit(88, eight()))).toEqual(['projects', 'overlord', 'fleet']);
-      expect(ids(m.phoneDoorsFit(88, m.placesFor(false, S.none!)))).toEqual(['projects', 'fleet']);
+      expect(ids(m.phoneDoorsFit(132, four()))).toEqual(['projects', 'overlord', 'fleet']);
+      expect(ids(m.phoneDoorsFit(88, four()))).toEqual(['projects', 'overlord', 'fleet']);
+      expect(ids(m.phoneDoorsFit(88, three()))).toEqual(['projects', 'fleet']);
+    },
+  };
+}
+
+/** The Machinery places and the one a page is under (programme console C6, design §5.1). */
+export function machineryCases(m: PlacesModule): Record<string, SuiteCase> {
+  return {
+    'the menu lists Runs, Inbox, Flows, Archive, Accounts and Docs, in that order': () => {
+      expect(ids(m.MACHINERY_PLACES)).toEqual(MACHINERY);
+    },
+    'each Machinery place is the place its own page is under': () => {
+      for (const id of MACHINERY) expect(m.machineryPlaceOf(id)?.id).toBe(id);
+    },
+    'any other page, and none, is under no Machinery place': () => {
+      for (const id of ['projects', 'waiting', 'overlord', 'fleet', 'settings']) expect(m.machineryPlaceOf(id)).toBeNull();
+      expect(m.machineryPlaceOf(null)).toBeNull();
     },
   };
 }
@@ -529,24 +551,37 @@ const PLACES_SET: MutantSet<PlacesModule> = {
   ],
   suite: placesCases,
 };
-// Programme console C1 retired F5's desk Fleet door, and the mutants that pinned it (H6, H40) with it: the ids now name the C1
-// rule's mutants (the Fleet back on a desk, the Throne Room after Waiting on a desk, the consent unread on a desk).
+// Programme console C6 moved the cross-programme places under Machinery: the desk list is the bar places less the phone's own
+// (Waiting, the Fleet). H6 puts them back on a desk, H40 places the Throne Room after Waiting on a desk, H41 reads the consent
+// as unread there.
 const DESK_SET: MutantSet<PlacesModule> = {
   modulePath: PLACES,
   mutants: [
-    { id: 'H6', old: 'BASE_PLACES.filter((p) => p.id !== FLEET_PLACE)', new: 'BASE_PLACES' },
-    { id: 'H40', old: 'p.id !== FLEET_PLACE), PROJECTS_PLACE', new: "p.id !== FLEET_PLACE), 'waiting'" },
+    { id: 'H6', old: 'BAR_PLACES.filter((p) => p.desk !== false)', new: 'BAR_PLACES' },
+    { id: 'H40', old: 'p.desk !== false), PROJECTS_PLACE', new: "p.desk !== false), 'waiting'" },
     { id: 'H41', old: 'PROJECTS_PLACE, shown, d, consent)', new: "PROJECTS_PLACE, shown, d, 'not-served')" },
   ],
   suite: deskCases,
 };
+// H42 (programme console C6): the bar forgets one of its two fixed doors, More or Search, and fits a place too many.
 const PHONE_SET: MutantSet<PlacesModule> = {
   modulePath: PLACES,
   mutants: [
     { id: 'H7', old: 'Math.floor(widthPx / PHONE_DOOR_FIT_PX)', new: 'Math.ceil(widthPx / PHONE_DOOR_FIT_PX)' },
     { id: 'H8', old: 'if (PHONE_KEEPS.has(kept[i]!.id)) continue;', new: 'if (kept[i]!.id === FLEET_PLACE) continue;' },
+    { id: 'H42', old: 'PHONE_DOOR_FIT_PX) - PHONE_FIXED_DOORS', new: 'PHONE_DOOR_FIT_PX) - 1' },
   ],
   suite: phoneCases,
+};
+// H43 to H45 (programme console C6): the menu's page mark answers the wrong row, any page, or the first row for none.
+const MACHINERY_SET: MutantSet<PlacesModule> = {
+  modulePath: PLACES,
+  mutants: [
+    { id: 'H43', old: 'MACHINERY_PLACES.find((p) => p.id === top) ?? null', new: 'MACHINERY_PLACES.find((p) => p.id !== top) ?? null' },
+    { id: 'H44', old: 'MACHINERY_PLACES.find((p) => p.id === top) ?? null', new: 'MACHINERY_PLACES[0] ?? null' },
+    { id: 'H45', old: 'MACHINERY_PLACES.find((p) => p.id === top) ?? null', new: 'MACHINERY_PLACES.find((p) => p.id === top) ?? MACHINERY_PLACES[0]!' },
+  ],
+  suite: machineryCases,
 };
 
 const SINCE_SET: MutantSet<SinceModule> = {
@@ -707,6 +742,7 @@ export const HOME_MUTANT_SETS: Record<string, MutantSet<never>> = {
   'pwa/src/lib/places.ts#placesFor': PLACES_SET as MutantSet<never>,
   'pwa/src/lib/places.ts#deskPlacesFor': DESK_SET as MutantSet<never>,
   'pwa/src/lib/places.ts#phoneDoorsFit': PHONE_SET as MutantSet<never>,
+  'pwa/src/lib/places.ts#machineryPlaceOf': MACHINERY_SET as MutantSet<never>,
   'pwa/src/overlord/sinceWords.ts#sinceLines': SINCE_SET as MutantSet<never>,
   'pwa/src/overlord/nameListWords.ts#nameListRowsOf': NAME_LIST_SET as MutantSet<never>,
   'pwa/src/overlord/decisionModelWords.ts#decisionRowLine': DECISION_WORDS_SET as MutantSet<never>,

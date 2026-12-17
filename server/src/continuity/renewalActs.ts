@@ -96,9 +96,9 @@ export interface RenewalActsDeps {
    *  the generation once, a passing one goes back as a ccd refusal does. Never asked for another role. Absent: no step (a test,
    *  a box with no designation). */
   readonly beforeRenew?: (t: ActTarget) => Promise<BeforeRenewAnswer>;
-  /** Did the designation's own Create or Restart type the Overlord's first prompt into this generation within its pending window
-   *  (wave 357, fix B and fix round 1, F3; `overlordStartSteps.ts#recordFirstPrompts`)? Then the mint's first prompt is not typed
-   *  again. Absent: never (a test, a box with no designation). */
+  /** Did the designation's own Restart type the Overlord's first prompt into this generation within its pending window (wave
+   *  357, fix B and fix round 1, F3; `overlordStartSteps.ts#recordFirstPrompts`)? Then the mint's first prompt is not typed
+   *  again. A Create types none (Overlord wave 392). Absent: never (a test, a box with no designation). */
   readonly designationPrompted?: (sessionId: string, genId: number) => boolean;
   /** The renew act's turns (the header). Absent: each step runs as it is, in the same order (a test with no serialiser). */
   readonly turns?: RenewTurns;
@@ -208,8 +208,8 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
     case 'renew': return renew(deps, t, a.try, r, say);
     case 'first-prompt': case 'renudge-card': {
       // Wave 357, fix B: the first prompt is typed only into the generation that is still the identity's live carded one
-      // (a later start may have ended it since the pass planned it), and never after the designation's own Create or Restart
-      // typed it into the same session (X4).
+      // (a later start may have ended it since the pass planned it), and never after the designation's own Restart typed it into
+      // the same session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
       if (a.kind === 'first-prompt') {
         const now = reread(deps, t.genId);
         if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }

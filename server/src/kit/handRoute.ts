@@ -6,6 +6,7 @@
 // because the person asked for the kit by hand, so no Shadow lanes row and no fleet cap stand between. Nothing here names a
 // row, a cap or a mode rule of its own. `kit-hand-route.test.ts` holds this answer equal to `kitRouteFor`'s, for every role
 // `kitRouteFor` mints, with the row live and the arm advertised, so the two cannot drift.
+// A hand run has no programme, so it passes no flow packages (Kit wave 19): the flow layer is a dispatched run's alone.
 import { FLEET_ROLES, type FleetRole } from '../../../shared/fleetRoles.js';
 import type { KitLayer } from '../../../shared/kit.js';
 import { decideKit, type KitStoreView } from './decideKit.js';

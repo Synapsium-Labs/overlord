@@ -46,14 +46,26 @@
 .ph-sheet .ph-refusal { margin: 0; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); color: var(--status-dead-text); background: var(--status-dead-tint-solid); overflow-wrap: anywhere; }
 .ph-sheet .ph-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
 
-/* The tabs: one row that wraps, the selected tab underlined in the accent; the count beside each name. A tab is the ghost button
-   with its hairline taken away at rest (the ghost's `border-edge-strong`), so the row reads as tabs, not a row of boxed buttons;
-   only the selected tab's underline is drawn. */
+/* The tabs: one row that wraps at a desk (a phone's scrolls, below), the selected tab underlined in the accent; the count beside
+   each name. A tab is the ghost button with its hairline taken away at rest (the ghost's `border-edge-strong`), so the row reads as
+   tabs, not a row of boxed buttons; only the selected tab's underline is drawn. */
 .ph-tabs { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; border-bottom: 1px solid var(--edge-subtle); margin-block: var(--sp-2); }
 .ph-tabs .ph-tab { height: auto; min-height: var(--tap-min); gap: var(--sp-1); border-radius: var(--r-sm) var(--r-sm) 0 0; border-color: transparent; border-bottom: 2px solid transparent; color: var(--ink-secondary); }
 .ph-tabs .ph-tab[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--ink-primary); font-weight: var(--weight-medium); }
 .ph-tabs .ph-tab-count { font: var(--fs-xs) var(--family-mono); color: var(--ink-secondary); }
 .ph-tabs .ph-tab-count[data-tone='danger'] { color: var(--status-dead-text); }
+/* On a phone (the shell's step, shell.css) the five tabs are one line that scrolls sideways inside itself, never the page, with
+   no bar drawn (spec 2026-12-15 §5.5): each tab keeps its words' width on one line, and the screen scrolls the selected tab into
+   view (`Tabs`, ProgrammeScreen.tsx). A scroller clips what is drawn outside it, so a tab's focus ring is drawn inside the tab.
+   At a desk the row is the rule above, unchanged. */
+@media (max-width: 899.98px) {
+  /* The tabs' wrapper is an item of the page's grid (`.wl`), whose track would otherwise take the one line's whole width and push
+     the page sideways; at zero minimum the track is the page's width and the row scrolls inside it. */
+  .ph-tabs-row { min-width: 0; }
+  .ph-tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .ph-tabs .ph-tab { flex: 0 0 auto; white-space: nowrap; }
+  .ph-tabs .ph-tab:focus-visible { outline-offset: -2px; }
+}
 .ph-panel { display: grid; gap: var(--sp-3); min-width: 0; }
 
 /* The goals panel's strip, facts, bars and numbered definition of done (spec §3.1). Each ink names the panel (`.pg-goals`,
@@ -105,7 +117,10 @@
 .pw-map .pw-waves,
 .pw-map .pw-sync,
 .pw-map .pw-carried,
+.pw-map .pw-earlier,
 .pw-map .pw-identifier { font-size: var(--fs-xs); color: var(--ink-secondary); overflow-wrap: anywhere; }
+/* The earlier-runs count leads the pills; it sits on the middle of their line, not its top. */
+.pw-map .pw-earlier { align-self: center; }
 /* The linked identifier is a TextLink and wears its own hook class, so the plain identifier's colour never lands on it
    over the component's utilities (the hook-class guard): it keeps the link's own colour. */
 .pw-map .pw-identifier-link { font-size: var(--fs-xs); overflow-wrap: anywhere; }
@@ -197,7 +212,7 @@
 
 /* Programme console C5: the run drawer's and the brief drawer's layout (`RunDrawer.tsx`, `BriefDrawer.tsx`), on the sheet's own
    ground and ink, so they paint nothing; a ticket's name as a control (`.wk-ticket-name`, on the work map and the epic page) and the live chip
-   (`.pw-chip`) hold the tap floor; the brief's text wraps, never scrolls sideways. */
+   (`.pw-chip`) and its fallback act (`.pw-chip-abandon`, D-9877) hold the tap floor; the brief's text wraps, never scrolls sideways. */
 .run-drawer,
 .brief-drawer { display: grid; gap: var(--sp-2); min-width: 0; }
 .run-drawer .rdw-facts,
@@ -212,7 +227,8 @@
 .run-drawer .rdw-claims,
 .run-drawer .rdw-abandon,
 .run-drawer .rdw-reclaim,
-.pw-map .pw-chip { width: auto; min-width: var(--tap-min); min-height: var(--tap-min); padding-inline: var(--sp-2); }
+.pw-map .pw-chip,
+.pw-map .pw-chip-abandon { width: auto; min-width: var(--tap-min); min-height: var(--tap-min); padding-inline: var(--sp-2); }
 .brief-drawer .brief-title { margin: 0; overflow-wrap: anywhere; }
 .brief-drawer .brief-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-sm) var(--family-mono); }
 .wk-ticket-name { min-width: 0; overflow-wrap: anywhere; text-align: start; min-height: var(--tap-min); }

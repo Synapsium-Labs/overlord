@@ -767,6 +767,11 @@ jobs:
       # fails nothing itself; `Plan the retry` judges it, red at once on a pull request or past the cap, and a
       # failed file is retried once, alone, in a merge-queue, push, schedule or dispatch run. `Judge the retry` runs
       # whenever the plan asked for one, so a retry step that did not run is red, never green.
+      # D-9878: when the job's clock started, near enough (only checkout and the installs ran before this), for the
+      # quarantined files' deadline below.
+      - name: Stamp the job's start
+        run: echo "SHARD_T0=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Quarantine list
         id: quarantine
         working-directory: server
@@ -821,6 +826,10 @@ jobs:
 
       # The only step of a shard that cannot fail its job: known flakes on the quarantine list, each with an issue and
       # an expiry, run and report here. An expired entry is not on the list, so its file runs in Test again.
+      # D-9878: it cannot fail the job by holding it to its limit either. It runs after Test, alone, so it ends
+      # DEADLINE_MARGIN_S before the job's `timeout-minutes` (JOB_LIMIT_MIN, held equal by ci-pipeline.test.ts), with
+      # the uploads after it still to run; a quarantined file cut there fails this step, never the job. The planners
+      # pack a quarantined file as solo (shards.mjs `planShards`), so a measured one fits; the deadline is for the rest.
       - name: Quarantined files
         if: steps.quarantine.outputs.files != '' && !cancelled()
         continue-on-error: true
@@ -830,10 +839,21 @@ jobs:
           VITEST_SHARD: ${{ matrix.vitest_shard }}
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           JOB: server ${{ matrix.shard }}/${{ matrix.total }}
+          JOB_LIMIT_MIN: 45
+          DEADLINE_MARGIN_S: 180
         run: |
           echo "$QUARANTINED" | tr ' ' '\n' > "$RUNNER_TEMP/quarantined.txt"
           rc=0
-          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/quarantined.json" CCRC_TEST_LIST="$RUNNER_TEMP/quarantined.txt" ./node_modules/.bin/vitest run --config vitest.select.config.ts ${VITEST_SHARD:+--shard=$VITEST_SHARD} --passWithNoTests --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?
+          left=$(( JOB_LIMIT_MIN * 60 - DEADLINE_MARGIN_S - ($(date +%s) - ${SHARD_T0:?the job start stamp is missing}) ))
+          if [ "$left" -lt 60 ]; then
+            rc=1
+            echo "::warning::the quarantined files did not run: ${left}s were left before the job's ${JOB_LIMIT_MIN}-minute limit ($JOB)"
+          else
+            CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/quarantined.json" CCRC_TEST_LIST="$RUNNER_TEMP/quarantined.txt" timeout -k 10 "$left" ./node_modules/.bin/vitest run --config vitest.select.config.ts ${VITEST_SHARD:+--shard=$VITEST_SHARD} --passWithNoTests --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+              echo "::warning::the quarantined files were cut at their ${left}s deadline, before the job's ${JOB_LIMIT_MIN}-minute limit ($JOB)"
+            fi
+          fi
           node ../.github/ci/retry.mjs quarantine-report --package server --results "$RUNNER_TEMP/quarantined.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
           exit "$rc"
 
@@ -847,12 +867,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # quarantined.json too (D-9878): a quarantined file's time is what the planners pack it by, and without it the
+      # file was charged the median.
       - name: Keep the durations
         if: always() && needs.select.outputs.tests == 'full'
         uses: actions/upload-artifact@v7
         with:
           name: times-${{ matrix.shard }}
-          path: ${{ runner.temp }}/times.json
+          path: |
+            ${{ runner.temp }}/times.json
+            ${{ runner.temp }}/quarantined.json
           if-no-files-found: warn
           retention-days: 3
 
@@ -2275,16 +2299,23 @@ jobs:
           # extract a pattern that matches ONE artifact straight into the path,
           # as times/times.json. The single file counts only when no directory
           # holds one; shards.mjs is handed only files that exist, never an
-          # unmatched glob, and no file at all fails the step.
+          # unmatched glob, and no file at all fails the step. A shard's
+          # quarantined.json (its quarantined files' times, D-9878) is read
+          # from the same layout as its times.json, and is never required.
           shopt -s nullglob
           reports=("$RUNNER_TEMP"/times/*/times.json)
+          quarantined=("$RUNNER_TEMP"/times/*/quarantined.json)
           shopt -u nullglob
-          if [ "${#reports[@]}" -eq 0 ] && [ -f "$RUNNER_TEMP/times/times.json" ]; then reports=("$RUNNER_TEMP/times/times.json"); fi
+          if [ "${#reports[@]}" -eq 0 ] && [ -f "$RUNNER_TEMP/times/times.json" ]; then
+            reports=("$RUNNER_TEMP/times/times.json")
+            quarantined=()
+            if [ -f "$RUNNER_TEMP/times/quarantined.json" ]; then quarantined=("$RUNNER_TEMP/times/quarantined.json"); fi
+          fi
           if [ "${#reports[@]}" -eq 0 ]; then
             echo "::error::no shard left a times.json; no durations are written"
             exit 1
           fi
-          node .github/ci/shards.mjs times --out "$RUNNER_TEMP/ci-cache/testtimes.json" "${reports[@]}"
+          node .github/ci/shards.mjs times --out "$RUNNER_TEMP/ci-cache/testtimes.json" "${reports[@]}" "${quarantined[@]}"
       - name: Keep the durations as an artifact
         uses: actions/upload-artifact@v7
         with:

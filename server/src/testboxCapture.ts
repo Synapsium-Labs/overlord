@@ -36,6 +36,9 @@
 //   - An OWN-LISTS job (`recipe: 'own-lists'`, a role; Overlord own lists W2) maps every row the same way as a frames job, its
 //     result read from the reply's `ownLists` field: answered with an own-lists result ... answered, unread; `ownLists` null
 //     ... unavailable `unanswered`; its `not-taken` ... `recipe-not-run` with the detail; with no role ... `not-started`, never asked.
+//     An own-lists job's outcome `unread` (the box ended the capture with a result this side's reader refuses, another
+//     release's shape; sent, and no fault) ................................................ unread, with the detail; for any
+//     other recipe (its reader never admits the word) ...................................... unavailable `unanswered`
 //   - outcome `unanswered` ................................................................. unavailable `unanswered`
 //   - a thrown io call (the member never rejects, and the lane catches too) ............... unavailable `unanswered`
 //   - a `refused` reply with no refusal word (the op's reader forbids it) ................. unavailable `unanswered`
@@ -69,6 +72,9 @@ function answerOf(r: TestboxCaptureReply, recipe: Recipe): BuildCaptureAnswer {
       const got = recipe === 'delivery' ? r.delivery ?? null : recipe === 'frames' ? r.frames ?? null : recipe === 'own-lists' ? r.ownLists ?? null : r.result;
       return got === null ? gone('unanswered') : { kind: 'answered', result: got };
     }
+    // An own-lists job's box answered a result this side's reader refuses: told from no answer, so the lane counts no fault. No
+    // other recipe's reader admits the word, so for one it can only be no verdict.
+    case 'unread': return recipe === 'own-lists' ? { kind: 'unread', ...(r.detail === null ? {} : { detail: r.detail }) } : gone('unanswered');
     case 'unanswered': return gone('unanswered');
   }
 }
@@ -81,6 +87,8 @@ function logDropped(build: string, r: TestboxCaptureReply, recipe: Recipe): void
   if (r.detail === null || r.outcome === 'refused' || (r.outcome === 'answered' && kept)) return;
   // A delivery or frames job's not-taken: its detail rides the answer, and the lane's one line says it (review 3898 F6).
   if (recipe !== undefined && r.outcome === 'not-taken') return;
+  // An own-lists job's `unread`: the lane writes the one line, as for a not-taken one.
+  if (recipe === 'own-lists' && r.outcome === 'unread') return;
   console.warn(`ccrc-server: build capture ${build}: ${r.outcome}, no verdict: ${r.detail}`);
 }
 

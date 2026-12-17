@@ -26,7 +26,9 @@ import { localIO } from '../src/io.js';
 import { degradedReadIO } from './ioDoubles.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
+
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 import { WORKER_KICKOFF_PREFIX } from '../src/coord/dispatch.js';
 import { FLOW_BRIEF_FAILED } from '../src/flows/briefShadow.js';
 

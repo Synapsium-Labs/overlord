@@ -297,9 +297,10 @@ export function FleetScreen({
           Instrument's phone, and in a bare `FleetScreen` mounted with no
           frame, this line IS the only door to /runs, so it renders in every
           branch below. Refined keeps the line beside its own Runs doors (the
-          desk bar's tab and the phone header's `go-runs`), as it was before
-          the desk polish. At Instrument's desk (T2f, D-6371) the rail's Runs
-          door (`go-runs`), mounted at every desk width, is the door, so the
+          Machinery menu's row at a desk and the More sheet's on a phone,
+          programme console C6), as it was before the desk polish. At
+          Instrument's desk (T2f, D-6371) the top bar's Machinery menu, mounted
+          at every desk width, holds the Runs door (`go-runs`), so the
           column draws no line there (`runsLine` false) and the rule still
           holds; the status bar prints the open runs in its count when there
           are any. */}

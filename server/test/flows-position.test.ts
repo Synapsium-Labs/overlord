@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunState } from '../../shared/api.js';
 import type { FlowParse } from '../../shared/flows.js';
 import { currentWorkRun, flowPositionOf, type FlowRunFacts, type FlowWorkRun } from '../src/flows/position.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
+
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 
 /** F7: a switch that widens the end predicate's answer, so a case can prove the decider ASKS `isEnded` rather than
  *  spelling the ended states itself (a spelled `done || abandoned` gives the same answers for every real state). */

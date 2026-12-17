@@ -119,8 +119,10 @@ describe("Refined's phone header (W2 Task S5)", () => {
       expect(doors[i]!.className, word).not.toMatch(/(^|\s)h-\d/);
     }
     expect(within(h).queryByRole('navigation'), 'the header is no second navigation').toBeNull();
-    // The places are the bar's, and a door there runs its command: the layer navigates.
-    fireEvent.click(within(phoneBar()).getByRole('button', { name: 'Runs' }));
+    // The places are the bar's, and a door there runs its command: the layer navigates. Runs is a row of the bar's More sheet
+    // since programme console C6.
+    fireEvent.click(within(phoneBar()).getByRole('button', { name: 'More' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Machinery' })).getByRole('button', { name: 'Runs' }));
     expect(location.pathname).toBe('/runs');
   });
 
@@ -137,7 +139,10 @@ describe("Refined's phone header (W2 Task S5)", () => {
     atWidth(390);
     render(<App />);
     act(() => useFleetStore.setState({ conn: 'open', sessions, fleetFrameSeen: true, runs, runsFrameSeen: true }));
-    const h = phoneBar();
+    // The Inbox and Runs doors are rows of the bar's More sheet since programme console C6; More itself counts nothing (call 6).
+    expect(within(phoneBar()).getByRole('button', { name: 'More' })).toHaveTextContent(/^More$/);
+    fireEvent.click(within(phoneBar()).getByRole('button', { name: 'More' }));
+    const h = screen.getByRole('dialog', { name: 'Machinery' });
     expect(within(h).getByRole('button', { name: 'Inbox, 2 waiting for you' })).toHaveAttribute('data-command', 'go-inbox');
     expect(within(h).getByRole('button', { name: 'Runs, 1 needs you' })).toHaveAttribute('data-command', 'go-runs');
     act(() => useFleetStore.setState({ sessions: [fleetSession({ id: 'calm', bucket: 'idle' })] }));
@@ -157,7 +162,7 @@ describe("Refined's phone header (W2 Task S5)", () => {
     }));
     expect(within(h).getByRole('button', { name: 'Waiting, 2 waiting on you' })).toHaveTextContent(/2$/);
     fireEvent.click(within(h).getByRole('button', { name: 'Waiting, 2 waiting on you' }));
-    expect(location.pathname).toBe('/waiting');
+    expect(location.pathname).toBe('/programmes/all/waiting');
   });
 
   it("the subtitle is `fleetSummary`'s readout", () => {

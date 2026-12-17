@@ -39,6 +39,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { activeQuarantine } from './quarantine.mjs';
 
 process.exitCode = 1;
 
@@ -70,11 +71,8 @@ export function mayRetry(event) {
   return RETRY_EVENTS.includes(event);
 }
 
-/** The entries in force on `today`: an entry holds through its `expires` day, and is ignored after it.
- *  @param {QuarantineEntry[]} quarantine @param {string} today */
-export function activeQuarantine(quarantine, today) {
-  return quarantine.filter((e) => today <= e.expires);
-}
+/** The entries in force on `today` (quarantine.mjs owns the rule; the shard planners read it there, D-9878). */
+export { activeQuarantine };
 
 /**
  * @param {{ results: FileResult[], quarantine: QuarantineEntry[], today: string }} o

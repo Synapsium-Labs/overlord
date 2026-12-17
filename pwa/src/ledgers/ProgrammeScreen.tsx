@@ -3,11 +3,16 @@
 // head facts under them) and three tabs. **Work map** (the default) holds the goals panel and the tree of phases, epics,
 // checkpoints and tickets (`WorkMapTab`, `ProgrammeGoals`); **Runs & claims** (wave 235, `RunsClaimsTab`) holds the Runs table with
 // its Finished fold, the programme's claims with Break, and Stored secrets whole;
-// **Waiting on you** holds today's Waiting card whole. The title of the programme's box opens it, and so does the Goals icon in the
-// chrome of a session in the programme.
+// **Waiting on you** draws the one Waiting on you list held to this programme (programme console C2); **Decisions** (programme
+// console C3, `DecisionsTab`) holds the coordinators' calls, the end proposal and the asks measure, read from
+// `GET /api/programmes/:slug/decisions` while the tab is open, again when the frame's calls of this programme move (a Seen, an
+// Overturn…, a new big call) and on Refresh. The title of the programme's box opens it, and so does the Goals icon in the
+// chrome of a session in the programme. **History** (programme console C4, `ProgrammeHistoryTab`) holds the programme's
+// events, newest first, a page at a time.
 //
-// IT DRAWS NO LIST OF ITS OWN (PL11, D-7986; spec §2, D29). The Waiting on you tab links the one Waiting on you list filtered to this
-// programme (`waitingPath`, the one builder), so the navigation, the box's chip and this link all land on it.
+// IT DRAWS NO LIST OF ITS OWN (PL11, D-7986; spec §2, D29; programme console C2, spec 2026-12-15 §5.3). The Waiting on you tab is
+// the one list's body (`WaitingList`, the All programmes scope's too) held to this programme, with every act it carries: the same
+// component under a second filter, never a second list.
 //
 // THE WORK MAP. The page reads the plan on arrival and again when its key moves (`planKey`: this programme's runs and items as the
 // frames hold them) or Refresh is tapped, keeps the last view and the plan part beside it and the time of the last good read
@@ -23,8 +28,11 @@
 // navigates. It decides nothing: the counters are `programmeCounters`', the count is `programmeWaitingCount`'s (the chip's own
 // number), what the programme waits on is `programmeWaitsOn`'s, the lifecycle's word and door `programmeLifecycleWords.ts`'.
 //
-// "NOTHING NEEDS YOU" is said only for what is KNOWN: with no open item the Waiting card says what the programme waits on
-// instead (spec section 3), and names it only once the runs frame has landed; a programme is never called ended on runs not heard.
+// "NOTHING NEEDS YOU" is said only for what is KNOWN: with nothing waiting the held list says what the programme waits on instead
+// (spec section 3), and names it only once the runs frame has landed; a programme is never called ended on runs not heard.
+//
+// MAIL (programme console C4, `ProgrammeMailSection`): the Runs & claims tab ends with the programme's mail, folded, after Stored
+// secrets; it reads only once opened.
 //
 // STORED SECRETS (the operator's ruling on programme item 9): the Runs & claims tab ends with a "Stored secrets" section, shown
 // only when the programme has one, read from `GET /api/programmes/:slug/secrets` on arrival and again whenever one of this
@@ -40,8 +48,9 @@
 // drawer, so a plain click on the pinned spec opens it in the drawer and a modified click stays the browser's.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { Button, cn, useNow } from '@overlord/ui';
+import { Button, useNow } from '@overlord/ui';
 import type { CoordCapsView, FleetSession, RunSummary } from '../../../shared/api';
+import type { DecisionsRead } from '../../../shared/ledgers';
 import { itemPlainText } from '../../../shared/itemText';
 import {
   WAITS_ON_WORDS, programmeWaitsOn, type ItemView, type StoredSecret, type StoredSecretsAnswer, type WaitingView, type WaitsOn,
@@ -53,10 +62,7 @@ import { markerState } from '../fleet/coordWords';
 import { fleetHues } from '../fleet/programmeBoxes';
 import { programmeTitle, programWave, waveOfWords } from '../fleet/runWords';
 import { api } from '../lib/api';
-import { WAITING_BADGE_UNIT } from '../fleet/navBadges';
-import { inAppClick } from '../fleet/settingsText';
-import { GHOST_ANCHOR } from '../lib/ghostAnchor';
-import { FLEET_PATH, PROGRAMME_TABS, epicPath, programmeTabPath, runPath, waitingPath, type ProgrammeTab } from '../lib/routes';
+import { FLEET_PATH, PROGRAMME_TABS, decisionsCallPath, epicPath, programmeTabPath, runPath, type ProgrammeTab } from '../lib/routes';
 import { navigate } from '../lib/router';
 import { boundCoordinatorOf, lifecycleOf, lifecycleWord } from '../screens/programmeLifecycleWords';
 import { isStuckRun } from '../screens/StuckBand';
@@ -64,7 +70,7 @@ import { DocsDrawerOpenerContext } from '../session/docsDrawerOpener';
 import { useSessionDocsDrawer } from '../session/useSessionDocsDrawer';
 import { useFleetStore, type FleetStore } from '../stores/fleet';
 import { homeProjectOf } from './ledgerLinks';
-import { EMPTY_WORD, NO_FRAME_WORD, ageWords, itemPath, openRunsOf, programmeWaitingCount, type ItemList } from './ledgerWords';
+import { EMPTY_WORD, ageWords, itemPath, openRunsOf, programmeWaitingCount, type ItemList } from './ledgerWords';
 import { STORED_TEXT, StoredSecretRemove, removeStoredSecret, type RemoveSecret } from './ItemView';
 import { needsYou, needsYouCount } from './needsYou';
 import { ProgrammeDocsPanel } from './ProgrammeDocsPanel';
@@ -78,12 +84,20 @@ import { PortfolioBar } from './PortfolioBar';
 import { useConsoleIndex } from '../stores/projects';
 import { HeadResumeSheet, ProgrammeHeadFacts, useProgrammeRuns, type ProgrammeRunsReaders } from './ProgrammeRuns';
 import { RunsClaimsTab, type RunsClaimsReaders } from './RunsClaimsTab';
+import { ProgrammeHistoryTab, type ReadHistory } from './ProgrammeHistoryTab';
+import type { HistoryLinks } from './programmeHistoryWords';
+import { ProgrammeMailSection, type ReadProgrammeMail } from './ProgrammeMailSection';
 import { useHeard } from '../fleet/useHeard';
-import { Back, useUnavailable } from './WaitingRoutes';
+import { Back, WaitingList, useUnavailable } from './WaitingRoutes';
 import { WorkMapTab } from './WorkMapTab';
 import { BriefDrawer, type BriefTarget } from './BriefDrawer';
 import { RunDrawer, type DrawerTicket } from './RunDrawer';
 import { liveChipsOf } from './liveChipWords';
+import { DecisionsTab, type DecisionsReadState } from './DecisionsTab';
+import { DECISIONS_WORD } from './decisionsWords';
+import { openCallsOf } from './callWords';
+import type { OverturnSend } from './OverturnSheet';
+import type { CallSeen } from './useCallActs';
 import { runFactsOf } from './workTree';
 import { planKey } from './workRead';
 import { useWorkRead } from './useWorkRead';
@@ -188,49 +202,55 @@ function waitsOnSentence(waitsOn: WaitsOn | null): string {
   return `${EMPTY_WORD} Waiting on: ${WAITS_ON_WORDS[waitsOn]}`;
 }
 
-/** The Waiting on you tab: how many things wait on the operator, as a link to the one list filtered to this programme, or what
- *  the programme waits on when nothing does. */
-function WaitingCard({ slug, view, sessions, runs, unavailable }: {
-  slug: string; view: WaitingView | null; sessions: readonly FleetSession[] | null; runs: readonly RunSummary[] | null;
-  unavailable: string | null;
-}): ReactNode {
-  if (view === null || sessions === null) {
-    return (
-      <section className="pv-card" aria-label="Waiting on you">
-        <h2 className="pv-h">Waiting on you</h2>
-        {unavailable !== null
-          ? <p className="wl-note" role="alert">{unavailable}</p>
-          : <p className="wl-note" role="status">{NO_FRAME_WORD}</p>}
-      </section>
+/** The Decisions tab's read and acts (programme console C3); a test passes its own. */
+export interface DecisionsReaders {
+  readonly read: (slug: string) => Promise<{ readonly ok: true; readonly decisions: DecisionsRead }>;
+  readonly seen: CallSeen;
+  readonly overturn: OverturnSend;
+}
+const decisionsReaders: DecisionsReaders = {
+  read: (slug) => api.programmeDecisions(slug), seen: (id) => api.markCallSeen(id), overturn: (body) => api.correctDigest(body),
+};
+
+/** The programme's decisions, read while `open` (the Decisions tab is drawn) and again whenever `key` moves. An answer for another
+ *  programme is a failed read; a failed read is never drawn as a programme with no calls. */
+function useDecisionsRead(slug: string, key: string, open: boolean, read: DecisionsReaders['read']): DecisionsReadState {
+  const [state, setState] = useState<{ slug: string; read: DecisionsReadState }>({ slug, read: 'reading' });
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    read(slug).then(
+      (a) => { if (live) setState({ slug, read: a.ok === true && a.decisions?.program === slug && Array.isArray(a.decisions.calls) ? a.decisions : 'failed' }); },
+      () => { if (live) setState({ slug, read: 'failed' }); },
     );
-  }
-  // The chip's own number (`programmeWaitingCount`): the programme's open items plus its sessions' questions.
-  const waiting = programmeWaitingCount(view, sessions, runs, slug) ?? 0;
-  // What the programme waits on, over ALL its runs: `programmeWaitsOn` leaves the finished ones out itself.
-  const waitsOn = runs === null ? null : programmeWaitsOn(runs.filter((r) => r.program === slug));
-  const href = waitingPath(slug);
-  return (
-    <section className="pv-card" aria-label="Waiting on you">
-      <h2 className="pv-h">Waiting on you</h2>
-      {waiting === 0
-        ? <p className="pv-none">{waitsOnSentence(waitsOn)}</p>
-        : (
-          // A link that stands alone is a control: `buttonVariants` on an anchor (`GHOST_ANCHOR`), never a bare TextLink.
-          <a className={cn(GHOST_ANCHOR, 'pv-waiting')} href={href} onClick={inAppClick(href)}>{`${waiting} ${WAITING_BADGE_UNIT}`}</a>
-        )}
-    </section>
-  );
+    return () => { live = false; };
+  }, [slug, key, open, read]);
+  return state.slug === slug ? state.read : 'reading';
 }
 
-const TAB_WORD: Readonly<Record<ProgrammeTab, string>> = { work: 'Work map', runs: 'Runs & claims', waiting: 'Waiting on you' };
+/** The key that moves when the frame's calls of this programme do: a Seen, an Overturn… or a new big call re-reads the tab. */
+function callsKey(slug: string, view: WaitingView | null): string {
+  if (view === null) return '';
+  return [...(view.calls ?? []), ...(view.callsCleared ?? [])].filter((c) => c.program === slug)
+    .map((c) => `${c.id}:${c.seenAt ?? ''}:${c.overturnedAt ?? ''}`).sort().join(',');
+}
 
-/** The tab list: three tabs, one selected, the arrow keys (and Home, End) moving between them and selecting as they go. */
+const TAB_WORD: Readonly<Record<ProgrammeTab, string>> = { work: 'Work map', runs: 'Runs & claims', waiting: 'Waiting on you', decisions: DECISIONS_WORD,
+  history: 'History' };
+
+/** The tab list: the tabs, one selected, the arrow keys (and Home, End) moving between them and selecting as they go. */
 function Tabs({ tab, onTab, counts, ids }: {
   tab: ProgrammeTab; onTab: (t: ProgrammeTab) => void;
   counts: Readonly<Record<ProgrammeTab, { text: string; tone: 'neutral' | 'danger' } | null>>;
   ids: (t: ProgrammeTab) => { tab: string; panel: string };
 }): ReactNode {
   const refs = useRef(new Map<ProgrammeTab, HTMLButtonElement>());
+  // On a phone the five tabs scroll sideways inside their row (programmeWork.css, spec 2026-12-15 §5.5), so the selected tab is
+  // brought into view on the first paint (the path may name the last tab) and whenever it changes, as the fleet's phone tabs do
+  // (`FleetTable`). `nearest` on both axes: at a desk, where the row does not scroll, and with the row in view, nothing moves.
+  useEffect(() => {
+    refs.current.get(tab)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
   const move = (ev: KeyboardEvent<HTMLDivElement>): void => {
     const at = PROGRAMME_TABS.indexOf(tab);
     const to = ev.key === 'ArrowRight' ? (at + 1) % PROGRAMME_TABS.length
@@ -265,11 +285,15 @@ function Tabs({ tab, onTab, counts, ids }: {
 /** `/programmes/<slug>`. Keyed by the slug where it is mounted, so one programme's Goals never show under another's name.
  *  `secrets` replaces the stored-secrets read, the Remove call and the step-up's injectables (a test's); `caps` the cap read;
  *  `state` the lifecycle door's call; `keyDocs` the key documents panel's read. */
-export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs }: {
+export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs, call = null, decisions = decisionsReaders, history, mail }: {
   slug: string;
   /** The tab the URL names (`programmeTabOf`, programme console C1); `work` on the programme's own path. */
   tab?: ProgrammeTab;
   store?: FleetStore;
+  /** The call the Decisions tab's path names (`?call=<id>`, programme console C3), or null. */
+  call?: number | null;
+  /** The Decisions tab's read, Seen and Overturn…, a test's. */
+  decisions?: DecisionsReaders;
   /** The Runs section's two reads (`GET /api/programmes` and `GET /api/runs/find`), a test's. */
   readers?: ProgrammeRunsReaders;
   /** The Runs & claims tab's claims read, suite read and Break, a test's. */
@@ -279,10 +303,14 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
   state?: ProgrammeStateCall;
   /** The Docs reader's programme read for the key documents panel, a test's. */
   keyDocs?: KeyDocsReader;
+  /** The History tab's page read and the Mail section's read, a test's. */
+  history?: ReadHistory;
+  mail?: ReadProgrammeMail;
 }): ReactNode {
   const view = store((s) => s.waiting);
   const { sessions, runs } = useHeard(store);
-  const unavailable = useUnavailable(store, view !== null);
+  // With no list yet, ask for it once on arrival (the header's counters read it, whichever tab is open).
+  useUnavailable(store, view !== null);
   const { read, reread } = useGoalsRead(slug);
   const heard = runs ?? NO_RUNS;
   const open = openRunsOf(slug, heard);
@@ -314,11 +342,15 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
   const refresh = useCallback(() => { reread(); reloadRuns(); setEpoch((n) => n + 1); }, [reread, reloadRuns]);
   // One link maker per programme, so the Runs table's memoised rows are not drawn again on every render of the screen.
   const epicHrefOf = useCallback((key: string) => epicPath(slug, key), [slug]);
+  // The History tab's links: an item opens its page from this programme's list whatever its age (D-8194's read); a call its place
+  // on this programme's Decisions tab (`decisionsCallPath`, programme console C3).
+  const historyLinks = useMemo<HistoryLinks>(() => ({ run: (id) => runPath(id), epic: (key) => epicPath(slug, key),
+    item: (id) => itemPath(id, { at: 'waiting', programme: slug, back: 'goals' }), call: (id) => decisionsCallPath(slug, id) }), [slug]);
   // The plan is read again when one of this programme's runs or items moves (the frames' own rows, never a second poll), or on Refresh.
   const work = useWorkRead(slug, `${planKey(slug, heard, view)}#${epoch}`);
   const runFacts = useMemo(() => runFactsOf(slug, heard), [slug, heard]);
   const chips = useMemo(() => liveChipsOf(runs, sessions, slug), [runs, sessions, slug]);
-  const [runDrawer, setRunDrawer] = useState<{ runId: number; ticket: DrawerTicket | null } | null>(null);
+  const [runDrawer, setRunDrawer] = useState<{ runId: number; ticket: DrawerTicket | null; abandon: boolean } | null>(null);
   const [brief, setBrief] = useState<BriefTarget | null>(null);
   const fleetSessions = sessions ?? NO_SESSIONS;
   const entries = view === null || sessions === null || runs === null ? [] : needsYou(view.items, sessions, runs);
@@ -354,6 +386,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
     waitingOf: (s) => programmeWaitingCount(view, sessions, runs, s),
     stalledOf: (s) => (runs ?? []).some((r) => r.program === s && isStuckRun(r)),
   });
+  const decisionsRead = useDecisionsRead(slug, `${callsKey(slug, view)}#${epoch}`, tab === 'decisions', decisions.read);
   const base = useId();
   const ids = (t: ProgrammeTab): { tab: string; panel: string } => ({ tab: `${base}-tab-${t}`, panel: `${base}-panel-${t}` });
   const docs = useSessionDocsDrawer();
@@ -374,11 +407,15 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
         </ProgrammeHeader>
         <HeadResumeSheet open={resumeOpen} onClose={() => setResumeOpen(false)} view={runsView} sessions={fleetSessions}
           fleetFrameSeen={fleetFrameSeen} title={title} project={home} />
-        <div ref={tabsRef}>
+        {/* `ph-tabs-row`: the grid item round the tabs may be narrower than its words, so a phone's row scrolls inside the page. */}
+        <div ref={tabsRef} className="ph-tabs-row">
           <Tabs tab={tab} onTab={setTab} ids={ids} counts={{
             work: null,
             runs: { text: runs === null ? NO_FRAME : String(open.length), tone: 'neutral' },
             waiting: { text: waitingCount === null ? NO_FRAME : String(waitingCount), tone: waitingTone },
+            // The big calls still to see, as the frame holds them: a call never counts as waiting, so its tone is never danger.
+            decisions: { text: view === null ? NO_FRAME : String(openCallsOf(view, slug).length), tone: 'neutral' },
+            history: null,
           }} />
         </div>
         <div className="ph-panel" role="tabpanel" id={ids(tab).panel} aria-labelledby={ids(tab).tab} data-panel={tab}>
@@ -386,7 +423,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
             <WorkMapTab slug={slug} read={work} runs={runFacts} runHref={(id) => runPath(id)} itemHref={itemHref}
               epicHref={(key) => epicPath(slug, key)}
               documents={<ProgrammeDocsPanel slug={slug} read={keyDocsRead} />}
-              chips={chips} onOpenRun={(runId, ticket) => setRunDrawer({ runId, ticket })} onOpenBrief={setBrief}
+              chips={chips} onOpenRun={(runId, ticket, act) => setRunDrawer({ runId, ticket, abandon: act === 'abandon' })} onOpenBrief={setBrief}
               goals={(figures, source) => (
                 <ProgrammeGoals slug={slug} title={title} read={read} held={held} reread={reread} homeProject={home}
                   stateWord={lifecycle === null ? null : lifecycleWord(lifecycle)} itemHref={itemHref} figures={figures} doneWhenSource={source} />
@@ -398,13 +435,22 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
               <StoredSecretsSection slug={slug} secrets={stored.secrets} now={now} onRemoved={stored.reread}
                 removeSecret={secrets?.remove ?? removeStoredSecret}
                 {...(secrets?.stepUpDeps === undefined ? {} : { stepUpDeps: secrets.stepUpDeps })} />
+              <ProgrammeMailSection slug={slug} epoch={epoch} {...(mail === undefined ? {} : { read: mail })} />
             </RunsClaimsTab>
           )}
-          {tab === 'waiting' && <WaitingCard slug={slug} view={view} sessions={sessions} runs={runs} unavailable={unavailable} />}
+          {tab === 'waiting' && (
+            // What the programme waits on, over ALL its runs (`programmeWaitsOn` leaves the finished ones out itself), once heard.
+            <WaitingList store={store} scope={slug} emptyWords={waitsOnSentence(runs === null ? null : programmeWaitsOn(runs.filter((r) => r.program === slug)))} />
+          )}
+          {tab === 'decisions' && (
+            <DecisionsTab slug={slug} view={view} read={decisionsRead} now={now} call={call} itemHref={itemHref}
+              onSeen={decisions.seen} onOverturn={decisions.overturn} />
+          )}
+          {tab === 'history' && <ProgrammeHistoryTab slug={slug} epoch={epoch} links={historyLinks} {...(history === undefined ? {} : { read: history })} />}
         </div>
       </div>
       <RunDrawer runId={runDrawer?.runId ?? null} ticket={runDrawer?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}
-        claims={{ onOpen: () => setTab('runs') }} onClose={() => setRunDrawer(null)} />
+        claims={{ onOpen: () => setTab('runs') }} onClose={() => setRunDrawer(null)} opensAbandon={runDrawer?.abandon === true} />
       <BriefDrawer target={brief} onClose={() => setBrief(null)} />
       <DocsDrawer {...docs.drawer} fallbackFocus={() => tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null} />
     </DocsDrawerOpenerContext>

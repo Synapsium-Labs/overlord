@@ -8,6 +8,10 @@
 // a SHAPE. The one recorded pane used (`cc300-paste-empty-box.txt`, Claude Code 2.1.300) is an EMPTY box: the stranded
 // nudge's rows are spliced into it by hand below, so that case too is synthetic in what the box holds. No recorded pane of
 // any build holds our nudge stranded.
+//
+// Wave 257 (#3482) closed the residuals this file pinned as open: the box is the glyph row under a plain first-column rule
+// (`boxSpanOf`). The cases for what it closed, (a) to (e), are in `send-tall-box-anchor.test.ts`; the cases here that moved
+// say so where they are.
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -16,7 +20,8 @@ import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, submitEnter, readBoxText, draftOfMeasured } from '../src/inject/send.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import { renderMailNudge } from '../src/coord/envelope.js';
-import { BOX_RULE, EMPTY_BOX, boxPane } from './inputBoxPane.js';
+import { hasMenu, stripSgr } from '../src/pane/dialog.js';
+import { BOX_RULE, EMPTY_BOX } from './inputBoxPane.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const noSleep = async () => {};
@@ -43,7 +48,7 @@ const ticking = () => { let t = 0; return () => (t += 50); };
 const W = 220;
 const NUDGE = renderMailNudge('x');
 /** The mail lane's own options for the generic nudge (`watch.ts`'s send, `resumeRuleOf`'s generic answer). */
-const LANE = { onDraft: 'stash', resumeIfOwn: true, clearMailResidue: true, holdIfAutoContinueArmed: true } as const;
+const LANE = { onDraft: 'stash', resumeIfOwn: true, holdIfAutoContinueArmed: true } as const;
 
 /** A past user turn as Claude Code draws it above the box (2.1.300 and 2.1.332 alike): glyph, grey background. */
 const pastTurn = (t: string) => `\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231m${t}\x1b[39m\x1b[49m`;
@@ -84,20 +89,18 @@ describe('wave 185, point 1: the resume presses Enter only on a box read whole a
     // case stands on the resume's own proof alone.
     const { tmux, calls } = fakeTmux([SYNTHETIC_tallBox(NUDGE, PLAIN_RULE)]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
-    expect(keys(calls)).not.toContain('Enter');
-    // The lane's next arm: the box is stashed whole (C-s), where main pressed Enter twice on this pane. This static pane
-    // never empties after it, so the stash is reported failed. On a model that follows the keys the arm goes on: the
-    // nudge is typed and submitted and the build restores the draft. Whether the arm then presses a second Enter, which
-    // submits that draft, depends on the row drawn after our just-submitted turn: nothing, or the same reply as before,
-    // and the draft is kept; a different reply, and it is submitted. The note's "What this does not close", (b), #3482.
-    expect(res).toMatchObject({ ok: false, error: 'stash-failed' });
+    // Since wave 257 the past nudge has no plain rule above it, so the box reads absent: nothing is pressed at all (wave 185
+    // stashed the box whole and went on, which on a model that follows the keys could submit the person's draft: residual
+    // (b), `send-tall-box-anchor.test.ts`).
+    expect(keys(calls)).toEqual([]);
+    expect(res).toMatchObject({ ok: false, error: 'box-unreadable' });
   });
 
   it('the same with the past nudge wrapped over two rows', async () => {
     const { tmux, calls } = fakeTmux([SYNTHETIC_tallBox(NUDGE, PLAIN_RULE, 2)]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
-    expect(keys(calls)).not.toContain('Enter');
-    expect(res).toMatchObject({ ok: false, error: 'stash-failed' });
+    expect(keys(calls)).toEqual([]);
+    expect(res).toMatchObject({ ok: false, error: 'box-unreadable' });
   });
 
   it('a longer draft that starts with our text is not resumed (draft-present, no key)', async () => {
@@ -169,11 +172,13 @@ describe('wave 185, point 2: a labelled rule below the last glyph row means the 
     expect(draftOfMeasured(left)).toEqual({ box: 'absent' });
   });
 
-  it('a row that does not start at the first column with rule characters is not a labelled rule (no change)', () => {
+  it('an indented or words-first top no longer leaves a past turn read as the box', () => {
+    // Wave 185 read the past turn here (the top is not a first-column rule, so the labelled-rule guard never fired). Since
+    // wave 257 the past turn has no plain rule above it, so both read absent.
     const indented = SYNTHETIC_tallBox('an older question', `  ${'─'.repeat(40)} ↑ 156 more ${'─'.repeat(40)}`);
-    expect(draftOfMeasured(indented)).toEqual({ box: 'present', draft: 'an older question' });
+    expect(draftOfMeasured(indented)).toEqual({ box: 'absent' });
     const wordsFirst = SYNTHETIC_tallBox('an older question', `↑ 156 more ${'─'.repeat(W - 12)}`);
-    expect(draftOfMeasured(wordsFirst)).toEqual({ box: 'present', draft: 'an older question' });
+    expect(draftOfMeasured(wordsFirst)).toEqual({ box: 'absent' });
   });
 
   it('a box whose body holds a first-column labelled row is never proved ours: no Enter, box-unreadable', async () => {
@@ -239,15 +244,15 @@ describe('wave 185, point 2: our own message holding a rule-like line still type
   }
 });
 
-describe('wave 185, point 2: the recorded panes', () => {
-
-  it('no recorded pane changes its reading: the guard fires on none of them', () => {
-    // The reading before wave 185: the last glyph row, as is.
-    const before = (pane: string) => {
-      const row = pane.split('\n').filter((l) => l.replace(/\x1b\[[0-9;]*m/g, '').startsWith('❯')).at(-1);
-      return row === undefined ? 'absent' : 'present';
-    };
-    const dir = path.join(here, 'fixtures/panes');
+describe('wave 257, the recorded panes', () => {
+  // The reading before wave 185 and wave 257: the last glyph row, as is. Its text is read by the one reader, over that row
+  // alone (a pane of one glyph row has no rule at all, so it reads present and as the row).
+  const lastGlyphRow = (pane: string) => pane.split('\n').filter((l) => stripSgr(l).startsWith('❯')).at(-1);
+  const before = (pane: string) => {
+    const row = lastGlyphRow(pane);
+    return row === undefined ? { box: 'absent' as const } : draftOfMeasured(`${row}\n`);
+  };
+  const recorded = () => {
     const files: string[] = [];
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
@@ -256,58 +261,20 @@ describe('wave 185, point 2: the recorded panes', () => {
         else if (f.endsWith('.txt') || f.endsWith('.ansi')) files.push(p);
       }
     };
-    walk(dir);
+    walk(path.join(here, 'fixtures/panes'));
+    return files;
+  };
+
+  it('every recorded pane whose reading moves is a menu: none moves from absent to present, none to a different row', () => {
+    const files = recorded();
     expect(files.length).toBeGreaterThan(100);
-    const moved = files.filter((p) => { const pane = readFileSync(p, 'utf8'); return draftOfMeasured(pane).box !== before(pane); });
-    expect(moved).toEqual([]);
-  });
-});
-
-/** SYNTHETIC: a 50-row pane whose last past user turn is `turn`, wrapped at spaces over as many rows as it takes, then
- *  only blank rows, then a tall box of 20 rows with no glyph in view under a PLAIN top rule, then its closing rule. */
-function SYNTHETIC_tallBoxBlankGap(turn: string): string {
-  const rows: string[] = [];
-  let rest = turn;
-  while (rest.length > W - 4) { const cut = rest.lastIndexOf(' ', W - 4); rows.push(rest.slice(0, cut)); rest = rest.slice(cut + 1); }
-  rows.push(rest);
-  const head = [pastTurn(rows[0]!), ...rows.slice(1).map((r) => `  ${r}`), ''];
-  const box = Array.from({ length: 20 }, (_, i) => `  person line ${157 + i} of the draft they are still writing`);
-  const foot = ['  \x1b[38;5;220m⏵⏵ auto mode on\x1b[39m'];
-  const fill = 50 - head.length - 2 - box.length - foot.length;
-  return [...head, ...Array<string>(fill).fill(''), PLAIN_RULE, ...box, PLAIN_RULE, ...foot].join('\n') + '\n';
-}
-
-// RESIDUALS, pinned as they are today so the follow-up wave (#3482) turns them red first. Each asserts a key list main
-// presses too: this PR does not close them (the note's "What this does not close", (a) and (e)).
-describe('wave 185, residual (a), not closed here (#3482): a past turn of our text, then only blank rows, then a plain top rule', () => {
-  it('prefix mode: the resume reads the past nudge and the blank rows down to the TOP rule as a closed box: Enter, Enter', async () => {
-    const { tmux, calls } = fakeTmux([SYNTHETIC_tallBoxBlankGap(NUDGE)]);
-    const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
-    expect(keys(calls)).toEqual(['Enter', 'Enter']);
-    expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-  });
-
-  it('whole mode, over a past operator line: the same Enter, Enter', async () => {
-    const line = 'please look at the failing check on the release branch and tell me what broke';
-    const { tmux, calls } = fakeTmux([SYNTHETIC_tallBoxBlankGap(line)]);
-    const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', line, { resumeIfOwn: 'whole' });
-    expect(keys(calls)).toEqual(['Enter', 'Enter']);
-    expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-  });
-});
-
-describe('wave 185, residual (e), not closed here (#3482): a row of the person\'s made of rule characters reads as the closing rule', () => {
-  it('our stranded nudge, then the person\'s indented row of 12 rule characters and their text: Enter, Enter', async () => {
-    // The marker row is in view and the box is closed. The whole-box read stops at the first row it takes for a plain
-    // rule (eight or more rule characters, at any indent), which here is the person's own row, so it sees only our text.
-    const rows: string[] = [];
-    let rest = NUDGE;
-    while (rest.length > 100) { const cut = rest.lastIndexOf(' ', 100); rows.push(rest.slice(0, cut)); rest = rest.slice(cut + 1); }
-    rows.push(rest);
-    const pane = boxPane([...rows, '─'.repeat(12), 'and here is what I actually want to say next']);
-    const { tmux, calls } = fakeTmux([pane]);
-    const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
-    expect(keys(calls)).toEqual(['Enter', 'Enter']);
-    expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
+    const moved = files.filter((p) => { const pane = readFileSync(p, 'utf8'); return draftOfMeasured(pane).box !== before(pane).box; });
+    // A pane whose reading moves is one the limit and ask dialogs (and every menu) leave a glyph row on: the box is absent
+    // there now, and `hasMenu` answered first in every send already.
+    expect(moved.filter((p) => !hasMenu(stripSgr(readFileSync(p, 'utf8'))))).toEqual([]);
+    expect(moved.filter((p) => draftOfMeasured(readFileSync(p, 'utf8')).box === 'present')).toEqual([]);
+    // Where both read a box, they read the same row.
+    const differs = files.filter((p) => { const pane = readFileSync(p, 'utf8'); const now = draftOfMeasured(pane); return now.box === 'present' && JSON.stringify(now) !== JSON.stringify(before(pane)); });
+    expect(differs).toEqual([]);
   });
 });

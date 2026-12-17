@@ -44,7 +44,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, PROSE, QuickConfirm, RadioFieldset, TextInput, TextLink, cn } from '@overlord/ui';
 import {
-  ANSWER_MAX, ANSWER_NOTE_JOIN, SECRET_VALUE_MAX, WAITS_ON_WORDS, isApprovalGateItem, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
+  ANSWER_MAX, ANSWER_NOTE_JOIN, SECRET_VALUE_MAX, WAITS_ON_WORDS, decideYourselfRefusal, isApprovalGateItem, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
   type SecretSaveAnswer, type SecretUnmasked, SECRET_TAIL_MIN,
 } from '../../../shared/ledgers';
 import type { AuthStatus, FleetSession, RunSummary } from '../../../shared/api';
@@ -82,6 +82,10 @@ export interface ItemViewProps {
    *  otherwise (D-8931). Rejects with the route's `ApiError` on a refusal. */
   readonly onTick: (answer?: string) => Promise<void>;
   readonly onDismiss: () => Promise<void>;
+  /** "Decide this yourself" (programme console C2, spec 2026-12-15 §5.4 item 1): send the item back to its coordinator. Offered
+   *  beside Mark done where `decideYourselfRefusal` allows it (never O1, O2 or O4). Absent, the act is not offered. Rejects with
+   *  the route's `ApiError` on a refusal. */
+  readonly onDecideYourself?: () => Promise<void>;
   /** The programme has an open run (`programmeIsLive`). When it has none no coordinator is waiting: a tick is refused
    *  `programme-ended`, so only Dismiss is offered, with the line that says why. */
   readonly programmeLive: boolean;
@@ -457,8 +461,12 @@ function Field({ label, value, onChange, maxLength, hint }: {
   );
 }
 
-function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSecret, removeSecret = removeStoredSecret, stepUpDeps = NO_STEP_UP_DEPS, authStatus = readSignIn, current = true, runs = null, acts, onActed, stuck = false, links, migrationState = null }:
-  Pick<ItemViewProps, 'item' | 'programmeLive' | 'onTick' | 'onDismiss' | 'saveSecret' | 'removeSecret' | 'stepUpDeps' | 'authStatus' | 'current' | 'runs' | 'onActed'> & { acts: ItemActs; stuck?: boolean; links: TextLinkSplitter; migrationState?: MigrationView['state'] | null }): ReactNode {
+/** The act's words and the line under it (programme console C2): the operator's words are the spec's own. */
+export const DECIDE_YOURSELF_WORD = 'Decide this yourself';
+export const DECIDE_YOURSELF_HINT = 'Sends it back to the coordinator: this was theirs to decide, so they record the call and continue.';
+
+function Panel({ item, programmeLive, onTick, onDismiss, onDecideYourself, saveSecret = saveItemSecret, removeSecret = removeStoredSecret, stepUpDeps = NO_STEP_UP_DEPS, authStatus = readSignIn, current = true, runs = null, acts, onActed, stuck = false, links, migrationState = null }:
+  Pick<ItemViewProps, 'item' | 'programmeLive' | 'onTick' | 'onDismiss' | 'onDecideYourself' | 'saveSecret' | 'removeSecret' | 'stepUpDeps' | 'authStatus' | 'current' | 'runs' | 'onActed'> & { acts: ItemActs; stuck?: boolean; links: TextLinkSplitter; migrationState?: MigrationView['state'] | null }): ReactNode {
   const [pick, setPick] = useState<string | null>(null);
   const [own, setOwn] = useState('');
   const [note, setNote] = useState('');
@@ -513,6 +521,8 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
   // A programme with no open run has no coordinator waiting for a tick: nothing is asked, and only Dismiss is offered.
   const ended = (open || checking) && !programmeLive && !acting;
   const mayTick = open && programmeLive && item.kind !== 'secret' && !acting;
+  // "Decide this yourself" where a tick would reach a coordinator, and the one rule allows it (never O1, O2 or O4).
+  const mayHandBack = mayTick && onDecideYourself !== undefined && decideYourselfRefusal(item) === null;
   const secretOpen = open && programmeLive && item.kind === 'secret' && !unreadable;
   const removable = item.kind === 'secret' && stored !== null && item.secretSlot !== null;
   // The Overlord's account hold (home C, plan F17; ruled call 1684): an open hold item's Clear, for the lane its title names.
@@ -528,11 +538,13 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
         <>
           {/* The reasons come BEFORE the choices and describe them, so they are read before the pick; nothing is picked for
               the operator, who may take any option; on an ordinary item they may write their own, but an approval gate's item takes one
-              of the gate's options only, and the door refuses any other answer (`answer one of: ...`). */}
+              of the gate's options only, and the door refuses any other answer (`answer one of: ...`). The choices are described
+              by the reasons' hidden twin (`twinId`: the same parse drawn again, a fenced block as its code only), so a
+              screen reader never hears a block's language label or its Copy button (wave 261). */}
           {rec !== null && (
             <section className="wi-why-rec" aria-label={RECOMMENDED_WHY_HEADING}>
               <h3 className="wi-h">{RECOMMENDED_WHY_HEADING}</h3>
-              <div id={whyId} className={cn('wi-text', PROSE)}><ItemMarkdown text={rec.why} links={links} /></div>
+              <div className={cn('wi-text', PROSE)}><ItemMarkdown text={rec.why} links={links} twinId={whyId} /></div>
             </section>
           )}
           <RadioFieldset legend="Your decision" name={`item-${item.id}`} optionClassName="wi-opt"
@@ -586,17 +598,22 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
           <Button variant="primary" size="fit" disabled={busy || !ready || !current}
                   onClick={() => void run(() => (answer === null ? onTick() : onTick(answer)))}>Mark done</Button>
         )}
+        {mayHandBack && (
+          <Button variant="ghost" size="fit" disabled={busy || !current} aria-describedby={`${whyId}-back`}
+                  onClick={() => { if (onDecideYourself !== undefined) void run(onDecideYourself); }}>{DECIDE_YOURSELF_WORD}</Button>
+        )}
         {ended && (
           <Button variant="ghost" size="fit" disabled={busy || !current} onClick={() => void run(onDismiss)}>Dismiss</Button>
         )}
       </div>
+      {mayHandBack && <p className="wi-hint" id={`${whyId}-back`}>{DECIDE_YOURSELF_HINT}</p>}
       {/* The operator's own response (Overlord W1, C69): apart from the answer marks' boxes above, off on a saved copy. */}
       {current && <HandledElsewhere target={{ kind: 'item', id: item.id }} />}
     </section>
   );
 }
 
-export function ItemView({ item, onTick, onDismiss, programmeLive, now, programme, saveSecret, removeSecret, stepUpDeps, authStatus, current = true, runs = null, sessions = null, onActed, itemHref, migration }: ItemViewProps): ReactNode {
+export function ItemView({ item, onTick, onDismiss, onDecideYourself, programmeLive, now, programme, saveSecret, removeSecret, stepUpDeps, authStatus, current = true, runs = null, sessions = null, onActed, itemHref, migration }: ItemViewProps): ReactNode {
   const { acts, sheets } = useItemActs(sessions, onActed);
   const opened = useMemo(() => [{ kind: 'item' as const, id: item.id }], [item.id]);
   useOpenedReceipt(opened);
@@ -641,7 +658,8 @@ export function ItemView({ item, onTick, onDismiss, programmeLive, now, programm
             <History item={item} now={now} links={links} />
           </section>
         </div>
-        <Panel item={item} programmeLive={programmeLive} onTick={onTick} onDismiss={onDismiss} current={current} runs={runs} acts={acts} links={links} migrationState={migration?.state ?? null}
+        <Panel item={item} programmeLive={programmeLive} onTick={onTick} onDismiss={onDismiss} current={current}
+               {...(onDecideYourself === undefined ? {} : { onDecideYourself })} runs={runs} acts={acts} links={links} migrationState={migration?.state ?? null}
                {...(onActed === undefined ? {} : { onActed })} stuck={migration !== undefined && (item.action?.verb === 'linear-map' || item.action?.verb === 'linear-report')}
                {...(saveSecret === undefined ? {} : { saveSecret })} {...(removeSecret === undefined ? {} : { removeSecret })}
                {...(stepUpDeps === undefined ? {} : { stepUpDeps })}

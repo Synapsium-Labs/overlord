@@ -726,18 +726,28 @@ describe('the caps answer shape is defined ONCE, and both halves send it', () =>
   it('review 2875 F1: the POST takes the worker readings after the coordination lock, never inside it', () => {
     // Keyed on scan/symbols.ts (sourceOfSymbol), never a literal read of routes.ts: ARCH-06's ratchet holds that file's
     // literal pins at their ceiling.
+    // Settings S3 (Task 2): the lock moved with the read-modify-write into `coordSettingActs.ts#applyCaps`, which takes it through
+    // its `serial` dep (the route wires that to `coordMutex.run`). The intent is unchanged: inside the hold only the plain
+    // `capsView` (no worker readings) is taken, and the route builds the measured view after the act returns, past the lock.
     const reg = sourceOfSymbol(path.join(srcRoot, 'coord', 'routes.ts'), 'registerCoordRoutes');
+    expect(reg, 'the route no longer hands the act the coordination lock').toMatch(/serial:\s*\(fn\)\s*=>\s*coordMutex\.run\(fn\)/);
+    expect(reg, 'the act\'s in-lock view is no longer the plain capsView').toMatch(/capsView:\s*\(\)\s*=>\s*capsView\(coord\)/);
     const post = reg.indexOf("app.post('/api/coord/caps'");
     expect(post, 'the caps POST is gone under this registration').toBeGreaterThan(-1);
-    const lock = reg.indexOf('coordMutex.run(', post);
-    expect(lock, 'the POST no longer takes the lock: this scan is over nothing').toBeGreaterThan(post);
-    const close = reg.indexOf('\n    });', lock);
+    const next = reg.indexOf('app.', post + 10);
+    expect(next, 'the next registration is not found').toBeGreaterThan(post);
+    const handler = reg.slice(post, next);
+    expect(handler, 'the POST does not call the act').toContain('applyCaps(');
+    expect(handler, 'the route took the lock itself: the readings could end up inside it').not.toContain('coordMutex.run(');
+    expect(handler, 'the measured view is not built after the act returns').toContain('capsViewMeasured(coord, r.view)');
+    const act = sourceOfSymbol(path.join(srcRoot, 'coord', 'coordSettingActs.ts'), 'applyCaps');
+    const lock = act.indexOf('deps.serial(');
+    expect(lock, 'the act no longer takes the lock: this scan is over nothing').toBeGreaterThan(-1);
+    const close = act.indexOf('\n  });', lock);
     expect(close, 'the lock body\'s end is not found').toBeGreaterThan(lock);
-    const next = reg.indexOf('app.', close);
-    expect(next, 'the next registration is not found').toBeGreaterThan(close);
-    expect(reg.slice(lock, close), 'the worker readings are taken inside the lock').not.toContain('capsViewMeasured(');
-    expect(reg.slice(lock, close)).toContain('capsView(coord)');
-    expect(reg.slice(close, next), 'the measured view is not built after the lock').toContain('capsViewMeasured(coord, view)');
+    expect(act.slice(lock, close), 'the worker readings are taken inside the lock').not.toContain('capsViewMeasured(');
+    expect(act.slice(lock, close)).toContain('deps.capsView()');
+    expect(act, 'the act builds the measured view itself').not.toContain('capsViewMeasured(');
   });
 
   it('…and the usage half is read in exactly one place, so a rebuild cannot be faithful', () => {
@@ -753,7 +763,9 @@ describe('the caps answer shape is defined ONCE, and both halves send it', () =>
 });
 
 describe('the caps door is the ONE caller of setCaps', () => {
-  it('setCaps is called from exactly one file in server/src, and it is the route', () => {
+  it('setCaps is called from exactly one file in server/src, and it is the caps act the route calls', () => {
+    // Settings S3 (Task 2): the call moved from the route into `coordSettingActs.ts#applyCaps`, which the route and the
+    // settings writer both call, so there is still ONE call site, and the route reaches it through the act.
     // The negative half needs a positive floor or a regex that stopped matching
     // satisfies it vacuously — the failure mode this tree names by name.
     const files = sourcesUnder(srcRoot);
@@ -763,7 +775,11 @@ describe('the caps door is the ONE caller of setCaps', () => {
       .filter((f) => !f.endsWith(path.join('coord', 'store.ts')))       // the DECLARATION lives here
       .filter((f) => /\bsetCaps\s*\(/.test(blankCommentsAndStrings(readFileSync(f, 'utf8'))))
       .map((f) => path.relative(srcRoot, f));
-    expect(callers).toEqual([path.join('coord', 'routes.ts')]);
+    expect(callers).toEqual([path.join('coord', 'coordSettingActs.ts')]);
+    // The call sits inside the act itself (keyed on the parsed symbol); that the caps POST calls the act is pinned on the
+    // handler's own slice in the lock case above (review 6231 F8 b: a whole-file test of routes.ts proved less).
+    const act = blankCommentsAndStrings(sourceOfSymbol(path.join(srcRoot, 'coord', 'coordSettingActs.ts'), 'applyCaps'));
+    expect([...act.matchAll(/\bsetCaps\s*\(/g)].length, 'the one setCaps call is not inside the caps act').toBe(1);
   });
 
   it('…and the scanner can actually see a call site — it is not matching nothing', () => {

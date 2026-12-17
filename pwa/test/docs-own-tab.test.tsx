@@ -495,8 +495,11 @@ describe('a tab’s kind across a reload', () => {
       await mount('/fleet');
       noteActivated();
       now += 60_000;
+      // Docs is a row of the bar's More sheet (programme console C6).
       const bar = document.querySelector<HTMLElement>('nav.shell-phone-nav')!;
-      await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Docs' })); await new Promise((r) => setTimeout(r, 30)); });
+      fireEvent.click(within(bar).getByRole('button', { name: 'More' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Machinery' });
+      await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Docs' })); await new Promise((r) => setTimeout(r, 30)); });
       expect(go, 'the release turns the tap into a full load of the Docs address').toHaveBeenCalledWith('/docs', false);
       await reloadAt('/docs');
       expect(shell()).not.toHaveAttribute('data-tab');

@@ -829,12 +829,41 @@ describe('with the plan part joined (spec 2026-12-03 §3.2)', () => {
     }
   });
 
-  it('a ticket draws at most two run pills: its run and its last failed run', () => {
+  it('with no history (an older server), a ticket draws its run and its last failed run', () => {
     const v = phased();
     v.items[1] = { ...v.items[1]!, lastFailedRunId: 11 };
     const { container } = draw(v, NOW - MIN, false, joined());
     const pills = [...(container.querySelector('[data-ticket="t-2"] .pw-pills') as HTMLElement).querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(pills).toEqual(['/runs/12', '/runs/11']);
+  });
+
+  // Task 6r (wave 251): the row draws the newest twelve runs of a ticket's history and counts the rest.
+  const historyOf = (n: number) => Array.from({ length: n }, (_, i) => ({ runId: i + 1, wave: i + 1, state: 'done' as const, closedBy: null, closeDetail: null }));
+  const busy = (n: number): WorkMapView => {
+    const v = phased();
+    v.items[1] = { ...v.items[1]!, runId: n, runHistory: historyOf(n) };
+    return v;
+  };
+
+  it('a ticket whose history lists 15 runs draws the newest 12, in order, and "+3 earlier runs" inside its pills (T1)', () => {
+    const { container } = draw(busy(15), NOW - MIN, false, joined());
+    const pills = container.querySelector('[data-ticket="t-2"] .pw-pills') as HTMLElement;
+    expect([...pills.querySelectorAll('a')].map((a) => a.getAttribute('href')))
+      .toEqual(Array.from({ length: 12 }, (_, i) => `/runs/${i + 4}`));
+    expect(pills.querySelector('.pw-earlier')?.textContent).toBe('+3 earlier runs');
+    // The pills run oldest first, so the count of the runs older than the first one drawn comes before it.
+    const count = pills.querySelector('.pw-earlier') as HTMLElement;
+    const firstLink = pills.querySelector('a') as HTMLElement;
+    expect(count.compareDocumentPosition(firstLink) & Node.DOCUMENT_POSITION_FOLLOWING, 'the count comes before the first run link').toBeTruthy();
+    expect(pills.firstElementChild).toBe(count);
+  });
+
+  it('a ticket with exactly 12 runs draws all of them and no earlier-runs text (T1)', () => {
+    const { container } = draw(busy(12), NOW - MIN, false, joined());
+    const pills = container.querySelector('[data-ticket="t-2"] .pw-pills') as HTMLElement;
+    expect(pills.querySelectorAll('a')).toHaveLength(12);
+    expect(pills.textContent).not.toMatch(/earlier/);
+    expect(pills.querySelector('.pw-earlier')).toBeNull();
   });
 });
 
@@ -971,6 +1000,10 @@ describe('the layout rows of the plan table', () => {
     // row's key, project, sync and identifier are not given a second rule that repeats the map's (F8b).
     expect(effectiveValue(tree, '.pw-map .pw-carried', 'font-size')).toBe('var(--fs-xs)');
     expect(effectiveValue(tree, '.pw-map .pw-carried', 'color')).toBe('var(--ink-secondary)');
+    // The earlier-runs count sits with them in the secondary ink and is centred against the pills' own height (Task 6r).
+    expect(effectiveValue(tree, '.pw-map .pw-earlier', 'font-size')).toBe('var(--fs-xs)');
+    expect(effectiveValue(tree, '.pw-map .pw-earlier', 'color')).toBe('var(--ink-secondary)');
+    expect(effectiveValue(tree, '.pw-map .pw-earlier', 'align-self')).toBe('center');
     expect(tree).not.toMatch(/\.pw-ticket \.pw-(key|project|sync|identifier)\b/);
     // The no-match status region is mounted empty and takes no room while it is (review 4952 C7), and stays in the accessibility
     // tree so its words are announced when they come: out of flow with no size, never `display: none` (review 5045 F6). The
@@ -1000,10 +1033,26 @@ describe('the layout rows of the plan table', () => {
     for (const sel of ['.ph-head .ph-picker', '.pw-map .pw-run']) {
       expect(effectiveValue(tree, sel, 'min-width'), sel).toBe('var(--tap-min)');
     }
-    for (const sel of ['.ph-head .ph-name', '.ph-head .ph-bar', '.ph-head .ph-counters', '.ph-tabs', '.pw-goals-strip']) {
+    for (const sel of ['.ph-head .ph-name', '.ph-head .ph-bar', '.ph-head .ph-counters', '.pw-goals-strip']) {
       expect(effectiveValue(tree, sel, 'flex-wrap'), sel).toBe('wrap');
       expect(effectiveValue(tree, sel, 'min-width'), sel).toBe('0');
     }
+    // The tabs wrap at a desk and, below the shell's phone step, are one line that scrolls sideways inside itself with no bar drawn
+    // (spec 2026-12-15 §5.5): the desk's rule first, the phone's after it, and nothing else sets the row's wrapping.
+    expect(declaredValues(tree, '.ph-tabs', 'flex-wrap')).toEqual(['wrap', 'nowrap']);
+    expect(effectiveValue(tree, '.ph-tabs', 'min-width')).toBe('0');
+    const phone = atBlock(tree, '@media (max-width: 899.98px)');
+    // The wrapper round the row is a grid item of the page; at its automatic minimum the one line would push the page sideways.
+    expect(effectiveValue(phone, '.ph-tabs-row', 'min-width')).toBe('0');
+    for (const [prop, value] of [['flex-wrap', 'nowrap'], ['overflow-x', 'auto'], ['overflow-y', 'hidden'], ['scrollbar-width', 'none'],
+      ['overscroll-behavior-x', 'contain']] as const) {
+      expect(effectiveValue(phone, '.ph-tabs', prop), prop).toBe(value);
+    }
+    // A tab keeps its words on one line and its width, so the row scrolls rather than squeezing a label; and its focus ring is drawn
+    // inside it, where the scroller cannot clip it.
+    expect(effectiveValue(phone, '.ph-tabs .ph-tab', 'flex')).toBe('0 0 auto');
+    expect(effectiveValue(phone, '.ph-tabs .ph-tab', 'white-space')).toBe('nowrap');
+    expect(effectiveValue(phone, '.ph-tabs .ph-tab:focus-visible', 'outline-offset')).toBe('-2px');
     for (const sel of ['.ph-head .ph-slug', '.ph-picker-link', '.pw-goals-facts', '.pw-bar-label', '.pw-donewhen-item']) {
       expect(effectiveValue(tree, sel, 'overflow-wrap'), sel).toBe('anywhere');
     }

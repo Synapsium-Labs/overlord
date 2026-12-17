@@ -98,7 +98,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
     const href = programmePath(p.slug);
     return (
       <li key={p.slug} className="pt-programme" data-programme={p.slug} data-blocking={p.blocking || undefined}>
-        <div className="pt-row">
+        <div className="tree-row">
           <BareRow className="pt-chevron" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${p.title}`} onClick={() => toggle(key)}>
             <span aria-hidden="true">{open ? '▾' : '▸'}</span>
           </BareRow>
@@ -135,7 +135,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
     const href = g.product === null ? null : projectPath(g.product.id);
     return (
       <section key={g.key} className="pt-project" data-project={g.key} data-blocking={g.blocking || undefined}>
-        <div className="pt-row pt-project-head">
+        <div className="tree-row pt-project-head">
           <BareRow className="pt-chevron" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${g.name}`} onClick={() => toggle(key)}>
             <span aria-hidden="true">{open ? '▾' : '▸'}</span>
           </BareRow>

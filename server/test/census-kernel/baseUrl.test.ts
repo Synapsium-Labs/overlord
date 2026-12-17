@@ -185,11 +185,14 @@ describe('gateImporters — every import or re-export declaration of the gate, o
 
   it('real tree: the ten sites in nine files (characterization)', () => {
     // Re-pointed in BU3's move commit (D-7462): the title names the plan base's count. `shared/models.mjs`'s one
-    // import of the gate (D-7308) is an eleventh caller site, in a tenth file; the other ten are byte-identical.
+    // import of the gate (D-7308) is an eleventh caller site, in a tenth file; the other ten are byte-identical. Programme
+    // console C7's `productsDoor.ts` is a twelfth, in an eleventh file: a project's Jira or Keryx base address passes the one
+    // gate (https, or http on loopback; no credentials, query or fragment) rather than a second check beside it.
     expect(gateImporters()).toEqual([
       { file: 'deploy/account-op.mjs', specifier: '../shared/base-url.mjs', resolves: 'shared/base-url.mjs' },
       { file: 'pwa/src/screens/settings/signInGate.ts', specifier: '../../../../shared/base-url', resolves: 'shared/base-url.ts', vite: 'shared/base-url.mjs' },
       { file: 'pwa/test/settings-screen.test.tsx', specifier: '../../shared/base-url', resolves: 'shared/base-url.ts', vite: 'shared/base-url.mjs' },
+      { file: 'server/src/coord/productsDoor.ts', specifier: '../../../shared/base-url.js', resolves: 'shared/base-url.ts' },
       { file: 'server/src/update/catalogue.ts', specifier: '../../../shared/base-url.js', resolves: 'shared/base-url.ts' },
       { file: 'server/test/base-url.test.ts', specifier: '../../shared/base-url.js', resolves: 'shared/base-url.ts' },
       { file: 'server/test/base-url.test.ts', specifier: '../../shared/base-url.mjs', resolves: 'shared/base-url.mjs' },

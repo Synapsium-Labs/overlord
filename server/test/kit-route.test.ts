@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { KitEntry, KitLayer, KitPackage, KitPin, KitPinCheck, KitPinView, KitRouteValue, KitSource } from '../../shared/kit.js';
 import { KIT_ROUTE_MAX_BYTES } from '../../shared/kit.js';
 import { kitDigestOf, type KitStoreView } from '../src/kit/decideKit.js';
-import { encodeKitRoute, kitPinCheckOf, kitPinComposeOf, kitRouteFieldOf, kitRouteFor, parseKitPinLine, parseKitRoute, type KitRouteInputs } from '../src/kit/kitRoute.js';
+import { encodeKitRoute, kitFlowNeedsWordOf, kitPinCheckOf, kitPinComposeOf, kitRouteFieldOf, kitRouteFor, parseKitPinLine, parseKitRoute, type FlowLayerRead, type KitRouteInputs } from '../src/kit/kitRoute.js';
 import { KIT_ROLE_LANES } from '../../shared/lane-arm.js';
 
 const CCRC: KitEntry = { name: 'ccrc', version: 'builtin', builtin: true };
@@ -22,13 +22,16 @@ const store = (packages: KitPackage[], trusted = true): KitStoreView => ({
 });
 const layer = (scope: 'role' | 'project', key: string, packages: string[]): KitLayer => ({ scope, key, packages });
 type Lane = ReturnType<KitRouteInputs['readLane']>;
-interface Over { role?: KitRouteInputs['role']; lane?: Lane; layers?: KitLayer[]; store?: KitStoreView | null; liveArm?: boolean; rolesArm?: boolean; lanesAsked?: string[] }
+interface Over { role?: KitRouteInputs['role']; lane?: Lane; layers?: KitLayer[]; store?: KitStoreView | null; liveArm?: boolean; rolesArm?: boolean; lanesAsked?: string[];
+  /** Kit wave 19: what the flow layer reader answers; absent leaves `readFlowLayer` off the inputs, as today's callers have it. */
+  flowLayer?: FlowLayerRead }
 /** The decider's inputs over plain values: the row and the store become readers that count how often they are asked. */
 const inputs = (over: Over = {}, asked = { lane: 0, store: 0 }): KitRouteInputs => {
   const o = { role: 'reviewer' as const, lane: { stored: 'shadow', live: false } as Lane, layers: [] as KitLayer[], store: store([]) as KitStoreView | null, liveArm: false, rolesArm: false, lanesAsked: [] as string[], ...over };
   return { role: o.role, project: 'project-a', liveArm: o.liveArm, rolesArm: o.rolesArm,
     readLane: (l) => { asked.lane += 1; o.lanesAsked.push(l); return o.lane; },
-    readStore: () => { asked.store += 1; return o.store === null ? null : { layers: o.layers, store: o.store }; } };
+    readStore: () => { asked.store += 1; return o.store === null ? null : { layers: o.layers, store: o.store }; },
+    ...(over.flowLayer !== undefined ? { readFlowLayer: () => over.flowLayer! } : {}) };
 };
 
 describe('the route value `kit`', () => {
@@ -326,4 +329,61 @@ describe('kitRouteFieldOf (Kit W3)', () => {
     'a route missing a cap (%j) is omitted as no-kit-route-cap', (caps) => {
       expect(kitRouteFieldOf({ kind: 'route', value: 'v' }, caps)).toEqual({ kit: null, omitted: 'no-kit-route-cap' });
     });
+});
+
+describe('kitRouteFor, the flow layer (Kit wave 19)', () => {
+  const sourceA: KitSource = { name: 'source-a', kind: 'github', location: 'org/source-a', trusted: true };
+  const flowStore = (names: string[]): KitStoreView => ({
+    packages: new Map(names.map((n) => [n, { ...pkg(n, '1.0.0'), source: 'source-a' }])),
+    sources: new Map([[sourceA.name, sourceA]]),
+  });
+  const FLOW_ROW = { flowId: 1, title: 'Flow A', version: 1, programmes: ['programme-a'] };
+  const entriesOf = (d: ReturnType<typeof kitRouteFor>): string[] =>
+    d.kind === 'route' ? parseKitRoute(d.value)!.entries.map((e) => e.name) : [];
+
+  it('a met layer\'s package joins the minted entries', () => {
+    const d = kitRouteFor(inputs({ store: flowStore(['package-b@source-a']), flowLayer: { kind: 'layer', row: { ...FLOW_ROW, packages: ['package-b@source-a'], needs: [] } } }));
+    expect(entriesOf(d)).toEqual(['ccrc', 'package-b@source-a']);
+    expect(d).toEqual({ kind: 'route', value: expect.any(String) });   // no flowNeeds key when none are unmet
+  });
+
+  it('an unreadable flow refuses flow-unreadable: never a kit without its flow layer', () => {
+    expect(kitRouteFor(inputs({ flowLayer: { kind: 'unreadable', detail: 'the stored document is not JSON' } })))
+      .toEqual({ kind: 'refused', refusal: 'flow-unreadable' });
+  });
+
+  it('a layer with one met package and two unmet needs routes with flowNeeds 2, and the role and project layers stay', () => {
+    const d = kitRouteFor(inputs({
+      layers: [layer('role', 'reviewer', ['package-a@source-a']), layer('project', 'project-a', ['package-c@source-a'])],
+      store: flowStore(['package-a@source-a', 'package-b@source-a', 'package-c@source-a']),
+      flowLayer: { kind: 'layer', row: { ...FLOW_ROW, packages: ['package-b@source-a'], needs: [
+        { package: 'package-y', source: null, why: 'absent', from: 'skill' }, { package: 'package-z', source: null, why: 'absent', from: 'skill' }] } },
+    }));
+    expect(d).toMatchObject({ kind: 'route', flowNeeds: 2 });
+    expect(entriesOf(d)).toEqual(['ccrc', 'package-a@source-a', 'package-b@source-a', 'package-c@source-a']);
+  });
+
+  it('a flow with nothing it adds mints the same value as no reader at all, byte for byte', () => {
+    const base = { store: flowStore(['package-a@source-a']), layers: [layer('role', 'reviewer', ['package-a@source-a'])] };
+    const without = kitRouteFor(inputs(base));
+    expect(kitRouteFor(inputs({ ...base, flowLayer: { kind: 'none' } }))).toEqual(without);
+    expect(kitRouteFor(inputs({ ...base, flowLayer: { kind: 'layer', row: { ...FLOW_ROW, packages: [], needs: [] } } }))).toEqual(without);
+  });
+
+  it('is asked only after the store is read, and not at all for a role with no kit', () => {
+    let asked = 0;
+    const i = { ...inputs({ role: 'coordinator', rolesArm: true }), readFlowLayer: (): FlowLayerRead => { asked += 1; return { kind: 'none' }; } };
+    expect(kitRouteFor(i)).toEqual({ kind: 'none' });
+    expect(kitRouteFor({ ...inputs({ store: null }), readFlowLayer: i.readFlowLayer })).toEqual({ kind: 'refused', refusal: 'store-unreadable' });
+    expect(asked).toBe(0);
+  });
+});
+
+describe('kitFlowNeedsWordOf', () => {
+  it('spells kit-flow-needs:<n> for a route with unmet needs, and nothing for any other decision', () => {
+    expect(kitFlowNeedsWordOf({ kind: 'route', value: 'v', flowNeeds: 2 })).toBe('kit-flow-needs:2');
+    expect(kitFlowNeedsWordOf({ kind: 'route', value: 'v' })).toBeNull();
+    expect(kitFlowNeedsWordOf({ kind: 'none' })).toBeNull();
+    expect(kitFlowNeedsWordOf({ kind: 'refused', refusal: 'flow-unreadable' })).toBeNull();
+  });
 });

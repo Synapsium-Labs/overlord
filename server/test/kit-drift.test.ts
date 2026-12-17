@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FLEET_ROLE_NAMES, FLEET_ROLES, type FleetRole } from '../../shared/fleetRoles.js';
 import {
   KIT_CCRC_PACKAGE, KIT_REFUSALS, type CcrcPackageState, type CensusHome, type CensusPartState, type CensusPlugin, type KitDecision, type KitEntry,
-  type KitPackageParts, type KitPinView, type LaunchCensusEntry,
+  type DriftFlowView, type KitFlowLayerRow, type KitPackageParts, type KitPinView, type LaunchCensusEntry,
 } from '../../shared/kit.js';
 import { userSourceLoads } from '../src/kit/decideKit.js';
 import { driftOf, OWN_HOOK_FINGERPRINT, type DriftSession } from '../src/kit/driftOf.js';
@@ -384,5 +384,56 @@ describe('driftOf: unmeasured', () => {
   it('an unmeasured row keeps its identity: session, account, project', () => {
     const row = driftOf(session(userRole, 'acct-x'), censusOf(), () => kitOf(), true);
     expect(row).toMatchObject({ sessionId: 'sess-1', account: 'acct-x', project: 'project-a' });
+  });
+});
+
+describe('driftOf: the flow layer (Kit wave 19)', () => {
+  const layerRow = (packages: string[], needs: KitFlowLayerRow['needs'] = []): KitFlowLayerRow =>
+    ({ flowId: 1, title: 'Flow A', version: 1, programmes: ['programme-a'], packages, needs });
+  const need = { package: 'package-z', source: null, why: 'absent', from: 'requires' } as unknown as KitFlowLayerRow['needs'][number];
+
+  it('a pinned view hands kitFor the union of its rows\' met packages, sorted, once each, and the row carries the view', () => {
+    const asked: (readonly string[])[] = [];
+    const flow: DriftFlowView = { state: 'pinned', layers: [layerRow(['package-b@source-a']), { ...layerRow(['package-a@source-a', 'package-b@source-a']), version: 2 }] };
+    const row = driftOf(session(userRole), censusOf(home('acct-a')), (_r, packages) => { asked.push(packages); return kitOf(...packages); }, true,
+      undefined, undefined, undefined, flow);
+    expect(asked).toEqual([['package-a@source-a', 'package-b@source-a']]);
+    expect(row.flow).toEqual(flow);
+    expect(row.kit.map((e) => e.name)).toEqual([KIT_CCRC_PACKAGE, 'package-a@source-a', 'package-b@source-a']);
+  });
+
+  it('an unmet need never refuses: the row is decided, and its flow layer lists the need', () => {
+    const flow: DriftFlowView = { state: 'pinned', layers: [layerRow(['package-b@source-a'], [need])] };
+    const row = driftOf(session(userRole), censusOf(home('acct-a')), (_r, packages) => kitOf(...packages), true, undefined, undefined, undefined, flow);
+    expect(row.state).not.toBe('unmeasured');
+    expect(row.flow).toMatchObject({ state: 'pinned', layers: [{ needs: [{ package: 'package-z' }] }] });
+  });
+
+  it('none: kitFor is asked with no flow packages and the row carries { state: none }', () => {
+    const asked: (readonly string[])[] = [];
+    const row = driftOf(session(userRole), censusOf(home('acct-a')), (_r, p) => { asked.push(p); return kitOf(); }, true, undefined, undefined, undefined, { state: 'none' });
+    expect(asked).toEqual([[]]);
+    expect(row.flow).toEqual({ state: 'none' });
+  });
+
+  it('unreadable: the row reads unmeasured with kit-refused:flow-unreadable, carries the view and asks kitFor nothing', () => {
+    let asks = 0;
+    const flow: DriftFlowView = { state: 'unreadable', detail: 'boom' };
+    const row = driftOf(session(userRole), censusOf(home('acct-a')), () => { asks += 1; return kitOf(); }, true, undefined, undefined, undefined, flow);
+    expect(row).toMatchObject({ state: 'unmeasured', why: 'kit-refused:flow-unreadable', kit: [], flow });
+    expect(asks).toBe(0);
+  });
+
+  it('an earlier unmeasured reason still wins and the row still carries the view', () => {
+    const flow: DriftFlowView = { state: 'unreadable', detail: 'boom' };
+    expect(driftOf(session(userRole), censusOf(home('acct-a')), () => kitOf(), false, undefined, undefined, undefined, flow))
+      .toMatchObject({ why: 'not-seeded', flow });
+  });
+
+  it('with no flow given the row carries no flow field and kitFor is asked with an empty list', () => {
+    const asked: (readonly string[])[] = [];
+    const row = driftOf(session(userRole), censusOf(home('acct-a')), (_r, p) => { asked.push(p); return kitOf(); }, true);
+    expect(asked).toEqual([[]]);
+    expect('flow' in row).toBe(false);
   });
 });

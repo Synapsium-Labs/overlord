@@ -572,6 +572,32 @@ describe('fast-plan.mjs: the CLI plans the shards, and falls back rather than an
     expect(none.out.server_matrix).not.toContain('test/a.test.ts');
   });
 
+  it('a quarantined file is packed as solo, at its time on every worker, because its shard runs it alone after Test (D-9878)', () => {
+    const dir = repo();
+    const rel = path.join(dir, '..', `rel-${path.basename(dir)}.json`);
+    writeFileSync(rel, '[]');
+    const times = path.join(dir, '..', `times-${path.basename(dir)}.json`);
+    const hook = 'server/test/session-hook.test.ts';
+    const planned = [...GUARDS, hook, 'server/test/session-hook-account-deny.test.ts'];
+    // linuxFast packs 120 s a shard at 2 workers: 150 s plus 5 s for each other file is one shard, and the hook at both
+    // workers (300 s) makes two, the hook alone in one.
+    writeFileSync(times, JSON.stringify(Object.fromEntries(planned.map((f) => [f, f === hook ? 150_000 : 5_000]))));
+    const rows = (m: string): string[][] => (JSON.parse(m) as { include: Array<{ files: string }> }).include.map((s) => s.files.split(' '));
+    const args = ['--fallback-matrix', '{"include":[]}', '--fallback-count', '9', '--times', times];
+    const plain = run(dir, rel, args);
+    expect(plain.status).toBe(0);
+    expect(rows(plain.out.server_matrix).find((s) => s.includes('test/session-hook.test.ts')), 'with no list it shares its shard')
+      .not.toEqual(['test/session-hook.test.ts']);
+    mkdirSync(path.join(dir, '.github', 'ci'), { recursive: true });
+    writeFileSync(path.join(dir, '.github', 'ci', 'quarantine.json'), JSON.stringify([
+      { file: hook, issue: '#1', added: '2999-12-20', expires: '2999-12-31', reason: 'a timing flake' },
+    ]));
+    const r = run(dir, rel, args);
+    expect(r.status).toBe(0);
+    expect(r.out.fallback).toBe('');
+    expect(rows(r.out.server_matrix)).toContainEqual(['test/session-hook.test.ts']);
+  });
+
   it('a failure with no fallback handed in fails the step: never a green over nothing', () => {
     const dir = repo();
     const r = run(dir, null);

@@ -18,6 +18,7 @@ import { KIT_HOMES_CAP, KIT_LAUNCHES_CAP } from '../src/ccdargv.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { CoordStore } from '../src/coord/store.js';
+import { bindingsOver } from '../src/coord/bindingReads.js';
 import type { CcdResult, RunCcd } from '../src/coord/ports.js';
 import { kitDigestOf } from '../src/kit/decideKit.js';
 import { OWN_HOOK_FINGERPRINT } from '../src/kit/driftOf.js';
@@ -25,6 +26,8 @@ import { encodeKitRoute, type KitPinFacts } from '../src/kit/kitRoute.js';
 import { applySeed, kitEvents, kitStoreView, setLayer, setSourceTrust } from '../src/kit/kitStore.js';
 import { registerKitRoutes, type KitProfileRoles, type KitRouteDeps } from '../src/kit/routes.js';
 import { GatewayShadowRing } from '../src/kit/gatewayRoutes.js';
+import type { FlowLayerReads } from '../src/kit/flowLayerRead.js';
+import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows.js';
 import { answerMasked, buildServer, MASKED_GET_ROUTES } from '../src/server.js';
 import { FleetWatcher } from '../src/watch.js';
 import { testDeps } from './helpers.js';
@@ -77,6 +80,8 @@ interface Rig {
   pins: { value: ReadonlyMap<string, KitPinFacts> | null };
   state: { value: { ccdVerbs: string[] | null } | undefined }; dbWired: { value: boolean }; token: { value: string | null };
   ring: GatewayShadowRing;
+  /** The flow readers the route is given (Kit wave 19); undefined is the port absent, which is every case but the flow ones. */
+  flow: { reads: FlowLayerReads | undefined };
 }
 /** The box token the rig's server is given (`GET /api/kit/route`). */
 const BOX_TOKEN = 'b'.repeat(64);
@@ -98,7 +103,7 @@ async function rig(over: Partial<{ line: CensusLine; seeded: boolean }> = {}): P
     launch: { value: ran(JSON.stringify(launchLineOf([]))) }, launchRuns: 0,
     gate: { refuse: false, refuseStepUpOnly: false }, fleet: { sessions: [] }, roles: { value: null }, wall: { value: 5_000 },
     pins: { value: new Map() }, state: { value: { ccdVerbs: [KIT_HOMES_CAP] } }, dbWired: { value: true }, token: { value: BOX_TOKEN },
-    ring: new GatewayShadowRing(() => 4_000),
+    ring: new GatewayShadowRing(() => 4_000), flow: { reads: undefined },
   };
   const gate: AccountGate = (_req, reply, ask) => {
     r.asks.push(ask);
@@ -116,7 +121,7 @@ async function rig(over: Partial<{ line: CensusLine; seeded: boolean }> = {}): P
   const deps: KitRouteDeps = {
     gate, db: () => (r.dbWired.value ? db : undefined), runCcd, fleetState: () => r.state.value, fleet: () => r.fleet.sessions,
     kitPins: () => r.pins.value, profileRoles: () => r.roles.value, now: () => r.wall.value, gateway: () => r.ring.view(),
-    mailToken: () => r.token.value,
+    mailToken: () => r.token.value, flowReads: () => r.flow.reads,
   };
   registerKitRoutes(r.app, deps);
   apps.push(r.app);
@@ -789,6 +794,112 @@ describe('GET /api/kit/drift', () => {
     await json(r, 'GET', '/api/kit/drift');
     expect(r.runs).toBe(2);
     expect(kitEvents(r.db, 10)).toHaveLength(events);
+  });
+});
+
+// Kit wave 19, Task 6: a programme's pinned flow is the kit's third layer. The flow readers are the Flows store's own, over the rig's
+// real coordination database; only the session-to-run binding is stood in (`bound`), as the fleet's run rows are another suite's.
+describe('the flow layer in GET /api/kit/drift and GET /api/kit (Kit wave 19)', () => {
+  const skillDoc = (title: string, ...skills: string[]): FlowDoc => {
+    const doc = skeletonFlowDoc(title);
+    return { ...doc, blocks: [...doc.blocks, ...skills.map((skill, i) => ({
+      id: `skill-${i}`, kind: 'skill' as const, title: `skill-${i}`, role: 'worker' as const, skill, outcomes: ['done'], at: { x: 0, y: 0 } }))] };
+  };
+  /** Publish `doc` as the default flow and open `programmes`, which pin it. */
+  const pinned = (r: Rig, doc: FlowDoc, programmes: string[], bound: Record<string, string[]> = {}): CoordStore => {
+    const coord = new CoordStore(r.db);
+    const id = coord.createFlow(doc, null, 1);
+    expect(coord.publishFlow(id, doc, 2)).toMatchObject({ ok: true });
+    expect(coord.setDefaultFlow(id)).toEqual({ ok: true });
+    for (const program of programmes) {
+      const o = coord.openRun({ program, title: 'wave 1', project: 'project-a', wave: 1, waveOf: 2, claimedBy: `lane-a-${program}` });
+      if (!('id' in o)) throw new Error(`fixture openRun refused: ${JSON.stringify(o)}`);
+    }
+    r.flow.reads = {
+      readProgrammeFlowPin: (s) => coord.readProgrammeFlowPin(s), readFlowVersion: (f, v) => coord.readFlowVersion(f, v),
+      listFlows: () => coord.listFlows(), flowProgrammes: (f) => coord.flowProgrammes(f),
+      // The session's bindings through the one reader (ARCH-42), its worker binding faked: the fixture binds a session by hand.
+      bindingsOf: (id) => bindingsOver({
+        openRunsForSession: () => ({ ok: true, siblings: (bound[id] ?? []).map((program, i) => ({ id: i + 1, program, wave: 1, waveOf: 2 })) }),
+        bindingRunsOf: (sid) => coord.bindingRunsOf(sid),
+      }, id),
+    };
+    return coord;
+  };
+  const roles = (...ids: string[]): KitProfileRoles => ({ at: 4_000, roles: new Map(ids.map((id) => [id, 'worker' as FleetRole])) });
+  const names = (row: { kit: { name: string }[] }): string[] => row.kit.map((e) => e.name);
+  const rowOf = async (r: Rig, id: string): Promise<Record<string, any>> =>
+    (await json(r, 'GET', '/api/kit/drift')).body['rows'].find((x: { sessionId: string }) => x.sessionId === id);
+  const ID = 'acct-a-project-a';
+
+  it('a worker whose open run\'s programme pins a version naming a met package has flow pinned and that package in its kit', async () => {
+    const r = await rig({ seeded: true });
+    r.fleet.sessions = [session(ID, 'acct-a', 'project-a')];
+    r.roles.value = roles(ID);
+    pinned(r, skillDoc('Flow A', 'pkg-b:x'), ['programme-a'], { [ID]: ['programme-a'] });
+    const row = await rowOf(r, ID);
+    expect(row['flow']).toMatchObject({ state: 'pinned', layers: [{ title: 'Flow A', version: 1, programmes: ['programme-a'], packages: ['pkg-b@market-a'], needs: [] }] });
+    expect(names(row as never)).toEqual(['ccrc', 'pkg-a@market-a', 'pkg-b@market-a']);
+    expect(row['state']).not.toBe('unmeasured');
+  });
+
+  it('an unmet need never refuses: the row is decided over the role and the met entries, and its flow layer lists the need', async () => {
+    const r = await rig({ seeded: true });
+    r.fleet.sessions = [session(ID, 'acct-a', 'project-a')];
+    r.roles.value = roles(ID);
+    pinned(r, skillDoc('Flow A', 'pkg-b:x', 'pkg-z:y'), ['programme-a'], { [ID]: ['programme-a'] });
+    const row = await rowOf(r, ID);
+    expect(row['state']).not.toBe('unmeasured');
+    expect(names(row as never)).toEqual(['ccrc', 'pkg-a@market-a', 'pkg-b@market-a']);
+    expect(row['flow'].layers[0].needs).toMatchObject([{ package: 'pkg-z', why: 'absent', from: 'skill' }]);
+  });
+
+  it('a session with no open run reads flow none, whatever the programmes pin', async () => {
+    const r = await rig({ seeded: true });
+    r.fleet.sessions = [session(ID, 'acct-a', 'project-a')];
+    r.roles.value = roles(ID);
+    pinned(r, skillDoc('Flow A', 'pkg-b:x'), ['programme-a']);
+    const row = await rowOf(r, ID);
+    expect(row['flow']).toEqual({ state: 'none' });
+    expect(names(row as never)).toEqual(['ccrc', 'pkg-a@market-a']);
+  });
+
+  it('a pin that cannot be read reads flow unreadable, and the row is unmeasured with kit-refused:flow-unreadable, as the mint would refuse', async () => {
+    const r = await rig({ seeded: true });
+    r.fleet.sessions = [session(ID, 'acct-a', 'project-a')];
+    r.roles.value = roles(ID);
+    pinned(r, skillDoc('Flow A', 'pkg-b:x'), ['programme-a'], { [ID]: ['programme-a'] });
+    r.db.prepare("UPDATE flow_versions SET doc = 'not json'").run();
+    const row = await rowOf(r, ID);
+    expect(row['flow']).toMatchObject({ state: 'unreadable', detail: expect.stringContaining('not JSON') });
+    expect(row).toMatchObject({ state: 'unmeasured', why: 'kit-refused:flow-unreadable', kit: [] });
+  });
+
+  it('GET /api/kit lists one row per pinned version with its programmes, an ended programme left out', async () => {
+    const r = await rig({ seeded: true });
+    pinned(r, skillDoc('Flow A', 'pkg-b:x'), ['programme-b', 'programme-a', 'programme-c']);
+    r.db.prepare("UPDATE programs SET state = 'done' WHERE slug = 'programme-c'").run();
+    const body = (await json(r, 'GET', '/api/kit')).body;
+    expect(body['flowLayers']).toEqual([{ flowId: 1, title: 'Flow A', version: 1, programmes: ['programme-a', 'programme-b'], packages: ['pkg-b@market-a'], needs: [] }]);
+  });
+
+  it('GET /api/kit answers { unreadable } when the pinned flows cannot be read, never an empty list', async () => {
+    const r = await rig({ seeded: true });
+    pinned(r, skillDoc('Flow A', 'pkg-b:x'), ['programme-a']);
+    r.db.prepare("UPDATE flow_versions SET doc = 'not json'").run();
+    const { status, body } = await json(r, 'GET', '/api/kit');
+    expect(status).toBe(200);
+    expect(body['flowLayers']).toMatchObject({ unreadable: expect.stringContaining('not JSON') });
+  });
+
+  it('the port absent: GET /api/kit has no flowLayers and a drift row has no flow, exactly as before', async () => {
+    const r = await rig({ seeded: true });
+    r.fleet.sessions = [session(ID, 'acct-a', 'project-a')];
+    r.roles.value = roles(ID);
+    expect('flowLayers' in (await json(r, 'GET', '/api/kit')).body).toBe(false);
+    const row = await rowOf(r, ID);
+    expect('flow' in row).toBe(false);
+    expect(names(row as never)).toEqual(['ccrc', 'pkg-a@market-a']);
   });
 });
 

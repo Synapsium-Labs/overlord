@@ -19,6 +19,9 @@ import { testDeps } from './helpers.js';
 import { moveHeldDetail } from '../src/flows/move.js';
 import { refuseRoute } from '../src/refuse.js';
 import { FLOW_MOVE_SUBJECT, FLOW_SCHEMA, flowMoveSeenOf, type FlowDoc, type FlowMovePreview, type FlowProgrammeRow } from '../../shared/flows.js';
+import type { FlowNeedsView, KitPackage, KitSource } from '../../shared/kit.js';
+import type { KitStoreSeedView } from '../src/kit/decideKit.js';
+import { flowNeedsOf } from '../src/kit/flowLayerRead.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 const CONSOLE = 'https://console.example.test';
@@ -73,7 +76,7 @@ interface Rig { app: FastifyInstance; coord: CoordStore; steppedUp: Set<string>;
 
 /** prog-a pins version 1 of the flow, is led by lane-a, and has a working work run in lane-w; versions 2 and 3 are published
  *  after the pin, so the move has somewhere to go. `prOf` is the outcome door's PR read. */
-function rig(o: { enabled?: boolean; prOf?: (c: CoordStore) => void } = {}): Rig {
+function rig(o: { enabled?: boolean; prOf?: (c: CoordStore) => void; needsOf?: (doc: FlowDoc) => FlowNeedsView } = {}): Rig {
   const coord = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-flows-move-'), '.ccrc', 'coord.db')));
   const steppedUp = new Set<string>();
   const gate = createAccountGate({
@@ -92,7 +95,7 @@ function rig(o: { enabled?: boolean; prOf?: (c: CoordStore) => void } = {}): Rig
     },
   });
   const app = Fastify({ logger: false });
-  registerFlowsRoutes(app, { coord, gate, now: () => 5_000 });
+  registerFlowsRoutes(app, { coord, gate, now: () => 5_000, ...(o.needsOf === undefined ? {} : { needsOf: o.needsOf }) });
   const outcome = Fastify({ logger: false });
   registerFlowOutcomeRoute(outcome, { coord, requireMailToken: () => true, requireAttribution: async () => true, now: () => 6_000,
     prefixFor: () => 'P',
@@ -487,6 +490,92 @@ describe('the account gate', () => {
     const res = await app.inject({ method: 'POST', url: '/api/flows/1/programmes/prog-a/move', payload: { from: 1, to: 2 }, headers: { cookie: COOKIE } });
     expect(res.statusCode, res.body).toBe(503);
     expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
+  });
+});
+
+// Kit wave 19, Task 4: a move to a version whose packages the kit store cannot serve is refused through `needsRefusalOf`, the rule
+// Publish and the default ask too. Versions 4 and 5 are published after the rig's three: 4 carries a skill of `package-z`, 5 none.
+describe('a move to a version with needs (Kit wave 19)', () => {
+  const pkg = (name: string, source: string): KitPackage => ({
+    name, version: '1.0.0', source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },
+  });
+  const SOURCE_A: KitSource = { name: 'source-a', kind: 'github', location: 'org/source-a', trusted: true };
+  /** A seeded store (a seed recorded at 1) holding each named package from the trusted `source-a`. */
+  const storeOf = (...names: string[]): KitStoreSeedView => ({
+    packages: new Map(names.map((p) => [`${p}@source-a`, pkg(`${p}@source-a`, 'source-a')])),
+    sources: new Map([['source-a', SOURCE_A]]),
+    seededAt: 1,
+  });
+  const V4: FlowDoc = {
+    ...structuredClone(V2), title: 'needs z',
+    blocks: [...V2.blocks, block('skill-1', { kind: 'skill', role: 'worker', skill: 'package-z:x' })],
+    edges: [...V2.edges.filter((e) => !(e.from === 'next-work' && e.outcome === 'done')),
+      { from: 'next-work', outcome: 'done', to: 'skill-1' }, { from: 'skill-1', outcome: 'done', to: 'end' }],
+  };
+  const V5: FlowDoc = { ...structuredClone(V2), title: 'met' };
+  const needsRig = (store: KitStoreSeedView | null): { r: Rig; held: { store: KitStoreSeedView | null } } => {
+    const held = { store };
+    const r = rig({ needsOf: (doc) => flowNeedsOf(doc, () => held.store ?? { unreadable: 'the kit store could not be read' }) });
+    r.coord.saveFlowDraft(r.flowId, V4, 5);
+    expect(r.coord.publishFlow(r.flowId, V4, 5)).toEqual({ ok: true, version: 4 });
+    r.coord.saveFlowDraft(r.flowId, V5, 6);
+    expect(r.coord.publishFlow(r.flowId, V5, 6)).toEqual({ ok: true, version: 5 });
+    return { r, held };
+  };
+
+  // Red when the move door loses its needs check: the preview shows, and the apply moves the pin onto a version the kit cannot serve.
+  it('the preview and the apply refuse needs-packages, move nothing, and the needs check comes before the step-up', async () => {
+    const { r } = needsRig(storeOf('package-a'));
+    report(r, 'next-work', 10);
+    const pre = await preview(r, 4);
+    expect(pre.statusCode, pre.body).toBe(409);
+    expect(pre.json()).toMatchObject({ ok: false, error: 'needs-packages', detail: 'needs 1 plugin', needs: [{ package: 'package-z', why: 'absent' }] });
+    const refused = await apply(r, 4);
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json()).toMatchObject({ ok: false, error: 'needs-packages' });
+    stepUp(r);
+    const stepped = await apply(r, 4);
+    expect(stepped.json()).toMatchObject({ ok: false, error: 'needs-packages' });
+    expect(n(r.coord, 'flow_pin_moves')).toBe(0);
+    expect(moveMail(r.coord)).toEqual([]);
+    expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 1 });
+  });
+
+  it('with the store unreadable, a move to a version naming a package is store-unreadable and one naming none moves', async () => {
+    const { r } = needsRig(null);
+    report(r, 'next-work', 10);
+    stepUp(r);
+    const refused = await apply(r, 4);
+    expect(refused.statusCode, refused.body).toBe(503);
+    expect(refused.json()).toMatchObject({ ok: false, error: 'store-unreadable' });
+    expect(n(r.coord, 'flow_pin_moves')).toBe(0);
+    const moved = await apply(r, 5);
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 5 });
+  });
+
+  // Review Focus 2: only the TARGET's needs refuse. A programme already pinned to a version with needs (the store has since lost
+  // the package) still moves to a met version.
+  it('a programme pinned to a version with needs moves to a met version', async () => {
+    const { r, held } = needsRig(storeOf('package-z'));
+    report(r, 'next-work', 10);
+    stepUp(r);
+    const first = await apply(r, 4);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 4 });
+    held.store = storeOf('package-a');
+    const second = await apply(r, 5, {}, 4);
+    expect(second.statusCode, second.body).toBe(200);
+    expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 5 });
+    expect(n(r.coord, 'flow_pin_moves')).toBe(2);
+  });
+
+  it('with no needsOf port the move to a version with needs goes ahead, as before', async () => {
+    const r = rig();
+    r.coord.saveFlowDraft(r.flowId, V4, 5);
+    expect(r.coord.publishFlow(r.flowId, V4, 5)).toEqual({ ok: true, version: 4 });
+    report(r, 'next-work', 10);
+    expect((await preview(r, 4)).statusCode).toBe(200);
   });
 });
 

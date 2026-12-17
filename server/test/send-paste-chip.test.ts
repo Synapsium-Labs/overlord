@@ -132,10 +132,10 @@ describe('sendPrompt submits a paste chip it can prove is its own (D-5087)', () 
     expect(keysOf(calls)).toEqual(['C-u', 'lit(1000)', 'Enter']);
   });
 
-  it('and so does the mail lane\'s cleared residue (clearMailResidue)', async () => {
-    const residue = EMPTY.replace('❯\xa0\x1b[2mTry "how do I log an error?"\x1b[0m', '❯\xa0[Pasted text #1 +54 lines]');
-    const { tmux, calls } = phaseTmux({ start: residue, typed: CHIP });
-    const res = await sendPrompt(deps(tmux), 'lane-a', recorded(1000, 'c1000'), { clearMailResidue: true });
+  it('and so does the proven stranded /clear (ownStrandedClear)', async () => {
+    const stranded = EMPTY.replace('❯\xa0\x1b[2mTry "how do I log an error?"\x1b[0m', '❯\xa0/clear');
+    const { tmux, calls } = phaseTmux({ start: stranded, typed: CHIP });
+    const res = await sendPrompt(deps(tmux), 'lane-a', recorded(1000, 'c1000'), { ownStrandedClear: true });
     expect(res).toEqual({ ok: true });
     expect(keysOf(calls)).toEqual(['C-u', 'lit(1000)', 'Enter']);
   });
@@ -375,7 +375,13 @@ describe('a box that is not provably what we typed keeps today\'s refusal (D-508
     // DERIVED from TALL40: the top visible row removed and `❯` moved onto the next one, so the box shows 19 rows of
     // our tail. Not a shape the cap draws, so a head is missing for some other reason.
     const { lines: rows, marker: i } = boxSpan(TALL40);
-    const nineteen = [...rows.slice(0, i), '', '❯ ' + rows[i + 1]!.replace(SGR, '').trim(), ...rows.slice(i + 2)].join('\n');
+    // The top rule stays directly above the marker row: the glyph moves one row down and the rule one row with it.
+    const nineteenRows = [...rows.slice(0, i - 1), '', rows[i - 1]!, '❯ ' + rows[i + 1]!.replace(SGR, '').trim(), ...rows.slice(i + 2)];
+    const nineteen = nineteenRows.join('\n');
+    expect(nineteenRows).toHaveLength(rows.length);
+    expect(boxSpan(nineteen).marker).toBe(i + 1);
+    expect(nineteenRows[i]).toBe(rows[i - 1]);
+    expect(nineteenRows[i]!.replace(SGR, '').trim()).toMatch(/^─{8,}$/);
     expect(markerRowOf(nineteen).startsWith('tall40L21 ')).toBe(true);
     await refuses(nineteen, TEXT.tall40);
   });

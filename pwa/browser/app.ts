@@ -156,6 +156,8 @@ export interface AppView {
   readonly theme: string;
   /** A touch screen (a coarse pointer) at a desk width too; below 900 there always is one. */
   readonly touch?: boolean;
+  /** The device scale factor: device pixels per CSS pixel. Absent, the context is built as before (1). */
+  readonly scale?: number;
   /** Let the context run service workers (reader lab 10 alone: the built app's own worker must register, activate and
    *  control the page). Absent, workers are blocked, exactly as every other case has them: a worker that took over a page
    *  would answer some of its requests where the harness's routes cannot see them. */
@@ -229,6 +231,7 @@ export async function openApp(browser: Browser, view: AppView, fixture: AppFixtu
   const phone = view.width < 900;
   const ctx = await browser.newContext({
     viewport: { width: view.width, height: phone ? 844 : 900 }, hasTouch: phone || view.touch === true, serviceWorkers: view.serviceWorkers ?? 'block',
+    ...(view.scale === undefined ? {} : { deviceScaleFactor: view.scale }),
   });
   await ctx.addInitScript(([skinKey, skin, themeKey, theme]) => {
     try {

@@ -968,7 +968,9 @@ const W5_OPEN: readonly (readonly [string, RegExp, readonly string[]])[] = [
     // PR8b (D-8112): the marker's one writer, its grant and argv row, the forbidden-verb lists, and the door with its L0 and L1 halves.
     'ccd/ccd', 'ccd/session-hook.sh', 'ccd/install-session-hooks.sh', 'agent/src/whitelist.ts', 'server/src/ccdargv.ts',
     'server/src/coord/approvalguard.ts', 'shared/api.ts', 'server/src/coord/routes.ts', 'server/src/coord/delegation-adopt-switch.ts',
-    'shared/delegation-adopt.ts', 'shared/refusal.ts']],
+    'shared/delegation-adopt.ts', 'shared/refusal.ts',
+    // Settings S3 (Task 2): the door's own decider and act, lifted out of `routes.ts` with the door's words unchanged.
+    'server/src/coord/delegationAdoptDecide.ts', 'server/src/coord/coordSettingActs.ts']],
   ['promotesLease', /\bpromotesLease\b/, []],
 ];
 const STILL_CLOSED = /\bws-lease-clean\b|\bcmd_ws_lease_clean\b|\blease-clean(?:-v1|-live)?\b|cleanup-queue/i;
@@ -1589,7 +1591,7 @@ describe('8. the closed scope census', () => {
       ['constructor', /^this\.journalPath = path\.join\(deps\.dir, DELEGATION_JOURNAL_FILE\);$/],
       ['constructor', /^this\.carriedPath = path\.join\(deps\.dir, DELEGATION_CARRIED_FILE\);$/],
       ['constructor', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, deps\.dir\);$/],
-      ['recover', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],
+      ['recoverLocked', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],   // D-9881: recover's body, extracted
       ['healTailLocked', /^await this\.port\.mkdirp\(path\.dirname\(kept\)\);$/],
       ['healTailLocked', /^const existing = await this\.port\.readFile\(kept\);$/],
       ['healTailLocked', /^const handle = await this\.port\.createTemp\(temp\);$/],
@@ -1617,6 +1619,16 @@ describe('8. the closed scope census', () => {
       ['compactJournal', /^await this\.port\.removeTemp\(journalTemp\)\.catch\(\(\) => undefined\);$/],
       ['compactJournal', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],
       ['planCompactionLocked', /^for await \(const line of readDelegationRetainedRecords\(this\.port, this\.carriedPath, this\.journalPath, undefined, \(bytes, lines\) => \{ currentCarriedBytes = bytes; currentCarriedLines = lines; \}\)\) \{$/],
+      // D-9879: the compaction's pre-check READS only: the carried file whole for its physical size and lines (as the planner's `onCarried`
+      // counts them), the journal's size and last byte, and the journal's prefix up to the cut point, where it stops. It is not a reader
+      // of the retained set (it decides nothing about a record's content), so it does not go through `readDelegationRetainedRecords`.
+      ['boundCompactionLocked', /^for await \(const line of readDelegationJournalLines\(this\.port, this\.carriedPath\)\) \{ carriedBytes \+= line\.length; carriedLines\+\+; \}$/],
+      ['boundCompactionLocked', /^const handle = await this\.port\.openRead\(this\.journalPath\);$/],
+      ['boundCompactionLocked', /^for await \(const line of readDelegationJournalLines\(this\.port, this\.journalPath\)\) if \(!bounder\.add\(line\.record, line\)\) break;$/],
+      // D-9880: the compaction day file, a file of its own beside the retained set (never a part of it), read, and written as a temp renamed onto it.
+      ['readCompactionDay', /^try \{ bytes = await this\.port\.readFile\(path\.join\(this\.deps\.dir, DELEGATION_COMPACTION_DAY_FILE\)\); \} catch \(err\) \{$/],
+      ['recordCompactionDay', /^const out = await this\.port\.createTemp\(temp\);$/],
+      ['recordCompactionDay', /^await this\.port\.rename\(temp, file\);$/],
       ['writeCarriedLocked', /^held\.out = await this\.port\.createTemp\(temp\);$/],
       ['writeCarriedLocked', /^\? \(held\.carried \?\?= await this\.port\.openRead\(this\.carriedPath\)\)$/],
       ['writeCarriedLocked', /^: \(held\.journal \?\?= await this\.port\.openRead\(this\.journalPath\)\);$/],

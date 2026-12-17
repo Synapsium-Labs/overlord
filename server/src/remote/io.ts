@@ -1,7 +1,7 @@
 import {
   BACKUP_OP, DISK_OP, MODELS_OP, MODELS_OP_REQUEST_TIMEOUT_MS, OVERLORD_HISTORY_OP, PRESSURE_OP, READDIR_MTIMES_OP, TESTBOX_ADMIN_OP, TESTBOX_CAPTURE_OP,
   TESTBOX_CAPTURE_REQUEST_MS, TESTBOX_OP, TESTBOX_OP_REQUEST_MS, TESTBOX_TOOLS_SYNC_OP, buildModelsArgv, isReadFromRange, readModelsOpAnswer,
-  readTestboxAdminOpAnswer, readTestboxCaptureReply, readTestboxOpReply, readTestboxToolsSyncReply, testboxAdminRequestTimeoutMs, type ModelsReq, type TailData,
+  OWN_LISTS_UNREAD_DETAIL, ownListsReplyUnread, readTestboxAdminOpAnswer, readTestboxCaptureReply, readTestboxOpReply, readTestboxToolsSyncReply, testboxAdminRequestTimeoutMs, type ModelsReq, type TailData,
   type TailReset,
 } from '../../../shared/agent-protocol.js';
 import { buildTestboxAdminArgv, testboxAdminIsLong } from '../../../shared/testbox-admin.js';
@@ -395,13 +395,20 @@ export function createIo(client: FleetClient): FleetIO {
           : recipe === 'own-lists'
             ? { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, role } as const
             : { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, part } as const;
+        const raw: unknown = await client.request(req, TESTBOX_CAPTURE_REQUEST_MS);
         const reply = recipe === undefined
-          ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build)
+          ? readTestboxCaptureReply(raw, build)
           : recipe === 'delivery'
-            ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'delivery', part)
+            ? readTestboxCaptureReply(raw, build, 'delivery', part)
             : recipe === 'frames'
-              ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'frames', part)
-              : readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'own-lists', undefined, role);
+              ? readTestboxCaptureReply(raw, build, 'frames', part)
+              : readTestboxCaptureReply(raw, build, 'own-lists', undefined, role);
+        // An own-lists reply the reader refuses because its result is in a shape it refuses (most likely another release's) is a box that ANSWERED: told
+        // from no answer (`unanswered`, a fault), so the lane counts no fault for it. An agent of this release sends the
+        // `unread` outcome itself, which the reader admits above; an older agent sends the result as it read it, which lands here.
+        if (reply === null && recipe === 'own-lists' && role !== undefined && ownListsReplyUnread(raw, build, role)) {
+          return { ok: true, reply: { outcome: 'unread', refusal: null, result: null, detail: OWN_LISTS_UNREAD_DETAIL, ownLists: null } };
+        }
         return reply === null ? { ok: false, reason: 'unanswered' } : { ok: true, reply };
       } catch (e) {
         if (e instanceof LinkNotSentError) return { ok: false, reason: 'not-started' };

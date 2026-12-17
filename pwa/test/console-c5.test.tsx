@@ -130,7 +130,7 @@ describe('the run drawer and its fallback (the operator\'s rulings of 2026-12-15
     await waitFor(() => expect(box.textContent).toContain('wave-done: tests green'));
     expect(box.textContent).toContain('abcdef1');
     await waitFor(() => expect(box.textContent).toContain('suite green'));
-    expect(box.textContent).toContain('The stall watch has not escalated this run to you.');
+    expect(box.textContent).toContain('The stall watch has raised no last alarm on this run.');
     expect(within(box).getByRole('link', { name: 'Open the run page' }).getAttribute('href')).toBe('/runs/12');
     expect(within(box).getByRole('link', { name: 'Its mail (2 unread)' }).getAttribute('href')).toBe('/mail');
     expect(within(box).getByRole('link', { name: 'Its claims' }).getAttribute('href')).toBe('/programmes/prog-a');

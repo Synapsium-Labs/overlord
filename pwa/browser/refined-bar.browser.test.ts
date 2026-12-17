@@ -8,9 +8,9 @@
 // seventeen lanes). This file holds the bar itself with its row: at 900, 930, 960, 1000 and 1280 in both palettes, the bar's
 // line is whole and holds no card, the row sits under it, every card is whole inside the row with its readings whole
 // inside it, and the page does not scroll sideways. Under a coarse pointer every door and every tab in the bar is at least 44 x 44,
-// the check counts what it measured (five tabs below 1200 and six from 1200, four doors: the desk has no fleet tab since
-// desktop-polish PL10, D-7952, and Flows, a desk place, flows design 2026-11-19 §9, is a tab of this bar from 1200 only, D-9209),
-// and every tab carries the tap floor as its minimum width.
+// the check counts what it measured (two tabs at every desk width, Projects and the Machinery menu's button, programme console
+// C6; four doors: the desk has no fleet tab since desktop-polish PL10, D-7952), and every tab carries the tap floor as its
+// minimum width. The menu, opened, holds its six rows whole, their counts included ("Inbox, 12 waiting for you").
 // 1000 is the first width with the full padding and gap (carry C, D-7951; review 1379 F1, F5 and F6).
 // The coarse pointer is a touch screen: headless Chrome ignores the DevTools protocol's pointer media feature
 // (measured), so `openApp` takes `touch`. The strip folds by default (S5b, D-6530) and six lanes fold at every desk width, so
@@ -96,12 +96,9 @@ describe("Refined's app bar shows nothing cut, and every door is a finger's squa
         // cards' fit, so the stored choice is expanded; lanes-row.browser.test.ts holds the fold.
         await seedStripExpanded(ctx);
         await page.goto(server!.origin + '/fleet');
-        // The lanes and the three badges have landed once the lanes row's cards and the three counted tabs are in place (found by
-        // its command, the Waiting tab's word is the same in any bar's state).
+        // The lanes have landed once the lanes row's cards are in place; the counts are the Machinery menu's rows', read below.
         await page.waitForFunction(() => document.querySelectorAll('header.shell-accounts .account-gauge').length === 6
-          && document.querySelector('.ref-bar [aria-label="Inbox, 12 waiting for you"]') !== null
-          && document.querySelector('.ref-bar [aria-label="Runs, 12 needs you"]') !== null
-          && document.querySelector('.ref-bar [data-command="go-waiting"]')?.textContent?.endsWith('99+') === true, undefined, { timeout: 20_000 });
+          && document.querySelector('.ref-tabs [aria-label="Machinery"]') !== null, undefined, { timeout: 20_000 });
         const faults = await page.evaluate(() => {
           const out: string[] = [];
           // The bar's line holds no card; the lanes row (T2c, D-6329) sits under it, in the header, one card per lane, each
@@ -129,17 +126,37 @@ describe("Refined's app bar shows nothing cut, and every door is a finger's squa
         });
         expect(faults).toEqual([]);
 
+        // The menu, opened: its six rows, the counted ones with their counts once the frames have landed, each whole in the panel.
+        await page.click('.ref-tabs [aria-label="Machinery"]');
+        await page.waitForFunction(() => document.querySelector('[role="menu"] [aria-label="Inbox, 12 waiting for you"]') !== null
+          && document.querySelector('[role="menu"] [aria-label="Runs, 12 needs you"]') !== null, undefined, { timeout: 20_000 });
+        const menuFaults = await page.evaluate(() => {
+          const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+          const m = menu.getBoundingClientRect();
+          const rows = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+          const out: string[] = rows.length === 6 ? [] : [`${rows.length} rows, not 6`];
+          for (const r of rows) {
+            const b = r.getBoundingClientRect();
+            if (b.left < m.left - 0.5 || b.right > m.right + 0.5 || r.scrollWidth > r.clientWidth + 0.5) out.push(`${r.getAttribute('aria-label')} is cut`);
+            if (b.height < 43.5) out.push(`${r.getAttribute('aria-label')} is ${Math.round(b.height)} tall`);
+          }
+          if (m.right > window.innerWidth + 0.5 || m.bottom > window.innerHeight + 0.5) out.push('the menu leaves the window');
+          return out;
+        });
+        expect(menuFaults).toEqual([]);
+        await page.keyboard.press('Escape');
+
         if (view.touch !== true) { expect(errors).toEqual([]); return; }
-        // Six tabs below 1200 and seven from 1200: Flows is a desk place (flows design 2026-11-19 §9) that Refined's bar draws only
-        // from 1200 (D-9209); the desk has no fleet tab (PL10); Projects leads them (programme console C1).
-        const wantTabs = view.width >= 1200 ? 7 : 6;
+        // Two tabs at every desk width: Projects (programme console C1) and the Machinery menu's button (C6); the desk has no
+        // fleet tab (PL10).
+        const wantTabs = 2;
         const small = await page.evaluate((want) => {
           if (!matchMedia('(pointer: coarse)').matches) return ['the coarse pointer was not emulated'];
           const doors = [...document.querySelectorAll<HTMLElement>('.ref-bar-doors button')];
           const tabs = [...document.querySelectorAll<HTMLElement>('.ref-tabs > *')];
           // The selection's size first (review 1379 F1): a renamed class would otherwise measure nothing and pass.
           const out: string[] = [];
-          if (tabs.length !== want) out.push(`${tabs.length} tabs measured, not ${want} (no fleet tab at a desk, PL10; Flows from 1200, D-9209)`);
+          if (tabs.length !== want) out.push(`${tabs.length} tabs measured, not ${want} (Projects and the Machinery menu, C6)`);
           if (doors.length !== 4) out.push(`${doors.length} doors measured, not 4 (the bell, search, settings, new session)`);
           // The floor is the tab's own (review 1379 F5): its words and padding clear 44px today, the minimum width keeps it so.
           for (const t of tabs) {
@@ -160,8 +177,8 @@ describe("Refined's app bar shows nothing cut, and every door is a finger's squa
   }
 });
 
-// Overlord W1 home, Task 3 (ruled F5, plan question 14): with the Overlord designated, Refined's tabs gain the Overlord's and
-// the Fleet's, nothing in the bar is cut, the page does not scroll sideways, and `/fleet` marks the Fleet tab alone.
+// Overlord W1 home, Task 3 (plan question 14): with the Overlord designated, Refined's tabs gain the Overlord's, nothing in the bar
+// is cut, the page does not scroll sideways, and `/fleet` marks no tab (programme console C1 retired the desk Fleet tab).
 const FIXTURE_OVERLORD: AppFixture = {
   ...FIXTURE,
   api: {
@@ -199,33 +216,29 @@ describe("Refined's app bar with the Overlord's tab (programme console C1: Proje
         const m = await page.evaluate(() => {
           const line = document.querySelector<HTMLElement>('header.shell-accounts .ref-bar')!.getBoundingClientRect();
           const tabs = [...document.querySelectorAll<HTMLElement>('.ref-tabs > [data-command]')];
-          const cut = [...tabs, document.querySelector<HTMLElement>('.ref-bar-new')!].filter((el) => {
+          const menu = document.querySelector<HTMLElement>('.ref-tabs > [aria-label="Machinery"]')!;
+          const cut = [...tabs, menu, document.querySelector<HTMLElement>('.ref-bar-new')!].filter((el) => {
             const r = el.getBoundingClientRect();
             return r.width === 0 || r.right > line.right + 0.5 || r.right > window.innerWidth + 0.5;
-          }).map((el) => el.getAttribute('data-command'));
+          }).map((el) => el.getAttribute('data-command') ?? el.getAttribute('aria-label'));
           return {
             tabs: tabs.map((t) => t.getAttribute('data-command')),
             current: [...document.querySelectorAll('header.shell-accounts [aria-current="page"]')].map((c) => c.getAttribute('data-command')),
             cut, sideways: document.documentElement.scrollWidth - window.innerWidth,
             newName: document.querySelector('.ref-bar-new')!.getAttribute('aria-label') ?? document.querySelector('.ref-bar-new')!.textContent,
             newText: document.querySelector('.ref-bar-new')!.textContent,
-            waiting: document.querySelector('.ref-tabs [data-command="go-waiting"]')!.textContent,
+            last: document.querySelector('.ref-tabs')!.lastElementChild!.getAttribute('aria-label'),
           };
         });
-        // Under 1200 the bar leaves Flows off, as it does with no Overlord's door (`refinedDeskPlaces`, D-9209): eight tabs cut New
-        // session at 900 to 1000.
-        expect(m.tabs).toEqual(width < 1200
-          ? ['go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs']
-          : ['go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-docs']);
+        // Programme console C6: Projects, the Throne Room, then the Machinery menu at every desk width.
+        expect(m.tabs).toEqual(['go-projects', 'go-overlord']);
+        expect(m.last, 'the Machinery menu follows the places').toBe('Machinery');
         expect(m.current, '/fleet marks no tab: the sessions are the column beside it').toEqual([]);
         expect(m.cut, 'nothing in the bar is cut').toEqual([]);
         expect(m.sideways, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
-        // Under 1200 the crowded bar sheds words (`REF_ROOMY_QUERY`): New session is its "+", named, and Waiting its short word.
-        // The pins tell the two apart (review 3319 A7): "Waiting on you 99+" also starts with "Waiting ".
-        const crowded = width < 1200;
+        // Two tabs and a menu never crowd the line: New session keeps its words at every desk width (C6 retired the crowded form).
         expect(m.newName).toMatch(/New session/);
-        expect(m.newText, 'the "+" alone when crowded, the words when roomy').toBe(crowded ? '+' : '+New session');
-        expect(m.waiting!, 'the short word when crowded, the full title when roomy').toMatch(crowded ? /^Waiting (?!on you)/ : /^Waiting on you /);
+        expect(m.newText).toBe('+New session');
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

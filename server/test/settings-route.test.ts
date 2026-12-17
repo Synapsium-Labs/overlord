@@ -193,11 +193,14 @@ describe('the Overlord\'s account set (review 5952\'s F8)', () => {
 });
 
 describe('a collection whose source is unmeasured is unreadable, never dropped (review 5952\'s F11)', () => {
-  it('the shadow lanes and the Linear secret slots, which this build has no reader for, are marked unreadable', async () => {
+  it('the shadow lanes (each row unreadable with no coordination store, since S3 reads them) and the Linear secret slots, which this build has no reader for, are marked unreadable', async () => {
     const doc = await gatherWith({});
-    expect((doc['retiring'] as Record<string, unknown>)['lanes']).toEqual({ unreadable: true });
+    // S3 moved the Shadow lanes from one unreadable collection to one reader per row: with no store each row is unreadable.
+    const lanes = (doc['retiring'] as Record<string, Record<string, unknown>>)['lanes']!;
+    expect(lanes['roster-card']).toEqual({ unreadable: true });
+    expect(Object.values(lanes).every((v) => JSON.stringify(v) === '{"unreadable":true}')).toBe(true);
     expect((doc['secrets'] as Record<string, unknown>)['linear:<name>']).toEqual({ unreadable: true });
-    expect(doc['measured']!['unreadable']).toEqual(expect.arrayContaining(['retiring.lanes', 'secrets.linear:<name>']));
+    expect(doc['measured']!['unreadable']).toEqual(expect.arrayContaining(['retiring.lanes.roster-card', 'secrets.linear:<name>']));
   });
   it('a listed box whose settings are unmeasured has its measured slice ceiling unreadable', async () => {
     const box: BoxSettingsSource = { nodes: () => ({ ok: true, nodes: [{ nodeId: 'node-a', role: 'fleet' }] }), key: () => ({ unmeasured: 'not read yet' }) };

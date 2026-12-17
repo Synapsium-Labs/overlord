@@ -27,14 +27,15 @@ describe('FLEET_ROLES (Overlord spec §3.3.9, C49)', () => {
     expect(FLEET_ROLES.coordinator.launchProfile.compaction).toStrictEqual({ settings: { idleCompaction: false }, aboveHardCapPts: -10 });
     // W1 sandbox Task 2: the subagent-model pin (C55, W0-11) joins the overlord's env, and its settings carry the surface's
     // switches (proposal 5's acceptance, measured by Task 1's M3; inbound peer messages refused, §3.6 H1).
+    // Wave 393 (D-9864): both surfaced rows also skip plugin tool-server discovery, so a built-in plugin's server stays off.
     expect(FLEET_ROLES.overlord.launchProfile.env).toStrictEqual({ CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
-      CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' });
+      CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1', CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' });
     expect(FLEET_ROLES.overlord.launchProfile.settings).toStrictEqual({ enableWorkflows: false, switchModelsOnFlag: true,
       skipDangerousModePermissionPrompt: true, crossSessionInbound: 'refuse', remoteControlAtStartup: false });
     // The researcher (W2r PR 2, C89): the Overlord's switches, less the subagent-model pin (it declares no reader type and
     // denies the agent tool, so it starts no subagent), plus the official marketplace's auto-install off (Task 14, call 3258).
     expect(FLEET_ROLES.researcher.launchProfile.env).toStrictEqual({ CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
-      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' });
+      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1', CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' });
     expect(FLEET_ROLES.researcher.launchProfile.settings).toStrictEqual(FLEET_ROLES.overlord.launchProfile.settings);
     // D-9720: every fleet role a person never types into launches with Claude Code's file checkpointing off. Its per-prompt
     // `file-history-snapshot` record carries the whole tracked-file map, so a long-lived session's transcript grew without

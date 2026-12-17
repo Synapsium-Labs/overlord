@@ -3186,3 +3186,90 @@ describe('fast-merge PR 3: the post-merge verify run (shadow)', () => {
     expect(evalExpr(jobKey(job('full-suite'), 'if')!, call), 'full-suite on the stable gate').toBe(true);
   });
 });
+
+// D-9878: a server shard's quarantined files ran after its Test step, alone, with no deadline of their own, and were
+// packed at the 2.9 s median (their time was never kept). On #5108's runs, two shards were cancelled at the job's
+// 45-minute limit while session-hook-atcmd-linear (651 s) ran there: the one step that "cannot fail its job" failed it.
+// The planners now pack a quarantined file as solo (ci-select-cli.test.ts, ci-fast-plan.test.ts, ci-shards.test.ts);
+// pinned here: its time is kept, and the step ends before the job's limit.
+describe('ci.yml: a quarantined file\'s time is kept, and its step cannot hold the shard to its limit (D-9878)', () => {
+  const SERVER_RUN = 'timeout -k 10 "$left" ./node_modules/.bin/vitest run --config vitest.select.config.ts';
+
+  it('each server shard keeps quarantined.json beside times.json, and times-build merges both layouts of it', () => {
+    expect(step(job('server-shard'), 'Keep the durations'))
+      .toContain('          path: |\n            ${{ runner.temp }}/times.json\n            ${{ runner.temp }}/quarantined.json\n');
+    const merge = (layout: Record<string, string>): string => {
+      const ws = mkTmp('ccrc-ci-qtimes-');
+      const rt = join(ws, 'rt');
+      mkdirSync(join(rt, 'times'), { recursive: true });
+      for (const [rel, body] of Object.entries(layout)) {
+        mkdirSync(path.dirname(join(rt, 'times', rel)), { recursive: true });
+        writeFileSync(join(rt, 'times', rel), body);
+      }
+      const log = join(ws, 'node.log');
+      const r = runStep(step(job('times-build'), 'Merge the durations'), ws, { PATH: `${fakeBin({ node: 'printf "%s\\n" "$@" > "$NODE_LOG"' })}:${process.env.PATH}`, RUNNER_TEMP: rt, NODE_LOG: log });
+      expect(r.status, r.stdout).toBe(0);
+      return readFileSync(log, 'utf8').split('\n').slice(4).filter(Boolean).map((f) => f.slice(rt.length + 1)).join(' ');
+    };
+    expect(merge({ 'times-1/times.json': '{}', 'times-1/quarantined.json': '{}', 'times-2/times.json': '{}' }))
+      .toBe('times/times-1/times.json times/times-2/times.json times/times-1/quarantined.json');
+    expect(merge({ 'times.json': '{}', 'quarantined.json': '{}' })).toBe('times/times.json times/quarantined.json');
+    expect(merge({ 'times.json': '{}' })).toBe('times/times.json');
+  });
+
+  it('the job\'s start is stamped before the quarantine list, and the step\'s limit is the job\'s own', () => {
+    const b = job('server-shard');
+    const n = steps(b).map((st) => /^ {6}- (?:name|uses): (.*)$/m.exec(st)![1]!);
+    expect(n.indexOf('Stamp the job\'s start'), 'stamped before the list').toBe(n.indexOf('Quarantine list') - 1);
+    expect(step(b, 'Stamp the job\'s start')).toContain('        run: echo "SHARD_T0=$(date +%s)" >> "$GITHUB_ENV"\n');
+    const q = step(b, 'Quarantined files');
+    expect(q).toContain(`          JOB_LIMIT_MIN: ${jobKey(b, 'timeout-minutes')}\n`);
+    expect(runScript(q)).toContain(SERVER_RUN);
+    // Every vitest run of the step is under the deadline.
+    expect(runScript(q).match(/\.\/node_modules\/\.bin\/vitest run /g)).toHaveLength(1);
+  });
+
+  /** Runs the server shard's quarantined step with fakes: `timeout` logs its argv and runs the rest, `vitest` exits
+   *  `$VITEST_RC`, `node` (the report) logs that it ran. */
+  const runQuarantined = (startedAgoS: number, vitestRc: number): { status: number | null, stdout: string, timeoutArgs: string, reported: boolean } => {
+    const ws = mkTmp('ccrc-ci-qdeadline-');
+    const server = join(ws, 'server');
+    mkdirSync(join(server, 'node_modules', '.bin'), { recursive: true });
+    writeFileSync(join(server, 'node_modules', '.bin', 'vitest'), '#!/bin/sh\nexit "$VITEST_RC"\n');
+    chmodSync(join(server, 'node_modules', '.bin', 'vitest'), 0o755);
+    const log = join(ws, 'log');
+    const bin = fakeBin({
+      timeout: 'printf "%s " "$1" "$2" "$3" > "$LOG.timeout"; shift 3; exec "$@"',
+      node: 'touch "$LOG.node"',
+    });
+    const r = runStep(step(job('server-shard'), 'Quarantined files'), server, {
+      PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: ws, LOG: log, VITEST_RC: String(vitestRc),
+      QUARANTINED: 'test/q.test.ts', JOB: 'server 1/1', JOB_LIMIT_MIN: '45', DEADLINE_MARGIN_S: '180',
+      SHARD_T0: String(Math.floor(Date.now() / 1000) - startedAgoS),
+    });
+    return { status: r.status, stdout: r.stdout, timeoutArgs: existsSync(`${log}.timeout`) ? readFileSync(`${log}.timeout`, 'utf8') : '', reported: existsSync(`${log}.node`) };
+  };
+
+  it('the quarantined files run under the time the job has left, less the margin, and a cut is a warning and a failed step', () => {
+    const ok = runQuarantined(2000, 0);
+    expect(ok.status, ok.stdout).toBe(0);
+    const [k, kill, left] = ok.timeoutArgs.trim().split(' ');
+    expect([k, kill]).toEqual(['-k', '10']);
+    // 45 minutes less the 180 s margin less the 2,000 s the job has run, give or take the second the step took.
+    expect(Number(left)).toBeGreaterThanOrEqual(45 * 60 - 180 - 2000 - 2);
+    expect(Number(left)).toBeLessThanOrEqual(45 * 60 - 180 - 2000);
+    expect(ok.reported).toBe(true);
+    const cut = runQuarantined(2000, 124);
+    expect(cut.status).toBe(124);
+    expect(cut.stdout).toMatch(/::warning::the quarantined files were cut at their \d+s deadline/);
+    expect(cut.reported, 'the report still runs').toBe(true);
+  });
+
+  it('with under a minute left, nothing runs: a warning and a failed step, never the job\'s limit', () => {
+    const late = runQuarantined(45 * 60 - 200, 0);
+    expect(late.status).toBe(1);
+    expect(late.timeoutArgs, 'vitest never started').toBe('');
+    expect(late.stdout).toMatch(/::warning::the quarantined files did not run: -?\d+s were left/);
+    expect(late.reported).toBe(true);
+  });
+});
