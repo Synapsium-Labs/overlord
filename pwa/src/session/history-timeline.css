@@ -14,8 +14,9 @@
    in the sentence's words as well, so no outcome is read out of colour alone.
 
    A row's control is one button, the dot, the sentence and the short time; 44px tall on a phone. A disagreement is
-   marked at rest by a notch in the attention tone at the dot's corner. An opened row is a raised panel under it, its
-   exact time first; in an event, what was observed and what was declared stand side by side (R3) and a disagreement
+   marked at rest by a solid disc in the attention tone at the dot's top right corner, ringed in its row's ground (the
+   sheet's, or the hovered or pressed control's, read off `--htl-ring`; in forced colours an outline in Canvas stands in
+   for the ring). An opened row is a raised panel under it, its exact time first; in an event, what was observed and what was declared stand side by side (R3) and a disagreement
    wears the attention pair, as the old rows did.
 
    The timeline scrolls on its own, under the sheet's title, so opening on the newest event never scrolls the title
@@ -41,6 +42,8 @@
 }
 .htl {
   --htl-dot: 10px;
+  /* The ground a disagreement mark's ring takes: its row's, the sheet's at rest (a hovered or pressed control sets it). */
+  --htl-ring: var(--bg-sheet);
   /* The line's and the dots' z-indexes stay inside the timeline. */
   position: relative;
   isolation: isolate;
@@ -114,10 +117,10 @@
   .htl .htl-gap .htl-head { min-height: 48px; }
 }
 @media (hover: hover) {
-  .htl .htl-head:hover { color: var(--ink-primary); background: var(--bg-hover); }
+  .htl .htl-head:hover { color: var(--ink-primary); background: var(--bg-hover); --htl-ring: var(--bg-hover); }
   .htl .htl-gap:has(> .htl-head:hover)::before { background: var(--bg-hover); }
 }
-.htl .htl-head:active { color: var(--ink-primary); background: var(--bg-pressed); }
+.htl .htl-head:active { color: var(--ink-primary); background: var(--bg-pressed); --htl-ring: var(--bg-pressed); }
 .htl .htl-gap:has(> .htl-head:active)::before { background: var(--bg-pressed); }
 /* A focused control is lifted over the line and the first heading's mask, so its ring is whole. A row both focused
    and hovered or pressed then covers the line with its ground, a stated limit. */
@@ -160,9 +163,10 @@
   background: var(--bg-sheet);
 }
 /* A disagreement at rest: a small disc in the attention tone on the dot's top right corner, drawn by the row's control
-   (the dot sits at its start, centred), filled by a border in `currentColor` as the dots are. A ring of the sheet's own
-   ground keeps it apart from its dot by its edge as well as its tone, so it reads as a disc of its own on every dot, a
-   refused dot of its own tone included; with its ring it stays off the line, which ends 6px in. The word is said to a
+   (the dot sits at its start, centred), filled in `currentColor`. A ring in its row's own ground (`--htl-ring`, the
+   sheet's at rest, the hover's and the press's under the pointer) keeps it apart from its dot by its edge as well as its
+   tone, so it reads as a disc of its own on every dot, a refused dot of its own tone included; with its ring it stays
+   off the line, which ends 6px in. The word is said to a
    screen reader beside the sentence; nothing is added in plain view. */
 .htl .htl-event[data-corr='disagrees'] .htl-head::after {
   content: '';
@@ -175,8 +179,14 @@
   height: 7px;
   border: 3.5px solid currentColor;
   border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--bg-sheet);
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px var(--htl-ring);
   color: var(--status-attention-text);
+}
+/* In forced colours the ring's box-shadow is dropped, so an outline in Canvas keeps the mark apart from its dot, and the
+   disc is drawn in CanvasText. */
+@media (forced-colors: active) {
+  .htl .htl-event[data-corr='disagrees'] .htl-head::after { outline: 1.5px solid Canvas; background: CanvasText; }
 }
 
 /* An opened event: a raised panel under its control, indented past the line. */

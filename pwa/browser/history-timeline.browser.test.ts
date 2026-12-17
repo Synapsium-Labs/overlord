@@ -36,6 +36,9 @@ const named = (v: AppView): string => `${v.skin}, ${v.theme}, ${v.width}px${v.sc
 // device pixels (desktop polish wave 262, the seam between two rows).
 const LINE_VIEWS: AppView[] = [...VIEWS, ...[REFINED, INSTRUMENT].map((skin) => ({ skin, theme: PHOSPHOR, width: 390, scale: 1.5 }))];
 const PRESS_VIEWS: AppView[] = VIEWS.filter((v) => v.width < 900);
+// The disagreement mark's case: the same views, and both skins at a phone's width on a 2x screen, where the mark's 7px disc
+// falls on whole device pixels (desktop polish wave 269).
+const MARK_VIEWS: AppView[] = [...VIEWS, ...[REFINED, INSTRUMENT].map((skin) => ({ skin, theme: PHOSPHOR, width: 390, scale: 2 }))];
 
 // ---- the fixture: one session, neutral names ----------------------------------------------------------------------
 const NOW_S = Math.floor(Date.now() / 1000);
@@ -486,6 +489,49 @@ async function press(ctx: BrowserContext, page: Page, head: Locator, x: number, 
   return { via: 'touch', release: async () => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); } };
 }
 
+/** A disagreeing row's mark (its control's `::after`) and its dot, in CSS px of the page: the mark's centre and right edge,
+ *  the dot's centre. */
+const markGeo = (row: Locator): Promise<{ cx: number; cy: number; right: number; dotX: number; dotY: number }> => row.evaluate((el) => {
+  const head = el.querySelector('.htl-head')!;
+  const s = getComputedStyle(head, '::after');
+  const hr = head.getBoundingClientRect();
+  const dot = el.querySelector('.htl-dot')!.getBoundingClientRect();
+  const left = hr.left + parseFloat(s.left);
+  const top = hr.top + parseFloat(s.top);
+  return {
+    cx: left + parseFloat(s.width) / 2, cy: top + parseFloat(s.height) / 2, right: left + parseFloat(s.width),
+    dotX: dot.left + dot.width / 2, dotY: dot.top + dot.height / 2,
+  };
+});
+
+/** Every device pixel within 1.5 CSS px of a CSS point of the page, read from one 6 by 6 CSS px screenshot (the clip starts on
+ *  an even CSS px, so it lands on a whole device pixel at 1x, 1.5x and 2x). */
+async function discPixels(page: Page, cx: number, cy: number): Promise<Rgb[]> {
+  const x0 = 2 * Math.floor((cx - 1.5) / 2);
+  const y0 = 2 * Math.floor((cy - 1.5) / 2);
+  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: 6, height: 6 } }));
+  const k = img.width / 6;
+  const out: Rgb[] = [];
+  for (let py = 0; py < img.height; py++) {
+    for (let px = 0; px < img.width; px++) {
+      if (Math.hypot(x0 + (px + 0.5) / k - cx, y0 + (py + 0.5) / k - cy) > 1.5) continue;
+      const i = (py * img.width + px) * 3;
+      out.push([img.rgb[i]!, img.rgb[i + 1]!, img.rgb[i + 2]!]);
+    }
+  }
+  return out;
+}
+
+/** The colour a system colour keyword resolves to, read off a probe inside the timeline (as `tone` reads a token). */
+const systemColour = (page: Page, keyword: string): Promise<string> => page.evaluate((k) => {
+  const probe = document.createElement('span');
+  probe.style.color = k;
+  document.querySelector('.htl')!.appendChild(probe);
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+}, keyword);
+
 describe('the History sheet is a vertical timeline (desktop polish wave 230)', () => {
   for (const view of VIEWS) {
     it(`${named(view)}: a line down the left, a dot per event coloured by its outcome, a gap as a dashed stretch`, async () => {
@@ -893,6 +939,80 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         await ctx.close();
       }
     }, 120_000);
+  }
+
+  // The disagreement mark (desktop polish wave 269, F21, F23, F26): a solid disc, ringed in its own row's ground (the sheet's
+  // at rest, the hover's or the press's under the pointer), and apart from its dot in forced colours. The two marked rows are
+  // the done swap and the refused archive; each is read with the pointer off the sheet, and hovered (a desk only) and
+  // pressed on its own control.
+  for (const view of MARK_VIEWS) {
+    it(`${named(view)}: the disagreement mark is a solid disc, ringed in its row's ground, and stays apart from its dot in forced colours`, async () => {
+      const { ctx, page, sheet, errors } = await openHistory(view);
+      try {
+        await page.mouse.move(1, 1);
+        const attention = rgbOf(await tone(page, '--status-attention-text'));
+        const sheetGround = await tone(page, '--bg-sheet');
+        const hoverGround = await tone(page, '--bg-hover');
+        const pressedGround = await tone(page, '--bg-pressed');
+        expect.soft(distance(rgbOf(sheetGround), rgbOf(hoverGround)), "the hover ground is not the sheet's ground here").toBeGreaterThanOrEqual(6);
+        expect.soft(distance(rgbOf(sheetGround), rgbOf(pressedGround)), "the pressed ground is not the sheet's ground here").toBeGreaterThanOrEqual(6);
+        const rows = (['done', 'refused'] as const).map((outcome) => ({ outcome, row: sheet.locator(`.htl-event[data-corr="disagrees"][data-outcome="${outcome}"]`) }));
+        const centred = async (row: Locator) => {
+          await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await page.waitForTimeout(150);
+          return markGeo(row);
+        };
+        for (const { outcome, row } of rows) {
+          expect(await row.count(), `the fixture has one ${outcome}, disagreeing row`).toBe(1);
+          const head = row.locator('.htl-head');
+          const label = `the ${outcome} row`;
+          // F21: no hole at the mark's centre.
+          const at = await centred(row);
+          const stray = (await discPixels(page, at.cx, at.cy)).filter((p) => distance(p, attention) > 24);
+          expect.soft(stray, `${label}: the mark is a solid disc (no hole at its centre)`).toEqual([]);
+          // F23: the ring takes the ground of its own row, read 0.75 CSS px beside the mark's right edge.
+          const ring = async (ground: string): Promise<string> => {
+            const g = await markGeo(row);
+            return nearest(await pixelAt(page, g.right + 0.75, g.cy), { sheet: sheetGround, row: ground });
+          };
+          const box = (await head.boundingBox())!;
+          const px = box.x + box.width * 0.6;
+          const py = box.y + box.height / 2;
+          if (view.width >= 900) {
+            await page.mouse.move(px, py);
+            await page.waitForTimeout(250);
+            expect.soft(await ring(hoverGround), `${label}: the mark's ring takes the hovered row's ground`).toBe('row');
+            await page.mouse.move(1, 1);
+            await page.waitForTimeout(150);
+          }
+          const held = await press(ctx, page, head, px, py);
+          expect(await head.evaluate((el) => el.matches(':active')), `${label}: the press holds :active`).toBe(true);
+          await page.waitForTimeout(150);
+          expect.soft(await ring(pressedGround), `${label}: the mark's ring takes the pressed row's ground`).toBe('row');
+          await held.release();
+          await page.mouse.move(1, 1);
+          await page.waitForTimeout(150);
+        }
+        // F26: in forced colours the mark stays apart from its dot, and is drawn.
+        await page.emulateMedia({ forcedColors: 'active' });
+        await page.waitForTimeout(200);
+        try {
+          const forced = { canvas: await systemColour(page, 'Canvas'), ink: await systemColour(page, 'CanvasText') };
+          expect.soft(distance(rgbOf(forced.canvas), rgbOf(forced.ink)), 'Canvas and CanvasText read apart').toBeGreaterThanOrEqual(100);
+          for (const { outcome, row } of rows) {
+            const at = await centred(row);
+            const between = await pixelAt(page, (at.cx + at.dotX) / 2, (at.cy + at.dotY) / 2);
+            expect.soft(nearest(between, forced), `the ${outcome} row: in forced colours the mark stays apart from its dot`).toBe('canvas');
+            expect.soft(nearest(await pixelAt(page, at.cx, at.cy), forced), `the ${outcome} row: in forced colours the mark is drawn`).toBe('ink');
+          }
+        } finally {
+          await page.emulateMedia({ forcedColors: 'none' });
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }, 180_000);
   }
 
   // The pictures, and the characters drawn at rest: nothing asserted that the build before the timeline lacks.
