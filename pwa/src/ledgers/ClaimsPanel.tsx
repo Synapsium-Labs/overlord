@@ -34,7 +34,7 @@ import { api } from '../lib/api';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { inAppClick } from '../fleet/settingsText';
 import { runPath, sessionPath } from '../lib/routes';
-import type { ProgrammeClaim } from './claimsTable';
+import { breakable, pressRefusalOf, type ProgrammeClaim } from './claimsTable';
 import { SheetActions } from './ProgrammeHeader';
 import { FailedLine } from './RunsPanel';
 import {
@@ -85,6 +85,9 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   call?: BreakClaim;
 }): ReactNode {
   const [target, setTarget] = useState<ClaimSummary | null>(null);
+  /** The latest rows the panel was handed, as a press reads them (the sheet holds the claim as it was when it opened). */
+  const rows = useRef(claims);
+  rows.current = claims;
   /** The claim the sheet is open on, as an answer that arrives later reads it (the committed `target` is not visible to it). */
   const openOn = useRef<number | null>(null);
   // The panel's polite status: one region that never moves; each thing it says is a fresh node keyed by its own number, so a
@@ -147,6 +150,19 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   };
   const submit = async (c: ClaimSummary): Promise<void> => {
     if (inFlight.current !== null) return;
+    // The freshest row decides when the latest read carries it (a newer read may have renewed the lease the sheet's snapshot
+    // carries): a claim that is not breakable reaches no door, and the refusal says that row's own state. A row absent from a read
+    // lets the door answer, as on main (a released or broken claim drops out of the read), so the snapshot is not judged then. With
+    // no list held (the latest read failed) the sheet's snapshot is judged. The window between this clock and the box's closes
+    // only at the door, which today still breaks a live claim past its lease that no sweep has reached (the residual the task
+    // note names).
+    const latest = rows.current;
+    const judged = typeof latest === 'string' ? c : latest.find((r) => r.claim.id === c.id)?.claim;
+    if (judged !== undefined && !breakable(judged, Date.now())) {
+      setRefusal(pressRefusalOf(judged));
+      onReload();
+      return;
+    }
     inFlight.current = c.id;
     setBreaking(c.id);
     setRefusal(null);
