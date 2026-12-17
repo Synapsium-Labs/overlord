@@ -115,6 +115,13 @@
   .ref-frame > .shell-detail {
     grid-row: 3;
   }
+  /* Waiting on you is a wide screen beside Runs (the browser test's `PAGES` kind), so it takes the skin's wide column, not
+     the ledgers' 72rem: above 1440 the two then centre at one width and their text starts on one line. Instrument keeps
+     `--wl-measure`, its `--page-max-wide` being `none`. The hook is the `.wl` that holds a `.wl-head` (the unscoped list
+     alone; a programme's held list and every other ledger root keep the measure). */
+  .ref-frame .wl:has(> .wl-head) {
+    --wl-measure: var(--page-max-wide);
+  }
 }
 @media (min-width: 1600px) {
   .app-shell.ref-frame {
