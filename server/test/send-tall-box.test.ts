@@ -48,7 +48,7 @@ const ticking = () => { let t = 0; return () => (t += 50); };
 const W = 220;
 const NUDGE = renderMailNudge('x');
 /** The mail lane's own options for the generic nudge (`watch.ts`'s send, `resumeRuleOf`'s generic answer). */
-const LANE = { onDraft: 'stash', resumeIfOwn: true, clearMailResidue: true, holdIfAutoContinueArmed: true } as const;
+const LANE = { onDraft: 'stash', resumeIfOwn: true, holdIfAutoContinueArmed: true } as const;
 
 /** A past user turn as Claude Code draws it above the box (2.1.300 and 2.1.332 alike): glyph, grey background. */
 const pastTurn = (t: string) => `\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231m${t}\x1b[39m\x1b[49m`;

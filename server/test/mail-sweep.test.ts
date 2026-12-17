@@ -550,8 +550,8 @@ describe('sweepMail: the gate', () => {
 
 // robust-mail-delivery spec §4 / requirements (a)-(d): the hard cases the
 // design was written to pin explicitly, exercised end to end through
-// `sweepMail` — gate, injection and (for (c)) the residue clear all in one
-// pass, the same shape a real sweep runs.
+// `sweepMail` — gate, injection and (for (c)) the stash around a chip all in
+// one pass, the same shape a real sweep runs.
 describe('sweepMail: hard cases', () => {
   it('(a) a large multi-line body is delivered via the tiny nudge — the body itself is never typed, never wraps, never verify-fails', async () => {
     // A real ~3KB, 80-line rendered envelope — the exact F7 shape ("a
@@ -587,34 +587,36 @@ describe('sweepMail: hard cases', () => {
     expect(deliveryRow(coord, id).state).toBe('delivered');
   });
 
-  // (c): the wave-2 acceptance walkthrough (spec §4) — a session whose box
-  // holds accumulated non-human paste-chip fragments from the OLD lane's
-  // failed retries (modelled on the already-corrupted `ccrc-pwa-amber-harbor`
-  // worker the orchestrator will re-run this proof against live), idle+quiet,
-  // with a PRIOR attempt on this delivery already on record. No human clears
-  // the box.
-  it('(c) a DIRTY box (accumulated non-human residue) on an idle+quiet worker with a prior attempt is CLEARED then delivered', async () => {
+  // (c): a session whose box holds a paste chip, idle+quiet, with a PRIOR
+  // attempt on this delivery already on record. The old lane's residue is now
+  // treated as a person's draft, because nothing proves who typed it: it is
+  // stashed around the nudge, never cleared (desktop polish wave 266). A chip
+  // that a person pasted is theirs, and a replay or a retry must not destroy it.
+  // This pane is scripted, so it cannot show the give-back; the lane rig's
+  // stash-emulating pane pins that (`lane-draft-never-blocks.test.ts`).
+  it('(c) a paste chip on a delivery with a prior attempt is stashed around the nudge, never cleared (desktop polish wave 266)', async () => {
     const dirtyBox = '❯ [Pasted text #1 +212 lines]\n';
-    const h = harness({ panes: [dirtyBox, emptyBox, echoedBox(NUDGE), emptyBox] });
+    const h = harness({ panes: [dirtyBox, emptyBox, echoedBox(NUDGE), dirtyBox] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
     seedRegistry(h.home, ID);
     seedHookState(h.home, ID);
     seedLiveState(h.home);
     const { id } = queueTestDelivery(coord, ID, ENVELOPE);
-    // `prior` (watch.ts) = attempts>0 || deliveredAt!==null — model the
-    // corrupted worker's own history honestly instead of a first attempt.
+    // The attempts are set to show that a prior attempt no longer opens a
+    // clear (wave 266 removed that): the lane stashes the chip whatever the history.
     coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id);
 
     await w.sweepMail();
-    // The chip was cleared (C-u), THEN the nudge was typed and submitted —
-    // never retyped over, never left stranded.
-    expect(keyPresses(h.calls)).toContain('C-u');
+    // The chip was stashed (C-s), the nudge typed and submitted: no C-u ever
+    // reached it.
+    expect(keyPresses(h.calls)).not.toContain('C-u');
+    expect(keyPresses(h.calls)).toContain('C-s');
     expect(literalSends(h.calls)).toEqual([NUDGE]);
     expect(deliveryRow(coord, id).state).toBe('delivered');
   });
 
-  it('(c, continued) the SAME dirty box on a NEVER-attempted delivery is left untouched — clearMailResidue needs a prior attempt on record', async () => {
+  it('(c, continued) the SAME dirty box on a NEVER-attempted delivery has its chip stashed (the stash fails on this scripted pane), never cleared', async () => {
     const dirtyBox = '❯ [Pasted text #1 +212 lines]\n';
     const h = harness({ panes: [dirtyBox] });
     const coord = store(h.home);
@@ -634,7 +636,7 @@ describe('sweepMail: hard cases', () => {
     expect(row.lastError).toBe('stash-failed');
   });
 
-  it('(d) a genuine human draft is STILL never cleared or typed over, even with a prior attempt on record — clearMailResidue does not widen what counts as human text', async () => {
+  it('(d) a genuine human draft is STILL never cleared or typed over, even with a prior attempt on record — a prior attempt does not widen what the lane may clear', async () => {
     const humanBox = '❯ can you also check the staging deploy\n';
     const h = harness({ panes: [humanBox] });
     const coord = store(h.home);
@@ -643,7 +645,7 @@ describe('sweepMail: hard cases', () => {
     seedHookState(h.home, ID);
     seedLiveState(h.home);
     const { id } = queueTestDelivery(coord, ID, ENVELOPE);
-    coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id); // prior = true
+    coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id); // the attempts show that a prior attempt no longer opens a clear (wave 266)
 
     await w.sweepMail();
     // D-5912: the lane passes `onDraft: 'stash'`. This scripted pane never empties after `C-s`, so the one key is

@@ -8497,7 +8497,7 @@ export class FleetWatcher {
    *
    * ONLY THEN `sendPrompt`, with its whole proof discipline — echo verified,
    * a draft stashed and restored, `dialog-open` refused — inside the session's own
-   * `KeyedQueue` slot, injecting `renderMailNudge(d.toId)` — a tiny, single-
+   * `KeyedQueue` slot, injecting `renderMailNudge(d.toId)` — a single-
    * line, ID-AGNOSTIC reference (robust-mail-delivery spec §1), NEVER
    * `d.envelope` — with `resumeIfOwn: true` (F3 / bug #21, fix-round): a box
    * already holding this session's own un-submitted nudge (a prior sweep's
@@ -8516,10 +8516,9 @@ export class FleetWatcher {
    * stash gives it back too (D-6010). A draft is therefore no reason to wait:
    * there is no `draft-present` back-off and no "unsent text" sender notice on
    * this lane. The two stash refusals (`stash-failed`, `stash-occupied`) are
-   * gates that back off and park like `dialog-open`. `clearMailResidue` IS passed, but
-   * only once this delivery has provably been attempted before (spec §2.2) —
-   * see the send site's own comment — and it can never clear a human draft
-   * either (`isMailResidue`'s own docstring, `inject/send.ts`).
+   * gates that back off and park like `dialog-open`. A paste chip or a
+   * ```ccrc-mail fence in the box is a draft like any other (wave 266): a person
+   * can paste a chip, so it is stashed and given back, never cleared by its shape.
    * `ownStrandedClear` IS passed too (Task 407), and it is the one clear this
    * lane makes on PROOF rather than on shape: `CoordStore.strandedClear` is a
    * durable `clear-refused:enter-ignored` run event saying this system typed
@@ -9286,11 +9285,18 @@ export class FleetWatcher {
         // The REFERENCE NUDGE (robust-mail-delivery spec §1), not `d.envelope`
         // — the lane no longer types the whole stored envelope into the pane.
         // `renderMailNudge` is a pure, ID-AGNOSTIC function of `d.toId` alone
-        // (never called with the delivery id): a single-line, ~40-byte
-        // reference that cannot wrap, cannot verify-fail on size and cannot
-        // collapse to a paste chip. The body/ack instructions still live in
-        // the stored envelope, unrendered here, served verbatim over
-        // `GET /api/mail/:id` for the worker to fetch.
+        // (never called with the delivery id): a single-line reference to the
+        // stored envelope, never the envelope itself. MEASURED size: 639
+        // characters plus 2 per character of the session id, so it stays at or
+        // under Claude Code's 800-character collapse floor up to an 80-character
+        // id and first exceeds it at 81 (`mail-prompt-forms.test.ts` pins the
+        // floor). Above that crossing the box can show the lane's OWN chip,
+        // which the in-call chip proof (`ownPasteChip`) submits; a chip left
+        // from before is a draft, never cleared: after an `enter-ignored` park
+        // the park probe below first holds it (the box is not the nudge and has
+        // not changed), and once the box changes it is stashed and given back. The
+        // body/ack instructions still live in the stored envelope, unrendered
+        // here, served verbatim over `GET /api/mail/:id` for the worker to fetch.
         //
         // `resumeIfOwn: true` (F3 / bug #21): if a PRIOR sweep's Enter for
         // this session's nudge was lost, the box now holds our own
@@ -9300,16 +9306,11 @@ export class FleetWatcher {
         // no per-delivery identity, resuming it is always correct regardless
         // of which due row this sweep is actually attempting.
         //
-        // `clearMailResidue: prior` (spec §2.2): safe to clear ONLY when this
-        // delivery has provably been attempted before (a failed send on
-        // record, or a prior successful delivery now replaying) — the new
-        // lane never types a multi-line payload, so a paste-chip or
-        // ```ccrc-mail fence in the box of a delivery that has NEVER been
-        // attempted is far likelier a human's own paste than our residue, and
-        // is left untouched. `isMailResidue` itself also never matches human
-        // text (send.ts's own docstring) — this is belt AND suspenders, not
-        // either alone.
-        const prior = d.attempts > 0 || d.deliveredAt !== null;
+        // A paste chip or a ```ccrc-mail fence already in the box is a draft like
+        // any other (wave 266): `onDraft: 'stash'` below holds it around the
+        // nudge and gives it back. Nothing here reads whether this delivery was
+        // attempted before: no attempt count makes a chip ours, so none opens a
+        // clear.
         // An operator message's nudge types its own fixed line and resumes only that line (`mailNudgeOf`, the private store's
         // mail branch); every other mail is the id-agnostic line above, as before.
         const origin = store.mailOrigin(d.mailId);
@@ -9333,7 +9334,7 @@ export class FleetWatcher {
         // so the licence covers the delivery that inherits the wedge and
         // nothing after it (review, W4c finding 1).
         //
-        // NOT an `isMailResidue` rung, and the difference is the whole gate:
+        // NOT a shape rung, and the difference is the whole gate:
         // `/clear` is four characters an operator plausibly types and leaves
         // sitting, so the TEXT proves nothing and a text-only recogniser
         // would have put this lane's C-u onto a human's own slash command.
@@ -9369,7 +9370,7 @@ export class FleetWatcher {
         // where the line wraps, and on a `--remote-control` pane, which never
         // renders it.
         const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now).line,
-          { onDraft: 'stash', ...nudge.rule, clearMailResidue: prior, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
+          { onDraft: 'stash', ...nudge.rule, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
             refuseIfTurnRunning: turn.via !== 'idle' });
         if (res.ok) {
           this.mailCooldown.set(d.toId, now);
