@@ -110,6 +110,10 @@ describe('a Debug card is placed on Debug, in every word a person reads', () => 
       '# The Test box card (Settings, Automation) writes',
       'Settings › Updates › Box settings',
       'Settings › Security › Permission prompts',
+      // Appended: the case reads hits[0] and hits[3] by index. One line per card the list holds only by this case, and
+      // one card-before-page line in its `›` form.
+      'Settings › Automation › Work in transcript folders',
+      'the Test box card (Settings › Automation)',
     ];
     // A code line is a hit in a shipped code file; the `#` line is a comment there, so it is read as a deploy example is.
     // The made-up code file is named once, so no `file.ts:N` literal reads as a line citation (citations.test.ts).
