@@ -1,8 +1,8 @@
 # Kit wave 28: projects checks (the public-text check's team keys, a session's project placement)
 
 Run 6220, epic `projects-checks`, ticket `projects-team-pool-fix`. Plan:
-`docs/superpowers/plans/2026-12-17-projects-team-pool-fix.md`. Deviations D-9886, D-9887, D-9888, D-9889 (D-9890 and D-9891
-unused).
+`docs/superpowers/plans/2026-12-17-projects-team-pool-fix.md`. Deviations D-9886, D-9887, D-9888, D-9889 (the issued block's
+last two numbers are unused).
 
 ## What each check now reads
 
