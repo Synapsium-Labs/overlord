@@ -46973,7 +46973,8 @@ cmd_kit_homes() {   # --all
   # directory, and never prints a command, an argument, an environment or a URL's userinfo, query or fragment. A hook is its
   # event and the first 12 hex of the sha256 of its command string; ccd does not decide whose it is (the server compares).
   # `ccrcSkills` lists which of a home's skills are ccrc's own: those the installed ccrc package names (Kit W2, names only),
-  # and `ccrcPackage` says what that package is (`_kit_ccrc_package`), once for the whole census.
+  # and `ccrcPackage` says what that package is (`_kit_ccrc_package`), once for the whole census; so does `packageStore`
+  # (`_kit_store_list`, Kit W24): the package store's names and versions.
   # `mcpSignIns` (Kit W5) lists the remote MCP services a home is signed in to, as hosts on ccd's own list (`KIT_REMOTE_HOSTS`)
   # only: `_kit_signins` is the one read here that opens a login file, and no token, other host or URL path leaves it.
   # Walks the roster as `_docs_folder_py` does. A part that is not there is `absent`, one that cannot be read `unreadable`,
@@ -46982,6 +46983,7 @@ cmd_kit_homes() {   # --all
   command -v jq >/dev/null 2>&1 || die "kit-homes: jq is not installed"
   local acct dir home homes=()
   _kit_ccrc_package
+  _kit_store_list
   for acct in "${CCRC_ACCOUNTS[@]}"; do
     dir=$(_ccrc_cfg_dir "$acct")
     home=$(_kit_home "$acct" "$dir")
@@ -46990,7 +46992,7 @@ cmd_kit_homes() {   # --all
     jq -es 'length == 1 and (.[0] | type == "object" and (.account | type == "string"))' >/dev/null 2>&1 <<<"$home" || home=$(_kit_home_unread "$acct" census-failed)
     homes+=("$home")
   done
-  printf '%s\n' ${homes[@]+"${homes[@]}"} | jq -sc --argjson p "$_KIT_PKG" '{v: 1, verb: "kit-homes", ok: true, homes: ., ccrcPackage: $p}'
+  printf '%s\n' ${homes[@]+"${homes[@]}"} | jq -sc --argjson p "$_KIT_PKG" --argjson s "$_KIT_STORE" '{v: 1, verb: "kit-homes", ok: true, homes: ., ccrcPackage: $p, packageStore: $s}'
 }
 
 cmd_kit_launches() {   # --all
@@ -47299,6 +47301,27 @@ _kit_ccrc_package() {   # -> _KIT_PKG: the installed ccrc package (Kit W2), {sta
   _kit_names "$REG/kit/ccrc/$v/skills" dirs
   [[ "$_KIT_ST" == read ]] || { _KIT_PKG='{"state":"unreadable"}'; return 0; }
   _KIT_PKG=$(jq -nc --arg v "$v" --argjson s "$_KIT_V" '{state: "read", version: $v, skills: $s}')
+}
+
+_kit_store_list() {   # -> _KIT_STORE: the package store `$KIT_STORE_DIR/<name>/<version>/` (Kit W24), {state: "read", packages: [{name, versions}]} | {state: "absent"} | {state: "unreadable", detail}
+  # Read once a census. Only names and versions of the route's grammar (`KIT_ENTRY_RE`) are listed, and a dot entry (a staging
+  # directory, `.<version>.sha256`, `.<version>.list`) never is. A name directory that cannot be read makes the whole store
+  # `unreadable`, naming it: a part of the store missing from a listing is never read as no package.
+  local n v pk='[]'
+  local -a names vers ok
+  _kit_names "$KIT_STORE_DIR" dirs
+  case "$_KIT_ST" in absent) _KIT_STORE='{"state":"absent"}'; return 0 ;; read) ;; *) _KIT_STORE='{"state":"unreadable","detail":"~/.ccrc/kit"}'; return 0 ;; esac
+  mapfile -t names < <(jq -r '.[]' <<<"$_KIT_V")
+  for n in ${names[@]+"${names[@]}"}; do
+    [[ "$n" != .* && "$n=0" =~ ^${KIT_ENTRY_RE}$ ]] || continue
+    _kit_names "$KIT_STORE_DIR/$n" dirs
+    # shellcheck disable=SC2088  # the detail is text for the operator: the store's own name, never a path to expand
+    [[ "$_KIT_ST" == read ]] || { _KIT_STORE=$(jq -nc --arg d "~/.ccrc/kit/$n" '{state: "unreadable", detail: $d}'); return 0; }
+    mapfile -t vers < <(jq -r '.[]' <<<"$_KIT_V"); ok=()
+    for v in ${vers[@]+"${vers[@]}"}; do [[ "$v" != .* && "0=$v" =~ ^${KIT_ENTRY_RE}$ ]] && ok+=("$v"); done
+    pk=$(jq -c --arg n "$n" '. + [{name: $n, versions: $ARGS.positional}]' --args ${ok[@]+"${ok[@]}"} <<<"$pk")
+  done
+  _KIT_STORE=$(jq -nc --argjson p "$pk" '{state: "read", packages: $p}')
 }
 
 _kit_ccrc_skills() {   # skills-json package-json -> the JSON list of a home's skills that are ccrc's own: those the installed ccrc package names (none while it is not read)

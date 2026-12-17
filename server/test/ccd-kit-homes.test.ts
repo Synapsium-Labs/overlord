@@ -208,6 +208,68 @@ describe('ccd kit-homes: the census of a full home', () => {
   });
 });
 
+describe('ccd kit-homes: the package store (Kit W24)', () => {
+  const store = (): string => path.join(h.home, '.ccrc', 'kit');
+  const plant = (rel: string): void => { fs.mkdirSync(path.join(store(), rel), { recursive: true }); };
+
+  it('no ~/.ccrc/kit: packageStore is absent', () => {
+    expect(census().line.packageStore).toEqual({ state: 'absent' });
+  });
+
+  it('an empty store reads with no packages', () => {
+    plant('');
+    expect(census().line.packageStore).toEqual({ state: 'read', packages: [] });
+  });
+
+  it('lists names sorted and versions sorted, and skips dot entries, files and a name outside the grammar', () => {
+    plant('pkg-b@src-b/2.0.0');
+    plant('pkg-b@src-b/1.0.0');
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/.stage.123');
+    plant('pkg-a@src-a/.1.0.0.list');
+    fs.writeFileSync(path.join(store(), 'pkg-a@src-a', '.1.0.0.sha256'), 'x\n');
+    plant('.stage.77/inner');
+    plant('Pkg-A/1.0.0');
+    plant('pkg-d@src-d/bad version');
+    fs.writeFileSync(path.join(store(), 'pkg-c@src-c'), 'a regular file\n');
+    expect(census().line.packageStore).toEqual({
+      state: 'read',
+      packages: [
+        { name: 'pkg-a@src-a', versions: ['1.0.0'] },
+        { name: 'pkg-b@src-b', versions: ['1.0.0', '2.0.0'] },
+        { name: 'pkg-d@src-d', versions: [] },
+      ],
+    });
+  });
+
+  it('a name directory that cannot be read makes the whole store unreadable, with a detail naming it and no absolute path', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-b@src-b/1.0.0');
+    const dir = path.join(store(), 'pkg-a@src-a');
+    fs.chmodSync(dir, 0o000);
+    cleanups.push(() => { fs.chmodSync(dir, 0o755); });
+    const ps = census().line.packageStore;
+    expect(ps?.state).toBe('unreadable');
+    const detail = (ps as { detail: string }).detail;
+    expect(detail).toContain('pkg-a@src-a');
+    expect(detail).not.toContain(h.home);
+  });
+
+  it('a store directory with no permissions is unreadable, never absent', () => {
+    plant('pkg-a@src-a/1.0.0');
+    const kit = store();
+    fs.chmodSync(kit, 0o000);
+    cleanups.push(() => { fs.chmodSync(kit, 0o755); });
+    expect(census().line.packageStore?.state).toBe('unreadable');
+  });
+
+  it('a store that is not a directory is unreadable', () => {
+    fs.mkdirSync(path.join(h.home, '.ccrc'), { recursive: true });
+    fs.writeFileSync(store(), 'a file\n');
+    expect(census().line.packageStore?.state).toBe('unreadable');
+  });
+});
+
 describe('ccd kit-homes: one part\'s failure never stops the others', () => {
   it('a non-JSON settings.json is settings: malformed, and the home\'s plugins and the other homes still list', () => {
     plantFullHome();
