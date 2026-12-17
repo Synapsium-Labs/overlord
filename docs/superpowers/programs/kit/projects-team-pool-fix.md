@@ -132,8 +132,9 @@ different mechanism, under Mixed versions below.
     rendered document is 65536 bytes or more (the bound is on the rendered document, not the HTTP body).
 - A live session whose pool side moves to its repository's tag is then moved, or not, by the existing tick
   (`ccd/ccd#_auto_swap_check`, `ccd/ccd#_swap_target`, `ccd/ccd#_affinity_cur_serves`), as "Effect on a live fleet" says.
-  Read from those functions: a swap off an account that fails the pool rule is a leave, and is not delayed by the stagger.
-  It takes the dispatch jitter of up to 120 s (`SWAP_JITTER`), and the idle gate, the cooldown, pins and holds apply.
+  Read from those functions, for a session that is not hard-blocked: a swap off an account that fails the pool rule is a
+  leave, and is not delayed by the stagger. It takes the dispatch jitter of up to 120 s (`SWAP_JITTER`), and the idle
+  gate, the cooldown, pins and holds apply. A hard-blocked session takes the rescue arm first, as it does today.
 - What touches `product-pools` (condition 7), from the worktree root:
   `grep -rn "product-pools\|PRODUCT_POOLS_NAME" ccd server/src shared agent/src deploy docs/manual` names the writer, the
   reader and one comment on the epoch route, and no census, doctor check, context-map row, purge or manual line. The new
@@ -157,8 +158,8 @@ different mechanism, under Mixed versions below.
 
 A session row with a `.product` but no `.project` field gives `_product_pool_source` an empty repository. With a membership
 file that names the project, that reads `untagged`, not unmeasured, where before this wave the row got its project's pool.
-It is reached through a failed or purged `.project` write or a hand-made row, never by `cmd_ws_add`, which writes `.project`
-first. The fix is a ccd change, and `ccd/lib/pool-set.sh` is at its growth waiver, so it is a follow-up wave.
+It is reached through a failed or purged `.project` write or a hand-made row: `cmd_ws_add` writes `.project` first and
+does not check that write, so only a failed write there reaches it. The fix is a ccd change, and `ccd/lib/pool-set.sh` is at its growth waiver, so it is a follow-up wave.
 
 ## Mixed versions
 
@@ -167,9 +168,9 @@ rollback): it never reads `product-repos`, and `product-pools` is unchanged, so 
 the steady state above has run, the older ccd reads the project's source tag directly, so a session with a `.product` whose
 project the membership file said does not hold its repository is placed by its project's pool again, under the same
 qualifier as "The flip back" (while `product-pools` is whole, in its lease and names the project with a source repository).
-The existing tick may then move it, as "Effect on a live fleet" says, and a roll-forward changes its pool once more
+The existing tick may then move it (an `auto-home` return included), as "Effect on a live fleet" says, and a roll-forward changes its pool once more
 (accepted, calls 6165, 6173 and 6185). Other
-sessions are placed by the older build as by the newer one. Newer ccd before its first
+sessions, except the D-9890 row, are placed by the older build as by the newer one. Newer ccd before its first
 pull: membership unmeasured, the project's pool, one note per session. No new ccd verb or capability token.
 
 ## Slips
