@@ -94,7 +94,11 @@ describe('a standing profiledigest renders the overlord surface whole (Review Fo
     const { lines, status } = spawn('resume');
     expect(status).toBe(0);
     expect(lines).toHaveLength(2);
-    const row = JSON.parse(fs.readFileSync(PROFILES, 'utf8')).overlord as { flags: string[]; surfaceSettings: { hooks: Record<string, unknown> } };
+    const row = JSON.parse(fs.readFileSync(PROFILES, 'utf8')).overlord as { flags: string[];
+      surfaceSettings: { hooks: Record<string, unknown>; enabledPlugins: Record<string, boolean>; deniedMcpServers: { serverName: string }[] } };
+    // D-9864: the built-in plugin kept off, its server denied and the env switch set. Needs to be in the row, or the loop is empty.
+    expect(Object.keys(row.surfaceSettings.enabledPlugins)).toContain('cc-plugin-easel@builtin');
+    expect(row.surfaceSettings.deniedMcpServers).toContainEqual({ serverName: 'easel' });
     for (const l of lines) {
       const words = row.flags.map((w, i) => (row.flags[i - 1] === '--agents' ? `'${w}'` : w)).join(' ');
       expect(l).toContain(` ${words} `);
@@ -105,6 +109,9 @@ describe('a standing profiledigest renders the overlord surface whole (Review Fo
       expect(s.permissions.deny).toEqual(expect.arrayContaining(FLEET_ROLES.overlord.launchProfile.surface!.deny as string[]));
       expect(Object.keys(s.hooks).sort()).toStrictEqual(Object.keys(row.surfaceSettings.hooks).sort());
       expect(s.statusLine).toStrictEqual({ type: 'command', command: 'bash "$HOME/.claude/statusline-command.sh"' });
+      expect(s.enabledPlugins).toStrictEqual(row.surfaceSettings.enabledPlugins);
+      expect(s.deniedMcpServers).toEqual(expect.arrayContaining(row.surfaceSettings.deniedMcpServers));
+      expect(l).toContain(' CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS=1 ');
     }
   });
   it('the merged settings carry crossSessionInbound refuse, from the fleet pin and the row, which agree', () => {

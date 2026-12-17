@@ -1857,3 +1857,48 @@ describe('the kit-w5-passthrough scenario (Kit W5, Task 12)', () => {
     expect(stub.text).toContain(`structuredContent: { key: "AAA-12", status: "${done.match.lastUser}" }`);
   }, 60_000);
 });
+
+// Wave 393 (D-9864): the Overlord row's offered tools and tool servers on a fixture start, measured before the plugin keep-off.
+describe('the wave 393 scenario: ov-start-tools-base holds the Overlord row, without the keep-off', () => {
+  const NAME = 'ov-start-tools-base';
+  const SWITCH = 'CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS';
+  const file = (): string => path.join(RIG, 'scenarios-overlord', `${NAME}.json`);
+  const row = (): { flags: string[]; surfaceSettings: { permissions: { deny: string[] } } } => launchRowOf('overlord') as any;
+  const planted = (p: string): any => JSON.parse((readKit(NAME).launch.files as KitFile[]).find((x) => x.path === p)?.text as string);
+
+  it('exists, passes check-scenario, names itself, carries the shared main marker, and records requests and timing', () => {
+    expect(fs.existsSync(file())).toBe(true);
+    expect(rigsh(['check-scenario', file()]).status).toBe(0);
+    const s = readKit(NAME);
+    expect(s.scenario).toBe(NAME);
+    expect(s.mainMarker).toBe(MAIN_MARKER);
+    expect([s.requests, s.timing]).toEqual([true, true]);
+  }, 60_000);
+
+  it('launches with the row\'s flags as one slice in ccd\'s order, after the bypass, debug and settings flags and before the door config', () => {
+    const args = readKit(NAME).launch.args as string[];
+    const f = row().flags;
+    const at = args.indexOf(f[0] as string);
+    expect(at).toBeGreaterThan(0);
+    expect(args.slice(0, at)).toEqual(['--dangerously-skip-permissions', '--debug-file', '@RIG_ROOT@/logs/claude-debug.txt', '--settings', '@RIG_ROOT@/ov-start-tools-settings.json']);
+    expect(args.slice(at, at + f.length), 'the row\'s flags, verbatim').toEqual(f);
+    expect(args.slice(at + f.length)).toEqual(['--mcp-config', '@RIG_ROOT@/ov-start-tools-door.json']);
+  });
+
+  it('plants the row\'s deny list in its settings and a door config naming only the door', () => {
+    expect(planted('ov-start-tools-settings.json').permissions.deny).toEqual(row().surfaceSettings.permissions.deny);
+    expect(Object.keys(planted('ov-start-tools-door.json').mcpServers)).toEqual(['door']);
+  });
+
+  it('is the base: no plugin switch in its env, no enabledPlugins and no deniedMcpServers in its settings', () => {
+    const s = readKit(NAME);
+    expect(Object.keys(s.launch.env ?? {})).not.toContain(SWITCH);
+    const settings = planted('ov-start-tools-settings.json');
+    expect(settings.enabledPlugins).toBeUndefined();
+    expect(settings.deniedMcpServers).toBeUndefined();
+  });
+
+  it('rig.sh lets a launch carry the plugin switch', () => {
+    expect(rigList('RIG_LAUNCH_ENV')).toContain(SWITCH);
+  });
+});

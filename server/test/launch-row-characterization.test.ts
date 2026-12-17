@@ -19,14 +19,16 @@ import { committedDigest } from './sim/launchProfileSets.js';
 
 /** Every role's row digest on `main` at 7d726719ad: `jq -cS '.["<role>"]' ccd/lib/launch-profiles.json | sha256sum`. The
  *  `overlord` and `researcher` rows were re-measured the same way when D-9807 denied `EndConversation` on both surfaces, an
- *  intended row change in its own commit; every other role's digest is still the one measured at 7d726719ad. */
+ *  intended row change in its own commit; they were re-pinned again in wave 393 (D-9864), when both surfaced rows turned
+ *  `cc-plugin-easel@builtin` off, denied its tool server and set the plugin tool-server skip switch. Every other role's digest
+ *  is still the one measured at 7d726719ad. */
 const DIGESTS_AT_MAIN: Readonly<Record<FleetRole, string>> = {
   auditor: '3c11261883dc174de8e0c846a55fef83d5884d9d482a1495c50649d95506faa9',
   coordinator: '5033ea88b928040236725c4db90c450c87fadabf0970480e346df2648ab6955b',
-  overlord: 'c07794d9968622115aabdad60e705f4688890414b38a8779e68909bbb273dbf5',
+  overlord: '7366656d682feccd19f60e7be1d240313a5d9eb39cabfa9aca6ab1407d87537a',
   plain: '1c045d0795a86a6402e572c2fc93e6063227ec32c9455ebf83a13c4d1cd53248',
   replay: '3c11261883dc174de8e0c846a55fef83d5884d9d482a1495c50649d95506faa9',
-  researcher: 'a59eb80bbb7df3b884490ba5f38d366dc401fe421cad0c30e376e25234ca1843',
+  researcher: '798b8a8997d53d3f16eef2f9aa61608e741f88809abd5e8790c810b2d51e990c',
   reviewer: 'a025c47d83c8adac5b5b2e5ab7c3d4e9fc7b71a7ab41ff673796a563e046cc7e',
   worker: 'a27f2f57617de5c6b5e6f941c4fcea4355acd3948b39130a0a31813cc6da307b',
 };

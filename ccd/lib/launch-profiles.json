@@ -30,6 +30,7 @@
     "env": {
       "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
       "CLAUDE_CODE_FORK_SUBAGENT": "0",
+      "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS": "1",
       "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
       "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"
     },
@@ -60,6 +61,14 @@
         "**/.claude*/CLAUDE.md",
         "**/.claude*/rules/**"
       ],
+      "deniedMcpServers": [
+        {
+          "serverName": "easel"
+        }
+      ],
+      "enabledPlugins": {
+        "cc-plugin-easel@builtin": false
+      },
       "hooks": {
         "PermissionRequest": [
           {
@@ -264,7 +273,8 @@
     "env": {
       "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
       "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
-      "CLAUDE_CODE_FORK_SUBAGENT": "0"
+      "CLAUDE_CODE_FORK_SUBAGENT": "0",
+      "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS": "1"
     },
     "flags": [
       "--setting-sources",
@@ -285,6 +295,14 @@
     },
     "stagedSkills": {},
     "surfaceSettings": {
+      "deniedMcpServers": [
+        {
+          "serverName": "easel"
+        }
+      ],
+      "enabledPlugins": {
+        "cc-plugin-easel@builtin": false
+      },
       "hooks": {
         "PermissionRequest": [
           {

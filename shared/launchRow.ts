@@ -63,7 +63,11 @@ export function launchRowOf(role: FleetRole): Record<string, unknown> {
     surfaceSettings: { permissions: { deny: s.deny }, hooks: surfaceHooks(),
       statusLine: { type: 'command', command: LAUNCH_STATUSLINE_COMMAND },
       // #4932: the instruction files above the workspace the start must not load; no key for an empty list, so that row's digest stays.
-      ...(s.instructionExcludes.length > 0 ? { claudeMdExcludes: s.instructionExcludes } : {}) },
+      ...(s.instructionExcludes.length > 0 ? { claudeMdExcludes: s.instructionExcludes } : {}),
+      // D-9864: a built-in plugin kept off (its id false) and its tool server denied; no keys for an empty table.
+      ...(Object.keys(s.pluginsOff).length > 0 ? {
+        enabledPlugins: Object.fromEntries(Object.keys(s.pluginsOff).map((id) => [id, false])),
+        deniedMcpServers: [...new Set(Object.values(s.pluginsOff))].map((serverName) => ({ serverName })) } : {}) },
     stagedSkills: s.stagedSkills,
     memory: s.memory,
     remoteControl: 'off',
