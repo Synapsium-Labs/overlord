@@ -112,6 +112,31 @@ Each keep-off removed with the edit tools, measured red at the tip, then restore
   coordination database), reported and not retried; one graph-gate refusal (a search before a graph query; the tree's graph
   appeared mid-session), reported, then query-first as the coordinator ruled.
 
+## What an update does
+
+The overlord and researcher rows change (the plugin keep-off, `shared/fleetRoles.ts#SKIP_PLUGIN_MCP_ENV`), so both rows' digests change (`server/src/continuity/launchProfile.ts#launchDigestOf`;
+the characterization case in `launch-row-characterization` pins the new text). That has three effects, none needing a wave.
+
+- **A designated Overlord already running on the old digest reads `profile` failed.** Its last start report carries the old
+  digest, so `server/src/continuity/sandboxCheck.ts#sandboxVerdict` finds the digest is not this server's profile, and the
+  profile counts as not engaged until it starts again on the new row. `constitutionPredecessorSha256` does not help: it
+  forgives a constitution file only (`sandboxCheck.ts`, `shared/fleetRoles.ts`), never a row change. Under build agreement the
+  renewal readings take a digest mismatch as a new install (`server/src/continuity/renewalReadings.ts`, slug
+  `digest-mismatch-rides-new-install`), which is a soft renewal: the Overlord restarts at its next break, on the new row.
+  Under build skew (the fleet box updated first) the box refuses a respawn until the server carries the same digest; nothing
+  is killed. Any earlier row change did the same.
+- **The own lists are keyed by build and digest.** A capture made under the old digest is not served for the new one, so
+  `skills` and `agents` read unmeasured (the check fails closed, never open) until the server holds a current capture of the
+  fleet's build under the new digest.
+- **The own-lists capture lane does that capture on its own, with conditions.** Once a release carrying this row is installed
+  on the server, `server/src/buildCaptureLane.ts#BuildCaptureLane` asks `shared/ownListsLane.ts#nextOwnListsJob` for the
+  newest trusted build, and every trusted build a live session runs, that has no current row for the server's new digest, and
+  captures one such build a pass through the test box. It needs a trusted build, a test box that answers and a recipe the box
+  has built; a box that gives no answer is tried at most three times per recipe version, an hour and then two hours apart,
+  before the lane gives that build up. So the capture is not instant and not guaranteed.
+
 ## Waves left before Try again
 
-0. Try again needs no further wave: its first start report is the proof owed above.
+0. Try again needs no further wave: its first start report is the proof owed above. It is best taken once the release
+   carrying this row is installed on both boxes and the server holds own lists for the fleet's build under the new digest;
+   otherwise `skills` and `agents` read unmeasured. That is the point-4 condition, which this wave leaves unmeasured.
