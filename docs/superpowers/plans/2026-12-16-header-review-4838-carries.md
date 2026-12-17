@@ -130,7 +130,7 @@ and one past it (text width by a `Range`, box width by `getBoundingClientRect`):
 
 | Point | Where |
 |---|---|
-| C1 the crumb rule, D-TBD | Task 3 (the title's floor of its row; cases at 1280 and 900; the trigger pair at 390); Deviations found |
+| C1 the crumb rule, D-9876 | Task 3 (the title's floor of its row; cases at 1280 and 900; the trigger pair at 390); Deviations found |
 | C2 late-cut cases | Task 1 step 3 (fleet frame, a real 40-character name, a plain span asserted first) |
 | C3 the focused arm | Task 1 step 3 and mutant (c) |
 | C4 assertions Task 1 turns | Task 1 "Intended changes to existing cases"; the coordinator badge file added to Files and claims |
@@ -147,7 +147,7 @@ and one past it (text width by a `Range`, box width by `getBoundingClientRect`):
 | C15 the open wrap by fixture | Task 4 step 2 |
 | Nits | Global Constraints (literal button, tsc binary); Task 1 mutants (e), (f); Task 4 step 1 (the surface token); Task 5 (G7 and G8 by file and line); claims |
 | 6039: the narrower trigger | Task 3 (crumb gives way only below the title's floor) |
-| 6039: D-TBD in a Deviations found section | Deviations found |
+| 6039: D-9876 in a Deviations found section | Deviations found |
 | 6039: G3's pin is Chromium's | Task 1 step 3 |
 
 C13, measured on main 7a330d6fd2 before this revision (Chromium, the title a button in every view): with `user-select:
@@ -505,7 +505,7 @@ stays as now.
   `pwa/src/session/prCap.ts` lines 3 to 8), G9's corrections to the wave
   229 note's figures (16 to 20 under the flex mutant; the PR row's red-first count as the review read it), G11 unmeasured
   with the reason (WebKit's MiniBrowser lacks a system library on this box), G3's pin as Chromium's reading only, the
-  typed label's jump on the swap (accepted), and the departure `D-TBD-crumb-floor`.
+  typed label's jump on the swap (accepted), and the departure D-9876.
 - [ ] **Step 2: Typecheck and the guards.** From `pwa/`: `ccrc test -- ./node_modules/.bin/tsc --noEmit`; the unit files
   touched; `test/shape-census.test.ts`, the contrast gate, `test/control-census.test.ts` and `test/markup-census.test.ts`
   (read only); the word censuses and the private-name scan over the tree. From `server/`: `ccrc test --
@@ -524,7 +524,7 @@ run's (claim 11158) and are not edited.
 
 ## Deviations found
 
-- **D-TBD-crumb-floor** (the coordinator mints the number). Wave 229 drew Instrument's crumb whole at every width
+- **D-9876**. Wave 229 drew Instrument's crumb whole at every width
   (`.chat-title > *` never shrinks; D-5545's `.chat-crumb` rule), so a project name of 59 characters at 390 left the title
   0 px, focusable and drawn as nothing (review 4838 G6, F4). Now the title keeps a floor of its row: the crumb is whole
   wherever the title's row leaves the title at least 5rem less the separator and its gaps (62.98 px), and gives way, cut
@@ -534,4 +534,4 @@ run's (claim 11158) and are not edited.
   33 characters at 320 (row 300 px), 43 at 390 (row 370 px), 44 at 900 (the detail pane's
   row, 372 px) and 93 at 1280 (row 698 px). At 900 a 59-character project's crumb (389 px) is therefore cut beside any
   title, the title floor winning as call 6039 ruled (call 6047 point 1); on main the title there is 0 px. The build
-  re-measures the four widths on its tree and the note records them.
+  re-measured the four widths on its own tree and they match: 33 at 320, 43 at 390, 44 at 900 and 93 at 1280.
