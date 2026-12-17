@@ -17,7 +17,7 @@ Task note for desktop-polish wave 262, the carries of the History timeline revie
   desk.
 - **Proof.** A browser case is red on main and green at the tip for each break: (a) past the day headings, (b) under an
   opened row, (c) under the pointer and a pressed row, and (d) row-to-row seams. The line case runs in both skins at
-  390 and 1280 at 1x, and at 390 at 1.5x; the hover reads run at 1280; the pressed reads run at 390. Nineteen mutants are each killed by a named assertion.
+  390 and 1280 at 1x, and at 390 at 1.5x; the hover reads run at 1280; the pressed reads run at 390. Twenty mutants are each killed by a named assertion.
 - **Kept from wave 230 (measured).** The contrast gate reads ALL 15372 PASS, uncovered 181 (main 181). The dots' tones,
   the gap's dashed stretch, the mark and its ring, the sheet body's zero overflow and the scroll padding are unchanged.
   The characters drawn at rest are 402 at the tip and 402 on main, measured in the same hour (section 6).
@@ -102,11 +102,16 @@ green first (32 passed, 1 skipped). Every kill below failed on a named assertion
 | M48 | the desk's event floor `min-height: 32px` → `0` | every event control is at least 32px tall (30.5 Refined, 27.5 Instrument) |
 | M49 | the desk's gap floor `min-height: 48px` → `0` | the gap control is at least 48px tall (30.5, 27.5) |
 | M50 | `.htl .htl-event:not([data-corr='disagrees']) .htl-head { min-height: 0; }` appended | every event control is at least 44px tall (390) and 32px (1280): the every-row read, where the old one-row check on the swap row stayed green |
+| M51 | `.htl .htl-head:focus-visible { background: var(--bg-hover); }` after the focus rule (added after the final review) | the line runs through a focused row (t 0.195, all six line views) |
 
 **M40 survived its first run.** The fixture's gap detail ("generation shrank below its cursor; re-read from 0") fitted
 one line of a phone's panel, so a panel that stopped wrapping changed nothing. The browser fixture's detail is now
 longer than a phone's line (`c7815d6c44`). Measured on the clone: the unmutated file stayed green, and M40 was killed by
 the sideways check. Only the browser file's fixture changed; the jsdom fixture is untouched.
+
+**M51 and the focused-row read.** The read leaves out the outermost device row at each end of the focused control. Its
+first green run failed three views at t 0.74 to 0.77, from the first row's top edge on a half device pixel. M51 was then
+run at the final tip, with that trim in place. Every view still failed, with the covered interior at about 0.2.
 
 **Natural heights (S8).** These are measured with `min-height: 0`, the event and the gap control alike: 30.5 CSS px in
 Refined at 390 and 1280, 30.5 in Instrument at 390, and 27.5 in Instrument at 1280. No floor (32, 44, 48, 56) is met by
