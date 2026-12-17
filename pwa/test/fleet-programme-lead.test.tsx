@@ -559,13 +559,13 @@ describe('one programmes read in each skin and mode', () => {
 // remounts when the index answers. Each case mounts with the index pending, moves it to one state, and counts this wave's
 // read at one. The read put back inside the fallback reads twice on the repositories case.
 describe('one programmes read through every state of the side panel (last fix round, F1)', () => {
-  const index = (products: ProductsState['products']): void => {
+  const index = (products: ProjectsState['products']): void => {
     act(() => useProjectsStore.setState({ products, programmes: { state: 'answered', value: [], at: 1 }, portfolio: { state: 'absent' } }));
   };
   const pending = (): void => {
     useProjectsStore.setState({ products: { state: 'loading' }, programmes: { state: 'loading' }, portfolio: { state: 'loading' } });
   };
-  const ANSWERED: ProductsState['products'] = { state: 'answered', value: { ok: true, products: [], unassigned: [] }, at: 1 };
+  const ANSWERED: ProjectsState['products'] = { state: 'answered', value: { ok: true, products: [], unassigned: [] }, at: 1 };
   const pressed = (): string | null =>
     document.querySelector('.panel-view [aria-pressed="true"]')?.getAttribute('data-panel-view') ?? null;
   beforeEach(pending);
@@ -581,7 +581,7 @@ describe('one programmes read through every state of the side panel (last fix ro
     listReads.calls = 0;
     mountRefined(join(billing(false), portApi(), stalled(), orphan(), plainC()));
     await settle();
-    if (to !== null) index(to as ProductsState['products']);
+    if (to !== null) index(to as ProjectsState['products']);
     await settle();
     // The state was reached: the switch shows only once the index answered, and the list is drawn unless the tree is.
     expect(pressed()).toBe(view);
