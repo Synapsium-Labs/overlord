@@ -162,8 +162,27 @@ The median ratios run from 0.98 to 1.17 times `main`, but one: the N1 box frame'
 (1.07 in the first). The largest maximum per frame in those runs is 276.8 ms here, against 200.6 ms on `main` (the N2 frame on
 the box), and the maxima's ratios run from 0.62 to 1.66 across the runs. Every row shows pauses of about 75 ms that hit both alike: the field-free card,
 where both do the same work, reads anywhere from 0.62 to 1.6 by one statistic or another. So no cost near 1.5 times held
-from one run to the next. The coordinator was asked for a ruling, because single statistics in single runs crossed the
-plan's gate: RULING.
+from one run to the next. Single statistics in single runs crossed the plan's gate: a 1.61 median (the N1 box frame's server
+check, second run) and a 1.66 maximum (the N1 box frame on the box, first run). So the coordinator was asked to rule
+(call 6085): re-time the two server checks that crossed, in 7 paired runs, with the field-free card alongside as the
+control, and hold the gate on the median of the 7 run medians.
+
+Server check, 80 passes a run, main and the tip interleaved pass by pass, at load 5 to 12. The tip's median against
+`main`'s:
+
+| Run | N1 box frame | N2 frame | Field-free card (control) |
+|---|---|---|---|
+| 1 | 0.99 | 1.01 | 0.93 |
+| 2 | 1.10 | 1.04 | 0.93 |
+| 3 | 1.01 | 1.19 | 1.21 |
+| 4 | 1.31 | 0.99 | 1.01 |
+| 5 | 1.23 | 0.86 | 1.44 |
+| 6 | 1.14 | 1.20 | 1.10 |
+| 7 | 1.22 | 1.33 | 1.25 |
+| median of medians | **1.14** | **1.04** | 1.10 (spread 0.93 to 1.44) |
+
+Both rows are at most 1.5 times `main`, so the gate holds. The control, where both do the same work, spreads as wide as
+either row.
 
 ## Residuals
 
@@ -187,7 +206,9 @@ Each file alone, through `ccrc test`, `--maxWorkers=2`, at the build's tip:
   are its virtual-clock captures, which launch real processes, on a loaded box. It is not this wave's: a red `main` shows
   too, reported once.
 - **Compiles:** `tsc --noEmit` exits 0 in `server/` and in `agent/`.
-- **Guards:** GUARDS
+- **Guards:** `docs-grammar`, `anchors`, `citations`, `deviation-refs` (against `origin/main`), `ci-ledger-guard`,
+  `dtbd`, `growth-check`, `oss-metadata`, `topology-clean`, `public-text`, `private-names` and
+  `private-names-characterization`, each alone, all green on the pushed head.
 
 ## Departures
 
@@ -204,5 +225,11 @@ Two, defined in the plan's Deviations found section:
 ## Process
 
 Every edit to the tree went through the file tools but one: an implementer changed a single import name in the reducer
-suite with `sed` instead of the file tools, and reported it. The coordinator ruled it not a deviation. The mutants, the sweep and the timing ran in scratch
-copies, never committed.
+suite with `sed` instead of the file tools, and reported it. The coordinator ruled it not a deviation. The mutants, the
+sweep and the timing ran in scratch copies, never committed.
+
+Tasks 1 to 3 were each built by an implementer and passed a task review. Task 4, measurement and these notes, was run by
+the wave's worker itself. A final whole-branch review found no critical or important issue. Of its four minors, three
+were fixed (the path tail's residual named in full in the reducer's comments, probe 65's width explained, and review
+4460's F1 placed on the card case in 12.9), and one was left: the yes-or-no row list's `>= 20` bound is loose, and
+guards nothing a stricter bound would.

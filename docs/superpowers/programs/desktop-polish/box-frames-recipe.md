@@ -1942,8 +1942,8 @@ else built.
   with ASCII joiners, the committed canary cannot make the same case at 20 columns: the matcher joins its three tokens
   through one joiner each, so a full twenty-cell middle row cannot hold a piece of it with its tail in a third row
   (measured on the matcher: the canary with two spaces, or fifteen spaces, hyphens, underscores or dots, between its
-  second and third pieces is not hit). The card arm makes it, and so does a fullwidth form on the edge arm (review
-  4460's F1): the canary split four, five and three over three card rows at 20 columns is a case since wave 267, refused
+  second and third pieces is not hit). The card arm makes it (review 4460's F1), and so does a fullwidth form on the
+  edge arm: the canary split four, five and three over three card rows at 20 columns is a case since wave 267, refused
   `private-name` here and on `main`.
 - **N1 and N2** are stated limits in 12.8, in the reviewer's terms, with their frames and the closure lens's count; the
   coordinator files one follow-up for both, to be closed before the next capture runs.
