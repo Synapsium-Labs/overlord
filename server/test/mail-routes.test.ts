@@ -1068,6 +1068,10 @@ describe('the rejection table is total, in both directions', () => {
       'older-than-the-live-tip',
       'partly-measured',
       'land-probe-paused',    // `coord/lineageRead.ts`: the global pause marker's FILE NAME under `$REG`, wave 3b's; a path segment
+      // Coordinator unattended work A1-1: `coord/moveScope.ts#readyHalfOf` stores a scope row's `readyRead` as `no-ready-list`
+      // when no ready list was read at all (the generations lane wrote the same literal before the helper moved it here). A
+      // scope row's column, never a mail or run refusal.
+      'no-ready-list',
     ]);
     const elsewhere = outsideDoneTests();
     const outsideDoors = outsideIdentityHome('overlordDoors.ts');
