@@ -149,6 +149,10 @@ From the per-task reviews, one line each. None blocks a merge.
 - The digest ignores file modes and empty directories (`_kit_tree_digest`).
 - The sidecars were written before the directory was renamed into place; the final review moved them after the rename, so a
   lost race no longer rewrites the winner's. A symlinked store or name directory is now refused at create, put and sweep.
+  If the `.sha256` write fails after a won rename, the version stays in place and every later run reports it
+  `store-differs` until the sidecar is rewritten (noisy, not open: the copy was digest-checked before the rename). A
+  missing `.list` alone falls back to the digest. The loser of a race between two staging runs still reports
+  `store-differs` when both copies were equal, and a link planted between create and stage is not refused.
 - The summary's `not staged` count mixes refusals of different kinds.
 - The stale sweep reads an EPERM from `kill -0` as a dead pid, and runs only after the roster is read.
 - The crafted-record table has no row for a leading-dot name or a mid-string `..` version; one test pid comes from a
