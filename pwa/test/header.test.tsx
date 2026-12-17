@@ -835,14 +835,16 @@ describe("the session header's crumb", () => {
     });
 
     it('an open title stays a button when it no longer measures cut, and closing reads it again', () => {
-      const fire = captureResizeObservers();
+      // No `fire()` between the swap and the close: an observer that stood while open would read the uncut box here, and the
+      // close's own read could then never be told from it. Open stands no observer (the opening disconnects it), so nothing
+      // reads the box until the close does.
+      captureResizeObservers();
       stubTitleCut(true);
       const { h1, box } = renderTitle();
       expect(box().tagName).toBe('BUTTON');
       fireEvent.click(box());
       expect(box()).toHaveAttribute('aria-expanded', 'true');
       stubTitleCut(false);
-      fire();
       expect(box().tagName, 'open holds the button').toBe('BUTTON');
       expect(box()).toHaveAttribute('aria-expanded', 'true');
       fireEvent.click(box());
