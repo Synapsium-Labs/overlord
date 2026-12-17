@@ -245,6 +245,12 @@ function Tabs({ tab, onTab, counts, ids }: {
   ids: (t: ProgrammeTab) => { tab: string; panel: string };
 }): ReactNode {
   const refs = useRef(new Map<ProgrammeTab, HTMLButtonElement>());
+  // On a phone the five tabs scroll sideways inside their row (programmeWork.css, spec 2026-12-15 §5.5), so the selected tab is
+  // brought into view on the first paint (the path may name the last tab) and whenever it changes, as the fleet's phone tabs do
+  // (`FleetTable`). `nearest` on both axes: at a desk, where the row does not scroll, and with the row in view, nothing moves.
+  useEffect(() => {
+    refs.current.get(tab)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
   const move = (ev: KeyboardEvent<HTMLDivElement>): void => {
     const at = PROGRAMME_TABS.indexOf(tab);
     const to = ev.key === 'ArrowRight' ? (at + 1) % PROGRAMME_TABS.length
@@ -401,7 +407,8 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
         </ProgrammeHeader>
         <HeadResumeSheet open={resumeOpen} onClose={() => setResumeOpen(false)} view={runsView} sessions={fleetSessions}
           fleetFrameSeen={fleetFrameSeen} title={title} project={home} />
-        <div ref={tabsRef}>
+        {/* `ph-tabs-row`: the grid item round the tabs may be narrower than its words, so a phone's row scrolls inside the page. */}
+        <div ref={tabsRef} className="ph-tabs-row">
           <Tabs tab={tab} onTab={setTab} ids={ids} counts={{
             work: null,
             runs: { text: runs === null ? NO_FRAME : String(open.length), tone: 'neutral' },
