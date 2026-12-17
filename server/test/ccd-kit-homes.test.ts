@@ -237,8 +237,30 @@ describe('ccd kit-homes: the package store (Kit W24)', () => {
       packages: [
         { name: 'pkg-a@src-a', versions: ['1.0.0'] },
         { name: 'pkg-b@src-b', versions: ['1.0.0', '2.0.0'] },
-        { name: 'pkg-d@src-d', versions: [] },
       ],
+    });
+  });
+
+  it('a version directory named like a jq option (-x, -h, -rc1) lists, and the rest of the census still prints', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/-x');
+    plant('pkg-a@src-a/-h');
+    plant('pkg-a@src-a/-rc1');
+    const { line } = census();
+    expect(line.packageStore).toEqual({
+      state: 'read',
+      packages: [{ name: 'pkg-a@src-a', versions: ['-h', '-rc1', '-x', '1.0.0'] }],
+    });
+    expect(line.homes.map((x) => x.account)).toEqual(['acct-a', 'acct-b', 'acct-c']);
+  });
+
+  it('a package with no version of the grammar is left out of the listing', () => {
+    plant('pkg-d@src-d/bad version');
+    plant('pkg-e@src-e');
+    plant('pkg-a@src-a/1.0.0');
+    expect(census().line.packageStore).toEqual({
+      state: 'read',
+      packages: [{ name: 'pkg-a@src-a', versions: ['1.0.0'] }],
     });
   });
 
