@@ -196,8 +196,10 @@ describe('HTTP pool-reader policy census', () => {
       { method: 'POST', routePath: '/api/projects/:project/pool', reader: 'readProjectPools' },
       { method: 'POST', routePath: '/api/sessions/:id/swap', reader: 'readProjectPools' },
     ];
+    // A route's slice runs to the next registration, so the settings pool reader (pinned below) is set aside, not a route's.
+    const settingsDecl = /const settingsPoolsRead = \(\) => readProjectPools\(/;
     const calls = routes.flatMap(({ method, routePath, code }) =>
-      [...code.matchAll(/\b(readProjectPools(?:WithRoot)?)\s*\(/g)].map((match) => ({
+      [...code.replace(settingsDecl, '').matchAll(/\b(readProjectPools(?:WithRoot)?)\s*\(/g)].map((match) => ({
         method,
         routePath,
         reader: match[1]!,
@@ -205,10 +207,13 @@ describe('HTTP pool-reader policy census', () => {
     );
 
     expect(calls).toEqual(expected);
-    expect(withoutComments(src).match(/\breadProjectPools(?:WithRoot)?\s*\(/g)).toHaveLength(expected.length);
+    // Settings S4: one consumer outside the routes, the settings export's and the project pool writer's one reader.
+    expect(withoutComments(src).match(/\breadProjectPools(?:WithRoot)?\s*\(/g)).toHaveLength(expected.length + 1);
     expect(src.match(/const PROJECT_POOLS_REQUEST_BUDGET_MS\s*=\s*10_000;/g)).toHaveLength(1);
 
     const callbackAndBudget = /\b(?:readProjectPools|readProjectPoolsWithRoot)\(\s*deps\.io,\s*deps\.cfg,\s*\(\s*timeoutMs\s*,\s*signal\s*\)\s*=>\s*deps\.io\.readdir\(\s*deps\.cfg\.registryDir,\s*timeoutMs,\s*signal\s*\),\s*PROJECT_POOLS_REQUEST_BUDGET_MS(?:\s*,|\s*\))/;
+    const settingsReader = /const settingsPoolsRead = \(\) => readProjectPools\(\s*deps\.io,\s*deps\.cfg,\s*\(\s*timeoutMs\s*,\s*signal\s*\)\s*=>\s*deps\.io\.readdir\(\s*deps\.cfg\.registryDir,\s*timeoutMs,\s*signal\s*\),\s*PROJECT_POOLS_REQUEST_BUDGET_MS\s*\);/;
+    expect(withoutComments(src), 'the settings pool reader lost the bounded callback root').toMatch(settingsReader);
     for (const expectedCall of expected) {
       const route = routes.find(({ method, routePath }) =>
         method === expectedCall.method && routePath === expectedCall.routePath,

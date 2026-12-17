@@ -31,7 +31,7 @@ import { ACCOUNT_ID_RE, POOL_NAME_RE, rosterKindOf } from '../../shared/roster.j
 import { rosterFactsWireOf } from '../../shared/rosterFacts.js';
 import { workspaceId } from '../../shared/slug.js';
 import { accountPoolWarning, decideAccountPoolBody, decideProjectPoolBody, projectPoolWarning } from './poolSettingDecide.js';
-import { applyAccountPools, applyProjectPool } from './poolSettingWriters.js';
+import { applyAccountPools, applyProjectPool, poolSettingWriters } from './poolSettingWriters.js';
 import { withoutCcdRefusal } from '../../shared/ccd-refusal.js';
 import type { RouteRefusal } from '../../shared/refusal.js';
 import { isHelperId } from '../../shared/workflows.js';
@@ -154,6 +154,7 @@ import { oauthSession } from './kit/oauthSession.js';
 import { OAuthStore, passthroughRowsOf } from './kit/oauthStore.js';
 import { GATEWAY_SERVICES } from '../../shared/gateway.js';
 import { registerLinkingRoutes } from './linking/routes.js';
+import { linkingSettingWriters } from './linking/settingWriters.js';
 import { registerContinuityRoutes, settleFactOf, settleLoads, type SandboxSettlePort } from './continuity/routes.js';
 import { registerWorkStateRoutes } from './continuity/workStateRoutes.js';
 import { workStateOf } from './continuity/workState.js';
@@ -213,7 +214,8 @@ import { readLinearStore } from './linear/store.js';
 import { trackerIdsIn } from './linking/policy.js';
 import { UNSET_LINKING } from './coord/linkingStore.js';
 import { createAccountGate } from './accounts/gate.js';
-import { registerAccountRoutes } from './accounts/routes.js';
+import { registerAccountRoutes, type AccountRouteDeps } from './accounts/routes.js';
+import { accountSettingWriters } from './accounts/settingWriters.js';
 import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
@@ -2720,6 +2722,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // `account-v2` cap, and runs the ONE reconciling `AccountOps` arm `index.ts` built; a server with none (a test, a
   // script) answers `unavailable` once the gate passes. The answer's lane is re-read through `lanesWire`, the GET's.
   const accountOps = deps.accountOps;
+  // The op arm and the roster's lane, shared by the account routes and the account settings writers (settings S4).
+  const accountRouteOps: AccountRouteDeps['ops'] = { run: async (...a) => accountOps === undefined ? { kind: 'not-started' } : accountOps.run(...a) };
+  const accountLaneOf: AccountRouteDeps['laneOf'] = (id) => {
+    const entry = deps.cfg.roster.byId.get(id);
+    return entry === undefined ? null : { provider: rosterKindOf(entry).provider ?? null };
+  };
   // The registry rows naming a lane (its `wrapper` or `home`), for discard's route-side check (accounts plan Task A17,
   // D-7739). An unlistable registry answers null, which refuses the discard rather than reading as no session.
   const accountSessionsOn = async (id: string): Promise<readonly string[] | null> => {
@@ -2737,11 +2745,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // `GET …/auth`'s answer, masked in the handler and refused when the mask changed it (A21, D-7792).
     mask: (v) => (deps.masker ?? SHAPE_ONLY_MASKER).maskDeep(v),
     gate: accountGate,
-    ops: { run: async (...a) => accountOps === undefined ? { kind: 'not-started' } : accountOps.run(...a) },
-    laneOf: (id) => {
-      const entry = deps.cfg.roster.byId.get(id);
-      return entry === undefined ? null : { provider: rosterKindOf(entry).provider ?? null };
-    },
+    ops: accountRouteOps,
+    laneOf: accountLaneOf,
     view: async (id) => {
       const limits = await readLimits(deps.io, deps.cfg);
       const roster = rosterWireOf(readAccountPoolEdges());
@@ -3354,12 +3359,25 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // Settings S1 (Task 4): `GET /api/settings`, the settings document, exempt but authenticated; the box keys come through the
   // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
   const settingsSnapshots = new SettingsSnapshots();
+  // Settings S4: the project pool tags, for the export's projects section and the project pool writer's re-read; the routes'
+  // bounded reader, on the same callback-started budget (`routes.test.ts`'s pool-reader census counts it).
+  const settingsPoolsRead = () => readProjectPools(deps.io, deps.cfg,
+    (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal), PROJECT_POOLS_REQUEST_BUDGET_MS);
   const settingsRead = () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
     box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
     // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
     capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
       watcher === undefined ? undefined : () => watcher.hostMachine(),
-      watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord) });
+      watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord),
+    // Settings S4: the projects the console lists (the walk `GET /api/projects` reads, measured and with the registry listed,
+    // else the section is unreadable), each with its pool tag from one bounded `readProjectPools`.
+    projects: { list: async () => {
+      const listed = await listProjectsWalked(deps.io, deps.cfg,
+        fleetRowsUsable(watcher?.currentFleetListing() ?? null, Date.now(), FLEET_ROWS_MAX_AGE_MS) ?? undefined, projectWalk);
+      if (listed.registry !== 'listed' || listed.walk !== 'measured') return { ok: false, why: 'the projects could not all be listed' };
+      const pools = await settingsPoolsRead();
+      return { ok: true, projects: listed.projects.map((p) => ({ name: p.name, pool: poolFor(pools, p.name) })) };
+    } } });
   registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     snapshots: settingsSnapshots, read: settingsRead });
   // Settings S2 (Task 4): Check and Apply. Each writer wave adds its `registerSettingWriters` line here.
@@ -3374,6 +3392,15 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       registerSettingWriters(settingWriters, updateIntentWriters({ coord: deps.coord, updateIntentLog: deps.updateIntentLog, cfg: deps.cfg, watcher }));
     }
   }
+  // Settings S4: accounts (on or off, the costliest class, the pool) and projects (the pool, treat as public). Each writer
+  // answers its own door's word when a store it needs is missing (`not-configured`, `unavailable`), so none waits on `coord`.
+  registerSettingWriters(settingWriters, accountSettingWriters({ ops: accountRouteOps, laneOf: accountLaneOf, audit: deps.accountAudit,
+    fleetIdentity: () => knownFleetIdentity(deps.fleetIdentity), cfg: deps.cfg, io: deps.io, fleetState: () => deps.fleetState }));
+  registerSettingWriters(settingWriters, poolSettingWriters({ coord: deps.coord, poolEdgeLog: deps.poolEdgeLog, cfg: deps.cfg,
+    readPool: async (name) => poolFor(await settingsPoolsRead(), name),
+    runCcd: deps.runCcd, fleetState: () => deps.fleetState }));
+  registerSettingWriters(settingWriters, linkingSettingWriters({ coord: deps.coord, readLinearStore: () => readLinearStore(deps.cfg.ccrcDir),
+    now: () => Date.now() }));
   registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
     operator: (a) => identity.operator(a), serial: coordRoutes.serial,
     // The journal's fold; a journal that cannot be read folds as no record, and each owner's door re-checks it when it writes.
