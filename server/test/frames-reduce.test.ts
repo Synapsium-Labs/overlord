@@ -1299,6 +1299,13 @@ describe('review run 6225\'s fix round: a card row one cell short of its bar, a 
         expect(reduceFrame(f, W, [], [], NONE)).toEqual(want);
       });
     }
+    // A double-bar card of two columns, divided by a light or a heavy bar, is not chained by the card arm (as a light card
+    // of two columns is not): a model word split across its rows inside one column is kept, as on main (a stated limit).
+    it(`at ${cols} columns, F2 kept as on main: a double-bar card of two columns, divided by a light or a heavy bar`, () => {
+      for (const div of ['│', '┃']) {
+        expect(reduceFrame(at(`║ x ${div} the Son ║`, `║ net 4 ${div} y     ║`), W, [], [], NONE), div).toMatchObject(KEPT);
+      }
+    });
     // The heavy arm reads a heavy card by the decoration list and the heavy bar alone, as main did, so a heavy card row
     // whose content ends in a double bar is still chained, and the join reading strips that bar: refused (main keeps it,
     // the double bar standing inside the key there).
