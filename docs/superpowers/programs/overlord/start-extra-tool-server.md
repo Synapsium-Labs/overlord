@@ -163,9 +163,11 @@ indirectly, and a failed Try again can hold the account.
 - **F2, the mutant counts.** The table above is re-measured and says how.
 - **F5, the Kit W3 rig scenarios.** `kit-w3-live-overlord.json` and `kit-w3-overlord-live.json` carry the row's `enabledPlugins` and
   `deniedMcpServers` in their `--settings` file (the env switch was already there), and `delegation-rig-w0.test.ts` holds both equal to
-  the row (one case beside the M9 hooks case, one inside the Overlord scenario case). The rig README says so. Measured red: the plugin
-  `true` in `kit-w3-live-overlord` reds the Overlord scenario case, the denial dropped from `kit-w3-overlord-live` reds the new M9
-  case, one case each. The base scenario `ov-start-tools-base` keeps no keep-off, as the rig test holds it.
+  the row (one case beside the M9 hooks case, one inside the Overlord scenario case). `kit-live-argv-scenario.test.ts` holds the
+  Overlord scenario's file to ccd's own composed settings file, so its key list now includes the two keep-off keys and it compares their
+  values. The rig README says so. Measured red: the plugin `true` in `kit-w3-live-overlord` reds the Overlord scenario case and the
+  live-argv case, the denial dropped from `kit-w3-overlord-live` reds the new M9 case, one case each. The base scenario
+  `ov-start-tools-base` keeps no keep-off, as the rig test holds it.
 - **F6, the stale comment.** `shared/fleetRoles.ts` said the researcher row "keeps its digest"; it changed with `pluginsOff`. The
   comment now says the row renders no `claudeMdExcludes` key and that the digest changed. Comment only.
 - **F7, the suite reads the list.** `launch-surface-plugins-off.test.ts` iterates `PLUGINS_OFF` and `SKIP_PLUGIN_MCP_ENV` instead of
@@ -189,5 +191,8 @@ Departures, by slug:
   mutants name), in this workspace only and each restored by `git checkout` or by the edit tools before the next run; the final diff
   carries no change to any of them, and `ccd/ccd` is not in it. The claim on `ccd/ccd` was refused (409), so no peer packet was owed
   for a file the branch does not change.
+- Slip: `kit-live-argv-scenario.test.ts` reads the Overlord scenario's settings file and was not among the suites run before the first
+  push (the brief's list named the launch-profile suites and the ones touched, and this one was neither). The PR's `server 4/12` shard
+  went red on it, the one case above, and the second push fixed it. Every suite that names a changed scenario file is now run.
 - The plan, `docs/superpowers/plans/2026-12-17-overlord-keep-off-follow-ups.md`, is new in this wave only to define D-9900 and
   D-9901 (the deviation-refs guard refuses a number no plan defines).

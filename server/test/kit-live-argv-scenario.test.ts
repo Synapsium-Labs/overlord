@@ -323,7 +323,11 @@ describe('Kit W3 Task 6: the Overlord\'s scenario launches ccd\'s own argv for i
     const { settings } = liveLaunch({ role: 'overlord', scenarioFile: file });
     const written = JSON.parse(scenarioOf(ROLE_SCENARIOS.overlord).launch.files.find((f) => f.path === OVERLORD_SETTINGS_FILE)!.text) as Json;
     const keys = (o: Json): string[] => Object.keys(o).filter((k) => k !== 'skipDangerousModePermissionPrompt').sort();
-    expect(keys(written)).toEqual(keys(settings).filter((k) => ['env', 'hooks', 'statusLine'].includes(k)));
+    // Since wave 394 (F5) the file carries the row's plugin keep-off too, as ccd's own composition does: the same two keys, the same values.
+    expect(keys(written)).toEqual(keys(settings).filter((k) => ['deniedMcpServers', 'enabledPlugins', 'env', 'hooks', 'statusLine'].includes(k)));
+    expect(written.enabledPlugins).toEqual(settings.enabledPlugins);
+    expect(written.deniedMcpServers).toEqual(settings.deniedMcpServers);
+    expect(Object.keys(settings.enabledPlugins as object).length, 'ccd composed a plugin keep-off').toBeGreaterThan(0);
     expect(Object.keys(written.hooks).sort()).toEqual(Object.keys(settings.hooks).sort());
     for (const ev of Object.keys(settings.hooks)) {
       expect(written.hooks[ev], ev).toHaveLength(settings.hooks[ev].length);
