@@ -40,7 +40,7 @@ describe('the in-place tool card', () => {
     vi.useFakeTimers();
     const finished = timersOf(done, true);
     const view = render(<ToolCard use={use} inPlace />);
-    expect(vi.getTimerCount()).toBeGreaterThan(finished);
+    expect(vi.getTimerCount()).toBe(finished + 1);
     view.rerender(<ToolCard use={use} result={done} inPlace />);
     expect(vi.getTimerCount()).toBe(finished);
   });
