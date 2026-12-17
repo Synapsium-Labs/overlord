@@ -115,7 +115,7 @@ describe('a row left out of the forms census is a row the mail lane never types'
 // The mail lane never clears a paste chip or a ccrc-mail fence by its shape (desktop polish wave 266): that is safe only while
 // the lane cannot draw one itself. Claude Code folds a typed read into a paste chip only above PASTE_COLLAPSE_FLOOR characters,
 // and no line the lane types opens with a fence. This pins both, so a line that grows past the floor goes red here.
-describe('no line the mail lane types can collapse into a paste chip or open a fence (desktop polish wave 266)', () => {
+describe('up to an 80-character id, no line the mail lane types can collapse into a paste chip, and none opens a fence (desktop polish wave 266)', () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const SEND_TS = readFileSync(path.join(here, '../src/inject/send.ts'), 'utf8');
   // Read from the sender's own source line (as paste-pointer-send.test.ts reads it), so send.ts gains no export.
@@ -158,7 +158,8 @@ describe('no line the mail lane types can collapse into a paste chip or open a f
   });
 
   // The known limit: at CROSSING and above, Claude Code can fold the generic nudge into a chip of the lane's own, and the in-call chip
-  // proof then submits it; a leftover one is stashed, never cleared.
+  // proof then submits it; a leftover one is stashed and given back, never cleared (pinned by the lane rig's 81-character
+  // case in `lane-draft-never-blocks.test.ts`).
   it('the generic nudge stays at or under the collapse floor up to an 80-character id, and first exceeds it at 81', () => {
     expect(renderMailNudge('a'.repeat(CROSSING - 1)).length).toBeLessThanOrEqual(FLOOR);
     expect(renderMailNudge('a'.repeat(CROSSING)).length).toBeGreaterThan(FLOOR);

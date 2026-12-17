@@ -550,8 +550,8 @@ describe('sweepMail: the gate', () => {
 
 // robust-mail-delivery spec §4 / requirements (a)-(d): the hard cases the
 // design was written to pin explicitly, exercised end to end through
-// `sweepMail` — gate, injection and (for (c)) the residue clear all in one
-// pass, the same shape a real sweep runs.
+// `sweepMail` — gate, injection and (for (c)) the stash around a chip all in
+// one pass, the same shape a real sweep runs.
 describe('sweepMail: hard cases', () => {
   it('(a) a large multi-line body is delivered via the tiny nudge — the body itself is never typed, never wraps, never verify-fails', async () => {
     // A real ~3KB, 80-line rendered envelope — the exact F7 shape ("a
@@ -590,9 +590,11 @@ describe('sweepMail: hard cases', () => {
   // (c): a session whose box holds a paste chip, idle+quiet, with a PRIOR
   // attempt on this delivery already on record. The old lane's residue is now
   // treated as a person's draft, because nothing proves who typed it: it is
-  // stashed and given back, never cleared (desktop polish wave 266). A chip
+  // stashed around the nudge, never cleared (desktop polish wave 266). A chip
   // that a person pasted is theirs, and a replay or a retry must not destroy it.
-  it('(c) a paste chip on a delivery with a prior attempt is stashed and given back, never cleared (desktop polish wave 266)', async () => {
+  // This pane is scripted, so it cannot show the give-back; the lane rig's
+  // stash-emulating pane pins that (`lane-draft-never-blocks.test.ts`).
+  it('(c) a paste chip on a delivery with a prior attempt is stashed around the nudge, never cleared (desktop polish wave 266)', async () => {
     const dirtyBox = '❯ [Pasted text #1 +212 lines]\n';
     const h = harness({ panes: [dirtyBox, emptyBox, echoedBox(NUDGE), dirtyBox] });
     const coord = store(h.home);
@@ -606,8 +608,8 @@ describe('sweepMail: hard cases', () => {
     coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id);
 
     await w.sweepMail();
-    // The chip was stashed (C-s), the nudge typed and submitted, and the chip
-    // given back: no C-u ever reached it.
+    // The chip was stashed (C-s), the nudge typed and submitted: no C-u ever
+    // reached it.
     expect(keyPresses(h.calls)).not.toContain('C-u');
     expect(keyPresses(h.calls)).toContain('C-s');
     expect(literalSends(h.calls)).toEqual([NUDGE]);

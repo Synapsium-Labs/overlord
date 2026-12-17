@@ -9284,7 +9284,9 @@ export class FleetWatcher {
         // id and first exceeds it at 81 (`mail-prompt-forms.test.ts` pins the
         // floor). Above that crossing the box can show the lane's OWN chip,
         // which the in-call chip proof (`ownPasteChip`) submits; a chip left
-        // from before is a draft, stashed and given back, never cleared. The
+        // from before is a draft, never cleared: after an `enter-ignored` park
+        // the park probe below first holds it (the box is not the nudge and has
+        // not changed), and once the box changes it is stashed and given back. The
         // body/ack instructions still live in the stored envelope, unrendered
         // here, served verbatim over `GET /api/mail/:id` for the worker to fetch.
         //

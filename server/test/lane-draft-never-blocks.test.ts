@@ -83,12 +83,12 @@ const paneRunner = (p: Pane, o: { inertStash?: boolean; other?: (args: string[])
 
 // ── the mail lane ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-const seedRecipient = (home: string): void => {
+const seedRecipient = (home: string, id: string = ID): void => {
   const reg = path.join(home, '.cc-sessions');
   mkdirSync(reg, { recursive: true });
   const fields = { wrapper: 'claude', project: 'project-a', workdir: '/w/project-a', uuid: UUID, started: '1' };
-  for (const [k, v] of Object.entries(fields)) writeFileSync(path.join(reg, `${ID}.${k}`), v);
-  writeFileSync(path.join(reg, `${ID}.hookstate.json`), JSON.stringify({
+  for (const [k, v] of Object.entries(fields)) writeFileSync(path.join(reg, `${id}.${k}`), v);
+  writeFileSync(path.join(reg, `${id}.hookstate.json`), JSON.stringify({
     v: 1, state: 'done', sessionId: UUID, pid: PID, event: null, updatedAt: Date.now() - 61_000, ask: null, subagents: [] }));
   const live = path.join(home, '.claude', 'sessions');
   mkdirSync(live, { recursive: true });
@@ -97,7 +97,8 @@ const seedRecipient = (home: string): void => {
     status: 'idle', statusUpdatedAt: Date.now() - MAIL_QUIET_MS - 1_000, version: '2.1.303' }));
 };
 
-const mailRig = async (p: Pane, o: { inertStash?: boolean } = {}) => {
+const mailRig = async (p: Pane, o: { inertStash?: boolean; id?: string } = {}) => {
+  const toId = o.id ?? ID;
   const home = mkTmp('ccrc-lane-draft-');
   mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
   const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
@@ -106,10 +107,10 @@ const mailRig = async (p: Pane, o: { inertStash?: boolean } = {}) => {
     push: { notify: async (x: PushPayload) => { sent.push(x); } } as never };
   const w = new FleetWatcher(withFakeClock(deps), new Bus(), 2000);
   await w.tick();                 // primed on an empty registry: no pane is captured
-  seedRecipient(home);
-  const mail = coord.insertMail({ fromId: 'project-a-sender', fromUuid: 'b'.repeat(36), toId: ID, runId: null,
+  seedRecipient(home, toId);
+  const mail = coord.insertMail({ fromId: 'project-a-sender', fromUuid: 'b'.repeat(36), toId, runId: null,
     kind: 'status', subject: 'wave-brief', body: 'go', artifacts: [] });
-  const d = coord.queueDelivery(mail.id, ID, 'ccrc-mail test payload');
+  const d = coord.queueDelivery(mail.id, toId, 'ccrc-mail test payload');
   const row = () => coord.db.prepare('SELECT state, attempts, lastError, lastGate, parkedAt, parkReason FROM mail_deliveries WHERE id = ?')
     .get(d.id) as { state: string; attempts: number; lastError: string | null; lastGate: string | null;
       parkedAt: number | null; parkReason: string | null };
@@ -259,6 +260,31 @@ describe("the mail lane leaves a person's paste chip and fence alone (desktop po
     expect(p.keys).not.toContain('C-u');
     expect(p.keys).not.toContain('C-s');
   });
+
+  // The known limit (review 6226 F2, the coordinator's ruling): at a recipient id of 81 or more characters the generic
+  // nudge is longer than Claude Code's 800-character paste floor, so a nudge of the lane's own that was never submitted
+  // is left as a chip. Nothing proves that chip is the lane's, so it is a draft too: stashed and given back on this
+  // delivery and on every later one, until someone sends or clears it. Never cleared, never lost.
+  it("at an id of 81 or more characters, the lane's own leftover chip is stashed and given back on every delivery", async () => {
+    const longId = `project-a-${'w'.repeat(71)}`;
+    const longNudge = renderMailNudge(longId);
+    expect(longId).toHaveLength(81);
+    expect(longNudge.length).toBeGreaterThan(800);
+    const chip = '[Pasted text #1]';
+    const p: Pane = { box: chip, stash: null, history: [], keys: [] };
+    const r = await mailRig(p, { id: longId });
+    await r.w.sweepMail();
+    expect(p.keys).toEqual(['C-s', `lit:${longNudge}`, 'Enter']);
+    expect(p.box, 'given back').toBe(chip);
+    vi.setSystemTime(NOW + MAIL_REPLAY_MS + 60_000);
+    seedRecipient(r.home, longId);
+    await r.w.sweepMail();
+    expect(p.keys).not.toContain('C-u');
+    expect(p.history).toEqual([longNudge, longNudge]);
+    expect(p.box, 'given back again: it stays until someone sends or clears it').toBe(chip);
+    expect(p.stash).toBeNull();
+    expect(r.row().state).toBe('delivered');
+  }, 60_000);
 });
 
 // ── dispatch's `/clear` ─────────────────────────────────────────────────────────────────────────────────────────────

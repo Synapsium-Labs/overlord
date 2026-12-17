@@ -1119,7 +1119,7 @@ describe('sendPrompt: a paste chip or a ccrc-mail fence is a draft like any othe
     expect((res as { draft?: string }).draft).toBe('the human’s real second line\nand a third');
   });
 
-  it('resumeIfOwn still takes priority: a stale OWN nudge is resumed (Enter only), never cleared', async () => {
+  it('resumeIfOwn still takes priority: a stale OWN nudge is resumed with Enter only, never retyped', async () => {
     const nudge = 'ccrc-mail: you have new mail. List it.';
     const { tmux, calls } = fakeTmux([boxPane([nudge]), EMPTY_BOX]);
     const res = await sendPrompt(
@@ -1196,6 +1196,22 @@ describe('sendPrompt ownStrandedClear', () => {
       { resumeIfOwn: true, ownStrandedClear: true },
     );
     expect(res).toEqual({ ok: false, error: 'draft-present', draft: 'can you also check the staging deploy' });
+    expect(sendKeysCalls(calls)).toEqual([]);
+  });
+
+  // The proof is for the `/clear` it names and nothing else. While a stranded-clear record stands the mail lane passes
+  // the proof on every send, so a person's paste chip or ```ccrc-mail fence in that box must still be a draft: the
+  // proof never opens the clear for a shape (desktop polish wave 266, review 6226 F1).
+  it.each([
+    ['a paste chip', '[Pasted text #1 +54 lines]'],
+    ['a ccrc-mail fence', '```ccrc-mail'],
+  ])('the proof never clears %s: it is a draft, refused as draft-present with nothing pressed', async (_name, box) => {
+    const { tmux, calls } = fakeTmux([`❯ ${box}\n`]);
+    const res = await sendPrompt(
+      { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE,
+      { resumeIfOwn: true, ownStrandedClear: true },
+    );
+    expect(res).toEqual({ ok: false, error: 'draft-present', draft: box });
     expect(sendKeysCalls(calls)).toEqual([]);
   });
 
