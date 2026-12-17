@@ -296,3 +296,8 @@ today, and only when `scope` is undefined, so the programme tab's held list and 
 
 - Amended on call 6043 (go with changes), before the first source edit: points 1 to 8 folded into Tasks 2 to 5 and 7,
   Global Constraints, Review Focus and Deviations found.
+- Amended on call 6187 (a fix round after the merge queue's run at ffe9d7438e): D-9883's reading had a second copy that
+  Task 2 Step 1 did not rewrite, in `pwa/browser/fleet-toggle-row.browser.test.ts` ("Instrument's desk toggle row", the
+  chooser's line on the rhythm, fine pointer at 900, 1280 and 1440). Its one assertion now reads the chooser's line
+  `--sp-2` under the `--head-h` band from the pane's top, as Task 2's own cases do; the touch reading is kept. Test only:
+  no stylesheet or product code changes.

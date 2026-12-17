@@ -215,3 +215,31 @@ Carried to the programme's closeout, unchanged this round:
   `.wi-nav .wi-step`'s gap, and the phone sticky strips' `z-index`. They had no case on main either.
 - F6: the head commit's plan edit went beyond the Deviations found section, because it swapped the deviation placeholder
   for D-9883 on two more lines. Also, the amendment commit's message names call 6043, whose text is not in the tree.
+
+## 11. Fix round 2: the merge queue's red (call 6187)
+
+The merge queue's run at ffe9d7438e failed three real-Chrome cases in a file this wave had not touched,
+`pwa/browser/fleet-toggle-row.browser.test.ts`. They are in the describe "Instrument's desk toggle row, in a real Chrome",
+in the case "the head row, the switch and New project hold one box in both modes, the chooser's line on the rhythm", under a
+fine pointer at 900, 1280 and 1440. Its assertion "the gap above the chooser is --sp-2" read the chooser from the `--row-h`
+row and got 12 against 8. Those 4 px are what D-9883 adds on purpose, so this was a second copy of the pin that Task 2 Step 1
+rewrote in this wave's own cases. The pull request's own checks do not run the browser leg, so neither the fast run nor
+this wave's gate saw it. Main had not touched those paths since the base.
+
+The fix is test only. The one assertion now reads the chooser's line `--sp-2` under the `--head-h` band, from the pane's
+top inside its border, as this file's own cases measure it: the chooser's top less the pane's top equals `--head-h` plus
+`--sp-2`. Under touch the row fills the band, so both readings are the same number, and the touch reading is kept as it was.
+No stylesheet or product code changed.
+
+| Case | Mutant | At ffe9d7438e | Red with the fix | Green after the restore |
+|---|---|---|---|---|
+| the chooser's line on the rhythm, fine pointer at 900, 1280 and 1440 | `+ var(--ins-band-inset)` dropped from the `.ins-head-row + *` margin in the Instrument sheet (main's reading) | 3 red, 11 pass: "the gap above the chooser is --sp-2: expected 12 to be close to 8" | 3 red, 11 pass (the touch cases stay green): "the chooser's line is --sp-2 under the head band from the pane's top (D-9883): expected 44 to be close to 48" | 14 of 14 pass |
+
+The mutant was made with the edit tools and restored with them; the source and design-system folders show no diff. Measured
+at the round's commit, in a real Chrome through the test slice:
+
+- The six browser files that read the Instrument list column's head row or its pane, run together: 197 of 197. They are the
+  desk toggle row file 14, `instrument-desk` 33, `instrument-group-seen` 8 (also alone: 8 of 8), `sidebar-polish` 26,
+  `item-nav` 54 and `phone-bar` 62. The search was for the head row's parts (`.ins-head-row`, `.ins-lag`, `.bucket-bar`,
+  `.ins-group-head`, `.fleet-new-project`, `.ins-toggle`) and the column's pane (`.shell-nav .fleet`).
+- This wave's own file, `console-spacing`, alone: 119 of 119, in 468 s.
