@@ -216,7 +216,7 @@ import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
-import { classifyAddFailure, planCreate, planCreateProduct, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
+import { classifyAddFailure, planCreate, planCreateProduct, productArgvOf, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
 import type { LinkingMode } from '../../shared/linking.js';
 import { classifyProjectAddFailure, planProjectAdd } from './projectAdd.js';
 import type { ProjectAddAnswer } from '../../shared/projectAdd.js';
@@ -4005,6 +4005,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     if (productPlan.kind === 'refuse') return refuseRoute(reply, productPlan.refusal.error, productPlan.refusal.extra);
     const product = productPlan.kind === 'product' ? productPlan.product : null;
     if (product !== null && (deps.coord === undefined || !productsStoreOver(deps.coord.db).exists(product))) return refuseRoute(reply, 'unknown-product');
+    // D-9887: a project is named only for one of its own repositories; `productArgvOf` decides, before any ccd run.
+    // The literal `true`: `planCreateProduct` already refused a box without `product-argv-v1` (501), so only membership is asked here.
+    if (product !== null && deps.coord !== undefined
+      && productArgvOf({ product, repositories: deps.coord.productRepositoriesOf(product) }, project, true).omitted === 'repository-not-in-product') {
+      return refuseRoute(reply, 'repository-not-in-product');
+    }
     // NAMED WORKSPACES (S5): what to do with `name`/`wrapper` is `planCreate`'s (L1, `workspaceCreate.ts`), decided
     // before any argv exists; this handler only acts on it. `plain` is today's create, below, untouched.
     const plan = planCreate(project, body, {
@@ -4347,7 +4353,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const nowS = Math.floor(Date.now() / 1000);
     // THE PRODUCTS (Projects P2, call P-a; D-9812, D-9813): each operator's project, the repository whose tag is its pool
     // (`poolOf`) and its repositories, ADDITIVE: an older `ccd-pool-sync` reads `accounts` only and ignores this key, and the
-    // newer one writes it to `$REG/product-pools`, never into the account document. A read that throws omits the key rather
+    // newer one writes it to two files of their own, `$REG/product-pools` (each project's source) and `$REG/product-repos`
+    // (each project's repositories, which says whether a project holds a session's repository), never into the account
+    // document. A read that throws omits the key rather
     // than failing the route: the account document must never be held hostage by the projects, and a fleet box with no
     // products projection places every session by its repository, as before projects.
     let products: ReturnType<typeof productPoolSources> | undefined;

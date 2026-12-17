@@ -52,7 +52,7 @@ import type { LandingJournalPort, LandingJournalSnapshot } from './landingJourna
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
 import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
-import { productOfProgramme, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
+import { productOfProgramme, productRepositoriesOf, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
 import type { ProductTrackerLink } from '../../../shared/products.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
@@ -6425,6 +6425,11 @@ export class CoordStore {
    *  it has none. */
   productOfProgramme(slug: string): number | null {
     return productOfProgramme(this.db, slug);
+  }
+
+  /** D-9887: a project's repositories, sorted; `[]` for an id the store does not hold. */
+  productRepositoriesOf(id: number): string[] {
+    return productRepositoriesOf(this.db, id);
   }
 
   /** D-8147: every stored project's linking facts in one query. */

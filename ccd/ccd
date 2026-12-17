@@ -8284,8 +8284,8 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
   # read below is today's, argument for argument. A fall-back is noted once the row's id exists, never refused.
   local lc_pps='' lc_psrc="$project" lc_pnote=''
   if (( lc_gp )); then
-    _product_pool_source "$lc_product"
-    if [[ -z "$PRODUCT_POOL_WHY" ]]; then lc_psrc="$PRODUCT_POOL_SRC"; lc_pps="$PRODUCT_POOL_STATE"
+    _product_pool_source "$lc_product" "$project"
+    if [[ -z "$PRODUCT_POOL_WHY" ]]; then lc_psrc="$PRODUCT_POOL_SRC"; lc_pps="$PRODUCT_POOL_STATE"; lc_pnote="$PRODUCT_POOL_NOTE"
     else lc_pnote="project $lc_product $PRODUCT_POOL_WHY"; fi
   fi
   local hw
@@ -8580,7 +8580,7 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
   # fail-safe direction, per session).
   (( norc )) && _reg_set "$id" rc off
   (( lc_gp )) && { _reg_set "$id" product "$lc_product" || echo "ccd: warn: could not write $REG/$id.product — $id is placed by its repository's pool, as a session with no project is" >&2; }
-  [[ -n "$lc_pnote" ]] && _product_note "$id" "$project" "$lc_pnote"
+  [[ -n "$lc_pnote" ]] && _product_note "$id" "$project" "$lc_pnote" "${lc_pps:+$lc_psrc}"
   (( lc_gc )) && { _reg_set "$id" child "$lc_child" || echo "ccd: warn: could not write $REG/$id.child — $id is NOT a child of run $lc_child and nothing will ever reclaim it as one" >&2; }
   # THE CHILD'S TEMP ROOT, MINTED AT THE CREATE ACT (temp-root cleanup spec 2026-12-02 §5.1): `~/.cc-tmp/<id>+<inc>`,
   # made here by `_ws_tmproot_mint`, and `$REG/<id>.tmpinc` written ONCE, here, its one writer, never rewritten while

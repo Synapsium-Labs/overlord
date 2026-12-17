@@ -1052,6 +1052,7 @@ _session_pool_side	C1
 _product_id_valid	C1
 _product_field_read	C1
 _product_pool_source	C1
+_product_repos_member	C1
 _product_note	C1
 _pool_ok_set	C1
 _pool_set_undecidable_why	C1

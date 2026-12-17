@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openCoordDb } from '../src/coord/db.js';
 import {
   assignProgramme, createProduct, inferProductInTx, listProducts, mergeProducts, productOfProgramme as productIdOfProgramme,
-  productPoolSources, renameProduct, setRepository, setSources, trackerRepositoryOf,
+  productPoolSources, productRepositoriesOf, renameProduct, setRepository, setSources, trackerRepositoryOf,
 } from '../src/coord/productsStore.js';
 import { mintInTx } from '../src/coord/programmeLifecycleStore.js';
 import { tx } from '../src/coord/tx.js';
@@ -206,6 +206,13 @@ describe('a project\'s pool and tracker sources (Projects P2)', () => {
       [String(a)]: { poolOf: 'repo-a', repositories: ['repo-a', 'repo-b'] },
       [String(b)]: { poolOf: null, repositories: [] },
     });
+  });
+
+  it('a project\'s repositories are read sorted, and none for an unknown id (D-9887)', () => {
+    const db = fresh();
+    const a = created(db, 'product-a', ['repo-b', 'repo-a']);
+    expect(productRepositoriesOf(db, a)).toEqual(['repo-a', 'repo-b']);
+    expect(productRepositoriesOf(db, a + 100)).toEqual([]);
   });
 
   it('a programme\'s project and its tracker repository; none for a programme with no project', () => {

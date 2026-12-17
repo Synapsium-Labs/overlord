@@ -42,6 +42,7 @@ import { capWaitOf } from './admissionWake.js';
 import type { AdvanceRefusal } from './advance.js';
 import { CAP_ADAPTIVE_LANE, CAP_COUNTS_WORKING_LANE } from '../../../shared/lane-arm.js';
 import { capNowOf, ceilingOf } from './caps.js';
+import { productArgvOf } from '../workspaceCreate.js';
 import type { CapSignal, CoordCapNow } from '../../../shared/runCap.js';
 import type { HostMachineReading } from '../../../shared/pressure.js';
 
@@ -730,9 +731,12 @@ async function spawnFresh(
   // session's registry and places by. Sent only to a box that advertises `product-argv-v1` (an older ccd refuses the leading
   // flag and would stop the dispatch); a withheld project is journalled, never a stop: the session is then placed by its
   // repository's pool, as every session was before projects. A programme with no project sends nothing and journals nothing.
+  // D-9887: the project is passed only when it holds the run's repository; `productArgvOf` decides, this only reads and acts.
   const productOf = coord.productOfProgramme(run.program);
-  const product = productOf !== null && capSupported(deps.fleetState, PRODUCT_ARGV_CAP) ? productOf : null;
-  if (productOf !== null && product === null) coord.recordRunEvent(run.id, 'coordinator', 'product-omitted:no-product-argv-cap');
+  const { product, omitted } = productArgvOf(
+    productOf === null ? null : { product: productOf, repositories: coord.productRepositoriesOf(productOf) },
+    run.project, capSupported(deps.fleetState, PRODUCT_ARGV_CAP));
+  if (omitted !== null) coord.recordRunEvent(run.id, 'coordinator', `product-omitted:${omitted}`);
   // `wsAddWorker`, not `wsAdd`: the one call site that knows the spawn is a dispatched program worker, so it
   // declares `--no-rc` at creation (the 2026-08-13 ruling) and WHO (D-410's remedy): the same `dispatchDec` the hold
   // spends, so the journal's `create` row and the `hold` row that follows read as one act by one lane. `null` (an

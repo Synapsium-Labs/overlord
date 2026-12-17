@@ -29,7 +29,7 @@ import {
 } from './inboundPolicy.js';
 import { LINEAR_VIA_FLEET_MAX_ITEMS } from './journal.js';
 import { statusOfType } from './ops.js';
-import { textFactOfTeam, textRefusalOf, uuidOf } from './planSyncPolicy.js';
+import { textFactsOfTeam, textRefusalOf, uuidOf } from './planSyncPolicy.js';
 import { PLAN_SYNC_BACKOFF_MS, slotsOf, type SlotInfo } from './planSync.js';
 import type { DriftPassDeps } from './driftPass.js';
 import type { LinearStoreRead } from './store.js';
@@ -341,8 +341,8 @@ export class InboundLane {
    *  that refused it, or null. */
   private textRefusal(row: InboundRow, project: string | null): string | null {
     const { coord, planSync } = this.deps;
-    const fact = textFactOfTeam(project === null ? null : coord.linkingOf(project), row.teamKey);
-    return textRefusalOf([row.reason ?? ''], [fact], planSync.privateKeys());
+    const facts = textFactsOfTeam(project === null ? null : coord.linkingOf(project), row.teamKey);   // D-9886: every team key that speaks
+    return textRefusalOf([row.reason ?? ''], facts, planSync.privateKeys());
   }
 
   /** A refused close write, as `inboundActVerdict` rules. A retry word holds the workspace on the plan sync's failure-hold

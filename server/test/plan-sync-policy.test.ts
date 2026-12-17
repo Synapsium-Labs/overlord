@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { BindingRow, CheckpointRow, EpicRow, StoredPlan, TicketRow } from '../src/coord/planStore.js';
 import {
   adoptionVerdict, deferralOf, deferralUntil, deferralUsesBackoff, dispatchWaitVerdict, probeEpisodeText, probeRecheckDue, directoryMissed, directoryWaitVerdict, DIRECTORY_EPISODE_REFILLS, issueReadVerdict, nextDirectoryStreak, probeWaitsVerdict, plannedFingerprint, withoutPutBack, putBackTicketsOf, fitProjectName, initiativeDescription, LINEAR_PROJECT_NAME_MAX_CHARS, planSyncSteps,
-  linearFailureClass, requeueVerdict, requestIdOf, uuidOf, linkMarkOf, withLinkMark, textFactsOf, textRefusalOf, textFactOfTeam, type AdoptionKind, type DeferCause, type Deferral, type AdoptionNode, type ProgrammeSnapshot, type SyncSnapshot, type SyncStep,
+  linearFailureClass, requeueVerdict, requestIdOf, uuidOf, linkMarkOf, withLinkMark, textFactsOf, textRefusalOf, textFactsOfTeam, textVerdictOf, type AdoptionKind, type DeferCause, type Deferral, type AdoptionNode, type ProgrammeSnapshot, type SyncSnapshot, type SyncStep,
 } from '../src/linear/planSyncPolicy.js';
 import { givenUpReason, givenUpWord, inboundActVerdict, inboundHeld, keyWaitMail } from '../src/linear/inboundPolicy.js';
 import { LINEAR_INITIATIVE_STATUSES } from '../src/linear/hierarchyOps.js';
@@ -828,10 +828,10 @@ describe('textRefusalOf and textFactsOf (review 2457 F3)', () => {
   it("a ticket's, an epic's, a checkpoint's and an initiative's facts are those of their own projects", () => {
     const s = snap({ mode: 'public', teamKey: 'KEY', cps: [cp()], tickets: [tk()] });
     const fact = { teamKey: 'KEY', mode: 'public' };
-    expect(textFactsOf(s, bind({ localKind: 'ticket', localId: 1 }))).toEqual([expect.objectContaining(fact)]);
-    expect(textFactsOf(s, bind({ localKind: 'epic', localId: 1 }))).toEqual([expect.objectContaining(fact)]);
-    expect(textFactsOf(s, bind({ localKind: 'checkpoint', localId: 1 }))).toEqual([expect.objectContaining(fact)]);
-    expect(textFactsOf(s, bind({ localKind: 'programme', localId: 1 }))).toEqual([expect.objectContaining(fact)]);
+    expect(textFactsOf(s, bind({ localKind: 'ticket', localId: 1, teamKey: 'KEY' }))).toEqual([expect.objectContaining(fact)]);
+    expect(textFactsOf(s, bind({ localKind: 'epic', localId: 1, teamKey: 'KEY' }))).toEqual([expect.objectContaining(fact)]);
+    expect(textFactsOf(s, bind({ localKind: 'checkpoint', localId: 1, teamKey: 'KEY' }))).toEqual([expect.objectContaining(fact)]);
+    expect(textFactsOf(s, bind({ localKind: 'programme', localId: 1, teamKey: 'KEY' }))).toEqual([expect.objectContaining(fact)]);
   });
 
   it('an object the plan does not hold is judged unknown, public, with the binding\'s own team', () => {
@@ -841,17 +841,69 @@ describe('textRefusalOf and textFactsOf (review 2457 F3)', () => {
 
   it('a project the snapshot does not describe is judged unknown, public, with the binding\'s own team (review 2874 A5)', () => {
     const s = { ...snap({ mode: 'private', tickets: [tk()] }), projects: [] };
-    expect(textFactsOf(s, bind({ localKind: 'ticket', localId: 1, teamKey: 'BBB' }))).toEqual([textFactOfTeam(null, 'BBB')]);
+    expect(textFactsOf(s, bind({ localKind: 'ticket', localId: 1, teamKey: 'BBB' }))).toEqual(textFactsOfTeam(null, 'BBB'));
     expect(textFactsOf(s, bind({ localKind: 'ticket', localId: 1, teamKey: 'BBB' }))).toEqual([{ teamKey: 'BBB', mode: 'unknown' }]);
   });
 });
 
-describe('textFactOfTeam (review 2834 F1)', () => {
-  it('an owner reading stands as it is; no owner is the issue\'s own team, unknown (public)', () => {
-    expect(textFactOfTeam({ teamKey: 'AAA', mode: 'private' }, 'ZZZ')).toEqual({ teamKey: 'AAA', mode: 'private' });
-    expect(textFactOfTeam(null, 'CCC')).toEqual({ teamKey: 'CCC', mode: 'unknown' });
-    expect(textFactOfTeam(null, null)).toEqual({ teamKey: null, mode: 'unknown' });
-    expect(textRefusalOf(['dup of CCC-77'], [textFactOfTeam(null, 'CCC')], [])).toBe('tracker id');
+describe('textFactsOfTeam (D-9886)', () => {
+  it('the owner and the issue\'s own team both speak, each with the owner\'s mode; one team speaks once', () => {
+    expect(textFactsOfTeam({ teamKey: 'AAA', mode: 'public' }, 'BBB')).toEqual([{ teamKey: 'AAA', mode: 'public' }, { teamKey: 'BBB', mode: 'public' }]);
+    expect(textFactsOfTeam({ teamKey: 'AAA', mode: 'public' }, 'aaa')).toEqual([{ teamKey: 'AAA', mode: 'public' }]);
+    expect(textFactsOfTeam({ teamKey: 'AAA', mode: 'public' }, null)).toEqual([{ teamKey: 'AAA', mode: 'public' }]);
+    expect(textFactsOfTeam(null, 'CCC')).toEqual([{ teamKey: 'CCC', mode: 'unknown' }]);
+    expect(textFactsOfTeam(null, null)).toEqual([{ teamKey: null, mode: 'unknown' }]);
+    expect(textFactsOfTeam({ teamKey: 'AAA', mode: 'private' }, 'BBB')).toEqual([{ teamKey: 'AAA', mode: 'private' }, { teamKey: 'BBB', mode: 'private' }]);
+  });
+
+  it('a public project refuses a text naming the issue\'s own team id; a private one never', () => {
+    expect(textRefusalOf(['dup of BBB-7'], textFactsOfTeam({ teamKey: 'AAA', mode: 'public' }, 'BBB'), [])).toBe('tracker id');
+    expect(textRefusalOf(['dup of BBB-7'], textFactsOfTeam({ teamKey: 'AAA', mode: 'private' }, 'BBB'), [])).toBeNull();
+    expect(textRefusalOf(['dup of CCC-77'], textFactsOfTeam(null, 'CCC'), [])).toBe('tracker id');
+  });
+
+  it('textVerdictOf answers the first refusal in fact order, with its ids, else ok', () => {
+    const facts = textFactsOfTeam({ teamKey: 'AAA', mode: 'public' }, 'BBB');
+    expect(textVerdictOf(['see BBB-7'], facts, [])).toMatchObject({ ok: false, word: 'linear-text-public', class: 'tracker id', ids: ['BBB-7'] });
+    expect(textVerdictOf(['nothing here'], facts, [])).toEqual({ ok: true });
+  });
+
+  it('textFactsOf adds the binding\'s own team to a public project\'s fact', () => {
+    const s = snap({ mode: 'public', teamKey: 'KEY', tickets: [tk()] });
+    const facts = textFactsOf(s, bind({ localKind: 'ticket', localId: 1, teamKey: 'BBB' }));
+    expect(facts).toContainEqual({ teamKey: 'BBB', mode: 'public' });
+    expect(textRefusalOf(['see BBB-1'], facts, [])).toBe('tracker id');
+  });
+});
+
+describe('planSyncSteps judges a bound issue against the team the binding holds (D-9886)', () => {
+  const heldIn = (teamKey: string): BindingRow => bind({ localKind: 'ticket', localId: 1, identifier: `${teamKey}-1`, teamKey });
+  const noteOf = (body: string): NonNullable<SyncSnapshot['ticketNotes']> => ({ 1: [{ id: 5, body }] });
+
+  it('a ticket whose body names the held team\'s id is skipped text-public', () => {
+    const s = snapBound({ mode: 'public', tickets: [tk({ body: 'blocked by BBB-1' })] }, [heldIn('BBB')]);
+    const steps = planSyncSteps(s).steps;
+    expect(steps.find((x) => x.kind === 'skip' && x.local.kind === 'ticket')).toMatchObject({ why: 'text-public' });
+    expect(ops(steps)).not.toContain('update:issueUpdate');
+  });
+
+  it('a review note naming the held team\'s id is not sent', () => {
+    const s = { ...snapBound({ mode: 'public', tickets: [tk()] }, [heldIn('BBB')]), ticketNotes: noteOf('Review round 5 saw BBB-1.') };
+    const steps = planSyncSteps(s).steps;
+    expect(ops(steps)).toContain('update:issueUpdate');
+    expect(ops(steps)).not.toContain('note:issueComment');
+  });
+
+  it('an epic held in another team whose text names that team\'s id is skipped text-public', () => {
+    const s = snap({ mode: 'public', epic: { summary: 'tracks BBB-1' }, bindings: [bind({ localKind: 'epic', localId: 1, teamKey: 'BBB' })] });
+    const skip = planSyncSteps(s).steps.find((x) => x.kind === 'skip' && x.local.kind === 'epic');
+    expect(skip).toMatchObject({ why: 'text-public' });
+  });
+
+  it('a checkpoint held in another team whose text names that team\'s id is skipped text-public', () => {
+    const s = snapBound({ mode: 'public', cps: [cp({ title: 'proves BBB-1' })] }, [bind({ localKind: 'checkpoint', localId: 1, teamKey: 'BBB' })]);
+    const skip = planSyncSteps(s).steps.find((x) => x.kind === 'skip' && x.local.kind === 'checkpoint');
+    expect(skip).toMatchObject({ why: 'text-public' });
   });
 });
 

@@ -107,6 +107,22 @@ export function planCreateProduct(body: { product?: unknown }, capOk: boolean): 
   return { kind: 'product', product: p };
 }
 
+/** Why a session's project is not passed to ccd (D-9887): the project does not hold the repository, or the box lacks the token. */
+export type ProductOmitted = 'repository-not-in-product' | 'no-product-argv-cap';
+
+/** The one decision of whether a session's project rides `--product` (D-9887), shared by the dispatch and the console create:
+ *  a project is passed only for one of its own repositories (exact match), and then only to a box that advertises the token.
+ *  `read` is null for a session with no project (nothing sent, nothing journalled). Membership is judged before the cap, so
+ *  a repository outside the project is never sent whatever the box says. */
+export function productArgvOf(
+  read: { product: number; repositories: readonly string[] } | null, repository: string, capOk: boolean,
+): { product: number | null; omitted: ProductOmitted | null } {
+  if (read === null) return { product: null, omitted: null };
+  if (!read.repositories.includes(repository)) return { product: null, omitted: 'repository-not-in-product' };
+  if (!capOk) return { product: null, omitted: 'no-product-argv-cap' };
+  return { product: read.product, omitted: null };
+}
+
 /** What ccd's refusal of a named create means, in the words the route answers with. */
 export type AddFailure =
   | { kind: 'slug-taken' }
