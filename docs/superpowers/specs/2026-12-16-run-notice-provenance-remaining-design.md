@@ -1,18 +1,18 @@
 # Run notice provenance, the remaining notices
 
-**Spec** · 2026-12-16 · Status: For independent design review (second round), then approval · Owner: Desktop Polish · Related: [Run notice provenance, second slice](2026-12-15-run-notice-provenance-design.md) (the first half, approved for build 2026-12-16); [Admission wake notice provenance](2026-12-13-admission-wake-provenance-design.md) (the pilot, landed as Task 6n); [completion plan, Task 6g](../plans/2026-11-23-desktop-polish-completion.md#task-6g-add-the-separate-programme-mail-panel-programme-screen-mail-panel)
+**Spec** · 2026-12-16 · Status: For independent design review (third round), then approval · Owner: Desktop Polish · Related: [Run notice provenance, second slice](2026-12-15-run-notice-provenance-design.md) (the first half, approved for build 2026-12-16); [Admission wake notice provenance](2026-12-13-admission-wake-provenance-design.md) (the pilot, landed as Task 6n); [completion plan, Task 6g](../plans/2026-11-23-desktop-polish-completion.md#task-6g-add-the-separate-programme-mail-panel-programme-screen-mail-panel)
 
 ## In short
 
 This design binds the run notices that the first half left out: fifteen notices from thirteen producers. None of them writes an observation row today, and most send in states no observation arm admits. So this half adds no observation rows. Inside the transaction that inserts the mail, it re-reads the bound run and checks the recipient against it. It then records the run's newest transition row, which shows the state the run was in when the mail was sent. That row becomes the evidence's anchor. No reader of run events changes, and no existing dedupe changes.
 
-A recipient that changed is handled two ways. Three producers that try again on their next pass hold the notice: the close refused ask, where a reclaim can really change the recipient, the review kept ask, and the landing sweep. Every other producer sends as it does today, with no evidence. The flow step stays out. The Programme Mail read plan stays parked until both halves have landed.
+A recipient that changed is handled two ways. Two producers that try again on their next pass hold the notice: the review kept ask and the landing sweep. Every other producer sends as it does today, with no evidence. That now includes the close refused ask, which held in the second draft: call 5940 moves it, and only it, from a hold to `send-unbound`. The flow step stays out. The Programme Mail read plan stays parked until both halves have landed.
 
 ## 1. Where this half starts
 
 On 2026-12-16 the operator approved the first half for build (item 1269): "Approve this design for build; the remaining notices follow in their own design". This is that design. The first half adds a notice column to the pilot's evidence table, one store writer, one transaction helper, the `recipient-changed` word and a recipient check on the `active` and `episode` observation arms. Wave 254 is building it. This half reuses all of it and adds nothing beside it. Where it needs more, section 4 states the change to the first half's helper or vocabulary. It also states two changes this half makes in its own producers.
 
-An independent review of the first half's first draft measured these producers. Its findings were re-measured on main at `b9ec0ed384`, and everything below cites that main, by function name. Review 6156 read the first draft of this design; this version answers it.
+An independent review of the first half's first draft measured these producers. Its findings were re-measured on main at `b9ec0ed384`, and everything below cites that main, by function name. Review 6156 read the first draft of this design, and review 6163 read the second; this version answers both. The citations this version adds were checked on main at `827658816c`.
 
 ## 2. The producers
 
@@ -65,14 +65,15 @@ The anchor proves the run's state when the transaction ran, and nothing more. It
 
 **Two anchor kinds, and a reader rule.** For the first half's notices the anchor is a new observation row, unique to the notice and written about the event the notice reports. For this half's notices it is the newest transition, shared by every mail sent while the run stayed in that state. One table in the coordination policy gives each notice word its anchor kind. A reader looks a mail's word up in that table first. An observation anchor may be read as the notice's event. A transition anchor places the mail on the run's timeline only, and is never read as the notice's cause.
 
-**No transition row, no anchor.** A run that has no transition row has no anchor. `openRun` writes no `run_events` row, and no move leads back to `planned`, so every run at `planned` has none. A run built by `CoordStore.reconstruct`, which only tests call, has none either: it inserts runs at `working`, `done` or `failed` without a row. The helper then answers `no-witness` and sends the mail with no evidence. This holds in both refusal modes. Two producers can meet it:
+**No transition row, no anchor.** A run that has no transition row has no anchor. `openRun` writes no `run_events` row, and no move leads back to `planned`, so every run at `planned` has none. A run built by `CoordStore.reconstruct`, which only tests call, has none either: it inserts runs at `working`, `done` or `failed` without a row. The helper then answers `no-witness` and sends the mail with no evidence. This holds in both refusal modes. Four producers can meet it:
 
-- The end request ask, because its decider refuses only terminal runs.
+- The end request ask, because its decider (`endRequestDecide`, `endRequest.ts`) refuses only terminal runs.
+- The end request's withdraw and decline doors. The run's own moves settle an ask only when the run leaves `planned` or ends (`settleEndRequests`, `store.ts`), so an ask raised on a `planned` run can still be open while the run is there. A withdraw or decline of that item binds the item's run, which is still at `planned`.
 - `dequeued:#` for a wave N+1 run still at `planned`. The sweep's survivor is the highest-id open sibling, and wave N+1's run is opened at `planned` before wave N closes.
 
 `merged:#` cannot meet it, because it mails only a run at `merging`.
 
-**The check.** Inside the sending transaction, the helper reads the bound run once: its state, programme, `claimedBy`, `sessionId` and newest transition id. If the run is gone, or its programme differs from the expected one, the reason is `run-gone`. When the recipient is a column of the run, it also compares the expected recipient with that column, and a difference is `recipient-changed`. Each producer's expected programme and recipient come from a read made before the transaction (section 5). Where a producer holds no programme apart from the run it binds, it passes none, and the compare checks only that the run exists. Comparing a run's programme with itself would prove nothing. `claimedBy` has several writers: the programme hand-over, a release and a reclaim. A close does not clear it. The helper checks no state. Each producer's own guards have already decided to send, and this half changes none of them. So every producer still sends in every state it sends in today, including on terminal runs. D-3584 is not touched, because no row is written to `run_events`.
+**The check.** Inside the sending transaction, the helper reads the bound run once: its state, programme, `claimedBy`, `sessionId` and newest transition id. If the run is gone, or its programme differs from the expected one, the reason is `run-gone`. When the recipient is a column of the run, it also compares the expected recipient with that column, and a difference is `recipient-changed`. Each producer's expected recipient comes from a read made before the transaction (section 5). A producer passes an expected programme only when it reads it from a source other than the run row the helper then reads. Only the two end request answers do: their expected programme is the item's own programme, from the `operator_items` row. Every other producer passes none, because its programme would come from the bound run itself, and comparing a run's programme with itself would prove nothing. With no expected programme, the compare checks only that the run exists. `claimedBy` has several writers: the programme hand-over, a release and a reclaim. A close does not clear it. The helper checks no state. Each producer's own guards have already decided to send, and this half changes none of them. So every producer still sends in every state it sends in today, including on terminal runs. D-3584 is not touched, because no row is written to `run_events`.
 
 **Two refusal modes.** The caller names one:
 
@@ -110,7 +111,7 @@ A duplicate stops at step 1 and writes nothing. A hold stops at step 2 and write
 **What this half changes in its own producers.**
 
 7. **The landing decider reads the mail's answer.** Today `sweepLanding`'s `deliver` step calls `queueSystemMail`, ignores the answer, then pushes the feed record and always sets the latch. The decision moves to `landingVerdict` (`landing.ts`), which owns every landing decision. The mail is sent first, as its own step, and its answer becomes a fact. On a hold the verdict ends without the feed record and without the latch, so the next sweep reads everything again. On a sent or unbound answer it goes on to the record and the latch, as today. The sweep only carries the answer into the facts. A held `dequeued:#` therefore writes no feed record. Today its record's "told" proof is the mail, so without this change it would be pushed again on every pass.
-8. **The two item callbacks that hold throw.** `raiseItemWithMail` commits whatever its callback returns, and rolls back only on a throw. So in `routeReviewReleases` and `routeRefusals`, a held answer is thrown as one typed error, defined beside the unbound reasons. The item and the mail roll back. Each lane's existing per-raise catch logs it. No route sees it, and no route word is added.
+8. **The item callback that holds throws.** `raiseItemWithMail` commits whatever its callback returns, and rolls back only on a throw. So in `routeReviewReleases`, a held answer is thrown as one typed error, defined beside the unbound reasons. The item and the mail roll back. The lane's existing per-raise catch logs it. No route sees it, and no route word is added.
 
 **The census.** The store writer still has one caller, the helper. The helper's callers grow by `queueSystemMail`, `queueRunlessNoticeTx` and the item callbacks in `endRequest.ts`, `reviewRelease.ts`, `runCloseRefusals.ts` and `ledgersRoutes.ts`. The single-definition census records this widening and lists every caller.
 
@@ -122,23 +123,25 @@ A duplicate stops at step 1 and writes nothing. A hold stops at step 2 and write
 
 **What each notice binds.**
 
-| Notice | Bound run | Expected programme from | Recipient source |
+An expected programme read from the bound run itself is not passed (section 4), so the programme column names "none" for every producer but the two end request answers, and says where the programme would have come from.
+
+| Notice | Bound run | Expected programme | Recipient source |
 |---|---|---|---|
-| Wave brief | the dispatched run | the run row `dispatchRun` read before its commit | `sessionId`, which the dispatch commit wrote |
-| Work-close refusal | the run | the run row read before `await verifyDone` | `sessionId`, read before `await verifyDone` |
-| Review-close refusal | the review run | the review run row read before `await verifyReviewDone` | the review run's `sessionId`, read then |
-| Advance refusal | the run | the run row read before `await verifyDone` | `sessionId`, read then |
-| Dispatch abandoned | the abandoned run | the run row the abandon's close read | `claimedBy`, which the abandon compared inside its close |
-| `merged:#` | the open sibling run the sweep found | that sibling row, read earlier in the sweep | `claimedBy`, through `readCoordinatorOfRun` |
+| Wave brief | the dispatched run | none: it would be the run row `dispatchRun` read | `sessionId`, which the dispatch commit wrote |
+| Work-close refusal | the run | none: it would be the run row read before `await verifyDone` | `sessionId`, read before `await verifyDone` |
+| Review-close refusal | the review run | none: it would be the review run row | the review run's `sessionId`, read before `await verifyReviewDone` |
+| Advance refusal | the run | none: it would be the run row | `sessionId`, read before `await verifyDone` |
+| Dispatch abandoned | the abandoned run | none: it would be the run row | `claimedBy`, which the abandon compared inside its close |
+| `merged:#` | the open sibling run the sweep found | none: it would be that sibling row | `claimedBy`, through `readCoordinatorOfRun` |
 | `dequeued:#` | as above, in any state but terminal | as above | as above |
 | Stale child reclaimed | the run the child's marker names | none: the request carries only the session and run ids | that run's `claimedBy`, read just before the send |
 | Landing withdrawn | the withdrawn entry's run | none: the run is read inside the same transaction | `claimedBy`, decided inside the authority transaction |
 | Landing held | each dependant entry's own run | none, as above | that run's `claimedBy`, as above |
-| End request ask | the item's run | the run row `endRequestRun` read first | `claimedBy`, read synchronously before the item transaction |
-| Review kept ask | the reviewed run, which the item names | the reviewed run row, read synchronously before the raise | the reviewed run's coordinator, through `readCoordinatorOfRun`, read then |
-| Close refused ask | the refused run, which the item names | the run the close lane measured | the claimant the close lane measured before its awaits |
-| End request withdrawn | the item's run | the item's own programme | the asker: the item's `raisedBy`, read by `ownedItem` before the transaction. Not a run column, so it is not compared |
-| End request declined | the item's run | the item's own programme | the asker: the moved item's `raisedBy`. Not a run column, so it is not compared |
+| End request ask | the item's run | none: it would be the run row `endRequestRun` read | `claimedBy`, read synchronously before the item transaction |
+| Review kept ask | the reviewed run, which the item names | none: it would be the reviewed run row | the reviewed run's coordinator, through `readCoordinatorOfRun`, read synchronously before the raise |
+| Close refused ask | the refused run, which the item names | none: it would be the run the close lane measured | the claimant the close lane measured before its awaits |
+| End request withdrawn | the item's run | the item's own programme, from its `operator_items` row | the asker: the item's `raisedBy`, read by `ownedItem` before the transaction. Not a run column, so it is not compared |
+| End request declined | the item's run | the item's own programme, as above | the asker: the moved item's `raisedBy`. Not a run column, so it is not compared |
 
 **What a mismatch does.**
 
@@ -156,11 +159,9 @@ A duplicate stops at step 1 and writes nothing. A hold stops at step 2 and write
 | Landing held | `send-unbound` | as above; a dependant with no run binds nothing | the dependant run's newest transition |
 | End request ask | `send-unbound` | The item and the mail are kept as today, with no evidence, and the mismatch is logged. Cannot fire | newest transition; `no-witness` at `planned` |
 | Review kept ask | `hold` | Rolls back: the callback throws the held answer (change 8). `raiseItemWithMail`'s transaction rolls the item and the mail back. The lane's per-raise catch logs "raised again next pass". Its next pass plans the raise again, because no item for that review run exists. Cannot fire on main, because the coordinator is read synchronously before the raise, so the hold is a guard | the reviewed run's newest transition |
-| Close refused ask | `hold` | Can fire, see below. Rolls back: the callback throws the held answer (change 8). `raiseItemWithMail`'s transaction rolls the item and the mail back. The throw also skips the `tellRefusal` fallback and the anchor write. The lane's per-run catch logs "asked again next pass". The next pass measures the new claimant and raises to it | newest transition |
-| End request withdrawn | `send-unbound` | The move and the mail are kept as today, with no evidence, and the mismatch is logged. Only the programme is compared, so the one reason that can arise is `run-gone`. Cannot fire: the item's programme and the run's never change | newest transition |
-| End request declined | `send-unbound` | as above | newest transition |
-
-**The close refused hold can fire.** The close lane measures each programme's claimant before its awaits, then routes the refusals inside the coordination serialiser, using that snapshot. A reclaim on the same serialiser can rewrite `claimedBy` between the two. Today the tell-and-hold route then raises the item and mails the stale claimant. Under this design the helper sees the new `claimedBy` and holds. No item, no mail and no anchor are written, and the next pass raises again to the new claimant. This is a behaviour change, and an intended one: the notice reaches the coordinator who can act on it.
+| Close refused ask | `send-unbound` | The item and the mail are kept as today, with no evidence, and the mismatch is logged. The recipient is the claimant the close lane measured before its awaits, so a mismatch is not ruled out. The notice still reaches that claimant, as it does today | newest transition |
+| End request withdrawn | `send-unbound` | The move and the mail are kept as today, with no evidence, and the mismatch is logged. Only the programme is compared, so the one reason that can arise is `run-gone`. Cannot fire: the item's programme and the run's never change | newest transition; `no-witness` at `planned` |
+| End request declined | `send-unbound` | as above | newest transition; `no-witness` at `planned` |
 
 **Why the end request notices send unbound.** A hold there would have to throw out of the item's transaction. `endRequestRun` has no catch, and its outcome has no member for a hold. The withdraw and decline doors map only a refused move. So a hold would need a new typed error, catches at three routes, and a new route word. None of the three can fire, so the coordinator ruled (call 5931) that they send unbound and that no route word is added. The operator may overturn that ruling (decision 4).
 
@@ -183,7 +184,7 @@ The two item moves need a word. The asker may be a review run's worker, which is
 | Landing withdrawn and held | any | a mail with the same subject, ever; the subject hashes the journal record | inside the transaction |
 | End request ask | any but terminal | the item deciders: already asked, recently asked | before the item transaction, synchronously |
 | Review kept ask | the reviewed run open | one item per review run | before the raise |
-| Close refused ask | the runs the close lane refused | the run-close anchor, written after the item and its mail, so a failed or held raise is tried again; an open item whose doors have changed is raised again | before the raise |
+| Close refused ask | the runs the close lane refused | the run-close anchor, written after the item and its mail, so a failed raise is tried again; an open item whose doors have changed is raised again | before the raise |
 | End request withdrawn and declined | any | the item's state machine | inside the move |
 
 "Inside the transaction" for `queueSystemMail` is this design's one move: today its outstanding-mail read runs just before its transaction (section 4). None of these states is checked by the helper. The table records what the proof must show still sends.
@@ -202,7 +203,7 @@ The recommendation is to amend the read plan's rule when it is rewritten. The ev
 
 This half does not set the mail's run field. Setting it would cost these eight notices three things:
 
-- **A close would cancel them.** A run's close cancels its outstanding deliveries. That is harmless for the end request ask, whose item settles with its run. It is a real loss for the review kept and close refused asks, whose items do not settle when the run ends. It is also a real loss for the landing notices and the two end request answers, when the run closes before the coordinator reads them. It is moot for a stale child notice sent after its run closed.
+- **A close would cancel them.** A run's close cancels its outstanding deliveries. That is harmless for the three asks. Every move that ends a run, or takes it out of `planned`, runs `settleEndRequests` (`store.ts`) in the move's own transaction. That settles each open item of the run that carries an action (`openActionItemsOf`, `ledgersStore.ts`, keeps only items whose `action` is set). The end request ask, the review kept ask and the close refused ask each carry an action and name the run, so each item settles when its run ends. It is a real loss for four notices: the two landing door notices and the two end request answers, when the run closes before the coordinator reads them. It is moot for a stale child notice sent after its run closed.
 - **The envelope would change.** Each mail would gain the run, programme and wave lines that a mail with a run carries.
 - **The dedupe would change.** `queueSystemMail`'s dedupe key includes the run, so the stale child notice would dedupe per run instead of across runs. `queueRunlessNoticeTx` dedupes on a null run, so the landing notices would need their dedupe rewritten. The asks and the two answers insert with no dedupe of their own, so they are not affected.
 
@@ -215,8 +216,7 @@ This half does not set the mail's run field. Setting it would cost these eight n
 | The anchor is the newest move | After two moves of the run, the evidence names the second transition row, not an observation row written after it, such as the abandon's journal row. |
 | Moved after the decision | A work-close refusal on a `dispatched` run whose brief is taken during `await verifyDone`: the mail sends, and the evidence names the move into `working`. |
 | Review-close anchor | A review-close refusal's evidence names the review run and that run's own newest transition, never the reviewed run's. |
-| No witness, through real producers | `dequeued:#` driven through the sweep for a wave N+1 survivor at `planned`, and the end request ask on a `planned` run. Each mail sends as today, there is no evidence, and the answer is `no-witness`, in its producer's mode. |
-| Close refused, real mismatch | A real reclaim runs between the close lane's measure and its route. No item, no mail, no evidence and no run-close anchor are kept, and the lane logs. The next pass raises one item and mails the new claimant once. |
+| No witness, through real producers | `dequeued:#` driven through the sweep for a wave N+1 survivor at `planned`, and the end request ask on a `planned` run. Then the two end request answers: a run opened at `planned` with its session bound, whose worker raises an end request through the route. The coordinator withdraws it through its withdraw door, which mails the asker. A second request on another `planned` run, raised by its coordinator so the item is not held, is declined through the operator's decline door, which mails its asker. Each mail sends as today, there is no evidence, and the answer is `no-witness`, in its producer's mode. |
 | Landing sweep, hold | The sweep itself, with the store read wrapped to report another claimant. For `merged:#` and for `dequeued:#`: no mail, no evidence, no feed record and no latch. The next sweep, unwrapped, mails once and, for `dequeued:#`, records once. |
 | Review kept, hold | The lane itself, with the store read wrapped to report another coordinator. No item, no mail and no evidence, and the lane logs. The next pass raises one item and mails once. |
 | Changed recipient, `send-unbound` | For each `send-unbound` producer, through the producer, with the read wrapped where no real path changes it: mail and delivery exactly as today, with no evidence. The answer says sent and unbound with its reason, and the producer logs it. The landing door notices still answer `queued: true`, so the authority write completes. The item moves can only give `run-gone`. No route answers a new word. |
@@ -225,20 +225,23 @@ This half does not set the mail's run field. Setting it would cost these eight n
 | Nothing binds without a run | A `dequeued:#` feed record with no open run or no claimant, a landing entry with no run, an item with no run, and the flow step: no evidence. |
 | Readers unchanged | The `run_events` row count is the same after each send as before. `childStaleActivity`, `idleNudgeOpenRunOf`'s newest event time and the programme story answer exactly as they did. |
 | Fault | A throwing helper read, evidence insert and later write, injected through a wrapped port. Nothing from the transaction survives. Lanes send once on the next pass. Routes answer an error with nothing kept. One-shot producers log and do not resend, exactly as they do today for a failed mail insert. For the landing doors, the failure comes after the journal append, so it fences the landing line, and replay never re-queues notices. That is what a failed notice insert does today. The new read and the evidence insert are two more statements that can fail this way. So "no new way to fail" holds for a refusal only, not for a fault. |
-| Census | One writer of the evidence table, one helper, and the helper's callers exactly as listed in section 4. A deletion-sensitive test for each recipient compare, each programme compare, each binding, change 7's hold end, and change 8's two throws. |
+| Census | One writer of the evidence table, one helper, and the helper's callers exactly as listed in section 4. A deletion-sensitive test for each recipient compare, the programme compare of each of the two end request answers, each binding, change 7's hold end, and change 8's throw. |
 | Flow step | Unchanged: no evidence, and the boundary test passes untouched. |
 
 Independent design review before build, and an exact-head review before landing. Test success does not establish installation or reader acceptance.
 
 ## Decisions for you
 
-1. **Runless mail takes its run from the evidence** (recommended). Amend the read plan's rule as section 8 says, when the plan is rewritten. Why: the evidence was always meant to be the proof of the run; the mail's run field never was. The other options both lose something. Setting the run field would let a close cancel six of the eight notices before they are read. It would also change every one's envelope, and the dedupe of the stale child and landing notices (section 8). Leaving the eight out would drop the asks and landing notices from the Mail panel.
+1. **Runless mail takes its run from the evidence** (recommended). Amend the read plan's rule as section 8 says, when the plan is rewritten. Why: the evidence was always meant to be the proof of the run; the mail's run field never was. The other options both lose something. Setting the run field would let a close cancel four of the eight notices before they are read: the two landing door notices and the two end request answers. The three asks' items settle when their run ends (`settleEndRequests`), and the stale child notice is sent after its run closed. It would also change every one's envelope, and the dedupe of the stale child and landing notices (section 8). Leaving the eight out would drop the asks and landing notices from the Mail panel.
 2. **The flow step stays out** (recommended). Why: binding it would widen a port another programme narrowed on review, for a notice that is a flow prompt rather than a run notice. The other option is section 7's amendment, which would need the Kit programme's agreement.
 3. **Every notice that does not hold is sent without evidence on a mismatch** (recommended), rather than dropped. These are:
    - the wave brief, the three refusals and the abandon notice, which are sent once by a step that does not run again;
    - the stale child notice, which is told once and has no retry;
    - the two landing door notices, where a hold would fail the authority write after its journal append;
+   - the close refused ask (the coordinator's ruling, call 5940);
    - the end request ask and its two answers (decision 4).
+
+   That is twelve notices. Call 5940 changes only the close refused ask, from a hold to `send-unbound`. The other three, `merged:#`, `dequeued:#` and the review kept ask, keep their holds (section 5).
 
    Why: provenance should not change whether a notice is sent. Dropping any of these would be a behaviour change that no retry can repair. The notice is still sent, and a reader treats it as unknown.
 4. **The end request ask and its two answers send unbound** (recommended; the coordinator's ruling, call 5931, open to your overturn). Why: none of the three can fire, and a hold would need a new typed error, catches at three routes and a new route word. The other option is that hold: a mismatch would roll the item back and the route would answer 409 `recipient-changed`.
@@ -250,7 +253,8 @@ Independent design review before build, and an exact-head review before landing.
 - The operator answered item 1260 on 2026-12-15: a second writer slice for the remaining run notices, with its own design, review and approval, then the rewrite of the read plan.
 - Call 5797 split that slice in two. The first half was approved for build on 2026-12-16 (item 1269), and wave 254 is building it. This is the second half.
 - Section 5's out-of-scope list in the first half stays out of scope here, unchanged.
-- Review 6156 read the first draft. Its findings are answered here: the landing decider's change (change 7), the two holds' throws (change 8), the close refused hold that can fire, no re-dispatch, and `no-witness` defined by the transition row. The coordinator ruled the end request notices unbound (call 5931).
+- Review 6156 read the first draft. Its findings are answered here: the landing decider's change (change 7), the review kept hold's throw (change 8), no re-dispatch, and `no-witness` defined by the transition row. The coordinator ruled the end request notices unbound (call 5931).
+- Review 6163 read the second draft. The coordinator ruled the close refused ask unbound, so its hold is gone (call 5940), and dropped every programme compare whose expected programme came from the bound run itself (call 5941). This version also answers the review's two other important findings: the three asks settle with their run (section 8, decision 1), and the two end request answers can meet `no-witness` (section 4).
 
 ### Waiting on you
 
