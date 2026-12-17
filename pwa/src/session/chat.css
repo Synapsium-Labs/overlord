@@ -51,13 +51,16 @@
   align-items: center;
   column-gap: var(--sp-3);
   row-gap: var(--sp-1);
+  /* The title's row is a size container: its width is the header's to give (`flex: 1`, never its content's), so inline-size
+     containment changes no width, and `.chat-title > .chat-crumb` below caps the crumb against it (`100cqi`). */
+  container-type: inline-size;
 }
 .chat-title-wrap > .chat-title { min-width: 0; }
 /* ONE LINE, CUT (desktop polish wave 229, the console visual polish's round 2, row R2-C): the session's title is one line at
    every width, in both skins, cut with an ellipsis; the whole title is its `title` on hover (`HeaderTitleText`) and its text
    to a screen reader, once. The heading is a row of its parts: Instrument's crumb and separator before the title, the title,
-   and a coordinator's badge after it. Only the title gives way: the crumb is drawn whole as before (D-5545, below), and the
-   separator and the badge never shrink, so a coordinator's badge stays on screen right after the cut name. Where the line
+   and a coordinator's badge after it. Only the title gives way, and the crumb only below the title's floor (the crumb rule below; its
+   earlier whole drawing is D-5545, at the foot); the separator and the badge never shrink, so a coordinator's badge stays on screen right after the cut name. Where the line
    is too narrow for the title and the status, the status wraps under the title (`.chat-title-wrap`), as before. */
 .chat-title {
   display: flex;
@@ -74,6 +77,21 @@
 .chat-title > * { flex: none; }
 .chat-title > .chat-title-text {
   flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* ONE LINE, CUT: THE CRUMB GIVES WAY BELOW THE TITLE'S FLOOR (review 4838 G6 and G10, desktop polish wave 264, D-9876, which
+   departs from wave 229's crumb drawn whole at every width): Instrument's crumb sits inside the heading with the title, and a
+   long project name took the whole row and left the title 0 px. The crumb is capped at the title's row less 5rem
+   (`100cqi`, the container above), so the title keeps a floor of 5rem less the separator and the heading's two gaps, about six
+   characters, wherever the row leaves it that much: the crumb is whole at any width beside any title, and cut with an ellipsis
+   below that. The cap is the row's, never the heading's (`100%` of the heading would shrink with a short title and cut a crumb
+   that fits). A coordinator's badge sits after the title inside the same 5rem. Open, the heading wraps, so the capped crumb
+   wraps at its hyphens inside its cap. This outranks the later `.chat-crumb { overflow: visible }` by specificity; Refined's
+   crumb is outside the heading and is untouched. */
+.chat-title > .chat-crumb {
+  max-width: calc(100cqi - 5rem);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
