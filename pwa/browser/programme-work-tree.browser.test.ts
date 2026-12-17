@@ -13,6 +13,7 @@ import { REFINED } from '@overlord/ui';
 import { WORK_GROUPS, type WorkGroup, type WorkMapView } from '../../shared/plan';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type DistServer } from './app';
+import { longTasksFrom, observeLongTasks, type LongTask } from './longTasks';
 
 const NOW = Date.now();
 const DAY = 86_400_000;
@@ -96,10 +97,17 @@ afterAll(async () => {
 });
 
 type Act = 'open-work-tab' | 'toggle-epic' | 'type-filter';
-/** Runs one named act in the page and answers the milliseconds from it to the second frame after it, and the long tasks seen meanwhile. */
-const timed = (page: Page, act: Act): Promise<{ ms: number; longTasks: number[] }> => page.evaluate(async (which) => {
-  const w = window as unknown as { __longTasks: number[] };
-  w.__longTasks.length = 0;
+/** Runs one named act in the page and answers the milliseconds from it to the second frame after it, and the long tasks that
+ *  started at or after the act's mark (`browser/longTasks.ts`): never the boot's, nor an earlier act's. */
+const timed = async (page: Page, act: Act): Promise<{ ms: number; longTasks: number[] }> => {
+  const t = await measure(page, act);
+  return { ms: t.ms, longTasks: longTasksFrom(t.tasks, t.mark) };
+};
+const measure = (page: Page, act: Act): Promise<{ ms: number; mark: number; tasks: LongTask[] }> => page.evaluate(async (which) => {
+  const w = window as unknown as { __longTasks: { start: number; duration: number }[] };
+  // The mark, then a yield, so the act runs in a task that starts after it.
+  const mark = performance.now();
+  await new Promise((r) => setTimeout(r, 0));
   const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
   const find = <T extends Element>(sel: string): T => {
     const el = document.querySelector<T>(sel);
@@ -118,7 +126,7 @@ const timed = (page: Page, act: Act): Promise<{ ms: number; longTasks: number[] 
   await frame();
   const ms = performance.now() - t0;
   await new Promise((r) => setTimeout(r, 50)); // a long task is reported after it ends
-  return { ms, longTasks: [...w.__longTasks] };
+  return { ms, mark, tasks: [...w.__longTasks] };
 }, act);
 
 describe('the Work map tab with 240 tickets (plan section 7)', () => {
@@ -126,11 +134,7 @@ describe('the Work map tab with 240 tickets (plan section 7)', () => {
     it(`mounts, folds and filters inside its bounds at ${width}px`, async () => {
       const app = await openApp(browser!, { skin: REFINED, theme: 'light', width }, FIXTURE);
       try {
-        await app.page.addInitScript(() => {
-          const w = window as unknown as { __longTasks: number[] };
-          w.__longTasks = [];
-          new PerformanceObserver((list) => { for (const e of list.getEntries()) w.__longTasks.push(e.duration); }).observe({ type: 'longtask', buffered: true });
-        });
+        await app.page.addInitScript(observeLongTasks);
         await app.page.goto(server!.origin + '/programmes/prog-a');
         const root = app.page.locator('.pv[data-program="prog-a"]');
         await root.locator('.pw-map .pw-tree').waitFor({ timeout: 30_000 });
