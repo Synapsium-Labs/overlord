@@ -54,6 +54,7 @@ import {
   delegationTornTailError,
   planDelegationJournalAppend,
   planDelegationPruning,
+  readDelegationJournalLines,
   readDelegationRetainedRecords,
   type DelegationAppendItem,
   type DelegationAppendPlan,
@@ -66,7 +67,10 @@ import {
   type DelegationTailHealPlan,
 } from './delegation-journal.js';
 import {
+  DelegationCompactionBounder,
   DelegationCompactionPlanner,
+  type DelegationCompactionBound,
+  type DelegationCompactionBoundVerdict,
   type DelegationCompactionPlan,
   type DelegationCompactionSkipReason,
 } from './delegation-compaction.js';
@@ -148,7 +152,16 @@ export type DelegationDurabilityEdge = (typeof DELEGATION_DURABILITY_EDGES)[numb
 /** What one compaction did (`DelegationDurability.compactJournal`). */
 export type DelegationCompactionOutcome =
   | { kind: 'skipped'; reason: DelegationCompactionSkipReason; plan: DelegationCompactionPlan | null }
+  /** D-9879: a skip the pre-check decided from the journal's prefix alone; the planner did not run, so there is no plan. */
+  | { kind: 'bounded'; reason: Exclude<DelegationCompactionBoundVerdict, 'plan'>; bound: DelegationCompactionBound }
   | { kind: 'compacted'; plan: DelegationCompactionPlan; eventsDeleted: number; retired: number; ms: number };
+
+/** D-9880: the file that keeps the UTC day the lane's compaction last spent, beside the journal. Advisory and not authority: no recovery,
+ *  snapshot or restore reads it, and losing it costs one more plan. Its one writer is `DelegationDurability.recordCompactionDay`. */
+export const DELEGATION_COMPACTION_DAY_FILE = 'delegation-compaction-day.txt';
+
+/** D-9880: what the day file holds. `unreadable` is never folded into `absent`: the lane warns on it. */
+export type DelegationCompactionDayRead = { kind: 'absent' } | { kind: 'day'; day: number } | { kind: 'unreadable'; detail: string };
 
 /** Task 3.1: what the lane asks of the upkeep door in one pass. */
 export interface DelegationUpkeepRequest { nowMs: number; intervals: boolean; cursors: boolean; zeroDelta: boolean }
@@ -392,9 +405,19 @@ export class DelegationDurability {
     }
   }
 
-  /** Re-reads the disk and rebuilds every in-memory index. */
+  /** Re-reads the disk and rebuilds every in-memory index. D-9881: every recovery ends with one line that says how long it took. */
   recover(): Promise<DelegationRecoveryReport> {
     return this.enqueue(async () => {
+      const started = this.fullClock();
+      const report = await this.recoverLocked();
+      const ms = Math.max(0, Math.round(this.fullClock() - started));
+      this.deps.warn?.(`ccrc-server: delegation recovery ended in ${ms} ms: ${report.failure === null ? 'ready' : `failed at ${report.failure.phase}: ${report.failure.code}`}; ${report.scanned} records read, ${report.replayed} replayed`);
+      return report;
+    });
+  }
+
+  private async recoverLocked(): Promise<DelegationRecoveryReport> {
+    {
       // Pruning is disabled FROM ENTRY: the state is `reconstructing` before the first byte is read.
       this.current = { checkpoint: this.current.checkpoint, phase: 'reconstructing' };
       this.failureNow = { phase: 'checkpoint-decode', code: 'recovering' satisfies DelegationOwnFailureCode, detail: 'recovery is running' };
@@ -450,7 +473,7 @@ export class DelegationDurability {
       this.failureNow = null;
       await this.repairLocked();
       return { ...report, state: this.current };
-    });
+    }
   }
 
   /**
@@ -995,7 +1018,13 @@ export class DelegationDurability {
       const journalTemp = `${this.journalPath}.tmp`;
       let renamed = false;
       try {
-        const plan = await this.edge('compact-plan', () => this.planCompactionLocked(nowMs, floorMs));
+        // D-9879: the pre-check first, inside the same edge; the full plan runs only when the bound cannot decide.
+        const decided = await this.edge('compact-plan', async (): Promise<DelegationCompactionPlan | Extract<DelegationCompactionOutcome, { kind: 'bounded' }>> => {
+          const b = await this.boundCompactionLocked(nowMs, floorMs);
+          return b.verdict === 'plan' ? this.planCompactionLocked(nowMs, floorMs) : { kind: 'bounded', reason: b.verdict, bound: b.bound };
+        });
+        if ('kind' in decided) return decided;
+        const plan = decided;
         if (plan.cutThrough === 0) return { kind: 'skipped', reason: 'nothing-to-cut', plan };
         if (!plan.worthwhile) return { kind: 'skipped', reason: 'below-share', plan };
         await this.writeCarriedLocked(plan, carriedTemp);
@@ -1029,6 +1058,59 @@ export class DelegationDurability {
         throw err;
       }
     });
+  }
+
+  /**
+   * D-9879, step 0: the pre-check. It reads the carried file whole (strictly, as the planner does, for its size and lines) and the journal
+   * only up to the first record past the cut point, and stops there. A journal whose last byte is not LF answers `plan`, so the full plan
+   * meets the torn tail and fails exactly as it did before this step existed.
+   */
+  private async boundCompactionLocked(nowMs: number, floorMs: number): Promise<ReturnType<DelegationCompactionBounder['finish']>> {
+    const bounder = new DelegationCompactionBounder({ checkpoint: this.current.checkpoint as DelegationCheckpointV1, nowMs, floorMs });
+    let carriedBytes = 0;
+    let carriedLines = 0;
+    for await (const line of readDelegationJournalLines(this.port, this.carriedPath)) { carriedBytes += line.length; carriedLines++; }
+    const handle = await this.port.openRead(this.journalPath);
+    let journalBytes = 0;
+    let endsInLf = true;
+    if (handle !== null) {
+      try {
+        journalBytes = await handle.size();
+        if (journalBytes > 0) endsInLf = (await handle.read(journalBytes - 1, 1))[0] === 0x0a;
+      } finally {
+        await handle.close();
+      }
+    }
+    const carried = { bytes: carriedBytes, lines: carriedLines };
+    if (!endsInLf) return { verdict: 'plan', bound: bounder.finish(journalBytes, carried).bound };
+    for await (const line of readDelegationJournalLines(this.port, this.journalPath)) if (!bounder.add(line.record, line)) break;
+    return bounder.finish(journalBytes, carried);
+  }
+
+  /** D-9880: the UTC day the lane's compaction last spent, as the day file holds it. Any read failure other than absence is `unreadable`. */
+  async readCompactionDay(): Promise<DelegationCompactionDayRead> {
+    let bytes: Uint8Array | null;
+    try { bytes = await this.port.readFile(path.join(this.deps.dir, DELEGATION_COMPACTION_DAY_FILE)); } catch (err) {
+      return { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) };
+    }
+    if (bytes === null) return { kind: 'absent' };
+    const text = new TextDecoder().decode(bytes);
+    return /^(0|[1-9][0-9]{0,8})\n$/.test(text) ? { kind: 'day', day: Number(text.slice(0, -1)) } : { kind: 'unreadable', detail: 'not one day number and LF' };
+  }
+
+  /** D-9880: THE writer of the day file: a temp beside it, fsynced, then renamed over it. */
+  async recordCompactionDay(day: number): Promise<void> {
+    if (!Number.isSafeInteger(day) || day < 0) throw new Error(`not a UTC day number: ${day}`);
+    const file = path.join(this.deps.dir, DELEGATION_COMPACTION_DAY_FILE);
+    const temp = `${file}.tmp`;
+    const out = await this.port.createTemp(temp);
+    try {
+      await out.write(new TextEncoder().encode(`${day}\n`));
+      await out.sync();
+    } finally {
+      await out.close();
+    }
+    await this.port.rename(temp, file);
   }
 
   /** Step 1: the plan, from one stream of the retained set. */
