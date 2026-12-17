@@ -3893,7 +3893,7 @@ export class FleetWatcher {
       const coordinator = c.id;
       const told = coordinator !== null && coordinator !== b.toId
         ? queueStallNotice(store, { id: b.runId, program: b.program, wave: b.wave, waveOf: b.waveOf }, {
-          detail: BRIEF_NOTICE_DETAIL, at: now, toId: coordinator, kind: 'status', subject,
+          detail: BRIEF_NOTICE_DETAIL, at: now, toId: coordinator, kind: 'status', subject, recipient: 'claimedBy',
           body: briefNotTakenBody(b.toId, b.runId, reason, b.state === 'rejected') }).queued
         : store.recordStallObservation(b.runId, BRIEF_NOTICE_DETAIL, now).recorded;
       if (!told) continue;
@@ -7693,7 +7693,12 @@ export class FleetWatcher {
     };
     for (const run of subject.runs) uj.runs.set(run.id, { input, row: run });   // one entry a run, each its own row (§6.1)
     uj.sessions.set(id, si);
-    for (const sv of [...stallRestartedVerdicts(si, now), stallOrphanEVerdict(si, now), stallFailedVerdict(si, now), ...stallMailStuckVerdicts(si, now), stallOrphanDVerdict(si, now)]) {
+    // The restarted pair in rung order: rung 2's heads-up says the worker was sent its own notice, so a refused rung 1
+    // ends the pair for this pass and the next pass judges the run afresh (`stallRestartedRungs`).
+    for (const sv of stallRestartedVerdicts(si, now)) {
+      if (this.applyStallSession(store, si, primary.project, sv, now) === 'refused') break;
+    }
+    for (const sv of [stallOrphanEVerdict(si, now), stallFailedVerdict(si, now), ...stallMailStuckVerdicts(si, now), stallOrphanDVerdict(si, now)]) {
       this.applyStallSession(store, si, primary.project, sv, now);
     }
     this.providerRetry.judge(store, si, s, tick.records.find((x) => x.id === id), now);
@@ -7992,7 +7997,8 @@ export class FleetWatcher {
    *  - Send to the worker (r1) or the coordinator (r2, or a frozen or dead report): one `queueStallNotice`
    *    transaction (the row, then the mail).
    *  - Send to the operator: record the row first, then push, and only when the row is new.
-   *  A refused write (`duplicate`, or `run-gone`: absent or no longer active, D-3584) sends and warns nothing. */
+   *  A refused write (`duplicate`; `run-gone`: absent or no longer active, D-3584; or `recipient-changed`: the run no longer
+   *  names the recipient read) sends and warns nothing. */
   private applyStall(store: WatcherCoordPort, input: StallInput, n: StallNotify | StallAsleepNotify, now: number): void {
     const primary = input.subject.primary;
     const worker = primary.sessionId;
@@ -8005,13 +8011,13 @@ export class FleetWatcher {
     const facts = stallFacts(input);
     if (n.to === 'worker') {
       const text = stallCheckMail(input, facts, now);
-      queueStallNotice(store, primary, { detail, at: now, toId: worker, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, primary, { detail, at: now, toId: worker, kind: 'status', subject: text.subject, body: text.body, recipient: 'sessionId' });
       return;
     }
     if (n.to === 'coordinator') {
       if (n.arm !== 'quiet') {
         const report = n.arm === 'asleep' ? stallAsleepReportMail(input, facts, n, now) : stallW2ReportMail(input, facts, n, now);
-        queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: report.subject, body: report.body });
+        queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: report.subject, body: report.body, recipient: 'claimedBy' });
         return;
       }
       // r2's body cites r1: `stallCitedCheck` (L1, M7a) picks its earliest LIVE row when one exists, else its
@@ -8031,7 +8037,7 @@ export class FleetWatcher {
       const r1Delivery = r1Mail === null || r1Row === null ? null
         : { queuedAt: r1Mail.at, deliveredAt: r1Row.deliveredAt, ackedAt: r1Row.ackedAt };
       const text = stallReportMail(input, facts, r1, r1Delivery, now);
-      queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: text.subject, body: text.body, recipient: 'claimedBy' });
       return;
     }
     const obs = store.recordStallObservation(primary.id, detail, now);
@@ -8055,56 +8061,58 @@ export class FleetWatcher {
    *    failed rung 2 included, and a marker-unreadable push re-keys on each side of a clock drop. L1's
    *    `stallPushRoute` names the push's kind and tag, which is also the latch key. */
   /** `pushText` words an operator push whose arm reads more than the session's facts (coord-blocked's claimed runs);
-   *  absent, `stallSessionPushText` does. */
+   *  absent, `stallSessionPushText` does. It answers `refused` when a notice's mail write was refused (`recipient-changed`,
+   *  `run-gone`, `duplicate`) and `applied` otherwise, so the restarted pair's caller can stop at a refused rung 1. */
   private applyStallSession(store: WatcherCoordPort, si: StallSessionInput, project: string, v: StallVerdict, now: number,
-    pushText: (n: StallNotify) => { readonly title: string; readonly body: string } = (n) => stallSessionPushText(si, n, now)): void {
+    pushText: (n: StallNotify) => { readonly title: string; readonly body: string } = (n) => stallSessionPushText(si, n, now)): 'applied' | 'refused' {
     const id = si.sessionId;
     if (v.act === 'hold' && v.why === 'failed-unknown') {
       const stopAt = si.mark.ok ? si.mark.stopAt : null;
       const err = si.mark.ok ? si.mark.err : null;
       this.stallWarnOnce(id, `failed-unknown-${stopAt}`, `ccrc-server: stall-watch unknown StopFailure ${err} on ${id} — held, never guessed into a self-wake`);
-      return;
+      return 'applied';
     }
-    if (v.act !== 'notify') return;
+    if (v.act !== 'notify') return 'applied';
     const run = si.run;
     if (stallNotifyDelivery(v.arm, v.to, si.arming, v.rung) === 'shadow') {
       if (run === null) {
         this.stallWarnOnce(id, `shadow-${v.arm}-${v.rung}-${v.key}`, `ccrc-server: stall-watch shadow ${v.arm} r${v.rung} ${id} (run-less) key ${v.key}`);
-        return;
+        return 'applied';
       }
       const obs = store.recordStallObservation(run.id, stallDetail('shadow', v.arm, v.rung, v.key), now);
       if (obs.recorded) console.warn(`ccrc-server: stall-watch shadow ${v.arm} r${v.rung} run ${run.id} ${id}`);
-      return;
+      return 'applied';
     }
     const detail = stallDetail('live', v.arm, v.rung, v.key);
     if (v.to === 'worker') {
       const text = stallSessionMail(si, v, now);
-      queueStallNotice(store, run, { detail, at: now, toId: id, kind: 'status', subject: text.subject, body: text.body });
-      return;
+      const q = queueStallNotice(store, run, { detail, at: now, toId: id, kind: 'status', subject: text.subject, body: text.body, recipient: 'sessionId' });
+      return q.queued ? 'applied' : 'refused';
     }
     if (v.to === 'coordinator') {
       const text = stallSessionMail(si, v, now);
-      queueStallNotice(store, run, { detail, at: now, toId: v.coordinatorId, kind: 'status', subject: text.subject, body: text.body });
-      return;
+      const q = queueStallNotice(store, run, { detail, at: now, toId: v.coordinatorId, kind: 'status', subject: text.subject, body: text.body, recipient: 'claimedBy' });
+      return q.queued ? 'applied' : 'refused';
     }
     const route = stallPushRoute(v, id, run === null ? null : run.id);
     if (run !== null) {
       const obs = store.recordStallObservation(run.id, detail, now);
-      if (!obs.recorded) return;
+      if (!obs.recorded) return 'applied';
       const text = pushText(v);
       this.pushOne({
         kind: route.kind, sessionId: id, project, title: text.title, body: text.body,
         runId: run.id, tag: route.tag, recordAlways: true,
       }, this.activeProjects);
-      return;
+      return 'applied';
     }
-    if (this.stallLatch.has(route.tag)) return;
+    if (this.stallLatch.has(route.tag)) return 'applied';
     this.stallLatch.set(route.tag, id);
     const text = pushText(v);
     this.pushOne({
       kind: route.kind, sessionId: id, project, title: text.title, body: text.body,
       tag: route.tag, recordAlways: true,
     }, this.activeProjects);
+    return 'applied';
   }
 
   /**
@@ -10235,6 +10243,10 @@ export class FleetWatcher {
             ...(ask.cause !== undefined ? { cause: ask.cause } : {}), ...(failing !== null && ask.word === 'red' ? { failing } : {}) }),
         });
         if (!q.queued && q.why === 'run-gone') gone = true;
+        // The coordinator was replaced between the read above and this write: nothing was mailed. Held, as a missing
+        // recipient is: nothing latched, the fast cadence, and the next pass reads the run again (the fold's unmailed rows
+        // are already written, so it mails the same edge once to the fresh coordinator).
+        if (!q.queued && q.why === 'recipient-changed') held = true;
       }
     }
     if (held) return true;

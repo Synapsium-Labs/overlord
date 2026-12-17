@@ -51,6 +51,7 @@ import { isStallSettingsKebab } from '../src/coord/stallsettings.js';
 import { isDeadCoordinatorKebab } from '../src/deadCoordinator.js';
 import { isCollectExecutorKebab } from '../src/coord/collectTempRoot.js';
 import { isLandingKebab } from '../src/coord/landing.js';
+import { isRunNoticeWord } from '../src/coord/rundefs.js';
 import { LANDING_INFRASTRUCTURE_CODES, LANDING_MUTATION_CODES } from '../../shared/landingLine.js';
 import { isDelegationModelKebab } from '../src/coord/delegation-model.js';
 import { isDelegationJournalKebab } from '../src/coord/delegation-journal.js';
@@ -1623,7 +1624,11 @@ describe('the rejection table is total, in both directions', () => {
         // every generation outcome, so the multi-word one (`'woken-elsewhere'`) is quoted there. An outcome is a stored
         // generation's column, never a mail or run code. Admitted through L0's guard, derived from `GENERATION_OUTCOME_MAP`,
         // never NOT_CODES.
-        || isGenerationOutcome(tok),
+        || isGenerationOutcome(tok)
+        // THE RUN NOTICE WORDS (desktop polish wave 254): `coord/rundefs.ts` names the four producers of a run notice
+        // (`'admission-wake'`, `'turn-report'`) as literals. A word is an evidence row's column, never a mail or run code, and
+        // no wire carries it. Admitted through the module's guard, derived from `RUN_NOTICE_WORDS`, never NOT_CODES.
+        || isRunNoticeWord(tok),
         `${tok} is not a declared MailRejectCode, RunRefuseCode, LifecycleGapReason, ClaimRefuseCode, SessionLifecycle, ReclaimRefuseCode, AskRefuseCode, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateStoreRefuseCode, child-reclaim word, stall-watch word, expiry word, stall-watch settings word, dead-coordinator word, temp-root collector word, delegation word, collector switch word, collector-switch route refusal, hibernation word, drift kind, notice mode, archive gate, stale-archive outcome, drift lane tag, stale-sibling claimant state, coord-blocked gate reason, question-sweep word, dead-dispatch word, automatic-roll word, item-move refusal, run stuck word, review-rounds refusal, run-close word, shadow-lane word, wake-gate word, claims-move word, answer-mark word, overlaps word, receipt drop word, decision-model word, remaining-work refusal, edge predicate, edge state, health word, edge kind, spend state, service class, Overlord door word, actor issuer, Overlord refusal, designation word, unforecastable reason, approval census word, untrusted-build reason, Overlord gate word, Overlord inbox word, Overlord history word, linking refusal, block-wake word, sequence stamp word, invariant monitor word, readiness word, sequence door word, board word, chat word, read-ledger word, request record word, follow-up word, act row word, code shortlist word, mail fetch word, request measures word, next-step word, spend word, doc comment word, name pool word, ask class word, turn report word, research move word, renewal rebind word, project door word, before-renew step or generation outcome`).toBe(true);
     }
   });

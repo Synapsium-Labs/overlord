@@ -16,6 +16,7 @@ import { landingBindingOf, probedHeadOf } from './landingLine.js';
 import type { LandingInfrastructureFailure, LandingBindingReason, LandingEntry } from '../../../shared/landingLine.js';
 import type { LandingControlRead } from './radar.js';
 import type { LandingMutationFacts } from './landingWrites.js';
+import type { StallWriteMiss } from './stall.js';
 
 /** Why no cue is sent: a binding refusal (its own word), a proven marker absence, or a recipient or episode that cannot be
  *  named. An eligibility refusal and nothing else: a durable prior mail is `duplicate` and an unproven operation `failure`. */
@@ -50,10 +51,15 @@ export type NextLandingNotice =
       /** The canonical JSON tuple, not a digest: the L3 caller digests it into the subject. */
       identity: string; body: string };
 
+/** Why the APPLY sent no cue: the decider's own reasons, and `recipient-changed`, which only the apply can give (the observation
+ *  writer found the run's claimant or programme changed between the apply's read and its write: nothing was written, and the
+ *  next apply reads the run again). `nextLandingNoticeOf` never answers it, so the decider's own type is unchanged. */
+export type LandingControlNoSendReason = NextLandingNoSendReason | Extract<StallWriteMiss, 'recipient-changed'>;
+
 /** What `CoordStore.applyLandingControl` did. `holdChanged` is the transaction's committed `mainRedHold` change. `duplicate`
  *  is shared by both answers; `held-queued` is the held-head notice queued (D-9159). */
 export type LandingControlApplyResult =
-  | { kind: 'no-send'; reason: NextLandingNoSendReason; holdChanged: boolean }
+  | { kind: 'no-send'; reason: LandingControlNoSendReason; holdChanged: boolean }
   | { kind: 'duplicate'; holdChanged: boolean }
   | { kind: 'queued'; mailId: number; deliveryId: number; holdChanged: boolean }
   | { kind: 'held-queued'; mailId: number; deliveryId: number; holdChanged: boolean }

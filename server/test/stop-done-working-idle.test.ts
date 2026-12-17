@@ -313,6 +313,7 @@ describe('the run-done pass on a worker whose newest placed run is `working`', (
     ]);
     // The restart, with the mail row itself deleted: the observation row alone stops a second mail.
     s.db.prepare('DELETE FROM mail_deliveries').run();
+    s.db.prepare('DELETE FROM admission_wake_mail').run();   // the notice's evidence row names its mail row (run notice provenance)
     s.db.prepare('DELETE FROM mail').run();
     await stopDonePass(w.deps, mem(), [fleetRow(id)], [rec(WORKER)], []);
     expect(mailed(s)).toEqual([]);

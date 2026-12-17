@@ -466,7 +466,7 @@ describe('queueStallNotice: the observation row and the mail, in ONE transaction
   const r1 = (runId: number, answer: number) => ({
     detail: stallDetail('live', 'quiet', 1, S4_STATUS_AT), at: S4_R1_AT, toId: 'demo-worker', kind: 'status' as const,
     subject: `${STALL_CHECK_PREFIX} run ${runId} — quiet 2h 0m, owed: reply to #${answer}`,
-    body: 'stall-check from the ccrc stall watch (server)',
+    body: 'stall-check from the ccrc stall watch (server)', recipient: 'sessionId' as const,
   });
 
   it('queues an operator mail to the worker and records the rung, answering all three ids', () => {
@@ -543,7 +543,7 @@ describe('queueStallNotice: the observation row and the mail, in ONE transaction
     expect(queueStallNotice(s, run, r1(run.id, answer)).queued).toBe(true);
     const r2 = { detail: stallDetail('live', 'quiet', 2, S4_STATUS_AT), at: S4_R1_AT + 3_600_000,
       toId: 'demo-coordinator', kind: 'status' as const, subject: `${STALL_REPORT_PREFIX} run ${run.id} — worker silent 3h`,
-      body: 'stall report from the ccrc stall watch (server)' };
+      body: 'stall report from the ccrc stall watch (server)', recipient: 'claimedBy' as const };
     expect(() => tx(s.db, () => queueStallNotice(s, run, r2))).toThrow(/transaction/i);
     const q2 = queueStallNotice(s, run, r2);
     if (!q2.queued) throw new Error(`not queued: ${q2.why}`);
@@ -754,7 +754,7 @@ describe('queueStallNotice(null): the run-less notice, deduped on its subject in
   /** An orphan-D self-wake as the lane hands it. The run-less arm uses neither `detail` nor `at`. */
   const notice = (subject: string = W2_ORPHANED_SUBJECT, toId = 'demo-worker') => ({
     detail: stallDetail('live', 'orphan-d', 1, Date.parse('2026-09-28T21:00:00Z')), at: S4_R1_AT, toId,
-    kind: 'status' as const, subject, body: 'orphaned background work notice from the ccrc stall watch (server)',
+    kind: 'status' as const, subject, body: 'orphaned background work notice from the ccrc stall watch (server)', recipient: 'claimedBy' as const,
   });
   const stallEvents = (s: CoordStore): number =>
     (s.db.prepare("SELECT count(*) AS c FROM run_events WHERE detail LIKE 'stall%'").get() as { c: number }).c;

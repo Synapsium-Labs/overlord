@@ -223,6 +223,7 @@ import {
   MAIL_ROLE_IDS,
   holdReasonVerdict,
   type HoldReasonVerdict,
+  type RunNoticeWord,
 } from './rundefs.js';
 // `runLastMoves`' answer is declared by its consumer, the runs frame's wire composer (D-7334).
 import { incarnationOfMark, type RunLastMovesRead } from './runWire.js';
@@ -1100,23 +1101,41 @@ export type StallObservation =
  *  cap in an idle state, whose newest refusal is still `refusedAt`; Task 6n: and whose claimant is exactly `claimedBy`, a
  *  nonempty one, and whose `program` column is exactly `program`, so a candidate that went stale in either is `run-gone`
  *  BEFORE the duplicate check and cannot stamp anything on a stale identity). The re-measurement is the observation
- *  writer's own, on its one read of the run (`admissionCandidateMatches`). */
+ *  writer's own, on its one read of the run (`observedRunMatches`).
+ *
+ *  The `active` and `episode` arms take an optional `expect` (run notice provenance, desktop polish wave 254): the
+ *  recipient the caller read, one column of the run and its programme. Absent, the arm behaves as it always did; present,
+ *  a run that no longer carries that identity is `recipient-changed`, after `run-gone` and before the duplicate check. */
 export type ObservationPredicate =
-  | { readonly kind: 'active' } | { readonly kind: 'episode'; readonly episode: number }
+  | { readonly kind: 'active'; readonly expect?: ObservedRunExpect }
+  | { readonly kind: 'episode'; readonly episode: number; readonly expect?: ObservedRunExpect }
   | { readonly kind: 'admission'; readonly refusedAt: number; readonly claimedBy: string; readonly program: string };
 
-/** The admission arm's compare-and-set (Task 6n): the ONE run the observation writer re-read inside its caller's
- *  transaction, kept only when its claimant and programme are exactly the candidate's. It decides no binding: it never asks
- *  which run a session is bound to, only whether this run still carries the identity the lane measured (`closeRun`'s
- *  `expectClaimedBy` shape). `undefined` in, or a mismatch, is `undefined` out, which the writer answers `run-gone`. */
-function admissionCandidateMatches(
-  row: { state: string; claimedBy: string; program: string } | undefined,
-  when: { readonly claimedBy: string; readonly program: string },
-): { state: string } | undefined {
-  if (row === undefined) return undefined;
-  if (row.claimedBy !== when.claimedBy || row.program !== when.program) return undefined;
-  return { state: row.state };
+/** The identity a caller read a run with: which column names its recipient (`claimedBy` for a coordinator's notice,
+ *  `sessionId` for a worker's), that column's value, and the run's programme. One object, so "both or neither" is a type. */
+export interface ObservedRunExpect {
+  readonly column: 'claimedBy' | 'sessionId';
+  readonly id: string;
+  readonly program: string;
 }
+
+/** The ONE comparison the observation writer's identity checks share: the ONE run it re-read inside its caller's
+ *  transaction, against the identity the caller measured (`closeRun`'s `expectClaimedBy` shape). It decides no binding:
+ *  it never asks which run a session is bound to, only whether this run still carries the identity read. Each column has
+ *  its own explicit comparison, so the run/session census sees each. The admission arm answers a mismatch `run-gone`,
+ *  the other two arms `recipient-changed`. */
+function observedRunMatches(
+  row: { readonly claimedBy: string | null; readonly sessionId: string | null; readonly program: string },
+  want: ObservedRunExpect,
+): boolean {
+  if (want.column === 'claimedBy' && row.claimedBy !== want.id) return false;
+  if (want.column === 'sessionId' && row.sessionId !== want.id) return false;
+  if (row.program !== want.program) return false;
+  return true;
+}
+
+/** What the observation writer re-reads of a run. */
+interface ObservedRunRow { state: string; claimedBy: string | null; sessionId: string | null; program: string }
 
 /** `delegationRunStamps`' answer: every stamp, or the one reason none is given (all-or-failure). */
 export type DelegationRunStampsResult =
@@ -3412,8 +3431,8 @@ export class CoordStore {
    * transaction of its own uses `recordStallObservation` below, so the check and
    * the insert are never split by another writer.
    */
-  insertStallObservation(runId: number, detail: string, at: number): StallObservation {
-    return this.insertObservation(runId, detail, at, { kind: 'active' });
+  insertStallObservation(runId: number, detail: string, at: number, expect?: ObservedRunExpect): StallObservation {
+    return this.insertObservation(runId, detail, at, expect === undefined ? { kind: 'active' } : { kind: 'active', expect });
   }
 
   /** The observation writer, generalised (PR landing in ccrc, stage 1): `insertStallObservation`'s body with the state
@@ -3432,23 +3451,32 @@ export class CoordStore {
     // which states are live, and `unknown` still counts as active.
     const run = when.kind === 'active'
       ? this.db.prepare(
-        `SELECT state FROM runs WHERE id = ? AND state NOT IN ${INACTIVE_RUN_STATES_SQL}`,
-      ).get(runId) as { state: string } | undefined
+        `SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state NOT IN ${INACTIVE_RUN_STATES_SQL}`,
+      ).get(runId) as ObservedRunRow | undefined
       : when.kind === 'admission'
         // D-6095: the admission waiters' own predicate (`admissionWaiters`), narrowed to the refusal being woken, so a run
         // that moved, was refused again or lost its claimant since the lane read it is `run-gone` and gets no mail.
-        // Task 6n: then a compare-and-set of that ONE re-read run against the exact claimant and programme the candidate was
-        // read with (`admissionCandidateMatches`), so a changed claimant or a wrong programme is `run-gone` before the
-        // duplicate check below and the duplicate arm cannot stamp on a stale identity.
-        ? admissionCandidateMatches(this.db.prepare(
-          `SELECT state, claimedBy, program FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} ` +
+        ? this.db.prepare(
+          `SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} ` +
           "AND admissionWaitSince IS NOT NULL AND lastRefusedAt = ? AND claimedBy <> ''",
-        ).get(runId, when.refusedAt) as { state: string; claimedBy: string; program: string } | undefined, when)
+        ).get(runId, when.refusedAt) as ObservedRunRow | undefined
         : this.db.prepare(
-          "SELECT state FROM runs WHERE id = ? AND state = 'merging' AND " +
+          "SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state = 'merging' AND " +
           "(SELECT MAX(id) FROM run_events WHERE runId = ? AND toState = 'merging' AND fromState <> 'merging') = ?",
-        ).get(runId, runId, when.episode) as { state: string } | undefined;
+        ).get(runId, runId, when.episode) as ObservedRunRow | undefined;
     if (run === undefined) return { recorded: false, why: 'run-gone' };
+    // Task 6n: the admission arm compare-and-sets that ONE re-read run against the exact claimant and programme the
+    // candidate was read with, so a changed claimant or a wrong programme is `run-gone` before the duplicate check below
+    // and the duplicate arm cannot stamp on a stale identity. The other two arms answer their caller's expectation the same
+    // way, but as `recipient-changed` (Decision 5: run-gone, then recipient-changed, then duplicate): a run that is still
+    // active, now owed to someone else, is not a run that is gone.
+    if (when.kind === 'admission') {
+      if (!observedRunMatches(run, { column: 'claimedBy', id: when.claimedBy, program: when.program })) {
+        return { recorded: false, why: 'run-gone' };
+      }
+    } else if (when.expect !== undefined && !observedRunMatches(run, when.expect)) {
+      return { recorded: false, why: 'recipient-changed' };
+    }
     const seen = this.db.prepare('SELECT 1 AS x FROM run_events WHERE runId = ? AND detail = ? LIMIT 1').get(runId, detail);
     if (seen !== undefined) return { recorded: false, why: 'duplicate' };
     const res = this.db.prepare(
@@ -6971,16 +6999,18 @@ export class CoordStore {
     return Number(r.changes) === 1;
   }
 
-  /** The admission wake's evidence (Task 6n; spec 2026-12-13 §2): binds the new notice's MAIL row id to the run and
-   *  programme the wake verified and to the observation row of its episode. THE ONLY WRITER of `admission_wake_mail`,
-   *  insert-only (a plain INSERT: no `OR IGNORE`, so a second row for one mail throws on the primary key instead of
-   *  vanishing), called by `admissionWakeTx.ts#queueAdmissionWake` inside its transaction alone; it OPENS NO TRANSACTION
-   *  (`tx` is not re-entrant). True when exactly one row was written. A missing row for a mail means "no verified binding
-   *  from this writer" and never "another producer": mail an older build wrote has none. */
-  insertAdmissionWakeMail(mailId: number, runId: number, program: string, eventId: number): boolean {
+  /** A run notice's evidence (Task 6n; spec 2026-12-13 §2, widened to four producers): binds the new notice's MAIL row id to
+   *  the run and programme its transaction verified, to the observation row of its episode and to the producer's word
+   *  (`RunNoticeWord`). Renamed from `insertAdmissionWakeMail` when the stall, landing and turn-report notices joined the
+   *  admission wake. THE ONLY WRITER of `admission_wake_mail`, insert-only (a plain INSERT: no `OR IGNORE`, so a second row
+   *  for one mail throws on the primary key instead of vanishing), called by `rundefsTx.ts#bindRunNoticeMailTx` inside the
+   *  producer's transaction alone; it OPENS NO TRANSACTION (`tx` is not re-entrant). True when exactly one row was written.
+   *  A missing row for a mail means "no verified binding from this writer" and never "another producer": mail an older build
+   *  wrote has none. */
+  insertRunNoticeMail(mailId: number, runId: number, program: string, eventId: number, notice: RunNoticeWord): boolean {
     const r = this.db.prepare(
-      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId) VALUES (?, ?, ?, ?)',
-    ).run(mailId, runId, program, eventId);
+      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId, notice) VALUES (?, ?, ?, ?, ?)',
+    ).run(mailId, runId, program, eventId, notice);
     return Number(r.changes) === 1;
   }
 

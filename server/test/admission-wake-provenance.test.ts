@@ -181,6 +181,8 @@ describe('provenance: a new wake binds its mail to the run it verified (spec sec
     const ev = f.coord.db.prepare('SELECT id FROM run_events WHERE runId = ? AND detail = ?').get(w.runId, admissionWakeDetail(w)) as { id: number };
     expect(ev.id).toBe(q.eventId);
     expect(evidence(f)).toEqual([{ mailId: q.mailId, runId: w.runId, program: 'prog-a', eventId: q.eventId }]);
+    // The producer's word: the new column reads the admission wake's own word (the row reader above names the four older columns).
+    expect(f.coord.db.prepare('SELECT notice FROM admission_wake_mail WHERE mailId = ?').get(q.mailId)).toEqual({ notice: 'admission-wake' });
     const mail = mailRows(f).find((m) => m.id === q.mailId)!;
     expect(mail).toMatchObject({ runId: w.runId, toId: 'coord-a', subject: `capacity: room for run ${w.runId}` });
     const delivery = deliveryRows(f).find((d) => d.id === q.deliveryId)!;
@@ -278,8 +280,8 @@ describe('provenance: a valid duplicate or an old-format retry binds nothing (sp
 describe('provenance: a failed required write withdraws the whole wake (spec section 4, "Evidence or later write fails")', () => {
   const THROWS = (what: string) => (): never => { throw new Error(`injected: ${what}`); };
   const FAULTS: { name: string; over: Record<string, (...a: never[]) => unknown> }[] = [
-    { name: 'the evidence insert throws', over: { insertAdmissionWakeMail: THROWS('evidence') } },
-    { name: 'the evidence insert reports no change', over: { insertAdmissionWakeMail: () => false } },
+    { name: 'the evidence insert throws', over: { insertRunNoticeMail: THROWS('evidence') } },
+    { name: 'the evidence insert reports no change', over: { insertRunNoticeMail: () => false } },
     { name: 'the wake stamp throws', over: { markAdmissionWoken: THROWS('stamp') } },
     { name: 'the wake stamp reports no change', over: { markAdmissionWoken: () => false } },
     { name: 'a selected block\'s stamp reports no change', over: { markBlockWoken: () => false } },

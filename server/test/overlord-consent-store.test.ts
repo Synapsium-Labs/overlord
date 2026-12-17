@@ -263,11 +263,12 @@ describe('applyConsentRestoreInTx (Task 16, D-9295)', () => {
 describe('the migrations from a database at the face-names version (review 4869 A9)', () => {
   it('a database at version 154 migrates through the consent tables to the newest, with every start-lane column', () => {
     const { dir, db } = openDb();
-    // Rewind to the face-names version, newest first. Undo 185's flow_hidden_templates (Kit wave 18), then 184's project tables and column (Projects P1), then 183's own-lists capture (own lists W2), then 182's degrade stays (D-9771), then 181's server item subject (D-9770), then 180's flow_pin_moves (Kit wave 17; its index goes with the table),
+    // Rewind to the face-names version, newest first. Undo 187's run notice word (run notice provenance), then 186's tracker links (programme console C7), then 185's flow_hidden_templates (Kit wave 18), then 184's project tables and column (Projects P1), then 183's own-lists capture (own lists W2), then 182's degrade stays (D-9771), then 181's server item subject (D-9770), then 180's flow_pin_moves (Kit wave 17; its index goes with the table),
     // then 179's block ticket column (U4-1), then 178's admission wake evidence (Task 6n), 177's kickoff read index (D-9772),
     // 176's start scope record (M2-3), then 175's gate item link (Kit wave 16), then 174's three tables (coordinator
     // unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE and may stay), 172's plan act record (M1-3), then
     // 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
+    db.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     db.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
     db.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     db.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products

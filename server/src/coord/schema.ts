@@ -5738,8 +5738,8 @@ export const MIGRATIONS: readonly string[] = [
   // Admission wake provenance (Task 6n, spec `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md` §2): the
   // evidence of which run a NEW admission-wake notice verified. One row a notice, keyed by the MAIL row's id (the primary key makes
   // one row per mail a mechanism), naming the verified run, its programme and the observation row of that wake's episode.
-  // ONE writer, `store.ts#CoordStore.insertAdmissionWakeMail`, insert-only, called by `admissionWakeTx.ts#queueAdmissionWake` inside its
-  // transaction alone. A missing row means "no verified binding from this writer", never "another producer": mail an older build
+  // ONE writer, `store.ts#CoordStore.insertAdmissionWakeMail` (since renamed `insertRunNoticeMail`, the run notice entry below), insert-only,
+  // called today only by `rundefsTx.ts#bindRunNoticeMailTx`, inside each producer's own transaction. A missing row means "no verified binding from this writer", never "another producer": mail an older build
   // writes has none. No seed row, no CHECK: a word a newer build writes must not stop an older one opening the file. ONE NEW TABLE:
   // an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be
   // ahead): slot 175 was Kit wave 16's, 176 the start scope record's (M2-3) and 177 the kickoff read's index (D-9772), so this
@@ -5913,6 +5913,25 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE products ADD COLUMN trackerBase TEXT;
   ALTER TABLE products ADD COLUMN trackerProjectKey TEXT;
   ALTER TABLE plan_tickets ADD COLUMN trackerKey TEXT;
+  `,
+
+  // ── 187: user_version 186 -> 187 ──────────────────────────────────────────
+  // Run notice provenance, second slice (plan `docs/superpowers/plans/2026-12-16-run-notice-provenance-second-slice.md`; spec
+  // `2026-12-15-run-notice-provenance-design.md`): `admission_wake_mail.notice`, the word of the producing
+  // transaction that bound a NEW run notice's mail row (the vocabulary is `rundefs.ts#RUN_NOTICE_WORDS`: the admission wake, the
+  // stall watch, the landing notices and the turn report). The one writer is `store.ts#CoordStore.insertRunNoticeMail` (the
+  // admission arm's writer, renamed and widened), and the one helper that calls it is `rundefsTx.ts#bindRunNoticeMailTx`, inside
+  // the producer's own transaction. Every row written before this entry reads the default, `admission-wake`, which is true of
+  // it: that producer was the table's only writer. A mail with no row is "no verified binding", never another producer. NO CHECK:
+  // a word a later build writes must not stop this one opening the file or reading it. An older build's four-column INSERT
+  // still works against this file and is labelled by the default (it was the admission wake's, as it always was). The table
+  // must never be dropped or renamed: an older build's wake would throw on a missing table. ONE COLUMN: an older build opening
+  // a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): Kit
+  // wave 18's hidden templates list landed first at 185 and programme console C7's tracker links at 186, so this entry
+  // moved to 187; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE admission_wake_mail ADD COLUMN notice TEXT NOT NULL DEFAULT 'admission-wake';
   `,
 ];
 

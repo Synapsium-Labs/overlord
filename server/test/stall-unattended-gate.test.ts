@@ -474,7 +474,7 @@ describe('C15 to C21: what moves a run, and what does not', () => {
         const run = world.coord.run(runA);
         if (!run.ok || run.run === null) throw new Error('fixture: run A unreadable');
         const q = queueStallNotice(world.coord as never, run.run, { detail: stallDetail('live', 'quiet', 1, T0 - 3 * H - 50 * MIN), at: min(12) - 30_000,
-          toId: WORKER, kind: 'status', subject: `${STALL_CHECK_PREFIX} A has been quiet`, body: 'Are you still on it?' });
+          toId: WORKER, kind: 'status', subject: `${STALL_CHECK_PREFIX} A has been quiet`, body: 'Are you still on it?', recipient: 'sessionId' });
         if (!q.queued) throw new Error(`fixture: the quiet r1 was not queued: ${q.why}`);
         world.deliver(q.mailId, min(12) - 20_000);
       }

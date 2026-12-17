@@ -13,14 +13,15 @@
 // - D-9423: the superseding write keys on the run, not the run and the worker (`CoordStore.supersedeTurnReports`).
 // - Every observation is a `run_events` row, which the programme story and `childStaleActivity` read as the stall watch's
 //   already are. The shadow row's detail is `turn-report-shadow:<stopAt>`, the live one's `turn-report:<stopAt>`; either one
-//   makes the verdict `observed` (C2).
+//   makes the verdict `observed` (C2). The shadow row carries no expectation and binds no evidence; the live row is written
+//   under the claimant this act read, and its mail's evidence row (`rundefsTx.ts#bindRunNoticeMailTx`) joins the transaction.
 // - The reply's text is written into the mail body and nowhere else (C3): not an observation detail, not a log line.
 import type { ChildMark } from '../../../shared/api.js';
 import { TURN_REPORT_LANE } from '../../../shared/lane-arm.js';
 import { laneArmRowViewOf } from './laneArm.js';
 import { currentFor } from './questions.js';
 import { incarnationOfMark } from './runWire.js';
-import { insertSystemMailTx } from './rundefsTx.js';
+import { bindRunNoticeMailTx, insertSystemMailTx } from './rundefsTx.js';
 import { stallReactivation, type TurnMarkRead } from './stall.js';
 import type { CoordStore, RunRow, StallObservation } from './store.js';
 import { tx } from './tx.js';
@@ -107,8 +108,13 @@ export function turnReportAct(coord: CoordStore, input: TurnReportActInput, mask
     if (verdict.act === 'shadow') {
       return { ...quiet, observation: coord.insertObservation(run.id, `turn-report-shadow:${report.stopAt}`, at, { kind: 'active' }) };
     }
-    const observation = coord.insertObservation(run.id, `turn-report:${report.stopAt}`, at, { kind: 'active' });
-    // The verdict answers `send` only past `no-coordinator`, so `claimedBy` is set; the guard keeps the type honest.
+    // The observation row is written only while the run still names the claimant this act read and its programme is still the
+    // row's (`expect`, run notice provenance): a claimant changed since `bindingOf` answers `recipient-changed`, which sends
+    // nothing, exactly as a `run-gone` refusal does. The verdict answers `send` only past `no-coordinator`, so `claimedBy` is
+    // set; the unreachable null claimant keeps today's write, the row with no expectation and no mail (it sends nothing, so it
+    // binds nothing).
+    const observation = coord.insertObservation(run.id, `turn-report:${report.stopAt}`, at, run.claimedBy === null
+      ? { kind: 'active' } : { kind: 'active', expect: { column: 'claimedBy', id: run.claimedBy, program: row.program } });
     if (!observation.recorded || run.claimedBy === null) return { ...quiet, observation };
     // Read BEFORE the supersede: the still-queued older reports this send replaces, plus those superseded since the last
     // report that reached the coordinator (D-9423, F5).
@@ -122,6 +128,9 @@ export function turnReportAct(coord: CoordStore, input: TurnReportActInput, mask
       toolsCut: report.toolsCut, superseded }, mask);
     const q = insertSystemMailTx(coord, row, { fromId: 'operator', toId: run.claimedBy, runId: run.id, kind: body.kind,
       subject: body.subject, body: body.body });
+    // The mail's evidence row (word `turn-report`), in this transaction, before the superseding write: a throw anywhere after
+    // the observation row, this one or `supersedeTurnReports`, withdraws the row, the mail and the evidence together.
+    bindRunNoticeMailTx(coord, 'turn-report', q.mailId, row, observation.eventId);
     coord.supersedeTurnReports(run.id, q.mailId);
     return { verdict, observation, mail: { mailId: q.mailId, deliveryId: q.deliveryId }, runId: run.id, coordinatorId: run.claimedBy };
   });
