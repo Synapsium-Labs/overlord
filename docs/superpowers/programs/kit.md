@@ -37,6 +37,13 @@ The operator approved them as written the same day (goals modification 135). The
 The operator added chat-based authoring on 2026-12-04 (goals modification 188; Flows design §14.5). This is authoring
 work, separate from the live-engine integration and its gate reviews. The build plan will place it in the Kit sequence.
 
+**A fix wave for Projects P2 (item 1292, the operator's choice (b), 2026-12-17; goals modification 237).** Kit takes one
+small fix wave, wave 28, after wave 19 and before wave 20. It corrects what two checks that Projects P2 (#5108) added
+read: the plan verbs' public-text check reads every team key that speaks for a ticket (the project's and the ticket's
+own), and dispatch passes a run's project to the workspace only when that project holds the run's repository, with ccd's
+pool reader checking the same. The definition of done is unchanged; waves left became 8 to 10. Item 1283 is settled by
+this choice.
+
 ## Waves
 
 | # | scope | PRs | state | epic |
@@ -59,7 +66,7 @@ work, separate from the live-engine integration and its gate reviews. The build 
 | 16 | Flows W4b: the approval and PR-state gates | #5001 | done (merged 2026-12-15) | flows-live |
 | 17 | Flows: Move a programme to a newer flow version (Q1) | #5055 | done (merged 2026-12-15) | flows-live |
 | 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | #5113 | done (merged 2026-12-16) | flows-live |
-| 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | — | running (run 6158, opened 2026-12-16) | flow-layer |
+| 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | #5156 | done (merged 2026-12-17) | flow-layer |
 | 20 | Flows W7: harness support levels and the policy hook | — | planned | flows-reach |
 | 21 | Flows W8: managed flows | — | planned | flows-reach |
 | 22 | W5a.0: measure Atlassian's `twg` CLI for the gateway's CLI arm (the operator's steer of 2026-12-04) | #4252 | done (merged 2026-12-06) | gateway |
@@ -69,11 +76,13 @@ work, separate from the live-engine integration and its gate reviews. The build 
 | 25 | Install a package: the door, the test box fetch and check, the confirm screen (that spec §3) | — | planned (waits on 24) | open-install |
 | 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | — | planned (waits on 25) | open-install |
 | 27 | The Overlord's kit acts: the entrusted layer acts, and the command's kit rows built here to the Overlord design's H8, passkey-confirmed (§5) | — | planned (waits on 26) | open-install |
+| 28 | Projects P2's checks: the plan verbs' text check reads every team key that speaks for a ticket; dispatch passes a run's project only when it holds the run's repository, and ccd's pool reader checks the same | — | running (run 6220, opened 2026-12-17; runs before wave 20) | projects-checks |
 
 Waves 22 and 23 were added after the operator's steer of 2026-12-04 (Atlassian through its CLI). They run in
 the gateway epic, so the plan has 23 waves. Wave 24 was added on 2026-12-07 after the Kit launch incident, so the plan has 24 waves. Waves 7 to 12 land PRs already built for Flows. Each is brought onto today's main in a new PR from its own workspace.
 The stacked PR it supersedes is closed once it lands. Waves 1 to 6 and 7 onward run side by side, because they touch
 different files.
+Wave 28 was added on 2026-12-17 (item 1292 (b)) and runs after wave 19 and before wave 20, so the plan has 28 waves.
 
 ## Decisions & deviations
 
@@ -323,8 +332,49 @@ different files.
   1283 for the operator to route, and they are not kit's scope unless ruled so.
 - 2026-12-16, wave 18's queue entry was removed once by a failed artifact upload in the queue's run (no test failed);
   the coordinator re-enqueued it at the same head, and it merged.
+- 2026-12-16 to 2026-12-17, wave 19 (run 6158, task note `kit/kit-w6-flow.md`, D-9835 to D-9840, D-9840 spare) landed
+  as #5156 at `fe8229c601`, through the merge queue.
+  - Call 5958: an unmet flow need never refuses the kit. The mint composes the role, project and met flow packages and
+    leaves each unmet need out, named in the drift's flow line and the dispatch journal (`kit-flow-needs:<n>`).
+  - Review 6206 (round 1) found a move refused at its preview showing its raw code (F1, fixed) and the route cap (F2).
+    Call 6059 recorded F2 as a known limit with follow-up `kit-flow-budget-1` (below), and no `kitRoute.ts` budget
+    change this wave.
+  - Review 6213 (round 2) found a store never seeded read as `absent`, so Publish, the default and Move named the wrong
+    remedy for the shipped `ccrc@1` (F1). Fix round 2, the last under the cap, made `not-seeded` one rule
+    (`flowLayerSeededOf`) for all three readers that tell the operator a need, and took F2 to F13. F14 (a) to (f) are
+    carried below. The calls on reviews 6206 and 6213 and their fix rounds are 6059, 6060, 6071 and 6074.
+  - Review 6218 (round 3 of 3) found no critical or important finding and eleven minor or advisory ones. Call 6087 landed
+    the head as reviewed and carries F1 to F11 (below).
+- 2026-12-17, the operator chose item 1292 (b): kit takes a small fix wave for two Projects P2 checks, after wave 19 and
+  before wave 20 (goals modification 237). It is wave 28, run 6220, with a six-number deviation block issued at dispatch (named once its plan lands). Call 6097 routes it
+  on the matrix's spec'd-plan worker row as written, not raised as waves 17 to 19 were: two bounded checks in known files.
+- Asked of the operator and not yet answered: item 1217 (the three new done-conditions), and whether the plain kit row
+  reading `live` is intended, since this ledger holds every Kit launch row in shadow until wave 24.
 
 ## Carried constraints
+
+- `kit-flow-budget-1` rides wave 24 and is owed before any Kit launch row goes Live: Publish, the default door and a move
+  refuse a version whose flow layer alone cannot fit `KIT_ROUTE_MAX_BYTES` (wave 19's note, §7).
+- Wave 25 owes, from wave 19's note §7: the package template source's adapter, with a failure arm (an unreadable
+  package tree never reads as "no packages"); `GET /api/flows` joins the answer hook's masked routes once template text
+  and skip reasons are package-written; and the catalogue built only where a template is named.
+- The next wave that touches `pwa/src/flows/FlowsScreen.tsx` takes review 6218's carries:
+  - F1: a successful move clears another act's needs block. Drop the editor's `onMoved` clear (the row already cleared
+    its own), add the case (Publish refused, a move succeeds, the block stays), and reword note line 108 and the state
+    comment, which say a move never wipes another act's block.
+  - F2: a row that reaches the newest version or leaves the list while its reply is in flight leaves a block with no
+    Close; F3: a late reply can redraw after an edit cleared, and the state comment should say so.
+  - F4: one seeded-store case through `pinnedFlowLayersOf` asserting `absent`; F5: an unseeded Move and default case and a
+    Kit-screen `not-seeded` case, or softer note words.
+  - F6, F7, F8, F9: the spec's and the note's words (the `version-unreadable` line and the seed remedy; "the budget check
+    does not change `kitRoute.ts` this wave"; the per-batch counts; the `needs-packages` comment).
+  - F10: a console from before `not-seeded` shows the raw code; F11: the default flow's line names no per-need remedy, and
+    some new words are written in the screen.
+- Review 6213's F14, for the wave that next touches the flow layer: (a) context links the architecture spec's Kit entry
+  does not list; (b) a second parser of the `<package>@<source>` key; (c) two definitions of a session's flow layer (the
+  mint's run, the drift's union); (d) three wire shapes for "rows or unreadable"; (e) policy in the L3 reader
+  `flowLayerRead.ts`; (f) one refusal-reading sequence written three times in the screen.
+- Wave 18's open follow-ups stay open: review 6117 F6, review 6133 F5 and F7, and the minors in `flows-w5b.md`.
 
 - R7: no wave edits a home. A finding that something cannot be switched off without editing a home stops at the
   coordinator and goes to the operator.
@@ -372,40 +422,24 @@ different files.
 
 ## Next-wave brief
 
-Wave 19 (W6 with Flows W6: a flow's `requires` joins the kit; plugin templates, K16). Ticket `kit-w6-flow`. Opened
-2026-12-16 as run 6158, with a six-number deviation block issued at the open (named once the wave's plan lands). Waves
-left after it: 7 to 9.
-- **Plan first.** The worker reads the Kit spec (`docs/superpowers/specs/2026-11-27-kit-design.md`: K2, K16, the decider
-  and its layers, W6), the Flows design's §6 template bullets and §14.3, and the open-install spec
-  (`docs/superpowers/specs/2026-12-08-kit-open-install-design.md`) for what waves 24 to 26 will own. It writes the plan as
-  a new plan file and mails it for the coordinator's yes before any code.
-- **The flow layer.** A pinned flow's `requires` (and each `skill` block's package) joins the union, after the role and
-  project layers, through the one kit decider; a layer only adds. The drift report and the console's Kit place show the
-  flow layer as its own row. A flow with a requirement the store cannot serve can be edited but not published or
-  pinned, and says "needs N plugins". Installing is not this wave's: Kit's store is the one install path (K16) and the
-  Install door is wave 25, so the plan says what the button does until then.
-- **Plugin templates.** A package contributes flow templates as `flows/*.json` in its own tree, listed beside ccrc's own.
-  The plan measures what today's store holds and says what waits for wave 24's package store. No private package's
-  template, name or marketplace is written into this public repository.
-- **The Flows spec amendment** (carried since wave 7): §6 and §14.3 say Flows wave 6 is this wave, and that the install
-  verb is Kit's store (K16).
-- **Carried from wave 18's review 6155 (big call 5930), to fix in this wave:**
-  - F1: give one mouse and one finger short-slide case in `pwa/test/flow-diagram.test.tsx` a non-zero svg box
-    (`box(container)`) and press and release at the box's origin plus the offsets, so a press point stored unconverted
-    goes red (measure that mutant red, then green).
-  - F2: an Escaped pointer drag (`link.off`) whose outcome then leaves the draft must clear too, so pointer drags keep
-    working; add the case: a held button, Escape, a removal, then a new pointer drag (red without the fix). Say the
-    cancel word only when the link was not already off.
-  - F3: the comment and the task note say the call-site Escape mutant is "not distinguishable under act()", and that
-    the real guard is load-bearing.
-  - F4: the note's ink-distance sentence adds tokyo-night (0.0074) and catppuccin-mocha (0.0084), and drops the gate.
-  - F5: the Flows spec's as-built Connecting paragraph gains the slop arm; the consequence sentences say "at least the
-    slop", as the code does.
-  - F6: the kind-tokens comment's pair count; F7: the handle's and the step's `onPointerCancel` check the pointer id,
-    and the dead `said` check goes.
-  - Wave 18's open follow-ups (review 6117 F6 and F7, review 6133 F5 and F7, and the note's §7 minors) stay open; the
-    worker takes one only where its files are already being touched.
-- **Migration slots are positional.** Re-measure the next free slot at every land-sync. The desktop-polish programme
-  agreed to take the slot after ours; mail the coordinator if this wave needs one.
-- **Guards:** R7 (no home is edited), the Flows design's §3 anti-goals and the Kit spec's §9 anti-goals.
-- **Routing:** Opus xhigh; Sonnet subagents at high effort; Haiku scouts; workflow mode off; compact 40.
+Wave 28 (Projects P2's checks). Ticket `projects-team-pool-fix`, epic `projects-checks`. Opened 2026-12-17 as run 6220
+and dispatched the same day, with a six-number deviation block (named once its plan lands). Waves left after it: 7 to 9 (20, 21, 23, 24, 25, 26
+and 27).
+- **Plan first.** The worker reads the Projects P2 plan (`docs/superpowers/plans/2026-12-16-projects-p2.md`: its owner
+  table, D-9814 and call P-d), the programme console design (`docs/superpowers/specs/2026-12-15-programme-console-design.md`)
+  and CLAUDE.md's account-pools paragraph, writes a new dated plan and mails it for the coordinator's yes before any code.
+- **The text check.** `textRefusal` (`server/src/coord/planRoutes.ts`), through `textFactOfTeam`
+  (`server/src/linear/planSyncPolicy.ts`), judges a text against every distinct team key that speaks for it, the project's
+  and the ticket's own, and refuses on the first refusal; one key, or two equal keys, answers as today. Every caller of
+  `textFactOfTeam` and `textFactsOf` is measured, and the fix goes through the one decider.
+- **The project at dispatch.** `--product` is passed only when the run's repository is one of the project's
+  repositories, decided in L1; otherwise nothing is sent and a run event is journalled beside
+  `product-omitted:no-product-argv-cap`. ccd's reader of `$REG/<id>.product` uses the project's pool only when the
+  session's repository is one of that project's. If ccd cannot read a project's repositories today, the plan proposes
+  the smallest shape and the coordinator rules before it is built. An unreadable or malformed answer stays undecidable,
+  never untagged. No new ccd verb; old and new ccd and server each answer sensibly, and any capability token is named.
+- **Each fix ships with a test that goes red with it removed, measured.** Characterization first where code moves.
+- **Public wording:** both changes are described as corrections to what each check reads.
+- **Guards:** SAFETY and the pools paragraph; R7; no edit of `ccd/coordinator-skill/`; fixture HOMEs only.
+- **Routing:** the spec'd-plan worker row as written (call 6097): Opus high; Sonnet subagents at high effort; Haiku
+  scouts; workflow mode off; compact 40.
