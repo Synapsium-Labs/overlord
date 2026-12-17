@@ -1460,6 +1460,11 @@ describe('R2: the lane records turn starts (scope rows) and turn ends (turn-end 
     await w.pass(76);
     expect(turnEndRows(w)).toHaveLength(base);
     expect(w.coord.startScopeOf(COORD, P, 'turn', min(70))).not.toBeNull();
+    // The line's state alone is the test: a `working` line whose carried stopAt is NOT before its turnAt (a skewed clock; the
+    // turn-inverted rule would not catch it) is still no turn end.
+    w.setBusy(COORD, min(80), { stopAt: min(85) });
+    await w.pass(86);
+    expect(turnEndRows(w)).toHaveLength(base);
   });
 
   it('R2-meet: a pass reads the working line and a later pass the done line with the same turnAt, B ready and no move: the turn end is counted', async () => {
