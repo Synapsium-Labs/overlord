@@ -62,7 +62,7 @@ import { readHomeCensus } from './homeCensus.js';
 import { readLaunchCensus } from './launchCensus.js';
 import { kitPinViewIn, type KitPinFacts } from './kitRoute.js';
 import { applySeed, kitEvents, kitStoreView, setLayer, setSourceTrust, type KitRead } from './kitStore.js';
-import { seedExpectationMatches, seedExpectationOf, seedOf } from './seedOf.js';
+import { seedExpectationMatches, seedExpectationOf, seedOf, type SeedRefusal } from './seedOf.js';
 
 /** How many of the newest events `GET /api/kit` answers. */
 export const KIT_EVENTS_SHOWN = 50;
@@ -99,6 +99,13 @@ export interface KitRouteDeps {
   readonly flowReads?: () => FlowLayerReads | undefined;
 }
 
+/** One sentence for each word the seed decider refuses with (the doors' `detail`). */
+const SEED_REFUSAL_DETAIL: Readonly<Record<SeedRefusal, string>> = {
+  'no-homes-read': 'no account home could be read, so there is nothing to seed from',
+  'store-unmeasured': "the fleet box's ccd did not report its package store, so staged packages cannot be told from unstaged ones",
+  'store-unreadable': "the fleet box's package store could not be listed, so staged packages cannot be told from unstaged ones",
+};
+
 type View = Extract<KitRead<KitStoreView & { layers: readonly KitLayer[]; seededAt: number | null }>, { kind: 'read' }>['value'];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -128,6 +135,9 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     else refuseRoute(reply, 'census-unreadable', { detail: c.detail });
     return null;
   };
+
+  /** The seed decider's refusal as the door's answer: the word is the decider's own, the status is the table's. */
+  const seedRefused = (reply: FastifyReply, refusal: SeedRefusal): FastifyReply => refuseRoute(reply, refusal, { detail: SEED_REFUSAL_DETAIL[refusal] });
 
   const storeWrite = (reply: FastifyReply, what: string, write: () => unknown): { ok: true; value: unknown } | { ok: false } => {
     try { return { ok: true, value: write() }; } catch (e) {
@@ -196,7 +206,7 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const line = await censusOf(reply);
     if (line === null) return reply;
     const plan = seedOf(line);
-    if ('kind' in plan) return refuseRoute(reply, 'no-homes-read', { detail: 'no account home could be read, so there is nothing to seed from' });
+    if ('kind' in plan) return seedRefused(reply, plan.refusal);
     return { ok: true, seeded: false, plan, expect: seedExpectationOf(plan), roleLayersHeld: roleLayersHeldOf(got.view.layers) } satisfies KitSeedAnswer;
   });
 
@@ -216,7 +226,7 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const line = await censusOf(reply);
     if (line === null) return reply;
     const plan = seedOf(line);
-    if ('kind' in plan) return refuseRoute(reply, 'no-homes-read', { detail: 'no account home could be read, so there is nothing to seed from' });
+    if ('kind' in plan) return seedRefused(reply, plan.refusal);
     const now = seedExpectationOf(plan);
     if (!seedExpectationMatches({ homesRead, homesUnread, digest }, now)) {
       return refuseRoute(reply, 'census-changed', { now: { homesRead: now.homesRead, homesUnread: now.homesUnread } });

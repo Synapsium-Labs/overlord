@@ -140,6 +140,7 @@ export const DOOR_REFUSAL_WORDS: Readonly<Record<KitDoorRefusal | GateWord, stri
   'seed-first': 'Role layers come from the seed. Apply the seed first, then change a role layer.',
   'role-layers-exist': 'Role layers are already stored, so the seed does not run over them. This console cannot remove a stored layer.',
   'no-homes-read': 'No account home could be read, so there is nothing to seed from.',
+  'store-unmeasured': "The fleet box did not report its package store, so the seed cannot tell staged packages from unstaged ones. Update the fleet box.",
   'store-unavailable': 'This server has no coordination store for the kit.',
   'store-unreadable': 'The kit store could not be read.',
   'census-unreadable': 'The fleet box could not read the account homes.',
@@ -449,7 +450,11 @@ export function hookWarningOf(p: KitPackage): string | null {
 
 // ─── Seed ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const LEFT_OUT_REASON: Readonly<Record<SeedPlan['leftOut'][number]['reason'], string>> = { 'untrusted-source': 'its source is not trusted yet' };
+const LEFT_OUT_REASON: Readonly<Record<SeedPlan['leftOut'][number]['reason'], string>> = {
+  'untrusted-source': 'its source is not trusted yet',
+  'version-not-concrete': 'its version is not a concrete version',
+  'not-staged': "it is not in the fleet box's package store yet: run ccrc update on the fleet box",
+};
 
 /** One line per package the majority rule would have layered but whose source is untrusted. */
 export function seedLeftOutLines(leftOut: SeedPlan['leftOut'], packages: SeedPlan['packages']): string[] {
@@ -702,7 +707,10 @@ function planOf(v: unknown): SeedPlan | null {
   const packages = listOf(v['packages'], packageOf);
   const sources = listOf(v['sources'], sourceOf);
   const roleLayers = listOf(v['roleLayers'], layerOf);
-  const leftOut = listOf(v['leftOut'], (x): SeedPlan['leftOut'][number] | null => (isRecord(x) && isStr(x['name']) && x['reason'] === 'untrusted-source' ? { name: x['name'], reason: 'untrusted-source' } : null));
+  // An older server sends `untrusted-source` only; a reason this console has no words for reads the whole preview as unreadable.
+  const leftOut = listOf(v['leftOut'], (x): SeedPlan['leftOut'][number] | null =>
+    (isRecord(x) && isStr(x['name']) && isStr(x['reason']) && Object.hasOwn(LEFT_OUT_REASON, x['reason'])
+      ? { name: x['name'], reason: x['reason'] as SeedPlan['leftOut'][number]['reason'] } : null));
   if (packages === null || sources === null || roleLayers === null || leftOut === null) return null;
   return { homesRead: v['homesRead'], homesUnread: v['homesUnread'], packages, sources, roleLayers, majority: v['majority'], leftOut };
 }

@@ -555,6 +555,9 @@ export interface DriftRow {
 
 // ─── The seed and the doors' read answers (Task B1: the console reads them, so the PWA imports no server file) ────────
 
+/** Why the seed left a majority package out of the layers (see `SeedPlan.leftOut`). */
+export type SeedLeftOutReason = 'untrusted-source' | 'version-not-concrete' | 'not-staged';
+
 /** The seed's proposal, decided from one census by `seedOf` (`server/src/kit/seedOf.ts`) and served by `GET /api/kit/seed`. */
 export interface SeedPlan {
   homesRead: number;
@@ -566,10 +569,12 @@ export interface SeedPlan {
   /** The package names the role layers carry: enabled and installed in strictly more than half of the read homes, and whose
    *  source is trusted by the seed (a package of an untrusted source is in `leftOut` instead). */
   majority: readonly string[];
-  /** The packages the majority rule would have put in a layer but whose source is untrusted (no read home lists its marketplace,
-   *  or its key has no `@`), sorted by name. They stay in `packages`; no seeded layer names them, since `decideKit` would
-   *  refuse every kit that did (`untrusted-source`). */
-  leftOut: readonly { name: string; reason: 'untrusted-source' }[];
+  /** The packages the majority rule would have put in a layer but did not, sorted by name, each with its one reason.
+   *  `untrusted-source`: no read home lists its marketplace, or its key has no `@`; it stays in `packages`, and no seeded layer
+   *  names it, since `decideKit` would refuse every kit that did. `not-staged`: its source is trusted but the package store holds
+   *  no `name@version` of it; it stays in `packages` and is named by no layer. `version-not-concrete` (Kit W24): its chosen version
+   *  is a word such as `unknown` or `main`, which names no staged tree, so it is not recorded at all (it is not in `packages`). */
+  leftOut: readonly { name: string; reason: SeedLeftOutReason }[];
 }
 
 /** Preview identity: counts plus a digest of the seed's proposed store rows, not census or display metadata. */

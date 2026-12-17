@@ -50,6 +50,8 @@ const CENSUS: CensusLine = {
     homeOf('acct-b', { installedPlugins: [plugin('pkg-a@market-a'), plugin('pkg-h@market-a', ['Stop'])], enabledPlugins: { 'pkg-a@market-a': true, 'pkg-h@market-a': true } }),
     { ...homeOf('acct-c'), state: 'unreadable', detail: 'home-missing' },
   ],
+  // The fleet box's package store holds both packages at the version the homes install (Kit W24).
+  packageStore: { state: 'read', packages: [{ name: 'pkg-a@market-a', versions: ['1.0.0'] }, { name: 'pkg-h@market-a', versions: ['1.0.0'] }] },
 };
 /** `ccd kit-launches --all`'s one line (`LaunchCensusLine`, read by `server/src/kit/launchCensus.ts`): one entry per live launch. */
 const launchLineOf = (launches: LaunchCensusLine['launches']): LaunchCensusLine => ({ v: 1, verb: 'kit-launches', ok: true, launches });
@@ -250,7 +252,7 @@ describe('GET /api/kit/seed and POST /api/kit/seed', () => {
       homeOf('acct-a', { installedPlugins: [plugin('pkg-a@market-a')], enabledPlugins: { 'pkg-a@market-a': true } }),
       homeOf('acct-b', { installedPlugins: inst, enabledPlugins: gone }),
       homeOf('acct-c', { installedPlugins: inst, enabledPlugins: gone }),
-    ] } });
+    ], packageStore: CENSUS.packageStore } });
     const pre = await json(r, 'GET', '/api/kit/seed');
     expect(pre.body['plan'].leftOut).toEqual([{ name: 'r@gone', reason: 'untrusted-source' }]);
     expect((await json(r, 'POST', '/api/kit/seed', { expect: pre.body['expect'] })).status).toBe(200);
@@ -312,6 +314,35 @@ describe('GET /api/kit/seed and POST /api/kit/seed', () => {
     const r = await rig({ line: { ...CENSUS, homes: [{ ...homeOf('acct-c'), state: 'unreadable', detail: 'home-missing' }] } });
     expect(await json(r, 'GET', '/api/kit/seed')).toMatchObject({ status: 409, body: { error: 'no-homes-read' } });
     expect(await json(r, 'POST', '/api/kit/seed', { expect: { homesRead: 0, homesUnread: 1, digest } })).toMatchObject({ status: 409, body: { error: 'no-homes-read' } });
+  });
+
+  it('a census with no package store refuses store-unmeasured (409), and an unreadable store store-unreadable (503), each with a detail, on the preview and on the apply', async () => {
+    const { packageStore: _held, ...noStore } = CENSUS;
+    const cases: [string, CensusLine, number][] = [
+      ['store-unmeasured', noStore, 409],
+      ['store-unreadable', { ...CENSUS, packageStore: { state: 'unreadable', detail: 'ccd: kit store: not listable' } }, 503],
+    ];
+    for (const [word, line, status] of cases) {
+      const r = await rig({ line });
+      const pre = await json(r, 'GET', '/api/kit/seed');
+      expect(pre, word).toMatchObject({ status, body: { ok: false, error: word, detail: expect.any(String) } });
+      expect(pre.body['detail'].length, word).toBeGreaterThan(0);
+      const apply = await json(r, 'POST', '/api/kit/seed', { expect: { homesRead: 2, homesUnread: 1, digest } });
+      expect(apply, word).toMatchObject({ status, body: { ok: false, error: word, detail: expect.any(String) } });
+      expect(kitEvents(r.db, 10), word).toEqual([]);
+      expect(storeOf(r.db).packages.size, word).toBe(0);
+    }
+  });
+
+  it('an absent store seeds, with every trusted majority package listed not-staged and in no layer', async () => {
+    const r = await rig({ line: { ...CENSUS, packageStore: { state: 'absent' } } });
+    const pre = await json(r, 'GET', '/api/kit/seed');
+    expect(pre.status).toBe(200);
+    expect(pre.body['plan'].leftOut).toEqual([{ name: 'pkg-a@market-a', reason: 'not-staged' }, { name: 'pkg-h@market-a', reason: 'not-staged' }]);
+    expect(pre.body['plan'].majority).toEqual([]);
+    expect((await json(r, 'POST', '/api/kit/seed', { expect: pre.body['expect'] })).status).toBe(200);
+    expect(storeOf(r.db).packages.size).toBe(2);
+    expect(storeOf(r.db).layers.every((l) => l.packages.length === 0)).toBe(true);
   });
 
   it('a gate that refuses answers and nothing is read or written', async () => {
@@ -645,7 +676,7 @@ describe('GET /api/kit/drift', () => {
     const r = await rig({ seeded: true, line: { v: 1, verb: 'kit-homes', ok: true, homes } });
     expect((await json(r, 'GET', '/api/kit/drift')).body['census']).toEqual({ homesRead: 2, homesUnread: 3 });
     // the seed's own count of the same line differs: a, b and e read; c and d not
-    const fresh = await rig({ line: { v: 1, verb: 'kit-homes', ok: true, homes } });
+    const fresh = await rig({ line: { v: 1, verb: 'kit-homes', ok: true, homes, packageStore: { state: 'absent' } } });
     expect((await json(fresh, 'GET', '/api/kit/seed')).body['expect']).toMatchObject({ homesRead: 3, homesUnread: 2 });
   });
 

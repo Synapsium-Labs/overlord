@@ -2,17 +2,22 @@
 // Pure: the census arrives as an argument. It reads what each home installs and enables today and answers the packages,
 // the trusted sources and one layer per role, for the operator to trim later (K15: "listed as trusted at the seed, for
 // the operator to review"). A package whose source no read home lists (or whose key has no `@`) is stored with an untrusted
-// placeholder source and named by no seeded layer: it is listed in `leftOut` for the operator to trust and add. The Overlord's layer is empty: its profile drops the `user` source, and it takes no package
+// placeholder source and named by no seeded layer: it is listed in `leftOut` for the operator to trust and add. Since Kit W24 the seed
+// records a concrete version only (a package with another is not recorded) and layers only a package the fleet box's package store
+// holds at that version (the rest is listed `not-staged`). The Overlord's layer is empty: its profile drops the `user` source, and it takes no package
 // with a hook (spec §10). An unreadable home is counted and named, never folded into the denominator (spec §4).
 import { createHash } from 'node:crypto';
 import { FLEET_ROLE_NAMES } from '../../../shared/fleetRoles.js';
-import type {
-  CensusHome, CensusLine, CensusPart, KitLayer, KitPackage, KitPackageParts, KitSource, SeedExpectation, SeedPlan,
+import {
+  isConcreteKitVersion, packageStoreOf,
+  type CensusHome, type CensusLine, type CensusPart, type KitLayer, type KitPackage, type KitPackageParts, type KitSource, type SeedExpectation, type SeedPlan,
 } from '../../../shared/kit.js';
 
 // The two shapes the console reads are declared once in `shared/kit.ts` (Task B1); re-exported so the server's importers stay.
 export type { SeedExpectation, SeedPlan };
-export type SeedRefusal = 'no-homes-read';
+/** Why no plan is made: no home read, or the package store was not read (`store-unmeasured`: a ccd from before Kit W24 sent none;
+ *  `store-unreadable`: it could not be listed). An absent store is a reading, and holds nothing. */
+export type SeedRefusal = 'no-homes-read' | 'store-unmeasured' | 'store-unreadable';
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const INTEGER_PART = /^\d+$/;
@@ -94,6 +99,11 @@ export function seedHomesOf(census: CensusLine): { read: readonly CensusHome[]; 
 export function seedOf(census: CensusLine): SeedPlan | { kind: 'refused'; refusal: SeedRefusal } {
   const { read, homesUnread } = seedHomesOf(census);
   if (read.length === 0) return { kind: 'refused', refusal: 'no-homes-read' };
+  const store = packageStoreOf(census);
+  if (store.state === 'unmeasured') return { kind: 'refused', refusal: 'store-unmeasured' };
+  if (store.state === 'unreadable') return { kind: 'refused', refusal: 'store-unreadable' };
+  // What the store holds, `name` to its staged versions; an absent store holds nothing.
+  const staged = new Map<string, ReadonlySet<string>>(store.state === 'read' ? store.packages.map((p) => [p.name, new Set(p.versions)]) : []);
 
   // Pick the highest exact version, combining every sighting of that version and no lower version.
   const best = new Map<string, Seen>();
@@ -112,7 +122,8 @@ export function seedOf(census: CensusLine): SeedPlan | { kind: 'refused'; refusa
     }
   }
 
-  const packages: KitPackage[] = [...best.entries()].map(([name, seen]) => ({
+  // Only a concrete version is recorded: a word such as `unknown` names no staged tree (Kit W24, D-9905).
+  const packages: KitPackage[] = [...best.entries()].filter(([, seen]) => isConcreteKitVersion(seen.version)).map(([name, seen]) => ({
     name, version: seen.version, source: sourceOfKey(name), kind: 'claude-code-plugin' as const,
     // Any selected-version sighting unreadable: a hook may be concealed, so fail closed (spec §10).
     parts: seen.parts === 'unreadable' ? 'unmeasured' as const : seen.parts,
@@ -131,8 +142,15 @@ export function seedOf(census: CensusLine): SeedPlan | { kind: 'refused'; refusa
 
   const wanted = [...enabledIn.entries()].filter(([, n]) => n * 2 > read.length).map(([name]) => name).sort(compare);
   const trustedSource = (name: string): boolean => sourceByName.get(sourceOfKey(name))?.trusted === true;
-  const majority = wanted.filter(trustedSource);
-  const leftOut = wanted.filter((name) => !trustedSource(name)).map((name) => ({ name, reason: 'untrusted-source' as const }));
+  // One reason a name, the strongest first: not recordable at all, then an untrusted source, then not staged.
+  const reasonOf = (name: string): SeedPlan['leftOut'][number]['reason'] | null => {
+    const version = best.get(name)?.version ?? '';
+    if (!isConcreteKitVersion(version)) return 'version-not-concrete';
+    if (!trustedSource(name)) return 'untrusted-source';
+    return staged.get(name)?.has(version) === true ? null : 'not-staged';
+  };
+  const majority = wanted.filter((name) => reasonOf(name) === null);
+  const leftOut = wanted.flatMap((name) => { const reason = reasonOf(name); return reason === null ? [] : [{ name, reason }]; });
   const roleLayers: KitLayer[] = FLEET_ROLE_NAMES.map((role) => ({
     scope: 'role' as const, key: role, packages: role === 'overlord' ? [] : majority,
   }));

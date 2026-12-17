@@ -364,6 +364,30 @@ describe('the answers are read whole or not at all', () => {
     expect(doorWordText('role-layers-exist')).not.toMatch(/clear/i);
     expect(doorWordText('role-layers-exist')).toContain('cannot remove a stored layer');
   });
+  // Kit W24: the two reasons the package store adds to the left-out list.
+  it('the two package-store reasons read in words, never as the wire word', () => {
+    const lines = seedLeftOutLines([{ name: 'pkg-a@market-a', reason: 'version-not-concrete' }, { name: 'pkg-b@market-a', reason: 'not-staged' }],
+      [pkg({ name: 'pkg-b@market-a', source: 'market-a' })]);
+    expect(lines).toEqual([
+      'pkg-a@market-a: its version is not a concrete version.',
+      "pkg-b@market-a: it is not in the fleet box's package store yet: run ccrc update on the fleet box.",
+    ]);
+    for (const l of lines) expect(l).not.toMatch(/version-not-concrete|not-staged/);
+  });
+  it('a preview that lists the two new reasons reads, and an unknown reason still does not', () => {
+    const plan = { homesRead: 3, homesUnread: [], packages: [], sources: [], roleLayers: [], majority: [] };
+    const leftOut = [{ name: 'pkg-a', reason: 'version-not-concrete' }, { name: 'pkg-b', reason: 'not-staged' }, { name: 'pkg-c', reason: 'untrusted-source' }];
+    const preview = { ok: true, seeded: false, plan: { ...plan, leftOut }, expect: { homesRead: 3, homesUnread: 0, digest: 'a'.repeat(64) }, roleLayersHeld: [] };
+    const got = seedAnswerOf(preview);
+    expect(got?.seeded === false && got.plan.leftOut).toEqual(leftOut);
+    expect(seedAnswerOf({ ...preview, plan: { ...plan, leftOut: [{ name: 'pkg-a', reason: 'who-knows' }] } })).toBeNull();
+  });
+  it('the unmeasured package store refuses the seed in words that name the fleet box', () => {
+    expect(readKitSeed(409, { ok: false, error: 'store-unmeasured' })).toEqual({ kind: 'refused', word: 'store-unmeasured' });
+    expect(doorWordText('store-unmeasured')).toContain('package store');
+    expect(doorWordText('store-unmeasured')).not.toContain('store-unmeasured');
+  });
+
   // M8: the preview's own `packages[].source === ''` decides, not a copy of the seed's key rule.
   it('a package whose preview source is empty says it names no marketplace; one with a source never does, whatever its key looks like', () => {
     const q = pkg({ name: 'pkg-q', source: '' });
