@@ -131,7 +131,9 @@ subagent metadata — measured per installed binary, so the delegation broker (s
   no arm-added sources and a `--settings` file (a `launch.files` entry in the run root) that registers one canary hook
   per profile event, counted per event. `--append-system-prompt-file` and `--add-dir` are on `RIG_LAUNCH_FLAGS` for them,
   one value each. Run them by hand, one at a time, nothing committed. Their two Overlord scenarios' env now also carries
-  `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS`, because the Overlord profile's env does (wave 393), so it differs from the earlier captures.
+  `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS`, because the Overlord profile's env does (wave 393), and their `--settings` file carries
+  the row's `enabledPlugins` and `deniedMcpServers` (wave 394, which `delegation-rig-w0.test.ts` holds equal to the row), so the
+  start is measured as the fleet launches it and differs from the earlier captures.
 - `scenarios-overlord/kit-w3-live-{worker,plain,overlord}.json` and `kit-w3-hand-run.json` — Kit W3 Task 6: every role launched on
   its pinned kit, with the launch argv ccd's own spawn composes (`kit-live-argv-scenario.test.ts` holds each equal; the worker's and
   plain's settings file is the rig's `kitLiveSettings` composition, the Overlord's, which the rig cannot compose, is a hand-written file
