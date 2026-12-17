@@ -557,6 +557,10 @@ export interface DriftRow {
 
 /** Why the seed left a majority package out of the layers (see `SeedPlan.leftOut`). */
 export type SeedLeftOutReason = 'untrusted-source' | 'version-not-concrete' | 'not-staged';
+/** The runtime list, derived from the type (`SESSION_ROLE_MAP`'s idiom): a reason added to the union without a key here is a
+ *  compile error, and a stray key is one too. The PWA's wire reader asks it, so an unknown reason is dropped, never guessed. */
+const SEED_LEFT_OUT_REASON_MAP: Record<SeedLeftOutReason, true> = { 'untrusted-source': true, 'version-not-concrete': true, 'not-staged': true };
+export const SEED_LEFT_OUT_REASONS: readonly SeedLeftOutReason[] = Object.keys(SEED_LEFT_OUT_REASON_MAP) as SeedLeftOutReason[];
 
 /** The seed's proposal, decided from one census by `seedOf` (`server/src/kit/seedOf.ts`) and served by `GET /api/kit/seed`. */
 export interface SeedPlan {

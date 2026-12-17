@@ -14,7 +14,7 @@ import { FLEET_ROLE_NAMES } from '../../../shared/fleetRoles';
 import { GATEWAY_SERVICE_PACKAGES, isGatewayServicePackage } from '../../../shared/gateway';
 import { KIT_GATEWAY_OAUTH_LANE } from '../../../shared/lane-arm';
 import {
-  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveDriftFlowView, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftFlowView, type KitFlowLayerRow, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
+  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, SEED_LEFT_OUT_REASONS, reviveDriftFlowView, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftFlowView, type KitFlowLayerRow, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
   type KitLaunchView, type KitLaunchWord, type KitPackage, type KitPackageParts, type KitPinCheck, type KitPinView, type KitRefusal, type KitSeedAnswer, type KitSource, type KitSourceKind,
   type GatewayRecordRow, type GatewayRecordView, type KitStoreAnswer, type SeedExpectation, type SeedPlan, type KitServicesAnswer, type SignInService,
 } from '../../../shared/kit';
@@ -712,8 +712,7 @@ function planOf(v: unknown): SeedPlan | null {
   const roleLayers = listOf(v['roleLayers'], layerOf);
   // An older server sends `untrusted-source` only; a reason this console has no words for reads the whole preview as unreadable.
   const leftOut = listOf(v['leftOut'], (x): SeedPlan['leftOut'][number] | null =>
-    (isRecord(x) && isStr(x['name']) && isStr(x['reason']) && Object.hasOwn(LEFT_OUT_REASON, x['reason'])
-      ? { name: x['name'], reason: x['reason'] as SeedPlan['leftOut'][number]['reason'] } : null));
+    (isRecord(x) && isStr(x['name']) && isOneOf(SEED_LEFT_OUT_REASONS, x['reason']) ? { name: x['name'], reason: x['reason'] } : null));
   if (packages === null || sources === null || roleLayers === null || leftOut === null) return null;
   return { homesRead: v['homesRead'], homesUnread: v['homesUnread'], packages, sources, roleLayers, majority: v['majority'], leftOut };
 }

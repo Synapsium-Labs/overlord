@@ -3389,6 +3389,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerKitRoutes(app, { gate: accountGate, db: () => deps.coord?.db, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
     // Kit wave 19: the flow layer's reads, for `GET /api/kit`'s `flowLayers` and the drift's flow line.
     flowReads: () => deps.coord,
+    // Kit W24: which Kit launch rows are Live decides whether a layer write is asked of the fleet box's package store.
+    laneArm: (lane) => deps.coord?.laneArmSetting(lane) ?? { kind: 'unreadable', detail: 'no coordination store' },
     fleet: () => watcher?.currentFleetListing()?.sessions ?? null, kitPins: () => watcher?.currentKitPins() ?? null,
     profileRoles: () => watcher?.lastProfileRoles() ?? null, now: () => deps.time.clock.wall(), gateway: () => gateway.ring.view(),
     // The passthrough record, with each service's last failed catalog fetch beside it from the composition that owns that fact
