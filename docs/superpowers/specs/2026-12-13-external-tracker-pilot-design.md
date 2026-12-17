@@ -1,6 +1,6 @@
 # The external tracker pilot: one opted-in programme tracked outside Linear
 
-**Spec** · 2026-12-13 · Status: Draft; approved on its six recommended answers once the joint hold lifts (2026-12-14) · Owner: the operator · Linear: none (this spec
+**Spec** · 2026-12-13 · Status: Approved (2026-12-17) on its six recommended answers · Owner: the operator · Linear: none (this spec
 decides a scope that leaves Linear) · Related:
 [Linear hierarchy](2026-11-10-linear-hierarchy-design.md),
 [Linear automation](2026-11-30-linear-automation-design.md),
@@ -1926,13 +1926,13 @@ guard is deleted.
 | 3 | Edit after dispatch | Operator `decide` item; mail | Mail to the coordinator, which decides by default | Agreed |
 | 4 | Stale-revision safety | A person's admission; a machine admission | `DispatchAdmission` after the local checks, then a revision check in the transaction that marks the run dispatched and consumes the attempt | Agreed |
 | 5 | Tracker down at dispatch | Fail closed; use the newest seen | Fail closed, recover the exact uncertain attempt, and mail the coordinator on resume | Agreed |
-| 6 | Opt-in unit | Project; programme | Programme, so one project can pilot without moving its other work (Q1) | Proposed |
-| 7 | Inbound owner | A setting; the programme's coordinator | The programme's coordinator: no setting, no item | Proposed |
-| 8 | Drift | Put back as Linear does; mail | No drift pass. A material edit is mail | Proposed |
+| 6 | Opt-in unit | Project; programme | Programme, so one project can pilot without moving its other work (Q1) | Agreed |
+| 7 | Inbound owner | A setting; the programme's coordinator | The programme's coordinator: no setting, no item | Agreed |
+| 8 | Drift | Put back as Linear does; mail | No drift pass. A material edit is mail | Agreed |
 | 9 | Status | Overlord sets it; Overlord sends evidence | Typed evidence on Linear's events. The tracker applies transitions through its own gates. No automatic cancel | Agreed |
 | 10 | Binding id | Tracker mints; Overlord reserves | Overlord reserves it locally; the tracker records it at the first admission, or through filing approval | Agreed |
 | 11 | Key grant | At save; at opt-in | At opt-in, when the space is named: compare the self-description exactly; refuse or pause on unverifiable or broader | Agreed |
-| 12 | Where it lives | `PlanSync` target; its own outbound lane | Its own lane, fed by the same events, with its own rate service (section 3) | Proposed |
+| 12 | Where it lives | `PlanSync` target; its own outbound lane | Its own lane, fed by the same events, with its own rate service (section 3) | Agreed |
 | 13 | Follow-ups | Overlord files items; Overlord proposes | A scoped draft with a stable source id; a person in the tracker approves the exact draft before filing. Standing automatic filing is out of the pilot | Agreed with the tracker side; the operator's acceptance is Q2 |
 | 14 | Inbound record | A handoff a person selects; a work-item read | `TrackerWorkItem`, a read with no receipt | Agreed |
 | 15 | Levels | Overlord mirrors its plan; Overlord reads the tracker's | Read only for the pilot. The plan stays in Overlord | Agreed |
@@ -2013,7 +2013,7 @@ the receipt contract relies on, the native rule being the tracker side's. Its pr
 section 13. Its recheck of the fourteenth revision amended 67 and returned the fix now in 70, Overlord's clauses both,
 with its proof-only fixes written into section 13. Its recheck of the fifteenth revision returned the fixes now in 71
 and 72, Overlord's clauses both, with its proof-only fixes and its advisory written into section 13 and section 4.2.
-Each is `Proposed` until every revision is cross-checked and the amended clauses are reviewed independently.
+Each was `Proposed` until every revision was cross-checked and the amended clauses were reviewed independently; all are Agreed since the approval of 2026-12-17.
 
 ## Words used here
 
@@ -2226,17 +2226,24 @@ Each is `Proposed` until every revision is cross-checked and the amended clauses
   those answers once the joint hold lifts, that is, once the independent review of decisions 30 to 72 and the
   two-sided cross-check return no finding that changes an answer or adds an operator step. If one does, a single
   short question names only that change. Nothing is built before the hold lifts.
+- The operator approved the spec on those six answers (2026-12-17). The joint hold lifted: the independent review and
+  the two-sided cross-check changed no answer and added no operator step.
 
 ### Waiting on you
 
-The joint decision stays held. The tracker side's held-out review returned a fix round, now written in. Next, both
+Nothing on this spec. Building the pilot is a plan of its own, and nothing here authorises a rollout, any access or
+credential, a deployment or the pilot itself.
+
+### The record of the hold
+
+The joint decision was held until 2026-12-17. The tracker side's held-out review returned a fix round, written in. Then both
 sides' revisions are cross-checked against each other, and the amended clauses (decisions 30 to 72) are reviewed
 independently. The recheck's second fix round (decisions 39 to 46), the third (decisions 47 to 54), the fourth
 (decisions 55 to 59), the fifth (decisions 60 to 62), the sixth (decisions 63 to 66), the seventh (decisions 67 to
 69), the eighth (decision 67 amended, decision 70) and the ninth (decisions 71 and 72) are written in too; none of them lifts the hold. Nothing here authorises an implementation, a
 rollout, any access or credential, a deployment or the pilot.
 
-The six questions have their answers (Agreed, above); they stay here until the hold lifts.
+The six questions, with the answers the operator approved (Agreed, above):
 
 1. **Opt-in unit.** Programme or whole project? *Recommended: one programme, in a project with no Linear team key
    (the door enforces that).*
