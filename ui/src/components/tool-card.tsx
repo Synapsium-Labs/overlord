@@ -401,7 +401,8 @@ export function ToolCard({
   onAnswer?: () => void;
   /** The card is drawn IN PLACE: its host's own disclosure already opened it (a transcript's stretch of one call), so
    *  it draws no row of its own and its body is open, with no second disclosure. It starts open, so once the host
-   *  draws it as an ordinary card again (`inPlace` false) the reader's output stays open, on the same nodes. */
+   *  draws it as an ordinary card, `inPlace` false, when a second member joins, the reader's output stays open, on
+   *  the same nodes. */
   inPlace?: boolean;
 }): ReactNode {
   const questions = askOf(use);
@@ -472,6 +473,39 @@ function ToolCallBody({
   );
 }
 
+/** A call's row: its dot, the failed word, name, one-line summary, duration and chevron, and the button that opens its
+ *  body. It owns its own clock, so a card drawn in place, which draws no row, runs none. */
+function ToolCallRow({
+  use,
+  result,
+  settled,
+  expanded,
+  onToggle,
+}: {
+  use: ToolUseEvent;
+  result?: ToolResultEvent;
+  settled: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+}): ReactNode {
+  const { running, dur } = useCallClock(use, result, settled);
+  // A settled call with no result: no dot hue (the dot's slot stays, empty), no clock.
+  const dot = result === undefined ? (running ? 'tool-dot--run' : '') : result.isError ? 'tool-dot--err' : 'tool-dot--ok';
+  const summary = use.input.split('\n', 1)[0] ?? '';
+  return (
+    <button type="button" className={`tool-row ${FOCUS_RING}`} aria-expanded={expanded} onClick={onToggle}>
+      <span className={`tool-dot ${dot}`} aria-hidden="true" />
+      {result?.isError && <span className="tool-fail">{TOOL_FAILED_WORD}</span>}
+      <span className="tool-name">{use.name}</span>
+      <span className="tool-sum">{summary}</span>
+      {dur !== null && <span className="tool-dur">{dur}</span>}
+      <span className="tool-chev" aria-hidden="true">
+        ▸
+      </span>
+    </button>
+  );
+}
+
 function GenericToolCard({
   use,
   result,
@@ -488,30 +522,11 @@ function GenericToolCard({
   // In place it starts open, so it stays open (on the same nodes) once its host draws its row again.
   const [expanded, setExpanded] = useState(inPlace);
   const reduced = usePrefersReducedMotion();
-  const { running, dur } = useCallClock(use, result, settled);
-
-  // A settled call with no result: no dot hue (the dot's slot stays, empty), no clock.
-  const dot = result === undefined ? (running ? 'tool-dot--run' : '') : result.isError ? 'tool-dot--err' : 'tool-dot--ok';
-  const summary = use.input.split('\n', 1)[0] ?? '';
 
   return (
     <div className={inPlace ? 'toolcard toolcard--in-place' : 'toolcard'}>
       {!inPlace && (
-        <button
-          type="button"
-          className={`tool-row ${FOCUS_RING}`}
-          aria-expanded={expanded}
-          onClick={() => setExpanded((e) => !e)}
-        >
-          <span className={`tool-dot ${dot}`} aria-hidden="true" />
-          {result?.isError && <span className="tool-fail">{TOOL_FAILED_WORD}</span>}
-          <span className="tool-name">{use.name}</span>
-          <span className="tool-sum">{summary}</span>
-          {dur !== null && <span className="tool-dur">{dur}</span>}
-          <span className="tool-chev" aria-hidden="true">
-            ▸
-          </span>
-        </button>
+        <ToolCallRow use={use} result={result} settled={settled} expanded={expanded} onToggle={() => setExpanded((e) => !e)} />
       )}
       <AnimatePresence initial={false}>
         {(expanded || inPlace) && (

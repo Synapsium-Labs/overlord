@@ -226,7 +226,8 @@
     min-width: 0;
     color: var(--ink-tertiary);
   }
-  /* Drawn in place (`ToolCard`'s `inPlace`): the outcome's line is a label, not a control. */
+  /* Drawn in place (`ToolCard`'s `inPlace`): the outcome's row is a label, not a control, so it has no hover, no focus
+     ring and the default cursor. It keeps `.tool-ask-outrow`'s tap-height line, so the outcome sits where its row would. */
   .tool-ask-outrow--in-place {
     margin: 0;
     cursor: default;
