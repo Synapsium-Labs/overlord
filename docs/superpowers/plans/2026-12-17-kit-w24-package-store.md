@@ -54,6 +54,14 @@ What the 17 rostered homes hold: 323 install records, 58 distinct `name@version`
   runtime markers into a cached version: `.in_use/`, `.links_materialized` and `.orphaned_at`. With those excluded, 4 of
   the 58 still differ in content (`hooks/` or another code folder): a dotted version is not immutable upstream.
 
+**What a backup copies (condition B, measured in ccd/ccrc at this plan's base).** `ccrc update`'s backup step and
+`overlord backup` run one function, `_upd_backup`. It copies by a list, never `~/.ccrc` whole: the coord.db snapshot and
+the private store's snapshot, each by its file, then the rows of `_upd_backup_set` (dists, ccd and its libraries, the
+hook's files, the units, `~/.ccrc/memory`), then the coordination snapshot of two named sidecars. No row names
+`~/.ccrc/kit`, so the store (about 451 MiB here) is never copied into `~/ccrc-backups`. Nothing changes there; Task 3
+adds a test that goes red if a row of that list ever names the store or `~/.ccrc` whole. `uninstall --purge` removes the
+store with the rest of `~/.ccrc`, which is right: install rebuilds it from the homes.
+
 So staging proves a version by the rules in Task 3: the record, the path, the manifest and the commit agree, and every
 lane's copy agrees byte for byte once the three markers are left out. A version that fails any rule is reported by name and
 not staged.
@@ -69,6 +77,18 @@ not staged.
 | 5 | A concrete version | a deny list (`unknown`, `latest`, …); an allow grammar | **An allow grammar**: a dotted number with an optional `-` or `+` suffix, or 7 to 40 lowercase hex. A branch name (`main`) or a word is not concrete. It also fits `KIT_ROUTE_VERSION_RE` |
 | 6 | Where staging lives | inline in ccd/ccrc; a new ccrc library | **A new library**, `ccd/lib/ccrc-kit-store.sh`, sourced the way ccrc sources its other `ccd/lib/ccrc-*.sh` (no ccd pin ceremony: ccd never runs it). Install and doctor both call it. ccd/ccd gains only the census listing |
 | 7 | A copy that differs from one already staged | overwrite; keep and report | **Keep and report** (`store-differs`). A version directory is immutable once written (spec: the store's files are immutable, K8), so a pinned session keeps its bytes |
+
+## The coordinator's yes (mail 66179, call recorded on run 6272)
+
+Decisions 1 to 5 are approved as written; the store path stays `~/.ccrc/kit`. Two conditions:
+
+- **A. Staging is idempotent.** A second install or update copies nothing for a `name@version` the store holds, and
+  reads no file's content to prove it unchanged (rule 6 of Task 3 compares a size listing). Install and update print
+  how many packages and bytes they staged this run and how many they kept. Task 3 tests that a second install copies
+  nothing and reads no kept copy's content.
+- **B. The backups stay small.** Measured above: no backup copies the store, and Task 3 pins it.
+
+Item 4's follow-up `kit-store-flow-doors-1` is recorded in the task note.
 
 ## Mixed versions
 
@@ -181,6 +201,7 @@ No capability token: the field's absence is the evidence, and it reads as unmeas
   it, creating it if absent; rc 1 and a reason line otherwise); `_kit_store_stage` (prints one line per staged,
   kept or refused `name@version`, then one summary line; rc 0 unless the store is missing);
   `_kit_tree_digest <dir>` (sha256 hex over sorted `<path> <sha256>` lines, the three markers left out);
+  `_kit_tree_listing <dir>` (sorted `<path> <bytes>` lines, the markers left out, content never read);
   `_inst_kit_store` in ccd/ccrc (skips a server-role box, as `_inst_kit_ccrc` does).
 
 The rules `_kit_store_stage` keeps, in this order, per install record of every rostered lane (`accounts.sh`,
@@ -191,11 +212,17 @@ The rules `_kit_store_stage` keeps, in this order, per install record of every r
    record's key and version, else `install-path-mismatch`.
 3. A manifest that states a `version` states this one, else `manifest-version-mismatch`.
 4. A 12-to-40-hex version is a prefix of the record's `gitCommitSha` when one is recorded, else `commit-mismatch`.
-5. Every proven copy of one `name@version` across the lanes has one `_kit_tree_digest`, else `copies-differ`.
-6. A version already in the store is left as it is: `kept` when its `.<version>.sha256` matches, `store-differs` when it
-   does not (reported, never rewritten).
+5. A version already in the store is left as it is, and its content is not read (condition A). Each lane's copy is
+   compared by its size listing, `_kit_tree_listing <dir>` (sorted `<path> <bytes>` lines, the markers left out, from
+   `find -printf`, which reads no file's content), against the listing recorded at staging,
+   `~/.ccrc/kit/<name>/.<version>.list`. Every listing equal: `kept`. A lane whose listing differs has that copy digested;
+   equal to `.<version>.sha256` is `kept`, different is `store-differs` (reported, never rewritten). The limit, said in
+   the note: a same-size change to a kept version is not seen until its listing changes; the bytes staged stay as they were.
+6. Every proven copy of one `name@version` not yet staged has one `_kit_tree_digest` across the lanes, else
+   `copies-differ` (reported by name with its reason, nothing staged).
 7. Otherwise the copy goes to `~/.ccrc/kit/<name>/.stage.$$`, the markers left out, its digest is checked again, and it
-   is renamed into place, with the digest written to `~/.ccrc/kit/<name>/.<version>.sha256`.
+   is renamed into place, with the digest written to `~/.ccrc/kit/<name>/.<version>.sha256` and the listing to
+   `.<version>.list`.
 
 A lane whose `installed_plugins.json` is absent adds nothing; one that cannot be parsed is reported
 (`lane-unreadable: <account>`) and adds nothing. A refusal never stops the rest.
@@ -209,7 +236,13 @@ A lane whose `installed_plugins.json` is absent adds nothing; one that cannot be
   - `pkg-d@src-d` 2.0.0 whose manifest says 1.9.0: `manifest-version-mismatch`.
   - `pkg-e@src-e` at `0123456789ab` with `gitCommitSha` `0123456789ab…`: staged; with `ffff…`: `commit-mismatch`.
   - an `installPath` outside `plugins/cache/`: `install-path-mismatch`.
-  - a second run: every staged version `kept`, nothing copied (the directory's inode unchanged).
+  - a second run: every staged version `kept`, nothing copied (the directory's inode unchanged), and its summary reads
+    `0 staged (0 bytes), <k> kept`.
+  - a second run after every file of a kept copy in one lane is made unreadable (mode 000, sizes unchanged): still
+    `kept`, so no kept copy's content was read (condition A).
+  - a lane copy of a staged version that gains a file: that copy is digested, `store-differs`, the directory unchanged.
+  - condition B: the body of `_upd_backup_set` and `_upd_backup` (cut from ccd/ccrc as text) names no row whose source
+    is the store or `~/.ccrc` whole; the case goes red when such a row is added.
   - a run after `lane-a` moves `pkg-a` to 1.1.0: 1.1.0 staged, 1.0.0 untouched.
   - a staged 1.0.0 whose digest file no longer matches the lanes' copy: `store-differs`, the directory unchanged.
   - `lane-b`'s `installed_plugins.json` is `{` : `lane-unreadable: lane-b`, `lane-a`'s packages staged.
@@ -220,9 +253,11 @@ A lane whose `installed_plugins.json` is absent adds nothing; one that cannot be
 - [ ] **Step 2: Run** `cd server && ccrc test -- npx vitest run --maxWorkers=2 test/kit-store-stage.test.ts` — FAIL.
 - [ ] **Step 3: Implement** the library and the install step. Lines print as
   `install: kit store: <name>@<version> staged|kept|not staged — <reason>` and one summary
-  `install: kit store: <n> staged, <k> kept, <r> not staged at ~/.ccrc/kit (no home written)`. A failure to create the
+  `install: kit store: <n> staged (<bytes> bytes), <k> kept, <r> not staged at ~/.ccrc/kit (no home written)` (an update
+  runs the same spine, so it prints the same lines, as `_inst_kit_ccrc` does). A failure to create the
   store prints a WARN and adds `kit-store` to `INST_DEGRADED`; it does not stop the install.
-- [ ] **Step 4: Run** — PASS. Measure red, one mutant per rule 1 to 6 (each rule's case goes red).
+- [ ] **Step 4: Run** — PASS. Measure red, one mutant per rule 1 to 6 (each rule's case goes red), one that digests a
+  kept copy instead of listing it (the mode-000 case goes red), and one that adds a store row to `_upd_backup_set`.
 - [ ] **Step 5: Commit** `feat(ccrc): install creates the kit package store and stages the plugin versions it can prove (Kit W24, D-9903)`.
 
 ### Task 4: Doctor finds an absent store, and `--fix` cures it
@@ -377,7 +412,9 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
   (`overlord rollout`, fleet box first as usual); open Settings › Debug › Shadow lanes and press Live on the row; if it
   answers that packages are missing, open the Kit page and either remove each named package from its layer or, for a
   package not staged, install it in a lane and run `overlord update` on the fleet box again (wave 25 adds an install
-  door); a package recorded at a version that is not concrete must be removed from every layer that names it.
+  door); a package recorded at a version that is not concrete must be removed from every layer that names it. The note
+  also records the follow-ups below (`kit-store-flow-doors-1` by the coordinator's ruling), what condition B measured,
+  and the limit of rule 5's size listing.
 - [ ] **Step 2: Run the whole-tree guards before the push:** `deviation-refs`, `anchors`, `single-definition/*`,
   `typecheck-tests`, `topology-clean --local`, `box-token-census`, `ccd-contexts`, `rings`, and
   `GROWTH_CHECK=1 … growth-check.test.ts`; add the D-9909 waiver only if a listed file measures over 40.
