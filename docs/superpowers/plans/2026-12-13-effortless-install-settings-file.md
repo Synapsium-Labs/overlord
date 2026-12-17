@@ -794,16 +794,16 @@ account's enabled and costliest-class readers and the projects' readers, D-9665)
 The test box's keys have no reader and no writer in version 1 (D-9654): they stay with their own doors, so no second
 writer of `testbox.env` or `ccrc.env` exists.
 
-- [ ] **Task 1: characterize** these doors, green on `main`:
+- [x] **Task 1: characterize** these doors, green on `main`:
   - `POST /api/accounts/:id/{enable,disable,set}`;
   - `POST /api/pools/accounts/:id` and `POST /api/projects/:project/pool`;
   - `POST /api/projects/:project/linking`.
-- [ ] **Task 2: extract and register.** An account or a project missing from the live document plans `do-it-there` ("add
+- [x] **Task 2: extract and register.** An account or a project missing from the live document plans `do-it-there` ("add
   it in Accounts", "Add project"), never a removal. Turning an account on is yours alone and widening, so it plans
   `confirm`. Turning one off applies. An unrostered pool name gives the door's warning as the line's `warning`, not a
   refusal (`OwnerCheck.warning`). The account pool is one name or `null` in the document, as in the spec, and the writer
   sends the door's `pools` list of one or none.
-- [ ] **Task 3: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
+- [x] **Task 3: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
   (D-9665, review 5959's F7).
 - **A caller of the check (review 5989's F8, D-9690).** A project or account name can look like a secret to the key scan
   (an `npm_…` or `sk-…` id). Every caller that checks a text holding this wave's sections passes the live document as
@@ -1491,6 +1491,25 @@ writes its file, and the pinned list moves with it.
     it in Accounts` (place `the Accounts screen`) or `not in the live document: Add project` (place `Add project`), with
     no value, in a paste and in a changes body, never a write and never a removal. The ancestor rule comes first, so an
     unread section is never read as an absent account or project.
+- **D-9897** (S4's claim list, the rest). S4 also changes files the list leaves out:
+  - `server/src/limits.ts`: `disabledLanesOf`, the one narrowing of the registry listing to the accounts turned off,
+    which `readLaneStates`, `readLimits`, the on-or-off writer and the reader all use;
+  - `server/src/accounts/opOutcome.ts` (new, L1, C1, under `accounts/**`): `routeOutcomeOf`, `RouteOutcome` and
+    `answerOf`, moved out of `accounts/routes.ts` so the account acts read an op's result without importing the routes
+    file;
+  - `server/src/server.ts`, beyond the two pool doors and one registration line: three registration lines, the account
+    routes' op arm and lane reader shared with the writers, and the readings' `ProjectsSource`, which reads pools through
+    one bounded reader (`settingsPoolsRead`);
+  - `server/test/routes.test.ts`, whose pool-reader census counts that reader as a sixth consumer on the routes' budget,
+    and `server/test/settings-writers-census.test.ts`, which pins the three factories.
+- **D-9898** (Task 2's pool sentence). Two readings of it:
+  - the unrostered pool name's warning (`unknown-pool`) is the project pool door's. The account pool door never sends
+    it, so an account pool line carries only that door's `unknown-account` warning;
+  - a clear (`null`) of an account's pool over a pool the accounts file declares is refused, word `declared-pool`, in
+    the writer's `check` and again in its `write`. The door would delete the central edges, but the resolved pool then
+    falls back to the declared one, so the document can never read `null`. Each Apply would write the pool journal and
+    move the epoch to no end, and over a different central pool would move the account to the declared one, which is
+    neither the line's `from` nor its `to`. Writing the declared pool's own name stays a write.
 
 ## Where things stand
 
