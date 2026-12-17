@@ -292,3 +292,16 @@ reds it, which is acceptable).
   shared the slice, and passed on the one re-run.
 - The measuring runs waited behind the fleet's heavy-slot queue (3 of 3 slots held, 11 waiting at one reading); the
   53-file baseline took most of an hour to run.
+
+**Gates before the round's push** (measured, after the note's commit):
+- The citation, D-TBD, deviation (against a freshly fetched `origin/main`), ledger-guard, metadata, anchor and topology
+  guards, the Debug card census, the manual pointer census and the manual and docs readers (`manual-links`,
+  `manual-readers`, `docs-parity`, `docs-budget`): 13 files, 321 of 321.
+- The server test project's type check (`test/tsconfig.tests.json`): its first run waited 361 s for a heavy slot and then
+  reported only the agent package's missing `ws` module, as before the round. With the agent's dependencies installed
+  (git-ignored), the second run waited 14 s and passed with no error (exit 0). So the build's earlier agent errors were the
+  worktree's missing install, not the branch.
+- The pwa censuses (`markup-census`, `control-census`, `literal-census`, `role-census`), the refusal readers
+  (`refusal-literal-ratchet`, `refusal-words`), `settings-debug` and `command-registry`: 8 files, 104 of 104.
+- The private-name scan of the round's diff and commit messages found nothing. `git merge-tree` against `origin/main` is
+  clean. No `D-TBD` marker is tracked.
