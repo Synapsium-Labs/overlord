@@ -78,14 +78,34 @@ The cut can never exceed the bytes of the journal records accepted before the fl
 - **It needs no ruling.** It is an optimisation of an existing decision. It changes no journal record, no checkpoint and no recovery.
 - **Saving.** About 10 of the roughly 30 minutes the lane is unavailable after each restart, and 10 minutes a day of blocked passes on days without a cut.
 
-**Out of scope here:** the 20-minute boot recovery (replaying from the checkpoint plus the tail would mean encoding the fold's unencoded state, such as pending Bash calls and candidates, in the checkpoint), and the per-pass checkpoint encode. Each needs its own design.
+### E. Recover from the checkpoint and replay only the tail (checkpoint and recovery contract, §5.7)
+
+Boot recovery reads every retained record, about 20 minutes on the server box. It does so by design, not by fault. The recovery phases `journal-validate` and `identity-evidence` verify the whole chain and fold all retained evidence, including the records before the applied position. The fold keeps state that the checkpoint never encodes:
+
+- the pending Bash calls and their ageing;
+- the identity candidates;
+- the Workflow launch index;
+- the event-ID index that deduplicates ingestion.
+
+Recovery rebuilds all of these from the retained journal (`DelegationRecovery`).
+
+Option E would encode that state in the checkpoint, or in a second file written with it, and replay only the records after the applied position.
+
+- **Saving.** Most of the 20 minutes.
+- **Risk.**
+  - The checkpoint's decoder refuses unknown keys, so a new field is a rollback boundary.
+  - Chain verification of the retained prefix would move from every boot to the compaction or a slower check.
+  - The equivalence test must show that a recovery from the checkpoint plus the tail equals a recovery from the full retained set, for every carry rule.
+- **What it needs.** It changes the authority contract, so it needs its own design and the operator's ruling. It is not built.
+
+**Out of scope here:** the per-pass checkpoint encode, which needs its own design.
 
 ## 4. Recommendation
 
-1. **Build D now.** It is small, it changes no contract, and it is pinned by a test that compares its decision with the full planner's on the same fixtures.
+1. **Build D now.** It is small, it changes no contract, and it is pinned by a test that compares its decision with the full planner's on the same fixtures. It is built in #5178, together with a persisted once-a-day latch and a line that marks the end of each recovery, so boot recovery is measured rather than inferred.
 2. **Rule on C.** It is ten percent for one constant.
 3. **Rule on A**, after a design review of the rung-4 veto question in option A. A and C together take about 40% off the journal. Every reader shares that saving: the boot replay, the daily compaction, and each update's backup.
-4. **Take B into the next delegation broker wave's design.** It is the largest saving and the deepest change.
+4. **Take B and E into the next delegation broker wave's design.** B is the largest saving to the journal, and E to boot time; both are the deepest changes.
 
 ## 5. What happens to today's file
 
