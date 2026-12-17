@@ -23,7 +23,7 @@
 #     staging, and only a copy whose listing differs is digested (`kept`, or store-differs, reported and never rewritten).
 #     THE LIMIT: a same-size change to a kept version is not seen until its listing changes; the bytes staged stay as they were.
 #   6 every proven copy of a version not yet staged has one digest across the lanes (copies-differ)
-#   7 the copy goes to a stage directory, its digest is checked again, the sidecars are written, and it is renamed into place
+#   7 the copy goes to a stage directory, its digest is checked again, it is renamed into place, and then the sidecars are written
 # A refusal never stops the rest. The three runtime markers Claude Code writes into a cached version (`.in_use`,
 # `.links_materialized`, `.orphaned_at`) are left out of a copy, its listing and its digest, at the top level only.
 
@@ -40,7 +40,7 @@ _kit_store_version_ok() { local LC_ALL=C; [[ "$1" =~ $KIT_CONCRETE_VERSION_ERE &
 
 _kit_store_create() {   # rc 0 when ~/.ccrc/kit stands as a directory of mode 0700 after it; rc 1 and a reason line otherwise
   local d="$HOME/.ccrc/kit"
-  { mkdir -p -- "$d" && chmod 700 -- "$d" && [ -d "$d" ]; } 2>/dev/null && return 0
+  { [ ! -L "$d" ] && mkdir -p -- "$d" && chmod 700 -- "$d" && [ -d "$d" ]; } 2>/dev/null && return 0   # a link is no store: `chmod` would follow it
   echo "install: kit store: WARN — could not make ~/.ccrc/kit a directory of mode 0700; no package is staged"
   return 1
 }
@@ -115,26 +115,28 @@ _kit_store_have() {
   else _kit_store_say "$n@$v" kept; KIT_STORE_KEPT=$((KIT_STORE_KEPT + 1)); fi
 }
 
-# Rule 7: copy `<src>` (proven, digest `<digest>`) into `<name>/<version>`, sidecars first, then the rename. A crash before the
-# rename leaves sidecars and a stage directory, which the next run overwrites and removes; no version directory is ever partial.
+# Rule 7: copy `<src>` (proven, digest `<digest>`) into `<name>/<version>`, the rename first, then the sidecars: a rename that
+# lost to a concurrent run never rewrites what the winner recorded. A crash before the rename leaves a stage directory, which the
+# next run removes; a crash between the rename and the sidecars leaves a version whose missing `.list` falls back to the digest.
+# No version directory is ever partial. A name directory that is a link is refused: nothing is written through it.
 _kit_store_put() {
   local src="$1" digest="$2" n="$_KS_NAME" v="$_KS_VERSION" nd="$_KS_STORE/$_KS_NAME" e why="" list bytes
   local stage="$nd/.stage.$$" dest="$nd/$v"
-  mkdir -p -- "$nd" && rm -rf -- "$stage" && mkdir -- "$stage" || why="stage-failed"
+  [ ! -L "$nd" ] && mkdir -p -- "$nd" && rm -rf -- "$stage" && mkdir -- "$stage" || why="stage-failed"
   if [ -z "$why" ]; then
     while IFS= read -r -d '' e; do cp -a -- "$e" "$stage/" || why="copy-failed"
     done < <(find "$src" -mindepth 1 -maxdepth 1 ! -name .in_use ! -name .links_materialized ! -name .orphaned_at -print0)
   fi
   [ -n "$why" ] || [ "$(_kit_tree_digest "$stage")" = "$digest" ] || why="copy-changed"
   [ -n "$why" ] || list=$(_kit_tree_listing "$stage") || why="stage-failed"
-  [ -n "$why" ] || { printf '%s\n' "$digest" > "$nd/.$v.sha256.tmp.$$" && mv -f -- "$nd/.$v.sha256.tmp.$$" "$nd/.$v.sha256" \
-    && printf '%s\n' "$list" > "$nd/.$v.list.tmp.$$" && mv -f -- "$nd/.$v.list.tmp.$$" "$nd/.$v.list"; } || why="stage-failed"
   # `_plat_mv_notdir` (ccrc's) never nests: GNU `mv -fT` refuses a non-empty `$dest`, macOS refuses a directory it sees first. A
   # version that appears after that look on macOS takes the stage as a child: seen by its name, removed, and refused.
   if [ -z "$why" ]; then
     if ! _plat_mv_notdir "$stage" "$dest" 2>/dev/null; then [ -e "$dest" ] && why="store-differs" || why="stage-failed"
     elif [ -e "$dest/.stage.$$" ]; then rm -rf -- "${dest:?}/.stage.$$"; why="store-differs"; fi
   fi
+  [ -n "$why" ] || { printf '%s\n' "$digest" > "$nd/.$v.sha256.tmp.$$" && mv -f -- "$nd/.$v.sha256.tmp.$$" "$nd/.$v.sha256" \
+    && printf '%s\n' "$list" > "$nd/.$v.list.tmp.$$" && mv -f -- "$nd/.$v.list.tmp.$$" "$nd/.$v.list"; } || why="stage-failed"
   if [ -n "$why" ]; then
     chmod -R u+rwx -- "$stage" 2>/dev/null; rm -rf -- "$stage"; rm -f -- "$nd/.$v.sha256.tmp.$$" "$nd/.$v.list.tmp.$$"
     _kit_store_say "$n@$v" "not staged — $why"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 0
@@ -202,6 +204,7 @@ _kit_store_sweep() {   # <store>, which exists
   local p pid
   for p in "$1"/.work.* "$1"/*/.stage.* "$1"/*/.*.sha256.tmp.* "$1"/*/.*.list.tmp.*; do
     [ -e "$p" ] || [ -L "$p" ] || continue
+    [ ! -L "${p%/*}" ] || continue   # a name directory that is a link is not swept through
     pid="${p##*.}"
     [[ "$pid" =~ ^[0-9]+$ ]] || continue
     kill -0 "$pid" 2>/dev/null && continue

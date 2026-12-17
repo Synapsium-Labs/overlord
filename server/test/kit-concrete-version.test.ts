@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { KIT_CONCRETE_VERSION_RE, KIT_ROUTE_VERSION_RE, isConcreteKitVersion } from '../../shared/kit.js';
+import { KIT_CONCRETE_VERSION_RE, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, isConcreteKitVersion } from '../../shared/kit.js';
 
 describe('isConcreteKitVersion', () => {
   it.each([
@@ -78,5 +78,38 @@ describe('KIT_CONCRETE_VERSION_ERE (the bash twin)', () => {
     expect(p.status, p.stderr).toBe(0);
     const want = samples.filter((s) => !s.includes('\n')).map((s) => (isConcreteKitVersion(s) ? 'yes' : 'no'));
     expect(p.stdout.trim().split('\n')).toEqual(want);
+  });
+});
+
+// Final review M8: the library's name rule (`KIT_STORE_NAME_ERE`) is a hand copy of the route name class with stricter rules, so
+// every name it accepts must also pass the route grammar (a staged name that no route could carry would be dead weight in the
+// store), and it must refuse the names that would be unsafe as a directory (a leading `-` or `.`) though the route accepts them.
+describe('the store name rule is a subset of the route name grammar', () => {
+  const LIB = path.resolve(__dirname, '../../ccd/lib/ccrc-kit-store.sh');
+  const samples = [
+    'pkg-a@src-a', 'a', '@', '_', '0', 'a.b', 'a_b', 'a-b', 'a@b@c', 'pkg.a@src.a-1_x', 'z'.repeat(96), 'z'.repeat(97), 'a'.repeat(95) + '-',
+    '-a', '--', '-', '.', '..', '.a', '..a', 'a..b', 'a.', 'A', 'pkg-A@src-a', 'a b', 'a/b', 'a\\b', 'a:b', '', 'é', 'a\tb', 'a$b', 'a;b', 'a`b',
+  ];
+  const run = (): string[] => {
+    const script = [`. ${JSON.stringify(LIB)}`, 'for n in "$@"; do _kit_store_name_ok "$n" && echo yes || echo no; done'].join('\n');
+    const p = spawnSync('bash', ['-c', script, 'bash', ...samples], { encoding: 'utf8' });
+    expect(p.status, p.stderr).toBe(0);
+    return p.stdout.trim().split('\n');
+  };
+
+  it('every sample the library accepts also passes KIT_ROUTE_NAME_RE', () => {
+    const got = run();
+    expect(got).toHaveLength(samples.length);
+    const accepted = samples.filter((_, i) => got[i] === 'yes');
+    expect(accepted.length).toBeGreaterThan(10);
+    for (const n of accepted) expect(KIT_ROUTE_NAME_RE.test(n), JSON.stringify(n)).toBe(true);
+  });
+
+  it('is stricter than the route where a name would be unsafe as a directory: a leading - or . is refused', () => {
+    const got = run();
+    for (const n of ['-a', '-', '.a', '..a']) {
+      expect(got[samples.indexOf(n)], n).toBe('no');
+      expect(KIT_ROUTE_NAME_RE.test(n), n).toBe(n !== '.' && n !== '..');
+    }
   });
 });

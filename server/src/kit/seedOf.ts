@@ -113,7 +113,11 @@ export function seedOf(census: CensusLine): SeedPlan | { kind: 'refused'; refusa
     for (const p of home.installedPlugins) {
       installed.add(p.key);
       const cur = best.get(p.key);
-      const c = cur === undefined ? 1 : compareVersions(p.version, cur.version);
+      // A version that is not concrete never contests a concrete one (a word such as `unknown` would otherwise sort above a
+      // commit sha or a pre-release and drop a package some home holds at a recordable version); it is kept only while no
+      // home has shown a concrete one.
+      const pConcrete = isConcreteKitVersion(p.version);
+      const c = cur === undefined ? 1 : isConcreteKitVersion(cur.version) === pConcrete ? compareVersions(p.version, cur.version) : pConcrete ? 1 : -1;
       if (cur === undefined || c > 0) best.set(p.key, { version: p.version, parts: p.parts });
       else if (c === 0) best.set(p.key, { version: cur.version, parts: unionParts(cur.parts, p.parts) });
     }

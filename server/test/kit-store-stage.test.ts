@@ -675,3 +675,74 @@ describe('stale work areas of a killed run (Task 3 review follow-up b)', () => {
     expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$'))).toBe(true);
   });
 });
+
+describe('a link in the store is never written or swept through (final review M1)', () => {
+  const deadPid = (): number => spawnSyncGroup('true', [], { encoding: 'utf8' }).pid ?? 999_999;
+
+  it('_kit_store_create answers rc 1 when ~/.ccrc/kit is a link, and the link target keeps its mode', () => {
+    const r = rig();
+    const target = path.join(r.home, 'elsewhere');
+    fs.mkdirSync(target, { mode: 0o755 });
+    fs.chmodSync(target, 0o755);
+    fs.symlinkSync(target, r.store);
+    const o = bash(r, '_kit_store_create; echo "rc=$?"');
+    expect(o.out).toContain('rc=1');
+    expect(o.lines.some((l) => /^install: kit store: WARN/.test(l))).toBe(true);
+    expect(mode(target)).toBe(0o755);
+  });
+
+  it('a name directory that is a link is refused (stage-failed) and nothing lands in its target', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    expect(bash(r, '_kit_store_create').code).toBe(0);
+    const target = path.join(r.home, 'elsewhere');
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, path.join(r.store, 'pkg-a@src-a'));
+    const o = bash(r, '_kit_store_stage');
+    expect(o.code, o.err).toBe(0);
+    expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} stage-failed$`))).toBe(true);
+    expect(fs.readdirSync(target)).toEqual([]);
+  });
+
+  it('the sweep leaves a dead stage inside a name directory that is a link', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-b@src-a', '1.0.0');
+    expect(bash(r, '_kit_store_create').code).toBe(0);
+    const target = path.join(r.home, 'elsewhere');
+    const dead = deadPid();
+    fs.mkdirSync(path.join(target, `.stage.${dead}`), { recursive: true });
+    fs.symlinkSync(target, path.join(r.store, 'pkg-a@src-a'));
+    const o = bash(r, '_kit_store_stage');
+    expect(o.code, o.err).toBe(0);
+    expect(fs.existsSync(path.join(target, `.stage.${dead}`))).toBe(true);
+    expect(has(o, say('pkg-b@src-a@1.0.0', 'staged$'))).toBe(true);
+  });
+});
+
+describe('the sidecars are written only after the rename (final review M2)', () => {
+  it('a rename lost to a concurrent run leaves the winner\'s digest and writes no listing', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    const racer = [
+      'mv() {',
+      '  local last="${!#}"',
+      '  case "$last" in */pkg-a@src-a/1.0.0) mkdir -p -- "$last"; printf "theirs\\n" > "$last/keep"; printf "winner\\n" > "${last%/*}/.1.0.0.sha256" ;; esac',
+      '  command mv "$@"',
+      '}',
+    ].join('\n');
+    const o = bash(r, `${racer}\n_kit_store_create && _kit_store_stage`);
+    expect(o.code, o.err).toBe(0);
+    expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} store-differs$`))).toBe(true);
+    expect(fs.readFileSync(sidecar(r, 'pkg-a@src-a', '1.0.0', 'sha256'), 'utf8')).toBe('winner\n');
+    expect(fs.existsSync(sidecar(r, 'pkg-a@src-a', '1.0.0', 'list'))).toBe(false);
+    expect(fs.readdirSync(path.join(r.store, 'pkg-a@src-a')).filter((e) => e.includes('.tmp.'))).toEqual([]);
+  });
+
+  it('a normal run still writes both sidecars, equal to the staged tree\'s digest and listing', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    expect(stage(r).code).toBe(0);
+    expect(fs.readFileSync(sidecar(r, 'pkg-a@src-a', '1.0.0', 'sha256'), 'utf8').trim()).toBe(expectedDigest(inStore(r, 'pkg-a@src-a', '1.0.0')));
+    expect(fs.readFileSync(sidecar(r, 'pkg-a@src-a', '1.0.0', 'list'), 'utf8')).toContain('a.txt 6');
+  });
+});

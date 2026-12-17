@@ -29,6 +29,8 @@ const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The roles whose launches also compose the packages of the flow their programme pins: a dispatched run's reviewer and worker. */
 const FLOW_ROLES: readonly KitLaunchRole[] = ['reviewer', 'worker'];
+/** Whether a role's launches compose a pinned flow's packages: the one answer `kitArmNamesOf` and the read that fetches the flows share. */
+export const kitArmReadsFlows = (role: KitLaunchRole): boolean => FLOW_ROLES.includes(role);
 
 /** The package names a row's launches could compose, sorted and unique: its role's layer, every project's layer, and (for a
  *  reviewer and a worker) the packages of the flows programmes pin. The built-in `ccrc` and a gateway service's package have no
@@ -38,7 +40,7 @@ export function kitArmNamesOf(role: KitLaunchRole, layers: readonly KitLayer[], 
   for (const l of layers) {
     if ((l.scope === 'role' && l.key === role) || l.scope === 'project') for (const n of l.packages) names.add(n);
   }
-  if (FLOW_ROLES.includes(role)) for (const n of flowPackages) names.add(n);
+  if (kitArmReadsFlows(role)) for (const n of flowPackages) names.add(n);
   names.delete(KIT_CCRC_PACKAGE);
   return [...names].filter((n) => !isGatewayServicePackage(n)).sort(compare);
 }

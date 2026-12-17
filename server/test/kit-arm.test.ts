@@ -7,8 +7,10 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import type { CcdResult, RunCcd } from '../src/coord/ports.js';
 import { CCD_ARGV, KIT_HOMES_CAP, type CcdArgv } from '../src/ccdargv.js';
-import { laneArmRefusalOf, laneArmRowRefusal, laneArmRowViewOf, type LaneArmKitRead } from '../src/coord/laneArm.js';
-import { kitArmNamesOf, kitArmVerdictOf, kitArmWordsOf, layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, type KitArmVerdict } from '../src/kit/kitArm.js';
+import { decideLaneArmCoordLive, laneArmRefusalOf, laneArmRowRefusal, laneArmRowViewOf, type LaneArmKitRead } from '../src/coord/laneArm.js';
+import { decideLaneArmStartLane } from '../src/coord/overlordAutoStart.js';
+import { W1A_ARM_ROWS, isW1aArmRow } from '../src/continuity/quiz.js';
+import { kitArmNamesOf, kitArmReadsFlows, kitArmVerdictOf,kitArmWordsOf, layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, type KitArmVerdict } from '../src/kit/kitArm.js';
 import { kitArmReadFor, type KitArmReadDeps } from '../src/kit/kitArmRead.js';
 import type { KitStoreView } from '../src/kit/decideKit.js';
 import { applySeed, setLayer } from '../src/kit/kitStore.js';
@@ -45,6 +47,13 @@ describe('kitArmNamesOf', () => {
   it('plain and overlord take no flow packages, and another role\'s layer is not theirs; project layers are', () => {
     expect(kitArmNamesOf('plain', layers, ['pkg-f@src-a'])).toEqual(['pkg-a@src-a', 'pkg-p@src-a', 'pkg-q@src-a']);
     expect(kitArmNamesOf('overlord', layers, ['pkg-f@src-a'])).toEqual(['pkg-a@src-a', 'pkg-p@src-a', 'pkg-q@src-a']);
+  });
+  // Final review M5: one answer for which roles compose a pinned flow, shared by the names and by the read that fetches the flows.
+  it('kitArmReadsFlows is true for the reviewer and the worker only, and agrees with what kitArmNamesOf adds', () => {
+    expect((Object.keys(KIT_ROLE_LANES) as KitLaunchRole[]).filter((r) => kitArmReadsFlows(r)).sort()).toEqual(['reviewer', 'worker']);
+    for (const role of Object.keys(KIT_ROLE_LANES) as KitLaunchRole[]) {
+      expect(kitArmNamesOf(role, [], ['pkg-f@src-a']).includes('pkg-f@src-a'), role).toBe(kitArmReadsFlows(role));
+    }
   });
 });
 
@@ -343,5 +352,33 @@ describe('kitArmReadFor', () => {
     const { run } = counting(ran(STAGED));
     expect(await kitArmReadFor(depsOf(coord, run), 'kit-launch-worker', true))
       .toEqual({ kind: 'read', verdict: { kind: 'store-unreadable', detail: expect.stringContaining('catalogue') } });
+  });
+});
+
+// Final review I2: the coordinator's box-token Live door and the Overlord's start lane skip the package store check because
+// `not-w1a` answers first for a Kit launch row. That holds only while no Kit launch row is a W1a row.
+describe('a Kit launch row is never a W1a row', () => {
+  const KIT_LANES = Object.values(KIT_ROLE_LANES);
+  const row = (lane: (typeof LANE_ARM_LANES)[number]) => laneArmRowViewOf(lane, { kind: 'row', choice: 'shadow', updatedAt: 1, importedAt: null, imported: null }, null);
+
+  it('no Kit launch lane is in W1A_ARM_ROWS', () => {
+    expect(KIT_LANES.filter((l) => isW1aArmRow(l))).toEqual([]);
+    expect((W1A_ARM_ROWS as readonly string[]).filter((l) => (KIT_LANES as readonly string[]).includes(l))).toEqual([]);
+  });
+
+  it('the coordinator Live door answers not-w1a for every Kit launch lane, whatever its gate, baseline and record', () => {
+    for (const lane of KIT_LANES) {
+      expect(decideLaneArmCoordLive({ lane, row: row(lane), baseline: { ok: true, exists: true }, recorded: { ok: true, value: 99 }, gate: null }), lane)
+        .toEqual({ kind: 'not-w1a' });
+    }
+  });
+
+  it('the Overlord start lane refuses every Kit launch lane as not-w1a, ticked or not', () => {
+    for (const lane of KIT_LANES) {
+      for (const ticked of [true, false]) {
+        expect(decideLaneArmStartLane({ lane, row: row(lane), baseline: { ok: true, exists: true }, recorded: { ok: true, value: 99 }, ticked, spent: false, gate: null }), `${lane} ${ticked}`)
+          .toEqual({ kind: 'not-w1a' });
+      }
+    }
   });
 });

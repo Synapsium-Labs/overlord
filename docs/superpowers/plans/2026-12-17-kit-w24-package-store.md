@@ -442,6 +442,6 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
 - **D-9907** — A layer write that adds a package a Live row composes is checked against the store (Decision 4).
 - **D-9908** — `kit-flow-budget-1`: one budget decider in `needsRefusalOf`, read by Publish, the default and Move.
 - **D-9909** — A growth waiver for the new `ccd/lib/ccrc-kit-store.sh` (Task 3, Decision 6): the staging rules live in the
-  library, which is all new code (+179 net code lines after Task 4 grew it; the waiver's `maxDelta` is 179), so that
+  library, which is all new code (+180 net code lines after Task 4 and the final review's link refusal grew it; the waiver's `maxDelta` is 180), so that
   ccd/ccrc stays under its limit.
 - The block's eighth number was not used: it is left undefined, and this plan does not write it.

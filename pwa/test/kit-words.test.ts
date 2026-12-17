@@ -76,12 +76,30 @@ describe('every wire word has a sentence', () => {
 
   // Kit W24: the two words a layer write adds read in plain sentences, with no wire word in them.
   it('the layer write\'s two store words read in sentences, and doorWordText draws them', () => {
-    expect(DOOR_REFUSAL_WORDS['version-not-concrete']).toContain('not a concrete version');
+    expect(DOOR_REFUSAL_WORDS['version-not-concrete']).toContain('not concrete');
     expect(DOOR_REFUSAL_WORDS['kit-store']).toContain('package store');
     for (const word of ['version-not-concrete', 'kit-store']) {
       expect(doorWordText(word), word).toBe(DOOR_REFUSAL_WORDS[word as 'kit-store']);
       expect(doorWordText(word), word).not.toContain(word);
     }
+  });
+
+  // Final review I1: an update cannot fix a package recorded at a version that is not concrete (the seed runs once), so the
+  // sentence says what works, and the refusal names the packages the body carries.
+  it('a version-not-concrete refusal tells the operator to remove the package, never to update, and names the packages', () => {
+    const sentence = DOOR_REFUSAL_WORDS['version-not-concrete'];
+    expect(sentence).toContain('Remove it from this layer');
+    expect(sentence).not.toMatch(/updat/i);
+    const one = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['pkg-a@src-a'] }));
+    expect(one).toBe(`${sentence} Package: pkg-a@src-a.`);
+    const two = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['pkg-a@src-a', 'pkg-b@src-a'] }));
+    expect(two).toBe(`${sentence} Packages: pkg-a@src-a, pkg-b@src-a.`);
+    const many = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'] }));
+    expect(many).toBe(`${sentence} Packages: p1, p2, p3, p4, p5, and 2 more.`);
+    // No packages, or a non-string in the list, adds nothing; another word never draws a package line.
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete' }))).toBe(sentence);
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: [7, null] }))).toBe(sentence);
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'unknown-package', packages: ['pkg-a@src-a'] }))).toBe(DOOR_REFUSAL_WORDS['unknown-package']);
   });
 
   // M5: no raw wire word: a source's kind and a drift row's unmeasured role go through words.

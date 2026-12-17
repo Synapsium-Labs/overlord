@@ -305,6 +305,25 @@ describe('seedOf', () => {
       expect(p.leftOut).toEqual([]);
     });
 
+    // Final review M4: a non-concrete version never contests a concrete one, whatever the string order and the home order.
+    it('a concrete version is recorded when another home holds a non-concrete one, whichever home is read first', () => {
+      for (const [concrete, other] of [['1.2.3', 'unknown'], ['0123abc', 'unknown'], ['1.2.3-beta.1', 'main'], ['0123abc', 'zzz']] as const) {
+        for (const order of [[concrete, other], [other, concrete]] as const) {
+          const homes = order.map((v, i) => home(`acct-${'ab'[i]}`, { installedPlugins: [plugin('pkg-a@market-a', v)], enabledPlugins: { 'pkg-a@market-a': true }, marketplaces: [market] }));
+          const p = plan(censusWith(holdingAll(homes), ...homes));
+          expect(p.packages.map((x) => x.version), `${concrete} vs ${other}, ${order.join(',')}`).toEqual([concrete]);
+          expect(p.leftOut, `${concrete} vs ${other}`).toEqual([]);
+        }
+      }
+    });
+
+    it('with no concrete version in any home the non-concrete one is kept as the sighting, so the package is listed version-not-concrete', () => {
+      const homes = ['unknown', 'main'].map((v, i) => home(`acct-${'ab'[i]}`, { installedPlugins: [plugin('pkg-a@market-a', v)], enabledPlugins: { 'pkg-a@market-a': true }, marketplaces: [market] }));
+      const p = plan(censusWith(holdingAll(homes), ...homes));
+      expect(p.packages).toEqual([]);
+      expect(p.leftOut).toEqual([{ name: 'pkg-a@market-a', reason: 'version-not-concrete' }]);
+    });
+
     it('a non-concrete package of an untrusted source is listed once, as version-not-concrete', () => {
       const homes = ['acct-a', 'acct-b'].map((a) => home(a, { installedPlugins: [plugin('pkg-z@market-z', 'latest')], enabledPlugins: { 'pkg-z@market-z': true } }));
       const p = plan(censusWith(holdingAll(homes), ...homes));

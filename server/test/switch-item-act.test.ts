@@ -35,7 +35,7 @@ afterEach(async () => {
 interface Rig { app: FastifyInstance; coord: CoordStore; cookie: string | null }
 
 /** prog-a is claimed by lane-a, with one working run; worker-a is its worker. `armed` writes a passphrase and signs in. */
-async function rig(o: { armed?: boolean; staged?: { name: string; versions: string[] }[] } = {}): Promise<Rig> {
+async function rig(o: { armed?: boolean; staged?: { name: string; versions: string[] }[]; onCensus?: (coord: CoordStore) => void } = {}): Promise<Rig> {
   const armed = o.armed ?? true;
   const home = mkTmp('ccrc-switch-item-act-');
   for (const id of ['lane-a', 'worker-a']) seedRow(home, id, { project: 'project-a' });
@@ -49,7 +49,7 @@ async function rig(o: { armed?: boolean; staged?: { name: string; versions: stri
   await notifyLog.load();
   // Kit W24 (D-9906): a Live on a Kit launch row asks the fleet box's package store. The stub census reports the ccrc package and
   // the packages `staged` (none by default: no layer names a package here, so the store is complete).
-  const runCcd: RunCcd = async () => ({ ran: true, ok: true, killed: false, signal: null, stderr: '',
+  const runCcd: RunCcd = async () => (o.onCensus?.(coord), { ran: true, ok: true, killed: false, signal: null, stderr: '',
     stdout: JSON.stringify({ v: 1, verb: 'kit-homes', ok: true, homes: [], ccrcPackage: { state: 'read', version: '0123456789ab', skills: [] },
       packageStore: { state: 'read', packages: o.staged ?? [] } }) });
   const fleetState = { connected: true, downSince: null, ccdVerbs: ['caps', KIT_HOMES_CAP], rosterFp: null, build: null };
@@ -194,6 +194,23 @@ describe('the operator\'s tap on a switch item', () => {
     const res = await tap(complete, cid, { confirm: 'kit-launch:shadow:0' });
     expect(res.statusCode, res.body).toBe(200);
     expect(stored(complete, 'kit-launch')).toMatchObject({ choice: 'live' });
+  });
+
+  // Final review M3: the act reads the package store before it reads the row, so an item closed during that read is answered
+  // as closed and the row is not switched.
+  it('an item closed while the package store is being read is answered as closed, and the row stays as it was', async () => {
+    let closing = 0;
+    const r = await rig({ onCensus: (coord) => {
+      if (closing !== 0) coord.moveItem(closing, 'act', 'operator', { note: 'closed during the census' }, Date.now(), { programmeHasOpenRun: true });
+    } });
+    const id = await raised(r, 'kit-launch', 'live');
+    closing = id;
+    const res = await tap(r, id, { confirm: 'kit-launch:shadow:0' });
+    expect(res.statusCode, res.body).toBeGreaterThanOrEqual(400);
+    expect(res.json()).toMatchObject({ ok: false, error: 'not-open', detail: expect.stringContaining(`item ${id} is done`) });
+    expect(stored(r, 'kit-launch')).toMatchObject({ choice: 'shadow', updatedAt: 0 });
+    expect(feed(r)).toEqual([]);
+    expect(r.coord.itemById(id)!.state).toBe('done');
   });
 
   it('Shadow is one tap', async () => {

@@ -141,7 +141,7 @@ export const DOOR_REFUSAL_WORDS: Readonly<Record<KitDoorRefusal | GateWord, stri
   'role-layers-exist': 'Role layers are already stored, so the seed does not run over them. This console cannot remove a stored layer.',
   'no-homes-read': 'No account home could be read, so there is nothing to seed from.',
   'store-unmeasured': "The fleet box did not report its package store, so the seed cannot tell staged packages from unstaged ones. Update the fleet box.",
-  'version-not-concrete': "A package you chose has a version that is not a concrete version, so no staged copy can match it. Read again after the fleet box is updated.",
+  'version-not-concrete': "A package in this layer is recorded at a version that is not concrete, so no staged copy can match it. Remove it from this layer, then save.",
   'kit-store': "A package you added is not in the fleet box's package store, and a live launch row would compose it. Stage it with an update on the fleet box, then try again.",
   'store-unavailable': 'This server has no coordination store for the kit.',
   'store-unreadable': 'The kit store could not be read.',
@@ -175,10 +175,25 @@ export function doorWordText(word: string | null): string {
   return word !== null && Object.hasOwn(words, word) ? words[word]! : KIT_WORDS.refusedGeneric;
 }
 
-/** A write's refusal in words: the sentence of the word its `ApiError` carries, or the generic one for a body with none and a
- *  failure that is no refusal. */
+/** The packages a `version-not-concrete` refusal names, drawn beside its sentence: the body's `packages` strings, at most
+ *  `NAMED_PACKAGES_SHOWN` of them, the rest counted. Empty for any other word or a body with none. */
+const NAMED_PACKAGES_SHOWN = 5;
+function namedPackagesLine(word: string | null, body: unknown): string {
+  if (word !== 'version-not-concrete' || !isRecord(body)) return '';
+  const raw = body['packages'];
+  const names = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string' && n !== '') : [];
+  if (names.length === 0) return '';
+  const shown = names.slice(0, NAMED_PACKAGES_SHOWN).join(', ');
+  const more = names.length > NAMED_PACKAGES_SHOWN ? `, and ${names.length - NAMED_PACKAGES_SHOWN} more` : '';
+  return ` ${names.length === 1 ? 'Package' : 'Packages'}: ${shown}${more}.`;
+}
+
+/** A write's refusal in words: the sentence of the word its `ApiError` carries (a `version-not-concrete` one with the packages it
+ *  names), or the generic one for a body with none and a failure that is no refusal. */
 export function kitRefusalText(err: unknown): string {
-  return doorWordText(err instanceof ApiError ? bodyWordOf(err.body) : null);
+  const body = err instanceof ApiError ? err.body : null;
+  const word = bodyWordOf(body);
+  return `${doorWordText(word)}${namedPackagesLine(word, body)}`;
 }
 
 // ─── Drift ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -41,7 +41,7 @@ No new ccd verb, no new server door and no capability token. A server newer than
 | D-9906 | Live on a Kit launch row is refused `kit-store` while a layer the row composes names a package the store does not hold. It checks the role layer, every project layer and, for the reviewer and worker rows, the met packages of every pinned flow version. The decider is `kitArmVerdictOf`, inside `laneArmRowRefusal`, with a required kit read. The card door, the switch item act and the settings writer all ask it. A store that cannot be read refuses as unreadable, never as a pass (Decision 3). |
 | D-9907 | A layer write that adds a package a Live row composes is checked against the store with the same decider, so a later edit cannot bring back the spawn refusal the arming check prevents. A row whose state cannot be read counts as Live for this check. A narrowing write is never refused for the store (Decision 4). |
 | D-9908 | `kit-flow-budget-1`: Publish, the default door and Move refuse a flow version whose packages alone make a route over 1024 bytes (`flow-too-large`). One decider, `flowLayerBudgetOf`, measures it through the same route assembly as `encodeKitRoute`; `needsRefusalOf` reads it. |
-| D-9909 | A growth waiver for the new library (Decision 6). The staging rules are all new code, so the library measures +179 net code lines while `ccd/ccrc` stays under its limit. |
+| D-9909 | A growth waiver for the new library (Decision 6). The staging rules are all new code, so the library measures +180 net code lines while `ccd/ccrc` stays under its limit. |
 
 ## 2. The guards, and what went red
 
@@ -126,6 +126,13 @@ homes.
   new library lints clean on its own, which is what the ratchet requires of a new file. The controller runs the ratchet
   before the push.
 - **The last batch of doctor suites** was still queued when Task 4 committed. The final suite run covers it.
+- **The condition B test reads two function bodies as text.** A backup row that reaches the store through a variable alias of
+  `~/.ccrc`, or through another backup helper, would not be seen. It is a speed bump, not a wall (final review M9).
+- **The lane-arm door and the layer door word one condition twice.** The lane-arm door answers a store it could not measure as
+  409 `kit-store` with no gaps, while the layer door answers `store-unmeasured` (409) or `store-unreadable` (503). The detail
+  tells them apart, and a transient census failure reads as a 409 state on the lane-arm door (final review M6).
+- **A version directory that cannot be searched reads as held.** `_kit_store_list` lists it, and the compose's `-d` agrees, so
+  the two are consistent; only a name directory that cannot be searched is tested as unreadable (final review M7).
 
 ## 6. Follow-ups
 
@@ -140,8 +147,8 @@ homes.
 From the per-task reviews, one line each. None blocks a merge.
 
 - The digest ignores file modes and empty directories (`_kit_tree_digest`).
-- The sidecars are written before the directory is renamed into place, so a lost race leaves one run's sidecars beside
-  another's version (harmless while both digests agree).
+- The sidecars were written before the directory was renamed into place; the final review moved them after the rename, so a
+  lost race no longer rewrites the winner's. A symlinked store or name directory is now refused at create, put and sweep.
 - The summary's `not staged` count mixes refusals of different kinds.
 - The stale sweep reads an EPERM from `kill -0` as a dead pid, and runs only after the roster is read.
 - The crafted-record table has no row for a leading-dot name or a mid-string `..` version; one test pid comes from a
@@ -152,8 +159,8 @@ From the per-task reviews, one line each. None blocks a merge.
 - The `store-unreadable` console word covers two causes on the seed doors; the door's detail tells them apart.
 - `seedLeftOutLines`' doc comment and a dead `?? 'it was left out'` fallback in the PWA words.
 - An unknown future left-out reason blanks the seed preview (the PWA ships with its server, so the same build).
-- The quiz door and the Overlord start use `laneArmBaseRefusal` rather than `not-asked`; nothing pins that the W1a rows
-  and `KIT_ROLE_LANES` stay disjoint.
+- The quiz door and the Overlord start use `laneArmBaseRefusal` rather than `not-asked`; the final review pinned that the
+  W1a rows and `KIT_ROLE_LANES` stay disjoint, and that both doors answer `not-w1a` for a Kit lane (`kit-arm.test.ts`).
 - On a Kit Live request the census is read before the sign-in refusal, and the comment "before any read" is stale.
 - `kitArmReadFor` has no try/catch, so a throw is a 500 (fail closed).
 - The settings writer answers `state-unreadable` for a Kit Live line, with the wording `kitStoreNotMeasured`.
@@ -161,7 +168,8 @@ From the per-task reviews, one line each. None blocks a merge.
   concurrent layer write could make them stale. A widening could then miss its step-up.
 - `layerStoreWordOf` has an unreachable `ccrc-package-absent` arm.
 - No route test pins that a keep-list write with a Live row reads no census, nor that an absent row reads none.
-- The `version-not-concrete` words do not name the package.
+- The `version-not-concrete` words did not name the package, and told the operator to update, which cannot fix it; the final
+  review changed the sentence to say remove the package from the layer, and the console draws the packages beside it.
 - The default-door flow test uses a one-version flow, so newest-versus-any version is not pinned.
 - Rule slips by one implementer in Task 4: one `sed -i` on a test import line and two `cp` restores after red
   measurements. The content is what the Edit calls produced; one empty append in Task 5 wrote nothing.

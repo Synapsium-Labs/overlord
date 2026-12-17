@@ -15,7 +15,7 @@ import { laneArmRowViewOf, type LaneArmKitRead, type LaneArmRead } from '../coor
 import type { RunCcd } from '../coord/ports.js';
 import type { CoordStore } from '../coord/store.js';
 import type { FleetState } from '../fleetstate.js';
-import { kitArmNamesOf, kitArmVerdictOf, type KitArmVerdict, type KitRowStates } from './kitArm.js';
+import { kitArmNamesOf, kitArmReadsFlows, kitArmVerdictOf,type KitArmVerdict, type KitRowStates } from './kitArm.js';
 import { pinnedFlowLayersOf, type FlowLayerReads } from './flowLayerRead.js';
 import { readHomeCensus } from './homeCensus.js';
 import { kitStoreRead } from './kitDispatch.js';
@@ -74,7 +74,7 @@ export async function kitArmReadFor(deps: KitArmReadDeps, lane: LaneArmLane, liv
 
   // A flow a programme pins adds its packages to a reviewer's and a worker's kit; the read is skipped for the roles it never reaches.
   let flowPackages: string[] = [];
-  if (role === 'reviewer' || role === 'worker') {
+  if (kitArmReadsFlows(role)) {
     const flows = pinnedFlowLayersOf(deps.coord, store);
     if ('unreadable' in flows) return read({ kind: 'store-unreadable', detail: `the pinned flows could not be read: ${flows.unreadable}` });
     flowPackages = flows.flatMap((row) => [...row.packages]);

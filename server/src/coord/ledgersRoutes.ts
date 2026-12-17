@@ -1364,9 +1364,16 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    */
   const switchItemAct = async (req: FastifyRequest, reply: FastifyReply, coord: CoordStore, item: ItemRow, action: LaneArmItemAction): Promise<FastifyReply> => {
     const now = deps.now();
-    const open = nextItemState(item.state, 'act', 'operator', { programmeHasOpenRun: true });
-    if (!open.ok) return refuseRoute(reply, open.why, { detail: `item ${item.id} is ${item.state}, not open` });
-    if (item.heldUntil !== null && item.heldUntil > now) return refuseRoute(reply, 'not-open', { detail: `item ${item.id} is held and is not yet on the operator's list` });
+    // The same open-and-not-held check runs twice: on the item the route read, and again on the item as it stands after the awaited
+    // package store read, so an item closed during that read is answered as closed and switches nothing.
+    const notOpen = (it: ItemRow): FastifyReply | null => {
+      const open = nextItemState(it.state, 'act', 'operator', { programmeHasOpenRun: true });
+      if (!open.ok) return refuseRoute(reply, open.why, { detail: `item ${it.id} is ${it.state}, not open` });
+      if (it.heldUntil !== null && it.heldUntil > now) return refuseRoute(reply, 'not-open', { detail: `item ${it.id} is held and is not yet on the operator's list` });
+      return null;
+    };
+    const closed = notOpen(item);
+    if (closed !== null) return closed;
     const g = deps.gate(req, reply, { cap: null });
     if (!g.pass) return reply;
     const body = parseItemActBody(req.body ?? undefined, item.action);
@@ -1376,6 +1383,10 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     // hold, only for the caller the gate let through and before the row is read, so the row's read, the verdict and its write
     // still run with no await between them.
     const kit = await (deps.kitArm?.(action.lane, action.target === 'live') ?? Promise.resolve<LaneArmKitRead>({ kind: 'not-asked' }));
+    const current = coord.itemById(item.id);
+    if (current === null) return refuseRoute(reply, 'unknown-item', { detail: `no item ${item.id}` });
+    const closedMeanwhile = notOpen(current);
+    if (closedMeanwhile !== null) return closedMeanwhile;
     const before = laneArmRowViewOf(action.lane, coord.laneArmSetting(action.lane));
     const decided = decideSwitchItemAct({ actor, action, row: before, baseline: coord.quizBaseline(), recorded: coord.laneRecordCount(action.lane),
       kit, confirm: body.confirm });
