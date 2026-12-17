@@ -10,7 +10,7 @@
 
 import type { PrPhase } from './api.js';
 import type { FleetRole } from './fleetRoles.js';
-import { KIT_CCRC_PACKAGE, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, type FlowNeedsView } from './kit.js';
+import { KIT_CCRC_PACKAGE, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, type FlowDefaultNeedsView, type FlowNeedsView } from './kit.js';
 
 /** What a block is. A `protocol` block is ccrc's fleet protocol: placed, never edited (§4 rule 4). */
 export type BlockKind = 'instruction' | 'skill' | 'gate' | 'protocol';
@@ -455,8 +455,9 @@ export interface FlowAnswer {
   needs?: FlowNeedsView;
   /** Kit wave 19: the NEWEST published version's needs against the kit store, present only for the flow new programmes pin (the
    *  default) when the server has the needs port. A default the store later stops serving shows here; `unreadable` carries why
-   *  (the store, or the newest version's document). Absent from an older server, and for any flow that is not the default. */
-  defaultNeeds?: FlowNeedsView;
+   *  the store could not be read, and `version-unreadable` why the newest version's document could not be had (review 6213 F2).
+   *  Absent from an older server, and for any flow that is not the default. */
+  defaultNeeds?: FlowDefaultNeedsView;
 }
 
 /** Wave 3a: where a programme is on its flow. `blockId` null is "on no block the run machine can name", and `why` says

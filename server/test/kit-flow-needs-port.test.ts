@@ -74,6 +74,19 @@ describe('flowNeedsPortOf', () => {
     expect(flowNeedsPortOf(() => db)(docNaming('package-z:x'))).toMatchObject({ state: 'read', needs: [{ package: 'package-z', why: 'absent' }] });
   });
 
+  // Review 6213 F1: red when a store that was never seeded is folded into `absent` (its remedy is the seed, not an install).
+  it('a store that was never seeded: every package the doc names is not-seeded, never absent', () => {
+    const db = dbOf();
+    expect(flowNeedsPortOf(() => db)(docNaming('package-a:x'))).toEqual({ state: 'read', needs: [{ package: 'package-a', source: null, why: 'not-seeded', from: 'skill' }] });
+  });
+
+  // A seed that found no plugin is still a seed (`seededOf`'s recorded-seed reading), so a missing package there is `absent`.
+  it('a store seeded with no package: a package the doc names is absent', () => {
+    const db = dbOf();
+    expect(applySeed(db, { homesRead: 1, homesUnread: [], packages: [], sources: [], roleLayers: [], majority: [], leftOut: [] }, 'actor-seed', 1_000)).toBe('seeded');
+    expect(flowNeedsPortOf(() => db)(docNaming('package-a:x'))).toEqual({ state: 'read', needs: [{ package: 'package-a', source: null, why: 'absent', from: 'skill' }] });
+  });
+
   it('a database that throws is unreadable, with a reason; no database is unreadable too', () => {
     expect(flowNeedsPortOf(() => throwingDb())(docNaming('package-a:x'))).toEqual({ state: 'unreadable', detail: 'kit store query failed: boom' });
     expect(flowNeedsPortOf(() => undefined)(docNaming('package-a:x'))).toEqual({ state: 'unreadable', detail: 'the coordination database is not open' });

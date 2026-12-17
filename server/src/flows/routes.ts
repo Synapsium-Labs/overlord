@@ -21,7 +21,7 @@ import type { FastifyInstance } from 'fastify';
 import type {
   FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer, FlowTemplateHiddenAnswer,
 } from '../../../shared/flows.js';
-import type { FlowNeedsView } from '../../../shared/kit.js';
+import type { FlowDefaultNeedsView, FlowNeedsView } from '../../../shared/kit.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import type { CoordStore } from '../coord/store.js';
@@ -142,13 +142,13 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     const isDefault = opts.coord.readDefaultFlow() === id;
     // Kit wave 19: the newest version's needs for the default only (plan D-9837: a default the store later fails is shown on the
     // Flows page), read as the default door reads it (`versionDocOf`, `newestVersionOf`): a version that cannot be had is
-    // `unreadable` with why, never no needs.
-    let defaultNeeds: FlowNeedsView | undefined;
+    // `version-unreadable` with why, never no needs, and never the kit store's `unreadable` (review 6213 F2).
+    let defaultNeeds: FlowDefaultNeedsView | undefined;
     const newest = newestVersionOf(versions);
     if (isDefault && opts.needsOf !== undefined && newest > 0) {
       const version = versionDocOf(opts.coord, id, newest);
       if ('doc' in version) defaultNeeds = opts.needsOf(version.doc);
-      else defaultNeeds = { state: 'unreadable', detail: 'detail' in version ? version.detail : `flow ${id} has no version ${newest}` };
+      else defaultNeeds = { state: 'version-unreadable', detail: 'detail' in version ? version.detail : `flow ${id} has no version ${newest}` };
     }
     const answer: FlowAnswer = { flow, draft, problems: problemsOf(draft), versions, isDefault,
       // Kit wave 19: the needs of a draft that reads; none for one that does not, and none without the port.

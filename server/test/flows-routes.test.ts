@@ -13,7 +13,7 @@ import { CoordStore } from '../src/coord/store.js';
 import { registerFlowsRoutes } from '../src/flows/routes.js';
 import { skeletonFlowDoc, validateFlow, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowProgrammeRow, type FlowsListAnswer } from '../../shared/flows.js';
 import { flowNeedsOf } from '../src/kit/flowLayerRead.js';
-import type { KitStoreView } from '../src/kit/decideKit.js';
+import type { KitStoreSeedView } from '../src/kit/decideKit.js';
 import type { KitPackage, KitSource } from '../../shared/kit.js';
 import { testDeps } from './helpers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -532,9 +532,11 @@ describe('the Flows doors refuse a version whose packages the kit store cannot s
     name, version: '1.0.0', source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },
   });
   const SOURCE_A: KitSource = { name: 'source-a', kind: 'github', location: 'org/source-a', trusted: true };
-  const storeOf = (...names: string[]): KitStoreView => ({
+  /** A seeded store (a seed recorded at 1) holding each named package from the trusted `source-a`. */
+  const storeOf = (...names: string[]): KitStoreSeedView => ({
     packages: new Map(names.map((n) => [`${n}@source-a`, pkg(`${n}@source-a`, 'source-a')])),
     sources: new Map([['source-a', SOURCE_A]]),
+    seededAt: 1,
   });
   /** The skeleton flow with a skill block between dispatch and verify, naming `skill`; null names none. */
   const docWith = (title: string, skill: string | null): FlowDoc => {
@@ -547,8 +549,8 @@ describe('the Flows doors refuse a version whose packages the kit store cannot s
         { from: 'dispatch', outcome: 'dispatched', to: 'skill-1' }, { from: 'skill-1', outcome: 'done', to: 'verify' }],
     };
   };
-  interface NeedsRig { app: FastifyInstance; coord: CoordStore; held: { store: KitStoreView | null }; reads: { n: number } }
-  const rig = async (store: KitStoreView | null, port = true): Promise<NeedsRig> => {
+  interface NeedsRig { app: FastifyInstance; coord: CoordStore; held: { store: KitStoreSeedView | null }; reads: { n: number } }
+  const rig = async (store: KitStoreSeedView | null, port = true): Promise<NeedsRig> => {
     const coord = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-flows-needs-'), '.ccrc', 'coord.db')));
     const held = { store };
     const reads = { n: 0 };
@@ -713,13 +715,14 @@ describe('the Flows doors refuse a version whose packages the kit store cannot s
     await plain.app.close();
   });
 
-  it('GET the default flow whose newest stored document does not parse answers defaultNeeds unreadable with the parse reason', async () => {
+  // Review 6213 F2: red when a version that cannot be had is answered as the kit store's `unreadable`.
+  it('GET the default flow whose newest stored document does not parse answers defaultNeeds version-unreadable with the parse reason', async () => {
     const { app, coord } = await rig(storeOf('package-a'));
     const id = await draftOf(app, docWith('Flow A', null));
     expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
     expect((await setDefault(app, id)).json()).toEqual({ ok: true, defaultFlowId: id });
     coord.db.prepare('UPDATE flow_versions SET doc = ? WHERE flowId = ? AND version = 1').run('{"schema": 9}', id);
-    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'unreadable', detail: `flow ${id} version 1 cannot be read: unknown schema 9` });
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'version-unreadable', detail: `flow ${id} version 1 cannot be read: unknown schema 9` });
     await app.close();
   });
 

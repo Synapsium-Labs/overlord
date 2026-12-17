@@ -6,7 +6,7 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows.js';
 import type { KitPackage, KitSource } from '../../shared/kit.js';
-import type { KitStoreView } from '../src/kit/decideKit.js';
+import type { KitStoreSeedView } from '../src/kit/decideKit.js';
 import { flowLayerOfProgramme, flowNeedsOf, pinnedFlowLayersOf, sessionFlowView } from '../src/kit/flowLayerRead.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -16,10 +16,13 @@ const coordOf = (): CoordStore => new CoordStore(openCoordDb(path.join(mkTmp('cc
 const pkg = (name: string, source: string): KitPackage => ({
   name, version: '1.0.0', source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },
 });
-const STORE: KitStoreView = {
+const STORE: KitStoreSeedView = {
   packages: new Map([pkg('package-a@source-a', 'source-a'), pkg('package-b@source-a', 'source-a')].map((p) => [p.name, p])),
   sources: new Map<string, KitSource>([['source-a', { name: 'source-a', kind: 'github', location: 'org/source-a', trusted: true }]]),
+  seededAt: 1,
 };
+/** A store that was never seeded: no package and no recorded seed. */
+const UNSEEDED: KitStoreSeedView = { packages: new Map(), sources: new Map(), seededAt: null };
 
 /** The skeleton flow plus one skill block naming `skill`. */
 const docWith = (title: string, skill: string | null): FlowDoc => {
@@ -107,6 +110,15 @@ describe('pinnedFlowLayersOf', () => {
     coord.db.prepare("UPDATE flow_versions SET doc = 'not json'").run();
     expect(pinnedFlowLayersOf(coord, STORE)).toMatchObject({ unreadable: expect.stringContaining('not JSON') });
   });
+
+  // Review 6213 F1 (the coordinator's yes, mail 65435): red when the Kit page's rows do not ask `flowLayerSeededOf`.
+  it('a store that was never seeded: a pinned flow\'s missing package is not-seeded, never absent', () => {
+    const coord = coordOf();
+    const id = publishedDefault(coord, 'Flow A', 'package-b:x');
+    open(coord, 'programme-a');
+    expect(pinnedFlowLayersOf(coord, UNSEEDED)).toEqual([{ flowId: id, title: 'Flow A', version: 1, programmes: ['programme-a'], packages: [],
+      needs: [{ package: 'package-b', source: null, why: 'not-seeded', from: 'skill' }] }]);
+  });
 });
 
 describe('sessionFlowView', () => {
@@ -135,6 +147,18 @@ describe('sessionFlowView', () => {
     expect(sessionFlowView(other, 'session-a', STORE)).toMatchObject({ state: 'unreadable' });
   });
 
+  // Review 6213 F1 (the coordinator's yes, mail 65435): red when a drift row's flow view does not ask `flowLayerSeededOf`.
+  it('a store that was never seeded: the session\'s flow layer names its missing package not-seeded, never absent', () => {
+    const coord = coordOf();
+    const id = publishedDefault(coord, 'Flow A', 'package-b:x');
+    coord.setSession(open(coord, 'programme-a'), 'session-a', 1_000);
+    expect(sessionFlowView(coord, 'session-a', UNSEEDED)).toEqual({
+      state: 'pinned',
+      layers: [{ flowId: id, title: 'Flow A', version: 1, programmes: ['programme-a'], packages: [],
+        needs: [{ package: 'package-b', source: null, why: 'not-seeded', from: 'skill' }] }],
+    });
+  });
+
   it('a failed read of the session\'s runs is unreadable', () => {
     const failing = { bindingsOf: () => ({ worker: () => ({ ok: false, kind: 'run-unreadable', detail: 'torn row' }) }) } as unknown as CoordStore;
     expect(sessionFlowView(failing, 'session-a', STORE)).toEqual({ state: 'unreadable', detail: 'torn row' });
@@ -142,7 +166,7 @@ describe('sessionFlowView', () => {
 });
 
 describe('flowNeedsOf', () => {
-  const never = (): KitStoreView => { throw new Error('the store was read'); };
+  const never = (): KitStoreSeedView => { throw new Error('the store was read'); };
 
   it('a doc naming nothing never reads the store', () => {
     expect(flowNeedsOf(docWith('Flow A', null), never)).toEqual({ state: 'read', needs: [] });

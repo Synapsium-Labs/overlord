@@ -91,13 +91,15 @@ const versionsOf = async (r: Rig, id: number): Promise<number[]> =>
 
 describe('the server wires the flow needs and the flow layer (Kit wave 19)', () => {
   // Red when `needsOf` is dropped from `registerFlowsRoutes`'s call: Publish then writes the version although the store holds no package-z.
-  it('publish of a flow requiring a package the kit store does not hold is needs-packages, writes no version, and publishes once the store holds it', async () => {
+  // Review 6213 F1: the fixture box was never seeded, so the need is `not-seeded` (its remedy the seed), never `absent`; red when
+  // the store's seededness is not read.
+  it('publish on a box whose kit store was never seeded is needs-packages not-seeded, writes no version, and publishes once seeded', async () => {
     const r = await rig();
     const id = await draftOf(r);
     await r.stepUp();
     const refused = await r.send('POST', `/api/flows/${id}/publish`, { doc: NEEDY });
     expect(refused.statusCode, refused.body).toBe(409);
-    expect(refused.json()).toMatchObject({ ok: false, error: 'needs-packages', needs: [{ package: 'package-z', source: 'source-a', why: 'absent', from: 'requires' }] });
+    expect(refused.json()).toMatchObject({ ok: false, error: 'needs-packages', needs: [{ package: 'package-z', source: 'source-a', why: 'not-seeded', from: 'requires' }] });
     expect(await versionsOf(r, id)).toEqual([]);
 
     seedStore(r.coord);
@@ -112,7 +114,7 @@ describe('the server wires the flow needs and the flow layer (Kit wave 19)', () 
     const r = await rig();
     const id = await draftOf(r);
     const got = (await r.send('GET', `/api/flows/${id}`)).json() as FlowAnswer;
-    expect(got.needs).toMatchObject({ state: 'read', needs: [{ package: 'package-z', source: 'source-a', why: 'absent', from: 'requires' }] });
+    expect(got.needs).toMatchObject({ state: 'read', needs: [{ package: 'package-z', source: 'source-a', why: 'not-seeded', from: 'requires' }] });
     seedStore(r.coord);
     const met = (await r.send('GET', `/api/flows/${id}`)).json() as FlowAnswer;
     expect(met.needs).toEqual({ state: 'read', needs: [] });

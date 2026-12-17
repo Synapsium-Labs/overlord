@@ -20,7 +20,7 @@ import { moveHeldDetail } from '../src/flows/move.js';
 import { refuseRoute } from '../src/refuse.js';
 import { FLOW_MOVE_SUBJECT, FLOW_SCHEMA, flowMoveSeenOf, type FlowDoc, type FlowMovePreview, type FlowProgrammeRow } from '../../shared/flows.js';
 import type { FlowNeedsView, KitPackage, KitSource } from '../../shared/kit.js';
-import type { KitStoreView } from '../src/kit/decideKit.js';
+import type { KitStoreSeedView } from '../src/kit/decideKit.js';
 import { flowNeedsOf } from '../src/kit/flowLayerRead.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -500,9 +500,11 @@ describe('a move to a version with needs (Kit wave 19)', () => {
     name, version: '1.0.0', source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },
   });
   const SOURCE_A: KitSource = { name: 'source-a', kind: 'github', location: 'org/source-a', trusted: true };
-  const storeOf = (...names: string[]): KitStoreView => ({
+  /** A seeded store (a seed recorded at 1) holding each named package from the trusted `source-a`. */
+  const storeOf = (...names: string[]): KitStoreSeedView => ({
     packages: new Map(names.map((p) => [`${p}@source-a`, pkg(`${p}@source-a`, 'source-a')])),
     sources: new Map([['source-a', SOURCE_A]]),
+    seededAt: 1,
   });
   const V4: FlowDoc = {
     ...structuredClone(V2), title: 'needs z',
@@ -511,7 +513,7 @@ describe('a move to a version with needs (Kit wave 19)', () => {
       { from: 'next-work', outcome: 'done', to: 'skill-1' }, { from: 'skill-1', outcome: 'done', to: 'end' }],
   };
   const V5: FlowDoc = { ...structuredClone(V2), title: 'met' };
-  const needsRig = (store: KitStoreView | null): { r: Rig; held: { store: KitStoreView | null } } => {
+  const needsRig = (store: KitStoreSeedView | null): { r: Rig; held: { store: KitStoreSeedView | null } } => {
     const held = { store };
     const r = rig({ needsOf: (doc) => flowNeedsOf(doc, () => held.store ?? { unreadable: 'the kit store could not be read' }) });
     r.coord.saveFlowDraft(r.flowId, V4, 5);

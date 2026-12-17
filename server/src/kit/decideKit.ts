@@ -14,6 +14,10 @@ export interface KitStoreView {
   sources: ReadonlyMap<string, KitSource>;
 }
 
+/** A store view with the time of its recorded seed (null for none), so a reader can ask `seededOf` (the Flows doors' needs read,
+ *  review 6213 F1). */
+export type KitStoreSeedView = KitStoreView & { seededAt: number | null };
+
 export interface KitInputs {
   role: FleetRole;
   profile: LaunchProfile;

@@ -13,7 +13,7 @@ import { KIT_LIVE_CAP, KIT_ROLES_CAP, KIT_ROUTE_CAP, ROUTE_ARGV_CAP, capSupporte
 import type { FleetState } from '../fleetstate.js';
 import type { CoordStore } from '../coord/store.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
-import type { KitStoreView } from './decideKit.js';
+import type { KitStoreSeedView, KitStoreView } from './decideKit.js';
 import { flowLayerOfProgramme, flowNeedsOf, type FlowLayerReads } from './flowLayerRead.js';
 import { kitStoreView, type KitRead } from './kitStore.js';
 import { kitRoleOfRun, kitRouteFieldOf, kitRouteFor, type KitMintCaps, type KitRouteDecision } from './kitRoute.js';
@@ -29,8 +29,9 @@ export function kitStoreOrNull(db: DatabaseSync | undefined): { layers: readonly
 
 /** The same read with its reason kept (`KitRead`): no database, a read that throws and a store that is not readable are each
  *  `unreadable` with a detail, so a caller that tells the operator why (the Flows screen's needs) never loses what the store said.
- *  `kitStoreOrNull` is this read with the reason dropped, for the mint, which refuses `store-unreadable` for every one of them. */
-export function kitStoreRead(db: DatabaseSync | undefined): KitRead<{ layers: readonly KitLayer[]; store: KitStoreView }> {
+ *  `kitStoreOrNull` is this read with the reason dropped, for the mint, which refuses `store-unreadable` for every one of them.
+ *  The view keeps the store's recorded seed (`seededAt`), so the needs read can tell a store never seeded (review 6213 F1). */
+export function kitStoreRead(db: DatabaseSync | undefined): KitRead<{ layers: readonly KitLayer[]; store: KitStoreSeedView }> {
   if (db === undefined) return { kind: 'unreadable', detail: 'the coordination database is not open' };
   let read;
   try { read = kitStoreView(db); } catch (err) { return { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) }; }

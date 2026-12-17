@@ -8,7 +8,9 @@ import { KIT_CCRC_PACKAGE, type FlowLayer, type FlowNeed } from '../../../shared
 import { storeGapsOf, type KitStoreView } from './decideKit.js';
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-/** `ccrc` and a gateway service's package are in every kit already: a flow naming one adds nothing and needs nothing. */
+/** A flow naming `ccrc` or a gateway service's package adds nothing and needs nothing (the plan's rule). `ccrc` is in every kit
+ *  already; a gateway service's package is not, and `decideKit` adds one only for a name a layer passes, so a flow cannot bring
+ *  one into a kit (review 6213 F8). */
 const builtIn = (name: string): boolean => name === KIT_CCRC_PACKAGE || isGatewayServicePackage(name);
 /** The plugin part of a store package name `<plugin>@<source>`: the text before its last `@`, or the whole name with none. */
 const pluginOf = (name: string): string => { const at = name.lastIndexOf('@'); return at < 0 ? name : name.slice(0, at); };
@@ -52,4 +54,13 @@ export function flowLayerOf(doc: FlowDoc, store: KitStoreView): FlowLayer {
 
   needs.sort((a, b) => compare(a.package, b.package) || compare(a.source ?? '', b.source ?? '') || compare(a.why, b.why));
   return { packages: [...packages].sort(compare), needs };
+}
+
+/** A flow layer as the operator reads it (review 6213 F1): on a store that was never seeded a missing package is `not-seeded`,
+ *  whose remedy is the seed, never `absent`. `seeded` is `seededOf`'s answer, the one reading of "seeded"; an unseeded store
+ *  holds no package, so `absent` is the only need it can give. The one rule, asked by every reader that says needs to the
+ *  operator: `flowNeedsOf` (the Flows doors), `pinnedFlowLayersOf` (the Kit page) and `sessionFlowView` (a drift row). The mint
+ *  only counts its needs and is not one of them. */
+export function flowLayerSeededOf<L extends FlowLayer>(layer: L, seeded: boolean): L {
+  return seeded ? layer : { ...layer, needs: layer.needs.map((n) => (n.why === 'absent' ? { ...n, why: 'not-seeded' as const } : n)) };
 }

@@ -105,9 +105,12 @@ export type KitDecision =
 
 /** Why a package a flow needs is not a name the kit can take (each its own remedy, none folded into another): the store holds none
  *  (`absent`), holds it from more than one source and the flow names none (`ambiguous`), holds it from a source that is not trusted
- *  (`untrusted-source`), or holds it only at another version than the flow names (`other-version`). */
-export type FlowNeedWhy = 'absent' | 'ambiguous' | 'untrusted-source' | 'other-version';
-const FLOW_NEED_WHY_MAP: Record<FlowNeedWhy, true> = { absent: true, ambiguous: true, 'untrusted-source': true, 'other-version': true };
+ *  (`untrusted-source`), or holds it only at another version than the flow names (`other-version`). A store that was never seeded
+ *  holds nothing, and its remedy is the seed, not an install: there a missing package is `not-seeded` (review 6213 F1). */
+export type FlowNeedWhy = 'absent' | 'not-seeded' | 'ambiguous' | 'untrusted-source' | 'other-version';
+const FLOW_NEED_WHY_MAP: Record<FlowNeedWhy, true> = {
+  absent: true, 'not-seeded': true, ambiguous: true, 'untrusted-source': true, 'other-version': true,
+};
 export const FLOW_NEED_WHYS: readonly FlowNeedWhy[] = Object.keys(FLOW_NEED_WHY_MAP) as FlowNeedWhy[];
 
 /** One package a pinned flow needs that the kit cannot take as it stands. `from` says where the flow named it: its `requires` list,
@@ -180,6 +183,17 @@ export function reviveFlowNeedsView(v: unknown): FlowNeedsView | null {
     needs.push(need);
   }
   return { state: 'read', needs };
+}
+
+/** The default flow's needs (`FlowAnswer.defaultNeeds`): its newest version's needs, or `version-unreadable` when that version
+ *  cannot be had (a failed read, a missing row, a stored document that does not parse). That is the flow's own failure, not the
+ *  kit store's, so it is a state of its own, never `unreadable` (review 6213 F2). */
+export type FlowDefaultNeedsView = FlowNeedsView | { state: 'version-unreadable'; detail: string };
+
+/** The one reader of `FlowAnswer.defaultNeeds` off the wire: `version-unreadable` with its detail, else `reviveFlowNeedsView`. */
+export function reviveFlowDefaultNeedsView(v: unknown): FlowDefaultNeedsView | null {
+  if (isRec(v) && v.state === 'version-unreadable') return typeof v.detail === 'string' ? { state: 'version-unreadable', detail: v.detail } : null;
+  return reviveFlowNeedsView(v);
 }
 
 function reviveFlowLayerRow(v: unknown): KitFlowLayerRow | null {

@@ -10,8 +10,8 @@ import type { CoordStore } from '../coord/store.js';
 import { flowPackageNamesOf, type FlowDoc } from '../../../shared/flows.js';
 import type { DriftFlowView, FlowNeedsView, KitFlowLayerRow } from '../../../shared/kit.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
-import type { KitStoreView } from './decideKit.js';
-import { flowLayerOf } from './flowLayer.js';
+import { seededOf, type KitStoreSeedView, type KitStoreView } from './decideKit.js';
+import { flowLayerOf, flowLayerSeededOf } from './flowLayer.js';
 import type { FlowLayerRead } from './kitRoute.js';
 
 export type { FlowLayerRead };
@@ -51,19 +51,22 @@ export function flowLayerOfProgramme(reads: FlowLayerReads, slug: string, store:
 
 /** The needs of a flow's document against the kit store (the Flows screen's read of a stored draft). The store is read only when
  *  the flow names a package at all: a flow naming none has no needs and asks nothing of it. A store that cannot be read arrives as
- *  `{ unreadable: <why> }` and keeps its reason (the same shape `pinnedFlowLayersOf` answers). */
-export function flowNeedsOf(doc: FlowDoc, readStore: () => KitStoreView | { unreadable: string }): FlowNeedsView {
+ *  `{ unreadable: <why> }` and keeps its reason (the same shape `pinnedFlowLayersOf` answers). A store never seeded is not a store
+ *  that lacks the package: `flowLayerSeededOf` says `not-seeded` there, asked with `seededOf` (review 6213 F1). */
+export function flowNeedsOf(doc: FlowDoc, readStore: () => KitStoreSeedView | { unreadable: string }): FlowNeedsView {
   const names = flowPackageNamesOf(doc);
   if (names.requires.length === 0 && names.plugins.length === 0) return { state: 'read', needs: [] };
-  let store: KitStoreView | { unreadable: string };
+  let store: KitStoreSeedView | { unreadable: string };
   try { store = readStore(); } catch (err) { return { state: 'unreadable', detail: whyOf(err) }; }
   if ('unreadable' in store) return { state: 'unreadable', detail: store.unreadable };
-  return { state: 'read', needs: flowLayerOf(doc, store).needs };
+  return { state: 'read', needs: flowLayerSeededOf(flowLayerOf(doc, store), seededOf(store)).needs };
 }
 
 /** One row per (flow, version) that a programme which has not ended pins now, its programmes sorted, rows in flow then version order.
- *  All or nothing: one list, one flow's programmes or one pinned version that cannot be read makes the whole answer `unreadable`. */
-export function pinnedFlowLayersOf(reads: FlowLayerReads, store: KitStoreView): readonly KitFlowLayerRow[] | { unreadable: string } {
+ *  All or nothing: one list, one flow's programmes or one pinned version that cannot be read makes the whole answer `unreadable`.
+ *  A row's needs are read as `flowLayerSeededOf` says, so a store never seeded says `not-seeded` (review 6213 F1). */
+export function pinnedFlowLayersOf(reads: FlowLayerReads, store: KitStoreSeedView): readonly KitFlowLayerRow[] | { unreadable: string } {
+  const seeded = seededOf(store);
   let flows;
   try { flows = reads.listFlows(); } catch (err) { return { unreadable: whyOf(err) }; }
   if (!flows.ok) return { unreadable: flows.detail };
@@ -82,7 +85,7 @@ export function pinnedFlowLayersOf(reads: FlowLayerReads, store: KitStoreView): 
     for (const [version, slugs] of [...byVersion].sort((a, b) => a[0] - b[0])) {
       const d = docOf(reads, flow.id, version);
       if (!d.ok) return { unreadable: d.detail };
-      rows.push(rowOf(flow.id, version, slugs, d.doc, store));
+      rows.push(flowLayerSeededOf(rowOf(flow.id, version, slugs, d.doc, store), seeded));
     }
   }
   return rows;
@@ -90,8 +93,10 @@ export function pinnedFlowLayersOf(reads: FlowLayerReads, store: KitStoreView): 
 
 /** A session's flow reading: the layers of the programmes its open runs belong to (`bindingsOf(id).worker()`, the session-id binding
  *  of a worker or a reviewer), a programme's pin once and two programmes on one version in one row. `none` when no open run has a
- *  pinned flow; `unreadable` when the runs or a pinned flow cannot be read. */
-export function sessionFlowView(reads: FlowLayerReads, sessionId: string, store: KitStoreView): DriftFlowView {
+ *  pinned flow; `unreadable` when the runs or a pinned flow cannot be read. A layer's needs are read as `flowLayerSeededOf`
+ *  says, so a store never seeded says `not-seeded` (review 6213 F1). */
+export function sessionFlowView(reads: FlowLayerReads, sessionId: string, store: KitStoreSeedView): DriftFlowView {
+  const seeded = seededOf(store);
   let open;
   try { open = reads.bindingsOf(sessionId).worker(); } catch (err) { return { state: 'unreadable', detail: whyOf(err) }; }
   if (!open.ok) return { state: 'unreadable', detail: open.detail };
@@ -103,7 +108,8 @@ export function sessionFlowView(reads: FlowLayerReads, sessionId: string, store:
     if (r.kind === 'none') continue;
     const key = `${r.row.flowId}:${r.row.version}`;
     const held = byKey.get(key);
-    byKey.set(key, held === undefined ? r.row : { ...held, programmes: [...held.programmes, ...r.row.programmes].sort(compare) });
+    const row = flowLayerSeededOf(r.row, seeded);
+    byKey.set(key, held === undefined ? row : { ...held, programmes: [...held.programmes, ...row.programmes].sort(compare) });
   }
   return byKey.size === 0 ? { state: 'none' } : { state: 'pinned', layers: [...byKey.values()].sort((a, b) => a.flowId - b.flowId || a.version - b.version) };
 }

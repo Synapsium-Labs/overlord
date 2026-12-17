@@ -3,7 +3,7 @@ import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import { flowPackageNamesOf, type FlowBlock, type FlowDoc, type FlowRequirement } from '../../shared/flows.js';
 import { GATEWAY_SERVICE_PACKAGES } from '../../shared/gateway.js';
 import type { FlowNeed, KitPackage, KitSource } from '../../shared/kit.js';
-import { decideKit, storeGapsOf, type KitStoreView } from '../src/kit/decideKit.js';
+import { decideKit, storeGapsOf, type KitStoreSeedView } from '../src/kit/decideKit.js';
 import { flowLayerOf } from '../src/kit/flowLayer.js';
 import { flowNeedsOf } from '../src/kit/flowLayerRead.js';
 import { FLOW_TEMPLATES } from '../src/flows/templates.js';
@@ -12,12 +12,13 @@ const pkg = (name: string, source: string, version = '1.0.0'): KitPackage => ({
   name, version, source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },
 });
 const source = (name: string, trusted: boolean): KitSource => ({ name, kind: 'github', location: `org/${name}`, trusted });
-const STORE: KitStoreView = {
+const STORE: KitStoreSeedView = {
   packages: new Map([
     pkg('package-a@source-a', 'source-a'), pkg('package-a@source-b', 'source-b'),
     pkg('package-b@source-a', 'source-a'), pkg('package-c@source-c', 'source-c'),
   ].map((p) => [p.name, p])),
   sources: new Map([source('source-a', true), source('source-b', true), source('source-c', false)].map((s) => [s.name, s])),
+  seededAt: 1,
 };
 
 const skillBlock = (id: string, skill: string): FlowBlock => ({ id, kind: 'skill', title: id, role: 'worker', skill, outcomes: ['done'], at: { x: 0, y: 0 } });
@@ -141,9 +142,10 @@ describe('flowLayerOf', () => {
 // reads one package from its three skill blocks and nothing from its other blocks.
 describe('the shipped ccrc@1 template through the flow layer', () => {
   const ccrc1 = FLOW_TEMPLATES.find((t) => t.id === 'ccrc' && t.version === 1)!.doc;
-  const withSuperpowers: KitStoreView = {
+  const withSuperpowers: KitStoreSeedView = {
     packages: new Map([pkg('superpowers@source-a', 'source-a')].map((p) => [p.name, p])),
     sources: new Map([source('source-a', true)].map((s) => [s.name, s])),
+    seededAt: 1,
   };
 
   it('names one package, from its three superpowers skill blocks, and requires nothing', () => {
@@ -161,5 +163,12 @@ describe('the shipped ccrc@1 template through the flow layer', () => {
     const absent = need({ package: 'superpowers', source: null, why: 'absent', from: 'skill' });
     expect(flowLayerOf(ccrc1, STORE)).toEqual({ packages: [], needs: [absent] });
     expect(flowNeedsOf(ccrc1, () => STORE)).toEqual({ state: 'read', needs: [absent] });
+  });
+
+  // Review 6213 F1: a fresh box's store was never seeded, so the template's need is the seed, never a package missing for good.
+  // Red when the needs read does not ask `seededOf`.
+  it('not seeded: on a store that was never seeded, the one need is not-seeded', () => {
+    const fresh: KitStoreSeedView = { packages: new Map(), sources: new Map(), seededAt: null };
+    expect(flowNeedsOf(ccrc1, () => fresh)).toEqual({ state: 'read', needs: [need({ package: 'superpowers', source: null, why: 'not-seeded', from: 'skill' })] });
   });
 });

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ccdSource } from './ccdWsHelpers.js';
 import {
-  CENSUS_PARTS, FLOW_NEED_WHYS, KIT_CCRC_PACKAGE, KIT_LAYER_SCOPES, KIT_PACKAGE_KINDS, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveDriftFlowView, reviveFlowNeed, reviveFlowNeedsView,
+  CENSUS_PARTS, FLOW_NEED_WHYS, KIT_CCRC_PACKAGE, KIT_LAYER_SCOPES, KIT_PACKAGE_KINDS, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveDriftFlowView, reviveFlowDefaultNeedsView, reviveFlowNeed, reviveFlowNeedsView,
 } from '../../shared/kit.js';
 
 const SRC = readFileSync(new URL('../../shared/kit.ts', import.meta.url), 'utf8');
@@ -15,7 +15,7 @@ describe('shared/kit.ts, the Kit vocabulary', () => {
     expect([...KIT_SOURCE_KINDS]).toEqual(['github', 'git', 'url', 'directory', 'other']);
     expect([...KIT_LAYER_SCOPES]).toEqual(['role', 'project']);
     expect([...KIT_REFUSALS]).toEqual(['unknown-package', 'untrusted-source', 'overlord-hook', 'role-unmeasured', 'store-unreadable', 'flow-unreadable']);
-    expect([...FLOW_NEED_WHYS]).toEqual(['absent', 'ambiguous', 'untrusted-source', 'other-version']);
+    expect([...FLOW_NEED_WHYS]).toEqual(['absent', 'not-seeded', 'ambiguous', 'untrusted-source', 'other-version']);
     expect([...CENSUS_PARTS]).toEqual(['settings', 'settingsLocal', 'installedPlugins', 'marketplaces', 'skills', 'agents', 'userConfig']);
   });
 
@@ -90,6 +90,29 @@ describe('reviveFlowNeedsView, the one reader of a flow\'s needs off the wire (K
   it('answers null for anything else', () => {
     for (const bad of [null, undefined, 'x', 3, [], {}, { state: 'read' }, { state: 'read', needs: 'x' }, { state: 'read', needs: [null] },
       { state: 'unreadable' }, { state: 'unreadable', detail: 4 }, { state: 'other', needs: [] }]) expect(reviveFlowNeedsView(bad), JSON.stringify(bad)).toBeNull();
+  });
+  // Review 6213 F1: a store never seeded is its own word on the wire, never folded into `absent`.
+  it('reads a not-seeded need', () => {
+    const n = { package: 'superpowers', source: null, why: 'not-seeded', from: 'skill' };
+    expect(reviveFlowNeedsView({ state: 'read', needs: [n] })).toEqual({ state: 'read', needs: [n] });
+  });
+  // `version-unreadable` is the default's own state: a needs view never carries it.
+  it('a version-unreadable view is no needs view', () => {
+    expect(reviveFlowNeedsView({ state: 'version-unreadable', detail: 'x' })).toBeNull();
+  });
+});
+
+// Review 6213 F2: the default flow's needs, whose newest version may not be had: the flow's failure, not the kit store's.
+describe('reviveFlowDefaultNeedsView, the one reader of FlowAnswer.defaultNeeds off the wire', () => {
+  it('reads version-unreadable with its detail, and every needs view as reviveFlowNeedsView does', () => {
+    expect(reviveFlowDefaultNeedsView({ state: 'version-unreadable', detail: 'flow 4 has no version 2' })).toEqual({ state: 'version-unreadable', detail: 'flow 4 has no version 2' });
+    expect(reviveFlowDefaultNeedsView({ state: 'unreadable', detail: 'disk gone' })).toEqual({ state: 'unreadable', detail: 'disk gone' });
+    expect(reviveFlowDefaultNeedsView({ state: 'read', needs: [] })).toEqual({ state: 'read', needs: [] });
+  });
+  it('answers null for a version-unreadable view with no detail, and for anything a needs view refuses', () => {
+    for (const bad of [{ state: 'version-unreadable' }, { state: 'version-unreadable', detail: 4 }, null, { state: 'other' }]) {
+      expect(reviveFlowDefaultNeedsView(bad), JSON.stringify(bad)).toBeNull();
+    }
   });
 });
 
