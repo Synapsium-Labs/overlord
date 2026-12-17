@@ -1299,6 +1299,12 @@ describe('review run 6225\'s fix round: a card row one cell short of its bar, a 
         expect(reduceFrame(f, W, [], [], NONE)).toEqual(want);
       });
     }
+    // The heavy arm reads a heavy card by the decoration list and the heavy bar alone, as main did, so a heavy card row
+    // whose content ends in a double bar is still chained, and the join reading strips that bar: refused (main keeps it,
+    // the double bar standing inside the key there).
+    it(`at ${cols} columns, F2: a heavy card row whose content ends in a double bar is chained by the heavy arm: a key wrapped across it refuses masked`, () => {
+      expect(reduceFrame(at(card('key sk-ant-ap║', true, '┃'), card('i03-abcdefgh', false, '┃')), W, [], [], NONE)).toEqual(MASKED);
+    });
     it(`at ${cols} columns, F2: the server's check of the double-bar card with field and value both stored refuses masked`, () => {
       expect(checkReducedFrame(at(card(`see ${FIELD}`, false, '║'), card(VALUE, false, '║')), W, [], NONE)).toEqual({ ok: false, refusal: 'masked' });
     });
