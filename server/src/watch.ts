@@ -1494,7 +1494,7 @@ export class FleetWatcher {
   /** D-8285: the worker heartbeat (`coord/workerSeen.ts`). The stall sweep's own marker read is its one writer; the run
    *  answers `withVerdicts` stamps read it (`withWorkerSeen`). */
   readonly workerSeen: WorkerSeenBoard = createWorkerSeen();
-  /** Programme console C5: the stall watch's escalations to the operator (`coord/stallEscalation.ts`), filled by the stall
+  /** Programme console C5: the stall watch's last alarms that offer the fallback (`coord/stallEscalation.ts`), filled by the stall
    *  sweep from the notices it already reads, stamped beside the heartbeat (`withStallEscalation`). */
   readonly stallEscalations: StallEscalationBoard = createStallEscalations();
   private deadCoordinatorState = new Map<string, DeadCoordinatorEntry>();

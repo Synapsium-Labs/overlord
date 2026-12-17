@@ -200,7 +200,7 @@
 
 /* Programme console C5: the run drawer's and the brief drawer's layout (`RunDrawer.tsx`, `BriefDrawer.tsx`), on the sheet's own
    ground and ink, so they paint nothing; a ticket's name as a control (`.wk-ticket-name`, on the work map and the epic page) and the live chip
-   (`.pw-chip`) hold the tap floor; the brief's text wraps, never scrolls sideways. */
+   (`.pw-chip`) and its fallback act (`.pw-chip-abandon`, D-9877) hold the tap floor; the brief's text wraps, never scrolls sideways. */
 .run-drawer,
 .brief-drawer { display: grid; gap: var(--sp-2); min-width: 0; }
 .run-drawer .rdw-facts,
@@ -215,7 +215,8 @@
 .run-drawer .rdw-claims,
 .run-drawer .rdw-abandon,
 .run-drawer .rdw-reclaim,
-.pw-map .pw-chip { width: auto; min-width: var(--tap-min); min-height: var(--tap-min); padding-inline: var(--sp-2); }
+.pw-map .pw-chip,
+.pw-map .pw-chip-abandon { width: auto; min-width: var(--tap-min); min-height: var(--tap-min); padding-inline: var(--sp-2); }
 .brief-drawer .brief-title { margin: 0; overflow-wrap: anywhere; }
 .brief-drawer .brief-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-sm) var(--family-mono); }
 .wk-ticket-name { min-width: 0; overflow-wrap: anywhere; text-align: start; min-height: var(--tap-min); }
