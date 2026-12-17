@@ -50,7 +50,7 @@ import type { CoordStore, ItemEventRow, ItemRow, SessionRebind } from './store.j
 import type { IncarnationRead, RegistryUuidRead, TickRebindVerdict } from './incarnationRebindPolicy.js';
 import { isDegradedRenewalItem } from '../continuity/renewalFeed.js';
 import { operatorWasShown, type RaiseItemInput } from './ledgersStore.js';
-import { laneArmRowViewOf } from './laneArm.js';
+import { laneArmRowViewOf, type LaneArmKitRead } from './laneArm.js';
 import { LANE_ARM_DEGRADED, sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
 import {
   decideSwitchItemAct, switchItemDeclinedMail, switchItemDeclineNote, switchItemDoneMail, switchItemDoneNote, switchItemRaiseRefusal,
@@ -828,6 +828,11 @@ export interface LedgerOperatorDeps {
   /** The server's build stamp, the one `/health` answers as `version`, for the operator's ruling recorded as a call ("Decide this
    *  yourself"); absent or null where the build carries none, as the coordinator's call door has it. */
   build?: string | null;
+  /** Kit W24 (D-9906): the package store measurement a switch item's act on a Kit launch row asks before the Shadow lanes decision
+   *  (`kitArmRead.ts#kitArmReadFor` over the server's own reads, composed in `server.ts`). Awaited before the act's one synchronous
+   *  step. Absent (a narrow test, a server with no coordination store), the act answers `not-asked`, which refuses a Kit row's Live
+   *  as unreadable and changes no other row. */
+  kitArm?: (lane: LaneArmLane, live: boolean) => Promise<LaneArmKitRead>;
 }
 
 /** What the tick of a degraded renewal's item carries into the store: the registry's two readings and who ticked. */
@@ -1353,10 +1358,11 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    * here), so a dark server answers `auth-off` and a caller with no console session 401; the body (`{confirm}` at most); then
    * `decideSwitchItemAct` (L1) over the gate's actor, the row and the quiz baseline. An actor it does not entrust is 403
    * `actor-not-entrusted`; a row already at the target closes the item with nothing written; the Shadow lanes decision's
-   * refusals are sent by that door's own sender, and the item stays raised; a write is the door's store write, its feed row
+   * refusals are sent by that door's own sender, and the item stays raised (a Live on a Kit launch row first awaits the package
+   * store's measurement, once the gate and the body have passed: Kit W24); a write is the door's store write, its feed row
    * naming the item, and the item moves `act` with the done note, its raiser mailed in the move's transaction.
    */
-  const switchItemAct = (req: FastifyRequest, reply: FastifyReply, coord: CoordStore, item: ItemRow, action: LaneArmItemAction): FastifyReply => {
+  const switchItemAct = async (req: FastifyRequest, reply: FastifyReply, coord: CoordStore, item: ItemRow, action: LaneArmItemAction): Promise<FastifyReply> => {
     const now = deps.now();
     const open = nextItemState(item.state, 'act', 'operator', { programmeHasOpenRun: true });
     if (!open.ok) return refuseRoute(reply, open.why, { detail: `item ${item.id} is ${item.state}, not open` });
@@ -1366,9 +1372,13 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const body = parseItemActBody(req.body ?? undefined, item.action);
     if (!body.ok) return bad(reply, body.detail);
     const actor = deps.identity.operator(g.actor);
+    // Kit W24: a Live on a Kit launch row asks the fleet box's package store (ccd over the agent link), awaited here, outside any
+    // hold, only for the caller the gate let through and before the row is read, so the row's read, the verdict and its write
+    // still run with no await between them.
+    const kit = await (deps.kitArm?.(action.lane, action.target === 'live') ?? Promise.resolve<LaneArmKitRead>({ kind: 'not-asked' }));
     const before = laneArmRowViewOf(action.lane, coord.laneArmSetting(action.lane));
     const decided = decideSwitchItemAct({ actor, action, row: before, baseline: coord.quizBaseline(), recorded: coord.laneRecordCount(action.lane),
-      confirm: body.confirm });
+      kit, confirm: body.confirm });
     if (decided.kind === 'unentrusted') return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.actorNotEntrusted, { detail: decided.detail });
     let note: string;
     let switched = false;
@@ -1423,7 +1433,8 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       deps.bus.emit('waiting');
       return reply.code(200).send({ ok: true, released: true, item: operatorView(coord, moved.item, now) });
     }
-    // Overlord wave 311: the operator's tap on a switch item sets its Shadow lanes row. No await: read and written in one step.
+    // Overlord wave 311: the operator's tap on a switch item sets its Shadow lanes row. Kit W24: one await, for a Live on a Kit
+    // launch row's package store, after the gate and the body and before the row is read; from there to the write there is none.
     if (isLaneArmItemAction(first.action)) return switchItemAct(req, reply, coord, first, first.action);
     return deps.withAbandon(coord, async (abandon) => {
       // Read again inside the hold: the item may have moved while this act waited for it.

@@ -67,6 +67,7 @@ import { REVIEW_ROUND_CAP, reviewCapAsk, reviewCapNotice, reviewFindingsOf } fro
 import { dispatchRun, stampDispatchAttempt, type DispatchOutcome, type DispatchRunDeps, capsMeasured } from './dispatch.js';
 import { bindRunInPlace, type InPlaceOutcome } from './dispatch.js';   // D-6096: the in-place bind
 import { kitRouteForDispatch } from '../kit/kitDispatch.js';   // Kit W2 (D-9193): the kit a review dispatch mints
+import { kitArmReadFor } from '../kit/kitArmRead.js';   // Kit W24 (D-9906): the package store a Kit row's Live asks
 import { inPlaceRequest } from './dispatchDecide.js';   // D-6096: the in-place body, shaped in L1 (review 2993 F8)
 import { capCountsWorkingArmed, capNow, sendBackCapCheck, workerReadings, type CapPorts } from './dispatch.js';
 import { waitOnSendBackRefusal } from './dispatch.js';   // D-6095: a send-back the cap refused waits (capacity Task 4)
@@ -3179,7 +3180,9 @@ export function registerCoordRoutes(
    *  (dark included), before any read; an unreadable row is 503 `state-unreadable`; Live on a W1a row before the replay quiz's
    *  baseline row exists is 409 `baseline-missing` (W0-28; 503 `state-unreadable` when that cannot be read); Live on a floored
    *  row (`flows-engine`) whose shadow record is below `LANE_ARM_RECORD_MIN` is 409 `shadow-record-short` (Kit wave 15; 503
-   *  `state-unreadable` when the count cannot be read); Live whose key is missing or stale is
+   *  `state-unreadable` when the count cannot be read); Live on a Kit launch row (`KIT_ROLE_LANES`) while the fleet box's package
+   *  store lacks a package its launches compose is 409 `kit-store` with each gap (Kit W24; a store that could not be measured is
+   *  the same word with no gaps, and a door that did not ask is 503 `state-unreadable`); Live whose key is missing or stale is
    *  409 `confirm-required` with the facts the server read and the key that binds them; then the one write, a record-only
    *  feed row naming the actor on a change, and the rows read after it. */
   app.get('/api/coord/lane-arm', async (_req, reply) => {
@@ -3194,9 +3197,12 @@ export function registerCoordRoutes(
     if (!deps.coord) return notConfigured(reply);
     const coord = deps.coord;
     const { lane } = parsed.request;
+    // Kit W24: a Live on a Kit launch row asks the fleet box's package store (ccd over the agent link), so it is awaited here,
+    // before the row is read and outside any hold: from the row's read to its write there is no await, as before.
+    const kit = await kitArmReadFor({ coord, runCcd: deps.runCcd, fleetState: () => deps.fleetState }, lane, parsed.request.choice === 'live');
     const before = laneArmRowViewOf(lane, coord.laneArmSetting(lane));
     const signedIn = deps.cfg.authEnabled && sessionAuth(req).reason === 'session';
-    const decided = laneArmVerdictOf(coord, parsed.request, before, signedIn);
+    const decided = laneArmVerdictOf(coord, parsed.request, before, signedIn, kit);
     if (decided.kind !== 'write') return sendLaneArmRefusal(reply, decided);
     const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
     writeLaneArm(coord, notice, { lane: decided.lane, choice: decided.choice, before, actor, at: Date.now(),

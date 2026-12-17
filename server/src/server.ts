@@ -105,6 +105,7 @@ import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
 import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
+import { kitArmReadFor } from './kit/kitArmRead.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
 import { promptTargetVerdict, type PromptTargetVerdict } from './operatorModel/messages.js';
@@ -3428,6 +3429,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     // Overlord wave 311: a switch item's act records the Shadow lanes change in the feed, as the lane-arm door does.
     notice, build: deps.build?.version ?? null,
+    // Kit W24: a switch item's Live on a Kit launch row asks the fleet box's package store, as the Shadow lanes door does.
+    ...(deps.coord === undefined ? {} : {
+      kitArm: (lane, live) => kitArmReadFor({ coord: deps.coord!, runCcd: deps.runCcd, fleetState: () => deps.fleetState }, lane, live),
+    }),
     registerSecret: (laneId, value, o) => deps.masker?.ingestSecret(laneId, value, o) ?? 'unregistered',
     retireSecret: (laneId) => { deps.masker?.retireSecret(laneId); },
     ...(deps.plan === undefined ? {} : { plan: deps.plan }),

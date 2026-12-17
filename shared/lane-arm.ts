@@ -111,6 +111,11 @@ export const KIT_ROLE_LANES = {
 } as const satisfies Record<string, (typeof LANE_ARM_LANES)[number]>;
 export type KitLaunchRole = keyof typeof KIT_ROLE_LANES;
 export type LaneArmLane = (typeof LANE_ARM_LANES)[number];
+/** The role a Kit launch row mints, or null for a row that is no role's (`KIT_ROLE_LANES` read backwards, so the table stays the one source). */
+export function kitLaunchRoleOfLane(lane: LaneArmLane): KitLaunchRole | null {
+  const found = (Object.keys(KIT_ROLE_LANES) as KitLaunchRole[]).find((role) => KIT_ROLE_LANES[role] === lane);
+  return found ?? null;
+}
 export function isLaneArmLane(v: unknown): v is LaneArmLane {
   return typeof v === 'string' && (LANE_ARM_LANES as readonly string[]).includes(v);
 }
@@ -318,9 +323,10 @@ export interface LaneArmConfirmRequired {
 /** The words the POST refuses with (each a word of `REFUSAL_STATUS`), spelled once for the PWA's reader. `lane-gated` is the
  *  card's own (review 2003 F3): Live refused while the row's gate stands (`laneArmGate`). `baseline-missing` is the replay
  *  quiz's (W1a, W0-28): Live refused on a W1a row until the quiz's baseline is recorded. `shadow-record-short` is a
- *  floored row's (`LANE_ARM_RECORD_MIN`, Kit wave 15): Live refused until its shadow record holds the floor. */
+ *  floored row's (`LANE_ARM_RECORD_MIN`, Kit wave 15): Live refused until its shadow record holds the floor. `kit-store` is a
+ *  Kit launch row's (Kit W24): Live refused while the fleet box's package store lacks a package that row's launches compose. */
 export const LANE_ARM_REFUSALS = ['bad-request', 'not-configured', 'sign-in-unarmed', 'state-unreadable', 'lane-gated', 'baseline-missing',
-  'shadow-record-short'] as const;
+  'shadow-record-short', 'kit-store'] as const;
 export type LaneArmRefusal = (typeof LANE_ARM_REFUSALS)[number];
 export function isLaneArmRefusal(v: unknown): v is LaneArmRefusal {
   return typeof v === 'string' && (LANE_ARM_REFUSALS as readonly string[]).includes(v);
@@ -602,6 +608,8 @@ export const LANE_ARM_TEXT = {
     + `would-be digests from at least ${UNATTENDED_FLOOR_SPAN.programmes} programmes over at least ${UNATTENDED_FLOOR_SPAN.days} days; `
     + `it holds ${count}${spanShort === null ? '' : `, over ${spanShort}`}.`,
   recordUnreadable: 'The server could not count this lane\'s shadow record',
+  /** A Kit launch row's Live asked with no measurement of the fleet box's package store (Kit W24): refused as unreadable. */
+  kitStoreNotMeasured: 'The kit package store was not measured, so this lane stays in shadow',
   quizBaseline: {
     recorded: (date: string): string => `Replay quiz baseline: recorded ${date}`,
     notYet: 'Replay quiz baseline: not yet',
