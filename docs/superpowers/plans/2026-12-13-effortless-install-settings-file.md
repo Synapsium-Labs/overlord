@@ -1501,7 +1501,8 @@ writes its file, and the pinned list moves with it.
     routes' op arm and lane reader shared with the writers, and the readings' `ProjectsSource`, which reads pools through
     one bounded reader (`settingsPoolsRead`);
   - `server/test/routes.test.ts`, whose pool-reader census counts that reader as a sixth consumer on the routes' budget,
-    and `server/test/settings-writers-census.test.ts`, which pins the three factories.
+    `server/test/settings-writers-census.test.ts`, which pins the three factories, and
+    `server/test/consolidationCensus.ts`, whose `RAN_TABLE` follows the project pool's verb to its act.
 - **D-9898** (Task 2's pool sentence). Two readings of it:
   - the unrostered pool name's warning (`unknown-pool`) is the project pool door's. The account pool door never sends
     it, so an account pool line carries only that door's `unknown-account` warning;

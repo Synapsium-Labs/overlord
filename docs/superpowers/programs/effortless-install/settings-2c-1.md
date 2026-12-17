@@ -52,6 +52,15 @@ both body shapes, and Apply reports it skipped and writes nothing (D-9896).
   `server.ts`, `settingsPoolsRead`, on the routes' budget; `routes.test.ts`'s pool-reader census counts it as a sixth
   consumer and pins its callback and budget.
 
+## Pins that moved with the code
+
+- `routes.test.ts`' pool-reader census: `settingsPoolsRead` is a sixth consumer, pinned on the routes' callback and
+  budget, and set aside from the route slices it sits between.
+- `consolidationCensus.ts`' `RAN_TABLE`: the project pool door's `runCcd` site (`server.ts`'s second on `main`) moved
+  to `applyProjectPool` in `poolSettingWriters.ts`, still `ok-only`; `server.ts`'s last row is its third site now.
+- `settings-writers-census.test.ts`: the three S4 factories reach the table through `registerSettingWriters`.
+- `account-routes-check.test.ts` and `account-routes-write.test.ts` import `routeOutcomeOf` from `accounts/opOutcome.ts`.
+
 ## Known limits
 
 - **A killed project pool verb is `refused`.** A `runCcd` answer that ran but was killed or timed out maps to `refused`
@@ -73,7 +82,7 @@ Three numbers were issued to this wave, D-9896, D-9897 and D-9898. All three are
 - **D-9896:** the planner's two rules (an ancestor's mark plans `unmeasured`; a missing account or project plans "Do it
   there") in `planner.ts`, S2's file.
 - **D-9897:** the files the claim list leaves out: `limits.ts`, `accounts/opOutcome.ts`, `server.ts` beyond the pool
-  doors and one line, `routes.test.ts` and `settings-writers-census.test.ts`.
+  doors and one line, `routes.test.ts`, `settings-writers-census.test.ts` and `consolidationCensus.ts`.
 - **D-9898:** the unrostered pool warning is the project pool door's alone, and a clear of an account's pool over a
   declared pool is refused `declared-pool`.
 
