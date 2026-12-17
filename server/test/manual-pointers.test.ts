@@ -35,6 +35,12 @@ describe('user-facing text points at the manual, never at a README section', () 
     for (const f of ['ccd/ccrc', 'ccd/ccrc-doctor-checks', 'pwa/src/fleet/accountWords.ts', 'shared/api.ts']) {
       expect(FILES.some((x) => x.file === f), f).toBe(true);
     }
+    // One tracked file under each shipped root, hand-written (a loop over SHIPPED cannot see a root dropped from it),
+    // and one `.mjs` and one `.sh` file, the two kinds a loader could filter out.
+    for (const f of ['ccd/ccrc', 'deploy/ccrc.env.example', 'install.sh', 'pwa/src/main.tsx', 'ui/src/index.ts',
+      'shared/api.ts', 'server/src/index.ts', 'agent/src/server.ts', 'ccd/compact-card.mjs', 'deploy/build-release.sh']) {
+      expect(FILES.some((x) => x.file === f), f).toBe(true);
+    }
   });
 
   it('no shipped line names a README section', () => {
