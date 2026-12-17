@@ -250,10 +250,13 @@ export function statusView(
  *  programme, and any programme that draws the open session. `kept` is the panel model's own answer for the same fleet
  *  (`programmesKept`, decided once there), so this only matches the group's entries to it: a box entry is kept when a
  *  led programme in `kept` is that box's (the same coordinator), a second or orphan entry when it is one of `kept` (a
- *  slug is never both led and not, so the slug names it). The entries keep the group's order. */
+ *  slug is never both led and not, so the slug names it). The entries keep the group's order.
+ *  A box the box model reads stalled is kept whatever the panel says (last fix round, F3, call 6218): a gone box ranks by
+ *  its coordinator's own ask only, so it can stall here while the panel puts its programme in Needs you, for a worker's
+ *  ask on its card, and so out of `kept`. The panel's ranking is not changed. */
 export function statusKept(entries: readonly StatusProgramme[], kept: readonly PanelProgramme[]): StatusProgramme[] {
   return entries.filter((e) => (e.kind === 'box'
-    ? kept.some((k) => k.kind === 'led' && k.box?.view.coordinatorId === e.box.view.coordinatorId)
+    ? e.box.state === 'stalled' || kept.some((k) => k.kind === 'led' && k.box?.view.coordinatorId === e.box.view.coordinatorId)
     : kept.some((k) => k.kind !== 'led' && k.card.row.slug === e.programme.card.row.slug)));
 }
 

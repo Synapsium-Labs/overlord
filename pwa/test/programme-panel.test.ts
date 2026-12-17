@@ -680,9 +680,26 @@ describe("the Status view's programmes (left-panel-programme-first, Task 4b)", (
     expect(keptOf().sort()).toEqual(['box:search-index', 'orphan:port-api']);
     // The open session is in billing's box: that moving box is kept too. The moving orphan never is.
     expect(keptOf({ selectedId: 'k1' }).sort()).toEqual(['box:billing', 'box:search-index', 'orphan:port-api']);
-    // Nothing kept: nothing drawn. A pause reads every programme paused, not stalled.
-    expect(statusKept(statusOf(sessions, runs).group('programmes').programmes, [])).toEqual([]);
+    // Nothing kept by the panel: only the box the box model reads stalled is drawn (last fix round, F3). A pause reads
+    // every programme paused, not stalled.
+    expect(statusKept(statusOf(sessions, runs).group('programmes').programmes, []).map(entryOf)).toEqual(['box:search-index']);
     expect(keptOf({ clock: clock({ paused: true }) })).toEqual([]);
+  });
+
+  it('statusKept: a closed Programmes group keeps a stalled gone box whose own-card worker asks (last fix round, F3)', () => {
+    // The two models rank this programme apart, by design: the box model reads a gone box by its coordinator's own ask
+    // only, so it stalls and sits in Programmes; the panel ranks the programme by the rows it draws, so the asking worker
+    // puts it in Needs you, out of the panel's kept set. A closed fold still keeps the stalled box.
+    const f = billing();
+    const dead = swap(swap(f.sessions, 'coord-a', DEAD), 'k1', askOf('coord-a'));
+    const runs = f.runs.map((r) => ({ ...r, lastMoveAt: NOW - 5 * HOUR }));
+    const { group, panel } = statusOf(dead, runs);
+    const box = group('programmes').boxes.find((b) => b.view.coordinatorId === 'coord-a');
+    expect(box).toMatchObject({ gone: true, state: 'stalled' });
+    expect(slugsOf(panel.needs)).toEqual(['billing']);
+    expect(panel.programmesKept).toEqual([]);
+    expect(group('programmes').programmes.map(entryOf)).toEqual(['box:billing']);
+    expect(statusKept(group('programmes').programmes, panel.programmesKept).map(entryOf)).toEqual(['box:billing']);
   });
 
   it('two boxes with no known move keep card order', () => {
