@@ -2434,7 +2434,7 @@ export class CoordStore {
 
   /** `bindingRunsOf` for every session in `sessionIds`, in ONE statement however many there are (D-9884):
    *  the watcher's tick asks it of every fleet row and every claimant on the runs frame, and one statement per session cost a
-   *  scan of `runs` each (no index serves the `claimedBy` arm of the OR). Every id asked gets its own answer, exactly the one
+   *  scan of `runs` each until `runs_by_claimed` indexed the `claimedBy` arm of the OR (D-9885). Every id asked gets its own answer, exactly the one
    *  `bindingRunsOf` gives it alone: its series is the rows that name it in either column, by id, and an id this process
    *  cannot represent fails that session's answer only, as it fails that session's read alone. */
   bindingRunsFor(sessionIds: readonly string[], ids: 'proven' | 'ordinal' = 'proven'): Map<string, BindingRunsResult> {
@@ -5130,11 +5130,12 @@ export class CoordStore {
    *  `claimedBy` is not evidence of coordinating anything live.
    *
    *  Synchronous, like every other read on this store — its synchrony is a
-   *  stated concurrency invariant, not an oversight to be wrapped. */
+   *  stated concurrency invariant, not an oversight to be wrapped. Ordered by each claimant's first run (D-9885): with
+   *  `runs_by_claimed` a bare DISTINCT walks the index and answers alphabetically, so the order is stated, not planned. */
   openCoordinatorIds(): string[] {
     return (this.db.prepare(
-      'SELECT DISTINCT claimedBy FROM runs ' +
-      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL}`,
+      'SELECT claimedBy FROM runs ' +
+      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL} GROUP BY claimedBy ORDER BY MIN(rowid)`,
     ).all() as { claimedBy: string }[]).map((r) => r.claimedBy);
   }
 

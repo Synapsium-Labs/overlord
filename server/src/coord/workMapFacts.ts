@@ -136,11 +136,14 @@ export const workMapThrewLine = (slug: string, e: unknown): string =>
 export function workMapFactsOf(
   plan: PlanStorePort, coord: WorkMapFactsCoordPort, slug: string, view: PlanView, now: number, verdicts: WorkMapInput['verdicts'],
   warn: (line: string) => void,
+  /** The programme's work runs, when the caller has read them for this same pass (the unattended lane's one read per programme,
+   *  D-9885); absent, read here. A read that throws throws here, as the store's own would. */
+  workRuns: () => ReturnType<WorkMapFactsCoordPort['programmeWorkRuns']> = () => coord.programmeWorkRuns(slug),
 ): WorkMapFacts {
   coord = landingReadOnce(coord);   // D-9758: one landing read per project for this whole read
   try {
     const stored = plan.planOf(slug);
-    const read = coord.programmeWorkRuns(slug);
+    const read = workRuns();
     if (!read.ok) {
       warn(`ccrc-server: the work map of ${slug} could not read its runs (${read.kind}: ${read.detail})`);
       return { ok: false, unreadable: read.kind };

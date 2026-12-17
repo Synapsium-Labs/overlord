@@ -150,6 +150,24 @@ describe('unattendedStep: what it hands the lane', () => {
   });
 });
 
+describe('one read of a programme\'s work runs per pass (D-9885)', () => {
+  it('the work map and the run facts share one programmeWorkRuns read for each programme the pass judges', async () => {
+    const world = await World.standard();
+    const pass = vi.mocked(lane.unattendedPass);
+    await world.run(3);
+    const last = pass.mock.calls.at(-1)!;
+    const reads = vi.spyOn(world.coord, 'programmeWorkRuns');
+    await unattendedStep({ plan: world.plan, notifyLog: world.notifyLog }, world.coord, last[2], {
+      paused: false, arming: last[3].arming, now: min(4), gapMs: 150_000, runVerdicts: { all: () => new Map() },
+      hostMachine: undefined, adaptiveLanePass: undefined, workerFacts: undefined,
+    });
+    const perProgramme = new Map<string, number>();
+    for (const [program] of reads.mock.calls) perProgramme.set(program, (perProgramme.get(program) ?? 0) + 1);
+    expect(perProgramme.get(PROG)).toBe(1);
+    expect([...perProgramme.values()].every((n) => n === 1)).toBe(true);
+  });
+});
+
 describe('over a real store and the real watcher: a full cap with a freed slot', () => {
   /** The real watcher's passes to +3 (B's episode open, cap room), then ONE wiring call over a Proxy of the same store that
    *  answers a cap of one, the counted run's worker and the `cap-counts-working` row as the case says, with the judged inputs
