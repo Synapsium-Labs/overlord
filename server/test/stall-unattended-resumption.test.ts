@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
+import { compactionJournalUnread } from '../src/coord/unattended.js';
 import { generationsPass, type EmptyTries, type GenerationsDeps, type GenerationsInput, type GenerationsResult, type GenReadings, type RegistryFacts } from '../src/continuity/generationsLane.js';
 import { runRenewalActs } from '../src/continuity/renewalActs.js';
 import { wakeNoticeOf } from '../src/continuity/renewalWiring.js';
@@ -609,6 +610,8 @@ interface RigOpts {
   fail?: Set<string>;
   gate?: Gate;
   gapMs?: number;
+  /** The watcher's skipped-line memo (`GenerationsDeps.compactionSkips`) is not handed (an older wiring): no skipped-line blinding. */
+  noSkipMemo?: boolean;
 }
 interface Rig {
   readonly world: World;
@@ -619,7 +622,7 @@ interface Rig {
   /** Every `openResumption` call the lane made, as made. */
   readonly opened: OpenedCall[];
   /** What the next pass is handed: the gate's word (`absent`: the field is not handed at all), `gapMs`, and whether a mint answers `superseded`. */
-  readonly state: { supersede: boolean; gate: Gate; gapMs: number };
+  readonly state: { supersede: boolean; gate: Gate; gapMs: number; failOnce: string | null };
   wall(): number;
   advance(ms: number): void;
   /** A start of the coordinator lands now (its report time is returned); `lane` moves the registry's account. */
@@ -671,21 +674,25 @@ async function rig(o: RigOpts = {}): Promise<Rig> {
   };
   const host = new FakeHost({ land: () => { land('startup'); } });
   const opened: OpenedCall[] = [];
-  const state = { supersede: false, gate: o.gate ?? 'enabled' as Gate, gapMs: o.gapMs ?? HOUR };
+  const state = { supersede: false, gate: o.gate ?? 'enabled' as Gate, gapMs: o.gapMs ?? HOUR, failOnce: null as string | null };
   // The store, spied: the lane's resumption writes are recorded, a named member can throw, and a mint can be answered `superseded`.
   const coord = new Proxy(s, {
     get(t, k) {
       const v = Reflect.get(t, k, t) as unknown;
       if (typeof v !== 'function') return v;
       if (typeof k === 'string' && o.fail?.has(k) === true) return () => { throw new Error(`fixture: ${k} failed`); };
-      if (k === 'openResumption') return (row: OpenedCall) => { opened.push({ session: row.session, program: row.program, key: row.key, readyCount: row.readyCount, unmeasuredWhy: row.unmeasuredWhy }); return (v as (r: unknown) => unknown).call(t, row); };
+      if (k === 'openResumption') return (row: OpenedCall) => {
+        // `state.failOnce` names a programme whose next write throws once (a store failure for that one row), then writes again.
+        if (state.failOnce !== null && row.program === state.failOnce) { state.failOnce = null; throw new Error('fixture: openResumption failed once'); }
+        opened.push({ session: row.session, program: row.program, key: row.key, readyCount: row.readyCount, unmeasuredWhy: row.unmeasuredWhy }); return (v as (r: unknown) => unknown).call(t, row); };
       if (k === 'mintGeneration') return (...a: unknown[]) => (state.supersede ? { ok: false, kind: 'superseded' } : (v as (...x: unknown[]) => unknown).apply(t, a));
       return (v as (...x: unknown[]) => unknown).bind(t);
     },
   }) as unknown as CoordStore;
-  const retried = new Set<number>(); const empties: EmptyTries = new Map();
+  const retried = new Set<number>(); const empties: EmptyTries = new Map(); const skips = new Map<string, number>();
   const deps = (): GenerationsDeps => ({
     coord, clock, entropy, proc: 'p1', log: (l: string) => logs.push(l), retried, emptyTries: empties,
+    ...(o.noSkipMemo === true ? {} : { compactionSkips: skips }),
     ...(o.noReadyList === true ? {} : { readyListOf: readyListBound(world, names) }),
     ...(state.gate === 'absent' ? {} : { stallDisabled: state.gate }), gapMs: state.gapMs,
   }) as GenerationsDeps;
@@ -945,6 +952,37 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
       expect(compactionRows(r)).toEqual([]);
     });
 
+    it('pass-driven: a line AT the generation\'s start is no new line either (the start itself stays excluded)', async () => {
+      const r = await rig();
+      const g = r.gen();
+      r.pass(() => readingsOf(linesOf([postLine(g.startReportedAt)])));
+      expect(compactionRows(r)).toEqual([]);
+    });
+
+    it('pass-driven: a programme whose write threw on the newest line is written next pass, and one already written is not written twice', async () => {
+      // RAW SQL as the two-programme case: `prog-b` is bound to the coordinator's name under an earlier incarnation's uuid.
+      const r = await rig({ setup: (w) => {
+        w.coord.db.prepare('UPDATE programs SET coordinator = ?, coordinatorUuid = ? WHERE slug = ?').run(COORD, 'b'.repeat(36), PB);
+      } });
+      await r.stall();
+      r.advance(MIN);
+      const lineAt = r.wall();
+      r.advance(MIN);
+      r.state.failOnce = PB;
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)])));
+      expect(compactionRows(r).map((x) => [x.program, x.at])).toEqual([[PROG, lineAt]]);
+      expect(r.logs.some((l) => l.includes(`resumption row for ${PB}`))).toBe(true);
+      const aRow = compactionRows(r)[0]!;
+      r.advance(MIN);
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)])));
+      expect(compactionRows(r).map((x) => [x.program, x.at])).toEqual([[PROG, lineAt], [PB, lineAt]]);
+      expect(compactionRows(r).find((x) => x.program === PROG)).toEqual(aRow);
+      // A third pass replays the same newest line and writes nothing new.
+      r.advance(MIN);
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)])));
+      expect(compactionRows(r)).toHaveLength(2);
+    });
+
     it('pass-driven: the journal read unreadable marks the session\'s open start rows compaction-unread, and a fill is then refused', async () => {
       const r = await rig();
       await renewalMint(r);
@@ -956,7 +994,7 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
       expect(r.s.noteFirstMove(marked.id, row.at + 1)).toBe(false);
     });
 
-    it('pass-driven: a journal with a line whose time cannot be read (skipped) does the same; a clean or absent journal marks nothing', async () => {
+    it('pass-driven: a journal whose skipped count RISES marks the open start rows compaction-unread; a clean or absent journal marks nothing', async () => {
       const clean = await rig();
       await renewalMint(clean);
       clean.pass(() => readingsOf({ kind: 'absent' }));
@@ -964,8 +1002,48 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
       expect(startRow(clean.s, 'renewal', startKeyAtGen(clean)).unmeasuredWhy).toBeNull();
       const r = await rig();
       await renewalMint(r);
+      // The first sight of the session seeds the memo (one skipped line) and marks nothing: a line skipped while the server was down
+      // is not seen, a known limit. The count rising to two is a new skipped line.
       r.pass(() => readingsOf(linesOf([], 1)));
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r)).unmeasuredWhy).toBeNull();
+      r.pass(() => readingsOf(linesOf([], 2)));
       expect(startRow(r.s, 'renewal', startKeyAtGen(r)).unmeasuredWhy).toBe(COMPACTION_UNREAD);
+    });
+
+    it('pass-driven: one malformed line standing in the journal does not mark a start row written after it, on any pass (the count did not rise)', async () => {
+      const r = await rig();
+      await r.stall();
+      r.advance(MIN);
+      r.pass(() => readingsOf(linesOf([], 1)));   // seeds the memo at one; the open first-start row is not marked
+      expect(rows(r.s).every((x) => x.unmeasuredWhy !== COMPACTION_UNREAD)).toBe(true);
+      r.advance(MIN);
+      const lineAt = r.wall();
+      r.advance(MIN);
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)], 1)));   // the same count: the new compaction row stays unmarked
+      expect(startRow(r.s, 'compaction', lineAt).unmeasuredWhy).not.toBe(COMPACTION_UNREAD);
+      r.advance(PERIOD);
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)], 1)));
+      expect(rows(r.s).every((x) => x.unmeasuredWhy !== COMPACTION_UNREAD)).toBe(true);
+    });
+
+    it('pass-driven: a pass handed no skipped-line memo never blinds on a skipped line, and an unreadable journal still does', async () => {
+      const r = await rig({ noSkipMemo: true });
+      await renewalMint(r);
+      r.pass(() => readingsOf(linesOf([], 1)));
+      r.pass(() => readingsOf(linesOf([], 5)));
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r)).unmeasuredWhy).toBeNull();
+      r.pass(() => readingsOf({ kind: 'unreadable' }));
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r)).unmeasuredWhy).toBe(COMPACTION_UNREAD);
+    });
+
+    it('seeded: compactionJournalUnread answers on the rise only (no previous count: not blind; unreadable: always blind)', () => {
+      const lines = (skipped: number): { kind: string; skipped: number } => ({ kind: 'lines', skipped });
+      expect(compactionJournalUnread(lines(1), undefined)).toBe(false);
+      expect(compactionJournalUnread(lines(1), 1)).toBe(false);
+      expect(compactionJournalUnread(lines(2), 1)).toBe(true);
+      expect(compactionJournalUnread(lines(0), 3)).toBe(false);
+      expect(compactionJournalUnread({ kind: 'unreadable' }, undefined)).toBe(true);
+      expect(compactionJournalUnread({ kind: 'absent' }, 0)).toBe(false);
     });
 
     it('pass-driven: a row that already carries a word keeps it when the journal reads unreadable', async () => {
