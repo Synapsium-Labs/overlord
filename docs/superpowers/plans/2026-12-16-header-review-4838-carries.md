@@ -159,7 +159,7 @@ stays as now.
 
 ---
 
-### Task 1: The title is a toggle only where it is cut (G2, G3's pin, G12a, G4's case)
+### Task 1: The title is a toggle only where the heading is cut (G2, G3's pin, G12a, G4's case; D-9895)
 
 **Files:**
 - Create: `pwa/src/lib/textCut.ts`, `pwa/src/session/useTitleCut.ts`, `pwa/test/text-cut.test.ts`
