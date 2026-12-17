@@ -186,18 +186,27 @@ function clamp(n, lo, hi) {
  * files and `vitestShard: "i/n"` (vitest's own hash-partitioned
  * `--shard`). Empty `files` -> `[]`.
  *
+ * `solo` (D-9878): the files a shard runs ALONE after its Test step, the quarantined ones (`quarantine.mjs`'s
+ * `quarantinedFiles`). A shard's wall time is its load over `workers`, because Test runs `workers` files at once; a
+ * solo file holds the runner for its whole duration with nothing beside it, so it is charged `duration · workers`.
+ * Charged at its plain duration, a quarantined file of 651 s (session-hook-atcmd-linear, the last time recorded for it,
+ * 2026-12-14) costs its shard about 325 s of plan and 651 s of wall; and once its time had left `testtimes` (a
+ * quarantined file's time was not kept) it was charged the 2.9 s median, so two server shards of #5108's runs were
+ * cancelled at the 45-minute job limit while it ran.
+ *
  * @param {string[]} files repo-relative test file paths
  * @param {Record<string, number>|null} durations repo-relative path -> ms, or null when none are known
  * @param {ShardProfile} profile
+ * @param {{ solo?: ReadonlySet<string> }} [opts]
  * @returns {ShardPlan}
  */
-export function planShards(files, durations, { targetMs, min, max, workers, defaultMs, scale = 1 }) {
+export function planShards(files, durations, { targetMs, min, max, workers, defaultMs, scale = 1 }, { solo = new Set() } = {}) {
   if (files.length === 0) return [];
 
   // A file with no duration is given the MEDIAN of the known ones (spec §7.1); `defaultMs` only when none are
-  // known — an empty table, or none at all.
+  // known — an empty table, or none at all. A solo file costs `workers` times that (above).
   const fallback = medianMs(durations, defaultMs);
-  const durationOf = (f) => (durations != null ? (durations[f] ?? fallback) : defaultMs);
+  const durationOf = (f) => (durations != null ? (durations[f] ?? fallback) : defaultMs) * (solo.has(f) ? workers : 1);
   const total = files.reduce((sum, f) => sum + durationOf(f), 0) * scale;
   const raw = Math.ceil(total / workers / targetMs);
   const count = Math.min(clamp(raw, min, max), files.length);

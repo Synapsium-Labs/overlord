@@ -598,3 +598,15 @@ pull request red until each placeholder is replaced.
   truncated or diverged compare, more than `GROUP_MEMBERS_MAX` members, or any read that fails refuses the job: the
   hook still fails closed. Each instance has its own public address (network.tf), so the few anonymous calls a group
   costs stay far inside the per-address limit.
+
+- **D-9878** (`quarantine-solo-pack`): PR 1 runs a shard's quarantined files after its Test step, alone, in the one step
+  that cannot fail the job, but the planners packed such a file as if it shared the workers, and its time never reached
+  `testtimes` (the step wrote `quarantined.json`, which no artifact kept), so it was charged the 2.9 s median. Measured
+  on #5108's runs (2026-12-16): `session-hook-atcmd-linear.test.ts`, 651 s at its last recorded time, ran at the end of
+  shards whose Test steps took 34 and 37 minutes, and both were cancelled at the 45-minute job limit while it ran, which
+  failed `test (server)`. Now each server shard keeps `quarantined.json` beside `times.json` and `times-build` merges it;
+  `select.mjs` and `fast-plan.mjs` pass the active list (`quarantine.mjs`, its one reader, which `retry.mjs` shares) to
+  `planShards` as `solo` files, charged at `duration · workers`; and the step runs under a deadline of the job's limit
+  less 180 s from a start stamp, so a quarantined file that still runs long fails its own step with a warning, never
+  the job. The pwa and browser shards hash-shard with vitest's `--shard` and are not packed by time, so they are
+  unchanged.
