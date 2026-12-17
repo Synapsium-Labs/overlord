@@ -109,7 +109,8 @@ export function statusRowOf(plainRows: readonly string[]): number | 'refused' {
  *  So a letter of any script, a code point no table assigns yet included, is a component, and a rule row, a border or a
  *  token never is. The class has no `u` flag, so every member must lie in the BMP: an astral member would exclude one
  *  surrogate half and not the code point (a case asserts that of every join decoration member). A component that starts
- *  with `@`, `+` or `$` is not read (a stated residual). */
+ *  with an ASCII character other than a word character, `.` or `-` (`@`, `+`, `$`, `#` …) is not read (a stated
+ *  residual). */
 const NON_ASCII_JOIN_MEMBERS = FRAMES_JOIN_DECORATION.filter((c) => c.codePointAt(0)! > 0x7f)
   .map((c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`).join('');
 const PATH_TAIL = String.raw`(?:[\w.-]|[^\u0000-\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\u2500-\u259f\u2039\u203a`
@@ -736,8 +737,8 @@ export const credentialShaped = (text: string): boolean => CREDENTIAL_RES.some((
  *  every reader that asks yes or no (rule 4 and rule 7's leak test per row, rule 9 over the joined rows not ours, the
  *  reduced-row chains) answers as before, and only this reader moves. It moves in one more shape: the edge arm's
  *  full-width rule is skipped when the next row is ours, so a replaced row ending in `~/` at the edge over a row of ours is
- *  now refused. The tail is a fixed class that asks no engine; a component that starts with `@`, `+` or `$` is not read
- *  (a stated residual).
+ *  now refused. The tail is a fixed class that asks no engine; a component that starts with an ASCII character other than
+ *  a word character, `.` or `-` (`@`, `+`, `$`, `#` …) is not read (a stated residual).
  *
  *  The engine's preferred match at each start is read, which for these shapes (greedy, their alternatives with distinct
  *  heads) is the longest. It runs inside the reducer, before the box checks its own result, so a frame that check would
@@ -1088,7 +1089,8 @@ export function reducerFingerprint(): string {
     `Haiku 9 here\n${HEAVY_BAR} /x tail`,
     // Wave 267 (review 4448's N1 and N2), one probe per changed rule, none asking the engine, each kept before the change:
     // N2's card arm (a row ending in `~/` at its card's border, the path's first component in the next card row, refused
-    // `private-shape`); N2's non-ASCII head (a model row's `/home/` at the border over a row opening with a letter beyond
+    // `private-shape`, drawn 36 wide because its 23-character head overflows a 20-wide card, which `main` refuses, so
+    // it would not be kept before); N2's non-ASCII head (a model row's `/home/` at the border over a row opening with a letter beyond
     // ASCII, refused `private-shape`); N1's bare form (a short model row over the value row of a credential field, refused
     // `masked`); and N1's card (the field and its value both stored in a card, the upper row short of its border, refused
     // `masked`).
