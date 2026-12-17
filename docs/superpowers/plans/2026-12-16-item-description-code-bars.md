@@ -247,3 +247,9 @@ rest of Task 3.
 - **D-9862** (`item-view-reading-limit-sentence`): the brief keeps existing files under `docs/superpowers/programs/`
   untouched; the coordinator's ruling S7 (call 6015, accepted in call 6017) asks for the stale sentence in
   `item-view-reading.md` to be amended, so this wave edits that one sentence under a `Ledger-Edit:` trailer.
+- **D-9882** (`jsdom-host-space`): Task 1's `links keep the item rule` names the exact description
+  `Read the runbook (runbooks.example.com) first. npm test`, with a space before the bracket. jsdom's accessible-name
+  library trims each child's text before it joins them, so it drops the host span's leading space, which Chrome keeps. The
+  jsdom cases that carry a host therefore match the description with an optional space before the bracket, and they pin the
+  space itself in the DOM text. Chrome pins the exact string with the space (`EXPECTED_DESCRIPTION`, the browser case). Found
+  by review run 6207 (F5); the coordinator issued the number in fix round 1 (call 6086).

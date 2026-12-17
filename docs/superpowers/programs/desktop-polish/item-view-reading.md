@@ -66,7 +66,7 @@ the summary projection never carries the host. The choices' accessible descripti
 the same rule, so it carries a worded outside link's host (review 4236 U6; name, order and act unchanged) and names the
 address a link opens, never words that name another. It reads a hidden twin of the drawn why, drawn without a code block's
 bar (wave 261), so a fenced block's language and Copy are not in it; the plain-text fallbacks (a pre-scan refusal, a text
-too wide, a worker outcome that is not a tree) still carry a fence's language word into the description, which is not a
+too wide, a worker outcome that is not a tree, and a long why's first frame before the worker's first outcome) still carry a fence's language word into the description, which is not a
 bar word and stays out of this wave. The policy also refuses an
 address with a userinfo part (`https://github.com@evil.example/`), which reads as one host and opens another (F9).
 

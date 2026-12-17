@@ -36,7 +36,8 @@ Measured: the Chrome cases below assert the exact string and none of `bash`, `BA
 The jsdom quirk: jsdom's accessible-name library trims each child's text before it joins them, so it drops the leading space
 of the host span and reads `Read the runbook(runbooks.example.com) first.`. Chrome keeps the space. The jsdom cases that carry
 a host therefore match with an optional space before the bracket, and the DOM text beside them pins the space. This is a
-library artefact, never the rule (measured in both).
+library artefact, never the rule (measured in both). It departs from the plan's exact string, so it is recorded as D-9882
+(section 11).
 
 ## 3. The cure, and where it sits
 
@@ -57,7 +58,8 @@ The shared code block, which the transcript and the Docs reader also draw, stays
   request. Every other component, anchors included, is the same reference as the item's (pinned).
 - One parse feeds both drawings on both paths (call 6015, M2): on the main thread one memoised tree is rendered twice; on the
   worker path the one settled outcome is drawn twice, with no second job. A plain-text fallback (a pre-scan refusal, a text
-  too wide, a worker outcome that is not a tree) is drawn the same in both.
+  too wide, a worker outcome that is not a tree, a long why's first frame before the worker's first outcome) is drawn the
+  same in both.
 - The item screen (`pwa/src/ledgers/ItemView.tsx`) gives the id to the twin (`twinId={whyId}`) instead of the visible div;
   the choices' `aria-describedby` keeps pointing at it. The twin sits inside the `rec !== null` guard by construction.
 - The main-thread tree is built by the same steps react-markdown takes (the same plugin list, the link step, then the raw step),
@@ -111,9 +113,9 @@ and no census file is among them (the markdown golden test and its golden folder
 
 | File | What | Result |
 |---|---|---|
-| `pwa/test/item-description-code-bars.test.tsx` (new) | the twin, parity, nested fence, links, table, worker path, one parse, follows the why, readers unchanged, inline | 31 passed (21 red before the code, with `ITEM_TWIN_COMPONENTS` stubbed to the item table) |
-| `pwa/test/item-view.test.tsx` | the choices' description, the twin is never a second copy, a long why, the amended link case | 123 passed (5 red before the screen edit) |
-| `pwa/browser/item-reading.browser.test.ts` | six `wave 261:` cases per item, per skin | 66 of 66 passed at the tip; on `main` 12 failed and 54 passed |
+| `pwa/test/item-description-code-bars.test.tsx` (new) | the twin, parity, nested fence, links, table, worker path, one parse, follows the why, readers unchanged, inline | 36 passed. The first build's 31 were 24 red and 7 green before the code (review run 6207's reproduction on the merge base's source; the 21 this row once gave counted an earlier 28-case version). Fix round 1 added five, each red under its own mutant (section 8) |
+| `pwa/test/item-view.test.tsx` | the choices' description, the twin is never a second copy, a long why, the amended link case | 123 passed (5 red before the screen edit); fix round 1 pins the radios' names in order in the two `wave 261` cases |
+| `pwa/browser/item-reading.browser.test.ts` | six `wave 261:` cases per item, per skin; fix round 1's two-line fence (item 8), per skin | 68 of 68 passed at fix round 1's tip (66 before it); on `main` the first build's 66 were 12 failed and 54 passed |
 | `pwa/browser/item-nav.browser.test.ts`, `item-wrap.browser.test.ts` | checks (S8) | 70 passed, 2 files (one run) |
 | every `item-*`, `waiting*` file, `tsc --noEmit`, the markup, control, role, literal and contrast censuses | Task 2, Step 5 | passed (430 tests in the five census files) |
 
@@ -127,8 +129,9 @@ link:
 6. `window.find('land it')` finds one match.
 
 Cases 2, 4 and 6 are **pins**, green on `main` already (the radio names, one Copy code and one link, and `window.find`
-described what must stay true, not what was broken); they were not red first and were accepted as pins. The four red-first
-cases on `main` were the description (items 6 and 7), the twin's `hidden`, and the Tab walk, in both skins: 12 red.
+described what must stay true, not what was broken); they were not red first and were accepted as pins. The three red-first
+cases on `main` were the description, the twin's `hidden`, and the Tab walk; each runs for items 6 and 7 in both skins, so
+3 × 2 × 2 = 12 red (review run 6207 reproduced the 12 failed and 54 passed on the merge base's source).
 
 ## 8. Mutants, each red (measured), each reverted
 
@@ -153,6 +156,24 @@ Chrome, `hidden` removed, `-t "wave 261"`: 16 failed, 8 passed. In both skins, i
 The description and radio-name cases stay green under this mutant, as they should: a visible twin still reads the same. The
 four guards above are what catch it.
 
+Fix round 1 (call 6086) wrote one case against each mutant review run 6207 found uncaught. Each mutant was applied with
+the file tools, measured, and reverted, and each case was green again at the tip (jsdom 159 of 159 in the two files, Chrome
+68 of 68):
+
+| # | Mutant | Case written against it | Red under it |
+|---|---|---|---|
+| X1 | the raw step (`rawToText`) before the link step in `itemHast` | a parity sample whose why holds an address inside an HTML block, drawn through a splitter that finds addresses inside text (F1) | 1 of 159 |
+| X2 | the twin's memo keyed `[note, text]`, without the link step | a rerender with the same text and a new splitter (F3) | 1 of 159 |
+| X3 | the worker path's twin drawn from the tree before the link step | the worker path with a link splitter and a worded outside link, the description compared exactly (F2) | 1 of 159 |
+| Y1 | `ITEM_TWIN_RENDER` without `urlTransform` | an unsafe link beside a safe one; the twin's anchors and URLs equal the visible ones (F4b) | 1 of 159 |
+| Y2 | `ItemTwinPre` draws only the first code line | a two-line fence, both lines kept in order: jsdom (F4a) and Chrome item 8 | 1 of 159; Chrome 2 of 68 (one per skin) |
+| F8 | the drawn options reversed in `ItemView.tsx` | the radios' names pinned in order, by index | 5 of 159 (the two `wave 261` cases, which only the new pin fails, and three older cases that also see the order) |
+
+Two measured details. `httpsOnly` refuses a `javascript:` address itself, so Y1's case draws through a permissive test
+splitter (`everyAddress`), leaving the twin's URL transform as the only guard. jsdom keeps the two-line fence's line break
+in the description (`Run this first: npm ci\nnpm test Then land it.`), while Chrome reads it as a space
+(`Run this first: npm ci npm test Then land it.`); each test pins its own engine's string.
+
 ## 9. Selection
 
 Measurement: in Chrome, a selection over the visible why reads `Run this first:\n\nBASH\nCOPY\nnpm test\nThen land it.`
@@ -163,17 +184,24 @@ Docs reader copies the same bar words. A cure changes that copy, so it is the co
 
 ## 10. The plain-text fallbacks
 
-When a why falls back to plain text (a pre-scan refusal, a text too wide, a worker outcome that is not a tree), the fence's
-text is drawn as written, so the fence's **language word** (`bash`) is still part of the description. It is not a bar word:
-the bar is not drawn. The sentence in `item-view-reading.md` says so, and it stays out of this wave (ruling S7, call 6015).
+When a why falls back to plain text, the fence's text is drawn as written, so the fence's **language word** (`bash`) is
+still part of the description. It is not a bar word: the bar is not drawn. There are four such states:
+1. a pre-scan refusal;
+2. a text too wide;
+3. a worker outcome that is not a tree;
+4. a long why's first frame, on the worker path before its first outcome settles (no last good tree yet). There
+   `AsyncItemMarkdown` draws the bare plain text in both places, so for that frame the description is the raw Markdown, fence
+   line included. It is transient, and no case holds that frame (review run 6207, F7). The sentence in `item-view-reading.md` says so, and it stays out of this wave (ruling S7, call 6015).
 
 ## 11. Departures
 
 | Slug | What | Why |
 |---|---|---|
 | D-9862 (`item-view-reading-limit-sentence`) | this wave edits one sentence of `docs/superpowers/programs/desktop-polish/item-view-reading.md` (the "stated limit" sentence on the choices' description) | the brief keeps existing files under `docs/superpowers/programs/` untouched; ruling S7 (call 6015) asked for that one stale sentence to be amended, accepted in call 6017. Carried by a `Ledger-Edit:` trailer on the head commit of the push |
+| D-9882 (`jsdom-host-space`) | the jsdom cases that carry a worded outside link's host match the description with an optional space before the bracket, where the plan names the exact string with the space | jsdom's accessible-name library drops the host span's leading space, and Chrome keeps it (section 2). The DOM text pins the space in jsdom, and Chrome pins the exact string. Found by review run 6207 (F5) |
 
-The coordinator issued D-9862 for it; the plan's Deviations found section defines it.
+The coordinator issued D-9862 and D-9882 (the latter in fix round 1, call 6086); the plan's Deviations found section defines
+both.
 
 ### Other measured deviations from the brief
 
