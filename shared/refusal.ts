@@ -500,6 +500,9 @@ export const FLOW_DOOR_REFUSALS = {
   // Kit wave 19: a publish whose requirements the store cannot meet (a package it does not hold, holds from several sources or
   // from an untrusted one). CHOSEN, not measured, as `flow-pinned`'s: 409, a state that exists and is not this caller's to change.
   'needs-packages': 409,
+  // Kit W24 (kit-flow-budget-1): a version whose packages alone make a kit route over the launch limit. CHOSEN, not measured, as
+  // `needs-packages`': 409, a state of the store that is not this caller's to change.
+  'flow-too-large': 409,
 } as const;
 export type FlowDoorRefusal = keyof typeof FLOW_DOOR_REFUSALS;
 

@@ -132,7 +132,9 @@ export interface FlowLayer {
 
 /** A flow's needs as the Flows screen reads them for a stored draft: read, or unreadable with the reason (never an empty list). */
 export type FlowNeedsView =
-  | { state: 'read'; needs: readonly FlowNeed[] }
+  /** `overBudget` (kit-flow-budget-1): the flow's met packages alone make a route of `bytes`, past the launch limit `max`. Absent
+   *  means not measured over: an older peer omits it. Its one reader is the Flows doors' `needsRefusalOf`. */
+  | { state: 'read'; needs: readonly FlowNeed[]; overBudget?: { bytes: number; max: number } }
   | { state: 'unreadable'; detail: string };
 
 /** One pinned flow version's layer: the flow, the programmes pinned to that version, and what it adds. On the Kit page (`flowLayers`)
