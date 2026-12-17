@@ -139,16 +139,22 @@ export const READY_COUNT_CONSUMERS: readonly Row[] = [
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },   // M2-3: the wake's standing work
   { file: 'server/src/coord/routes.ts', symbol: 'inboxReadyStepsOf' },   // R1-1: the inbox's additive readySteps
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'softInputsOf' },   // C2-1: the soft renewal's ready-unheld wait
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'resumptionRowsOf' },   // A1-1: a start row's count, over the history at the start
+  { file: 'server/src/coord/unattended.ts', symbol: 'turnEndCounts' },   // A1-1: R2's rule, over the history at the turn's start
 ];
 /** Consumers of moves: each names `firstMoveSince` and `startScopeOf` (the stored scope) and never `moveScopeOf`, so no consumer
  *  rebuilds a scope. U1 lands none; M2 adds `wakeFactsOf`, R1 `leadMoveOf`, A1 `turnEndCounts` and `fillFirstMoves`. */
 export const MOVE_CONSUMERS: readonly Row[] = [
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },   // M2-3: the wake's move since its start
   { file: 'server/src/continuity/cardFacts.ts', symbol: 'leadMoveOf' },   // R1-1: the card's lead rule, scoped by the stored start scope
+  { file: 'server/src/coord/unattended.ts', symbol: 'turnEndCounts' },   // A1-1: R2's rule holds the turn's window against the stored scope
+  { file: 'server/src/coord/unattendedLane.ts', symbol: 'fillFirstMoves' },   // A1-1: a start row's first move, in its own span and scope
 ];
-/** The scope writers (three once A1 lands): each names `moveScopeOf` and `noteStartScope`, and no listed consumer names either. */
+/** The scope writers (three writes by two functions once A1 lands): each names `moveScopeOf` and `noteStartScope`, and no listed
+ *  consumer names either. */
 export const SCOPE_WRITERS: readonly Row[] = [
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'startScopesOf' },   // M2-3: at a mint and at a compaction end
+  { file: 'server/src/coord/unattendedLane.ts', symbol: 'turnStartsOf' },   // A1-1: at a working line of the coordinator's marker
 ];
 /** Every function that turns a start into the scope key: each names `startKeyOf`, so none builds the pair itself. */
 export const START_KEY_USERS: readonly Row[] = [
@@ -157,6 +163,10 @@ export const START_KEY_USERS: readonly Row[] = [
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeActsOf' },
   { file: 'server/src/continuity/cardFacts.ts', symbol: 'leadMoveOf' },   // R1-1: the card's lead rule finds the stored scope by the pair
+  // A1-1: the start row keys by the scope row's pair, and the turn's start and end key by the line's `turnAt`.
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'resumptionRowsOf' },
+  { file: 'server/src/coord/unattendedLane.ts', symbol: 'turnStartsOf' },
+  { file: 'server/src/coord/unattendedLane.ts', symbol: 'turnEndsOf' },
 ];
 
 /** Source with its comments blanked, so a sentence that names a reader is not a use of it. */

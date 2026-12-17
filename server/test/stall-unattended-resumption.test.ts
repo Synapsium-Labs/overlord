@@ -65,8 +65,9 @@ type RowSql = {
   id: number; session: string; program: string; kind: string; startKind: string; at: number; untilAt: number | null;
   readyCount: number | null; firstMoveAt: number | null; unmeasuredWhy: string | null; counted: number | null;
 };
-const rows = (s: CoordStore, session = COORD): RowSql[] =>
+const allRows = (s: CoordStore, session = COORD): RowSql[] =>
   s.db.prepare('SELECT * FROM coord_unattended_resumption WHERE session = ? ORDER BY id').all(session) as unknown as RowSql[];
+const rows = allRows;
 const startRow = (s: CoordStore, startKind: string, at: number, program = P, session = COORD): RowSql =>
   rows(s, session).find((r) => r.kind === 'start' && r.startKind === startKind && r.at === at && r.program === program)!;
 
@@ -769,6 +770,9 @@ const compactionRows = (r: Rig): RowSql[] => rows(r.s).filter((x) => x.kind === 
 describe('the generations pass writes the resumption start rows (A1-1, task T5)', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T0); });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  // These cases read START rows. Where one runs the real stall pass, the unattended lane (task T6) also records the coordinator's old
+  // `done` line as a turn-end row, which is not what they count; so the reader here answers start rows only.
+  const rows = (s: CoordStore, session = COORD): RowSql[] => allRows(s, session).filter((r) => r.kind === 'start');
 
   // ── R1 at the mint ─────────────────────────────────────────────────────────────────────────────────────────────────────
 

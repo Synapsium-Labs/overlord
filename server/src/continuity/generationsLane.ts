@@ -121,7 +121,7 @@ import {
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
 import { COMPACTION_UNREAD, compactionJournalUnread, openUnsuspendedCountOf, resumptionUnmeasured, startRowOf, type ReadyList } from '../coord/unattended.js';
-import { moveScopeOf, startKeyOf, type StartSource } from '../coord/moveScope.js';
+import { moveScopeOf, readyHalfOf, startKeyOf, type StartSource } from '../coord/moveScope.js';
 import { currentFor } from '../coord/questions.js';
 import { idleNudgeDisabled, idleNudgeRowHold, type CompactionTail } from '../idlenudge.js';
 
@@ -906,11 +906,10 @@ export function startScopesOf(deps: ScopeDeps, session: string, start: StartSour
     for (const b of coord.activeBoundProgrammesOf()) {
       if (b.coordinator !== session) continue;
       const ready = deps.readyListOf === undefined ? null : deps.readyListOf(session, b.program, scopeReadAt);
-      const read = ready !== null && ready.kind === 'read' ? ready : null;
-      const scope = moveScopeOf(read === null ? [] : read.ready.map((s) => s.ticketId), coord.stepWordsAt([b.program], episodesAt).map((w) => w.ticketId),
-        read === null || read.hasCurrentPhase || read.counts.unsequenced === 0);
-      const readyRead = ready === null ? 'no-ready-list' : ready.kind === 'read' ? null : ready.kind === 'held' ? 'held' : ready.why;
-      coord.noteStartScope({ session, program: b.program, startKind: key.startKind, at: key.at, scope, readyRead, scopeReadAt });
+      // The ready half's reading is `moveScope.ts#readyHalfOf`, shared with the unattended lane's turn scope (one reading, two writers).
+      const half = readyHalfOf(ready);
+      const scope = moveScopeOf(half.tickets, coord.stepWordsAt([b.program], episodesAt).map((w) => w.ticketId), half.hasCurrentPhase);
+      coord.noteStartScope({ session, program: b.program, startKind: key.startKind, at: key.at, scope, readyRead: half.readyRead, scopeReadAt });
     }
   } catch (e) {
     deps.log(`ccrc-server: generations: ${session}'s start scope (${key.startKind} at ${key.at}) was not stored: ${errText(e)}`);

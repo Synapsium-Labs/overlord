@@ -555,7 +555,8 @@ describe(TABLES_PIN, () => {
       coord_unattended_programmes: ['judgeUnattendedProgramme', 'noteUnmeasured'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
       coord_unattended_step_words: ['server/src/coord/unattendedStore.ts#noteStepWord'],
       // The start scope record (coordinator unattended work M2-3, spec §13): one writer, idempotent on its key, which the renewal
-      // lane's `startScopesOf` calls at a coordinator's mint and at each compaction end it first reads.
+      // lane's `startScopesOf` calls at a coordinator's mint and at each compaction end it first reads, and the unattended lane's
+      // `turnStartsOf` (A1-1) calls at a `working` line of a coordinator's marker with no `turn` row yet.
       coord_start_scopes: ['server/src/coord/unattendedStore.ts#noteStartScope'],
       // The resumption record (coordinator unattended work A1-1, spec §13): one writer module, `unattendedStore.ts`: a start row
       // (`openResumption`, whose `boundEarlierRows` lowers the earlier rows' bounds in the same transaction), the first move's time,
