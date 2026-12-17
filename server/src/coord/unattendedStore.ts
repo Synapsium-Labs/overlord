@@ -267,6 +267,17 @@ export function stepWordsAt(db: DatabaseSync, programs: readonly string[], at: n
   return rows.map((r) => ({ program: r.program, ticketId: r.ticketId, stepWord: r.stepWord as StepSuspension | null }));
 }
 
+/** The oldest time the programme's step-side history holds: the earliest episode start or stored step word of the programme (the two
+ *  tables `stepWordsAt` reads), or null when it holds none. It answers a time and decides nothing; `unattended.ts#turnEndCounts`
+ *  reads it to tell a turn that began before the lane recorded anything from one the history covers. */
+export function stepHistoryBeganAt(db: DatabaseSync, program: string): number | null {
+  const row = db.prepare(
+    `SELECT MIN(t) AS t FROM (SELECT startedAt AS t FROM coord_unattended_episodes WHERE program = ?
+       UNION ALL SELECT at AS t FROM coord_unattended_step_words WHERE program = ?)`,
+  ).get(program, program) as { t: number | null };
+  return row.t;
+}
+
 // ── the start scope record (plan M2-3, spec §13) ─────────────────────────────────────────────────────────────────────────
 
 /** One row of `coord_start_scopes`: the steps one start of a coordinator in one bound programme begins with, keyed by

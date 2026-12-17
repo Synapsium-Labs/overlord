@@ -96,7 +96,7 @@ export type WatcherCoordMember =
   | 'runCloseAnchors' | 'runCloseChoice' | 'runCloseRuns' | 'runCloseWarning' | 'runCloseWarningProgrammes' | 'runEvents' | 'runEventsSince' | 'runLastMoves' | 'runTipSeenAt' | 'runs' | 'runsById' | 'runsNamingSession' | 'sealDeadCoordinatorBreakerState'
   | 'sealResponse' | 'sequenceOldest' | 'setAdaptiveCap' | 'setCollectLane' | 'setDeliveryEnvelope' | 'setGenerationDue' | 'setGoneSince' | 'setHoldOff' | 'setRunCloseAnchor' | 'setSession' | 'settleAsk' | 'settleNode' | 'snapshotFacts' | 'softRenewalsOf' | 'staleAllocations'
   | 'staleApproval' | 'staleAsk' | 'stallCandidates' | 'stallMailFor' | 'stallObservationsSince' | 'stallSettings' | 'stalledDispatchRunIds' | 'standingPairs'
-  | 'startById' | 'startLoadsOfNewestStart' | 'startRunsOnTakenBrief' | 'startScopeOf' | 'startsOf' | 'startsSince' | 'stepGeneration' | 'stepWordsAt' | 'strandedClear' | 'sweepClosesBetween' | 'takeApprovalForRule' | 'takeAskForAnswer' | 'tellRefusal' | 'timerHoldFacts' | 'turnScopeFallbackOf' | 'unattendedProgrammeOf' | 'unlandedBriefs' | 'unmailedPairs'
+  | 'startById' | 'startLoadsOfNewestStart' | 'startRunsOnTakenBrief' | 'startScopeOf' | 'startsOf' | 'startsSince' | 'stepGeneration' | 'stepHistoryBeganAt' | 'stepWordsAt' | 'strandedClear' | 'sweepClosesBetween' | 'takeApprovalForRule' | 'takeAskForAnswer' | 'tellRefusal' | 'timerHoldFacts' | 'turnScopeFallbackOf' | 'unattendedProgrammeOf' | 'unlandedBriefs' | 'unmailedPairs'
   | 'unsealDeadCoordinatorBreakerState' | 'untakeAsk' | 'untoldRows' | 'updateEpoch' | 'upsertNodeMeasurement' | 'urgentHolds' | 'wakeBlockTx' | 'wakeParked'
   | 'writeCollectNewClassStop' | 'writeNamePool';
 

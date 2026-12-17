@@ -661,7 +661,7 @@ export function unattendedDigestBody(d: DigestMail): string {
 // ── the resumption measure (spec §13, plan A1-1): three pure rules ─────────────────────────────────────────────────────────
 
 const [NO_CURRENT_PHASE, NO_RECENT_PASS, COMPACTION_UNREAD_WORD, START_DISABLED, START_UNREAD] = UNMEASURED_START_REASONS;
-const [COUNTED, MOVED, TURN_NOT_READY, NO_TURN_AT, TURN_INVERTED, PROVIDER_FAILURE, NO_SCOPE, SCOPE_UNREAD] = TURN_END_VERDICTS;
+const [COUNTED, MOVED, TURN_NOT_READY, NO_TURN_AT, TURN_INVERTED, PROVIDER_FAILURE, NO_SCOPE, SCOPE_UNREAD, NO_HISTORY] = TURN_END_VERDICTS;
 const [V_UNMEASURED, V_ZERO_COUNT, V_RESUMED, V_NO_MOVE, V_CENSORED, V_OPEN] = RESUMPTION_VERDICTS;
 /** The programme row's `lastReading` of a pass that read the programme unmeasured (`unattendedStore.ts#UnattendedReading`). */
 const UNMEASURED_READING = 'unmeasured';
@@ -733,8 +733,10 @@ export interface TurnEndFacts {
   readonly session: string; readonly program: string; readonly key: StartKey | null; readonly stopAt: number;
   readonly providerFailure: boolean; readonly programmeWord: string | null;
 }
-/** The four readers `turnEndCounts` asks, injected by the lane and typed by shape, so this file imports no store. */
+/** The five readers `turnEndCounts` asks, injected by the lane and typed by shape, so this file imports no store. */
 export interface TurnEndReaders {
+  /** The oldest time the programme's step-side history holds (`unattendedStore.ts#stepHistoryBeganAt`), or null when it holds none. */
+  stepHistoryBeganAt(program: string): number | null;
   stepWordsAt(programs: readonly string[], at: number): readonly { readonly program: string; readonly ticketId: number; readonly stepWord: StepSuspension | null }[];
   firstMoveSince(q: { session: string; program: string; from: number; until: number | null; scope: MoveScope }): { readonly at: number } | null;
   startScopeOf(session: string, program: string, startKind: StartKind, at: number): { readonly scope: MoveScope; readonly readyRead: string | null } | null;
@@ -744,7 +746,7 @@ export interface TurnEndReaders {
 /** R2's rule (spec §13, ruling P2): one word for one turn end, a `TURN_END_VERDICTS` word or, when the caller hands one, the
  *  programme's own unmeasured word, returned as it stands. Counted when a step of the turn's scope stood ready at the turn's
  *  start (`openUnsuspendedCountOf` over `stepWordsAt([program], turnAt)` restricted to the scope's tickets), the scope's ready half
- *  was read, the programme read no unmeasured word, and `firstMoveSince({ from: turnAt, until: stopAt, scope })` found no move.
+ *  was read, the programme's step-side history began at or before the turn's start (else `no-history`), the programme read no unmeasured word, and `firstMoveSince({ from: turnAt, until: stopAt, scope })` found no move.
  *  The scope is the turn's own row, or, only when none stands (no pass read the `working` line), the fallback's: the newest `turn`
  *  or mint row STRICTLY before the `turnAt`, so the turn's own row is never the fallback and a renewal's scope beats the turn
  *  before it. A compaction row is never the fallback (the spec's choice: a compaction opens no turn, and its scope is the
@@ -762,6 +764,11 @@ export function turnEndCounts(turn: TurnEndFacts, readers: TurnEndReaders): stri
   }
   if (stored === null) return NO_SCOPE;
   if (stored.readyRead !== null) return SCOPE_UNREAD;
+  // The step-side history (`stepWordsAt`) exists only from the time the lane began recording it: a turn that began before it
+  // cannot be told ready from never-recorded, so it is unmeasured. A ticket missing from the answer alone keeps its meaning
+  // (not ready: its episode ended, or none was opened yet), and a history that begins exactly at the turn's start is judged.
+  const began = readers.stepHistoryBeganAt(turn.program);
+  if (began === null || began > key.at) return NO_HISTORY;
   if (turn.programmeWord !== null) return turn.programmeWord;
   const tickets = new Set(stored.scope.tickets);
   const ready = openUnsuspendedCountOf(readers.stepWordsAt([turn.program], key.at).filter((r) => tickets.has(r.ticketId)));

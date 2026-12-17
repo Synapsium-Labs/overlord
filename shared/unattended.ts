@@ -120,10 +120,12 @@ export function isResumptionKind(v: unknown): v is ResumptionKind {
 /** What one turn end of a coordinator is (spec §13's R2, ruling P2): `counted` (a ready step stood at the turn's start and nothing
  *  moved), `moved`, `not-ready`, and the words of a turn that cannot be judged: no `turnAt` on the line, `turnAt` after `stopAt`
  *  (a restart line carrying an older `stopAt`), a provider failure (reported apart), no stored scope, and a scope whose ready
- *  half was unread. `no-scope` and `scope-unread` are the start's words, taken from the lists that own them. The programme's own
- *  unmeasured word (`UNMEASURED_REASONS`, a failed read's name, `no-current-phase`, `no-recent-pass`) is a ninth answer a caller
+ *  half was unread, and `no-history` (the turn began before the lane's step-side history did, so what stood ready at its start
+ *  cannot be told from what the lane never recorded). `no-scope` and `scope-unread` are the start's words, taken from the lists
+ *  that own them. The programme's own
+ *  unmeasured word (`UNMEASURED_REASONS`, a failed read's name, `no-current-phase`, `no-recent-pass`) is a tenth answer a caller
  *  hands in and `turnEndCounts` returns as it stands, so it is not in this list. */
-export const TURN_END_VERDICTS = ['counted', 'moved', NOT_READY_WORD, 'no-turn-at', 'turn-inverted', 'provider-failure', NO_SCOPE, SCOPE_UNREAD] as const;
+export const TURN_END_VERDICTS = ['counted', 'moved', NOT_READY_WORD, 'no-turn-at', 'turn-inverted', 'provider-failure', NO_SCOPE, SCOPE_UNREAD, 'no-history'] as const;
 export type TurnEndVerdict = (typeof TURN_END_VERDICTS)[number];
 
 /** How a start row reads (ruling P6, spec §13's R1): the one list of its verdicts. */

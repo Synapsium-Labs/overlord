@@ -7288,6 +7288,7 @@ export class CoordStore {
     } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
   }
   stepWordsAt(programs: readonly string[], at: number): unattendedStore.StepWordAt[] { return unattendedStore.stepWordsAt(this.db, programs, at); }
+  stepHistoryBeganAt(program: string): number | null { return unattendedStore.stepHistoryBeganAt(this.db, program); }
   noteStartScope(row: unattendedStore.StartScopeRow): boolean { return unattendedStore.noteStartScope(this.db, row); }
   startScopeOf(session: string, program: string, startKind: unattendedStore.StartScopeRow['startKind'], at: number): unattendedStore.StartScopeRow | null { return unattendedStore.startScopeOf(this.db, session, program, startKind, at); }
   newestCompactionScopeAt(session: string): number | null { return unattendedStore.newestCompactionScopeAt(this.db, session); }

@@ -333,6 +333,7 @@ const readersOf = (s: CoordStore): TurnEndReaders => ({
   firstMoveSince: (q) => s.firstMoveSince(q),
   startScopeOf: (session, program, startKind, at) => s.startScopeOf(session, program, startKind, at),
   turnScopeFallbackOf: (session, program, at) => s.turnScopeFallbackOf(session, program, at),
+  stepHistoryBeganAt: (program) => s.stepHistoryBeganAt(program),
 });
 const scopeRow = (s: CoordStore, key: StartKey, tickets: number[], o: { readyRead?: string | null; noCurrentPhase?: boolean; program?: string } = {}): void => {
   s.noteStartScope({
@@ -465,6 +466,57 @@ describe('turnEndCounts: one word per turn end (R2, ruling P2)', () => {
     expect(turnEndCounts(turnIn(null, 200, { providerFailure: true }), readersOf(s))).toBe('no-turn-at');
   });
 
+  // I2 (T6 fix round 1): a turn that ended before the lane's step-side history began cannot be judged ready or not; it is unmeasured.
+  it('stepHistoryBeganAt: the oldest time the programme\'s step-side history holds (an episode\'s start or a stored word), null with none, never another programme\'s', () => {
+    const s = store();
+    expect(s.stepHistoryBeganAt(P)).toBeNull();
+    episodeOf(s, C, 70);
+    episodeOf(s, B, 30);
+    episodeOf(s, B, 5, null, PB);
+    expect(s.stepHistoryBeganAt(P)).toBe(30);
+    expect(s.stepHistoryBeganAt(PB)).toBe(5);
+    // A stored word older than every episode's start is history too (the one table `stepWordsAt` reads for words).
+    s.db.prepare('INSERT INTO coord_unattended_step_words (program, ticketId, startedAt, at, word) VALUES (?, ?, ?, ?, ?)').run(P, B, 30, 20, 'moving');
+    expect(s.stepHistoryBeganAt(P)).toBe(20);
+  });
+
+  it('no-history: the scope is found but the turn began before the programme\'s step-side history did (a first pass over an old line): unmeasured, never not-ready', () => {
+    const s = store();
+    scopeRow(s, mint(50), [B]);              // the fallback scope, recorded by a mint before the turn
+    episodeOf(s, B, 200);                    // the history begins after the turn's start
+    expect(turnEndCounts(turnIn(100, 300), readersOf(s))).toBe('no-history');
+    // No history at all reads the same.
+    const t = store();
+    scopeRow(t, mint(50), [B]);
+    expect(turnEndCounts(turnIn(100, 300), readersOf(t))).toBe('no-history');
+    // It comes after the scope (no scope: no-scope; an unread scope: scope-unread) and before the programme's word.
+    expect(turnEndCounts(turnIn(100, 300, { programmeWord: UNMEASURED_REASONS[2] }), readersOf(t))).toBe('no-history');
+    expect(turnEndCounts(turnIn(40, 300), readersOf(t))).toBe('no-scope');
+    const u = store();
+    scopeRow(u, turn(100), [B], { readyRead: UNMEASURED_REASONS[2] });
+    expect(turnEndCounts(turnIn(100, 300), readersOf(u))).toBe(UNMEASURED_START_REASONS[5]);
+  });
+
+  it('no-history, the edge: history that begins exactly at the turn\'s start is judged as before', () => {
+    const s = store();
+    episodeOf(s, B, 100);
+    scopeRow(s, turn(100), [B]);
+    expect(turnEndCounts(turnIn(100, 200), readersOf(s))).toBe('counted');
+    // One tick later is the first no-history.
+    const t = store();
+    episodeOf(t, B, 101);
+    scopeRow(t, turn(100), [B]);
+    expect(turnEndCounts(turnIn(100, 200), readersOf(t))).toBe('no-history');
+  });
+
+  it('no-history: a ticket whose episode ended before the turn, with older history, is still not-ready (a missing ticket alone keeps its meaning)', () => {
+    const s = store();
+    episodeOf(s, B, 10);
+    s.endUnattended({ program: P, ticketId: B, startedAt: 10 }, 'progress:ticket-done', 90);
+    scopeRow(s, turn(100), [B]);
+    expect(turnEndCounts(turnIn(100, 200), readersOf(s))).toBe('not-ready');
+  });
+
   it('the programme\'s unmeasured word, when the caller hands one, is the answer (never counted)', () => {
     const s = store();
     episodeOf(s, B, 10);
@@ -484,7 +536,7 @@ describe('turnEndCounts: one word per turn end (R2, ruling P2)', () => {
     expect(turnEndRowOf('not-ready')).toEqual({ counted: false, unmeasuredWhy: null });
     expect(turnEndRowOf('no-turn-at')).toBeNull();
     expect(turnEndRowOf('turn-inverted')).toBeNull();
-    for (const w of ['no-scope', 'scope-unread', 'provider-failure', UNMEASURED_REASONS[0], 'a-failed-read']) expect(turnEndRowOf(w)).toEqual({ counted: false, unmeasuredWhy: w });
+    for (const w of ['no-scope', 'scope-unread', 'provider-failure', 'no-history', UNMEASURED_REASONS[0], 'a-failed-read']) expect(turnEndRowOf(w)).toEqual({ counted: false, unmeasuredWhy: w });
   });
 
   // I1 (T6 fix round 1): which line of the coordinator's raw marker starts a turn and which ends one is L1's decision, asked of one function.
@@ -591,7 +643,7 @@ describe('resumptionVerdictOf: the reading of a start row (ruling P6)', () => {
 
 describe('the words, each spelled once in L0', () => {
   it('holds the turn-end verdicts, the start verdicts and the row kinds as lists, deriving the shared words from the lists that own them', () => {
-    expect(TURN_END_VERDICTS).toEqual(['counted', 'moved', 'not-ready', 'no-turn-at', 'turn-inverted', 'provider-failure', 'no-scope', 'scope-unread']);
+    expect(TURN_END_VERDICTS).toEqual(['counted', 'moved', 'not-ready', 'no-turn-at', 'turn-inverted', 'provider-failure', 'no-scope', 'scope-unread', 'no-history']);
     expect(SCOPE_MISSING_REASONS).toEqual(['no-scope']);
     expect(TURN_END_VERDICTS).toContain(UNMEASURED_START_REASONS[5]);
     expect(RESUMPTION_VERDICTS).toEqual(['unmeasured', 'zero-count', 'resumed', 'no-move-before-next-start', 'censored', 'open']);
@@ -1559,6 +1611,19 @@ describe('R2: the lane records turn starts (scope rows) and turn ends (turn-end 
     await w.pass(14);
     expect(w.programmeRow()).toMatchObject({ lastReading: 'unmeasured', lastUnmeasuredWhy: NEW_WORD });
     expect(turnEndRows(w).find((r) => r.at === min(10))).toMatchObject({ counted: 0, unmeasuredWhy: NEW_WORD });
+  });
+
+  it('R2-no-history: the old done line on the lane\'s first pass, read on a fallback scope from before the step history began, writes no-history with counted false, never not-ready', async () => {
+    const w = await World.standard();
+    startAt(w, min(-200));                    // a mint's scope (B) from before the fixture's old line (turnAt about 130 minutes before T0)
+    await w.pass(0);
+    expect(turnEndRows(w)).toHaveLength(1);
+    expect(turnEndRows(w)[0]).toMatchObject({ counted: 0, unmeasuredWhy: 'no-history' });
+    expect(turnEndRows(w)[0]!.at).toBeLessThan(T0);
+    // A turn read after the history began is judged as before: B's episode (opened by pass 0) is ready at 15 and nothing moved.
+    w.setIdle(COORD, min(20), { turnAt: min(15) });
+    await w.pass(20);
+    expect(turnEndRows(w).find((r) => r.at === min(15))).toMatchObject({ counted: 1, unmeasuredWhy: null });
   });
 
   it('R2-no-scope-at-end: a done line whose working line no pass read writes its turn-end row and adds no row to the start scope record', async () => {

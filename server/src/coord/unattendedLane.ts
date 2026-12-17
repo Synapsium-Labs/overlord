@@ -51,7 +51,7 @@ export type UnattendedLaneCoord = Pick<WatcherCoordPort,
   | 'linkingFor' | 'readLanding' | 'runLastMoves' | 'runsById'
   // The resumption measure's own (spec §13, plan A1-1): the fill of a start row's first move, the turn's scope and the turn ends.
   | 'firstMoveSince' | 'noteFirstMove' | 'noteResumptionUnmeasured' | 'noteStartScope' | 'noteTurnEnd' | 'openResumptionsOf'
-  | 'resumptionsToFill' | 'startScopeOf' | 'stepWordsAt' | 'turnScopeFallbackOf'
+  | 'resumptionsToFill' | 'startScopeOf' | 'stepHistoryBeganAt' | 'stepWordsAt' | 'turnScopeFallbackOf'
   // The Live digest's own (`unattendedStore.ts#UnattendedMailCoord`): the handle `mailUnattendedDigest` opens its one transaction on,
   // and the mail writer's four. The lane names none of them itself; it hands the store over.
   | 'db' | 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;
@@ -450,6 +450,7 @@ export function turnEndsOf(store: UnattendedLaneCoord, t: ResumptionTurn): void 
     { session: t.session, program: t.program, key, stopAt: line.stopAt, providerFailure: line.providerFailure, programmeWord: t.programmeWord },
     {
       stepWordsAt: (programs, at) => store.stepWordsAt(programs, at),
+      stepHistoryBeganAt: (program) => store.stepHistoryBeganAt(program),
       firstMoveSince: (q) => store.firstMoveSince(q),
       startScopeOf: (session, program, startKind, at) => store.startScopeOf(session, program, startKind, at),
       turnScopeFallbackOf: (session, program, at) => store.turnScopeFallbackOf(session, program, at),
