@@ -1345,6 +1345,9 @@ export function healthy(prefix: string): string {
   // plants the registry and breaks each piece.
   mkdirSync(join(home, '.ccrc'), { recursive: true });
   writeFileSync(join(home, '.ccrc', 'approval-signing.pub'), '-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n');
+  // The kit package store, as install leaves it (Kit W24): `kit-store` PASSes, holding no version. `kit-store-stage.test.ts` removes it.
+  mkdirSync(join(home, '.ccrc', 'kit'), { recursive: true, mode: 0o700 });
+  chmodSync(join(home, '.ccrc', 'kit'), 0o700);
   stub(home, 'flock', 'exit 0');
   // `python3` is a presence stub, except for the box-token check's two JSON readers, which go to the real interpreter
   // by EXACT program text (read from the shipped checks file): a stub that prints nothing makes them read `state-unreadable`

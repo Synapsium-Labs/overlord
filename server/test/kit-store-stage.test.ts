@@ -8,8 +8,12 @@ import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mkTmp } from './tmpHelpers.js';
+import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
 import { spawnSyncGroup } from './spawnGroup.js';
+import { healthy, installDoctorHooks, linkReal, runDoctor } from './ccrc-doctorFixture.js';
+
+removeTmpFixturesEachTest();
+installDoctorHooks();
 
 const ROOT = path.resolve(__dirname, '../..');
 const LIB = path.join(ROOT, 'ccd/lib/ccrc-kit-store.sh');
@@ -90,6 +94,7 @@ interface Out { code: number | null; out: string; err: string; lines: string[] }
 function bash(r: Rig, body: string): Out {
   const script = [
     fnText(CCRC_TEXT, '_plat_sha256'),
+    fnText(CCRC_TEXT, '_plat_mv_notdir'),
     'CCD_OS=linux',
     'INST_DEGRADED=()',
     `. ${JSON.stringify(LIB)}`,
@@ -480,5 +485,193 @@ describe('condition B: no backup row copies the store or ~/.ccrc whole', () => {
     expect(violations(`${body()}\n  _upd_backup_copy "$HOME/.ccrc/kit" kit-store`)).toHaveLength(1);
     expect(violations(`${body()}\n  _upd_backup_copy "$HOME/.ccrc" ccrc-home`)).toHaveLength(1);
     expect(violations(`${body()}\n  cp -a "$HOME/.ccrc"/ "$UPD_BACKUP_DIR/x"`)).toHaveLength(1);
+  });
+});
+
+describe('doctor kit-store (Kit W24, Task 4)', () => {
+  const DOCTOR_ENV = (r: Rig): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? '', HOME: r.home, LC_ALL: 'C' });
+  /** Source ccrc and the check table in the rig's HOME and run `body`, as `ccrc doctor` does (the library loads with ccrc). */
+  function doctor(r: Rig, body: string): { lines: string[]; code: number } {
+    const p = spawnSyncGroup('bash', ['-c', `set -uo pipefail\n. ${JSON.stringify(path.join(ROOT, 'ccd/ccrc'))}\n. ${JSON.stringify(path.join(ROOT, 'ccd/ccrc-doctor-checks'))}\n${body}`],
+      { encoding: 'utf8', env: DOCTOR_ENV(r), timeout: 120_000 });
+    return { lines: (p.stdout ?? '').split('\n').filter((l) => l !== ''), code: p.status ?? -1 };
+  }
+  const check = (r: Rig): { lines: string[]; code: number } => doctor(r, '_check_kit-store');
+
+  it('an absent store FAILs with the sentence and the remedy', () => {
+    const r = rig();
+    const c = check(r);
+    expect(c.lines[0]).toBe('FAIL kit-store: the kit package store ~/.ccrc/kit is absent');
+    expect(c.lines[1]).toMatch(/^ {2}remedy: run 'ccrc doctor --fix'/);
+    expect(c.code).toBe(1);
+  });
+
+  it('--fix creates the store (0700) and stages what the lanes prove, and the re-measure passes', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    const c = doctor(r, '_check_kit-store >/dev/null; _fix_kit-store; _check_kit-store');
+    expect(c.lines.some((l) => /^FIX kit-store: /.test(l)), c.lines.join('\n')).toBe(true);
+    expect(c.lines.at(-1)).toBe('PASS kit-store: ~/.ccrc/kit holds 1 package versions');
+    expect(c.code).toBe(0);
+    expect(mode(r.store)).toBe(0o700);
+    expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'))).toBe(true);
+  });
+
+  it('a store with no roster still passes after --fix (created, nothing staged), and says why on its own line', () => {
+    const r = rig();
+    fs.rmSync(path.join(r.home, '.ccrc', 'accounts.sh'));
+    const c = doctor(r, '_fix_kit-store; _check_kit-store');
+    expect(c.lines.some((l) => /WARN/.test(l))).toBe(true);
+    expect(c.lines.at(-1)).toBe('PASS kit-store: ~/.ccrc/kit holds 0 package versions');
+  });
+
+  it('a store of mode 0755 is a WARN naming the mode, with a remedy', () => {
+    const r = rig();
+    fs.mkdirSync(r.store, { recursive: true });
+    fs.chmodSync(r.store, 0o755);
+    const c = check(r);
+    expect(c.lines[0]).toBe('WARN kit-store: the kit package store ~/.ccrc/kit has mode 755, not 700');
+    expect(c.lines[1]).toMatch(/^ {2}remedy: chmod 700/);
+    expect(c.code).toBe(2);
+  });
+
+  it('a 0700 store counts only version directories, never the sidecars or work areas', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.1.0');
+    expect(stage(r).code).toBe(0);
+    fs.mkdirSync(path.join(r.store, '.work.1'));
+    fs.mkdirSync(path.join(r.store, 'pkg-a@src-a', '.stage.1'));
+    expect(check(r)).toEqual({ lines: ['PASS kit-store: ~/.ccrc/kit holds 2 package versions'], code: 0 });
+  });
+
+  it('a server-role box is skipped, store or none', () => {
+    const r = rig();
+    fs.writeFileSync(path.join(r.home, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\n');
+    const c = check(r);
+    expect(c.lines).toHaveLength(1);
+    expect(c.lines[0]).toMatch(/^SKIP kit-store: /);
+    expect(c.code).toBe(3);
+  });
+
+  it('the check table names kit-store, and both functions exist', () => {
+    const r = rig();
+    const c = doctor(r, 'printf "%s\\n" "${CCRC_DOCTOR_CHECKS[@]}" | grep -x kit-store; declare -F _check_kit-store _fix_kit-store');
+    expect(c.lines).toEqual(['kit-store', '_check_kit-store', '_fix_kit-store']);
+  });
+
+  it('`ccrc doctor --fix` on a healthy fixture box with the store removed fixes it and passes', () => {
+    const home = healthy('kit-store-doctor-');
+    fs.rmSync(path.join(home, '.ccrc', 'kit'), { recursive: true });
+    // the fixture's contained PATH holds only what a test links in: what create and the sweep run (the check itself needs none)
+    for (const tool of ['mkdir', 'chmod', 'rm']) linkReal(home, tool);
+    const before = runDoctor(home, ['doctor']);
+    expect(before.stdout).toContain('FAIL kit-store: the kit package store ~/.ccrc/kit is absent');
+    const fixed = runDoctor(home, ['doctor', '--fix']);
+    expect(fixed.stdout).toMatch(/^FIX kit-store: /m);
+    expect(fixed.stdout).toMatch(/^PASS kit-store: ~\/\.ccrc\/kit holds 0 package versions$/m);
+    // the measured FAIL stays on screen, then the cure's line, then the re-measure: the tally counts the last answer only
+    const seen = fixed.stdout.split('\n').filter((l) => /^(FAIL|FIX|PASS) kit-store: /.test(l)).map((l) => l.split(':')[0]);
+    expect(seen).toEqual(['FAIL kit-store', 'FIX kit-store', 'PASS kit-store']);
+    expect(mode(path.join(home, '.ccrc', 'kit'))).toBe(0o700);
+  }, 240_000);
+});
+
+describe('crafted install records (Task 3 review follow-up c)', () => {
+  /** One crafted record beside a good one: its tree stands and holds files, so only the grammar and path rules can refuse it. */
+  const CRAFTED: ReadonlyArray<readonly [string, string, string, string, string]> = [
+    // [label, key, version, printed name@version, the refusal]
+    ['a key of two dot-dot segments', '..@..', '1.0.0', '..@..@1.0.0', 'name-outside-grammar'],
+    ['a leading-dash name', '-x@src-a', '1.0.0', '-x@src-a@1.0.0', 'name-outside-grammar'],
+    ['a name with a space', 'pkg a@src-a', '1.0.0', 'pkg a@src-a@1.0.0', 'name-outside-grammar'],
+    ['a name with a newline', 'pkg-a\n@src-a', '1.0.0', 'pkg-a?@src-a@1.0.0', 'name-outside-grammar'],
+    ['a version with a newline', 'pkg-b@src-a', '1.0.0\n9', 'pkg-b@src-a@1.0.0?9', 'version-not-concrete'],
+    ['a version with a dot-dot after a dash', 'pkg-b@src-a', '1.0-..', 'pkg-b@src-a@1.0-..', 'version-not-concrete'],
+  ];
+
+  it.each(CRAFTED)('%s is refused by name with its reason, and nothing is written outside the store', (_label, key, version, printed, reason) => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    // The record names the very path its key and version spell, so rule 2 alone would not refuse it where that path stands.
+    const [plugin = '', market = ''] = key.split('@');
+    const dir = path.join(cfgOf(r, 'lane-a'), 'plugins', 'cache', market, plugin, version);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
+    (r.recs['lane-a'][key] ??= []).push({ installPath: dir, version, scope: 'user' });
+    flush(r, 'lane-a');
+    const outside = (): string[] => hashTree(r.home).filter((e) => !e.split(' ')[1]?.startsWith(r.store));
+    const before = outside();
+    const o = stage(r);
+    expect(o.code, o.err).toBe(0);
+    const line = o.lines.find((l) => l.startsWith(`install: kit store: ${printed} `));
+    expect(line, o.out).toBe(`install: kit store: ${printed} not staged ${DASH} ${reason} (lane-a)`);
+    expect(outside()).toEqual(before);
+    // only the good version is in the store; no work or stage entry is left
+    expect(fs.readdirSync(r.store).sort()).toEqual(['pkg-a@src-a']);
+    expect(fs.readdirSync(path.join(r.store, 'pkg-a@src-a')).sort()).toEqual(['.1.0.0.list', '.1.0.0.sha256', '1.0.0']);
+  });
+});
+
+describe('the rename into place refuses an existing version (Task 3 review follow-up a)', () => {
+  it('a version directory that appears between the check and the rename is never nested into or changed: store-differs', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    // The race: the destination appears (with a file of its own) just before the library's rename runs.
+    const racer = [
+      'mv() {',
+      '  local last="${!#}"',
+      '  case "$last" in */pkg-a@src-a/1.0.0) mkdir -p -- "$last"; printf "theirs\\n" > "$last/keep" ;; esac',
+      '  command mv "$@"',
+      '}',
+    ].join('\n');
+    const o = bash(r, `${racer}\n_kit_store_create && _kit_store_stage`);
+    expect(o.code, o.err).toBe(0);
+    expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} store-differs$`))).toBe(true);
+    expect(fs.readdirSync(inStore(r, 'pkg-a@src-a', '1.0.0'))).toEqual(['keep']);
+    expect(fs.readFileSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'keep'), 'utf8')).toBe('theirs\n');
+    expect(fs.readdirSync(path.join(r.store, 'pkg-a@src-a')).filter((e) => e.startsWith('.stage.') || e.includes('.tmp.'))).toEqual([]);
+  });
+});
+
+describe('stale work areas of a killed run (Task 3 review follow-up b)', () => {
+  const deadPid = (): number => {
+    const p = spawnSyncGroup('true', [], { encoding: 'utf8' });
+    return p.pid ?? 999_999;
+  };
+
+  it('removes .work.<pid>, .stage.<pid> and temp sidecars of a dead pid, and leaves a live pid, a non-pid suffix, a link target and entries outside the store', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    expect(stage(r).code).toBe(0);
+    const nd = path.join(r.store, 'pkg-a@src-a');
+    const dead = deadPid();
+    const dead2 = deadPid();
+    const live = process.pid;
+    // dead leftovers, one with a mode-000 directory inside
+    fs.mkdirSync(path.join(r.store, `.work.${dead}`), { recursive: true });
+    fs.writeFileSync(path.join(r.store, `.work.${dead}`, 'records'), 'x\n');
+    fs.mkdirSync(path.join(nd, `.stage.${dead}`, 'locked'), { recursive: true });
+    fs.writeFileSync(path.join(nd, `.stage.${dead}`, 'locked', 'f'), 'x\n');
+    fs.chmodSync(path.join(nd, `.stage.${dead}`, 'locked'), 0o000);
+    fs.writeFileSync(path.join(nd, `.1.0.0.sha256.tmp.${dead}`), 'x\n');
+    fs.writeFileSync(path.join(nd, `.1.0.0.list.tmp.${dead}`), 'x\n');
+    // a link named like a dead stage: the link goes, its target stays
+    const target = path.join(r.home, 'link-target');
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, 'keep'), 'k\n');
+    fs.symlinkSync(target, path.join(nd, `.stage.${dead2}`));
+    // survivors
+    fs.mkdirSync(path.join(r.store, `.work.${live}`));
+    fs.mkdirSync(path.join(nd, `.stage.${live}`));
+    fs.mkdirSync(path.join(nd, '.stage.abc'));
+    fs.mkdirSync(path.join(r.home, '.ccrc', 'other', `.stage.${dead}`), { recursive: true });
+    const o = stage(r);
+    expect(o.code, o.err).toBe(0);
+    const left = fs.readdirSync(nd).sort();
+    expect(left).toEqual(['.1.0.0.list', '.1.0.0.sha256', '.stage.abc', `.stage.${live}`, '1.0.0'].sort());
+    expect(fs.readdirSync(r.store).filter((e) => e.startsWith('.work.')).sort()).toEqual([`.work.${live}`]);
+    expect(fs.readFileSync(path.join(target, 'keep'), 'utf8')).toBe('k\n');
+    expect(fs.existsSync(path.join(r.home, '.ccrc', 'other', `.stage.${dead}`))).toBe(true);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$'))).toBe(true);
   });
 });

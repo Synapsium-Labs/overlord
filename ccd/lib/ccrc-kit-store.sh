@@ -1,7 +1,7 @@
 # ccrc-kit-store.sh -- the kit package store, `~/.ccrc/kit`, and the plugin versions install stages into it (Kit W24, D-9903).
 #
 # SOURCED by ccd/ccrc (beside lib/ccrc-graphify-engine.sh), never run. Functions only. Bash 3.2 subset: no associative arrays,
-# no mapfile, no case-changing expansions. It needs from the sourcing shell what ccrc already holds: `_plat_sha256`, `CCD_OS`
+# no mapfile, no case-changing expansions. It needs from the sourcing shell what ccrc already holds: `_plat_sha256`, `_plat_mv_notdir`, `CCD_OS`
 # (`linux` or `darwin`), and jq, find, cp and stat on the PATH.
 #
 # ONE OWNER: this file decides what is staged and why a version is not; `_inst_kit_store` (ccd/ccrc) only creates the store and asks.
@@ -11,7 +11,7 @@
 #   ~/.ccrc/kit/<plugin>@<marketplace>/<version>/        the staged copy, never rewritten once there
 #   ~/.ccrc/kit/<name>/.<version>.sha256                  the digest staged (`_kit_tree_digest`), one line
 #   ~/.ccrc/kit/<name>/.<version>.list                    the size listing staged (`_kit_tree_listing`)
-#   ~/.ccrc/kit/<name>/.stage.<pid>, ~/.ccrc/kit/.work.<pid>   work areas, removed before the run ends
+#   ~/.ccrc/kit/<name>/.stage.<pid>, ~/.ccrc/kit/.work.<pid>   work areas, removed before the run ends (a killed run's, by `_kit_store_sweep`)
 #
 # THE RULES, in this order, for every install record of every lane:
 #   1 the name fits the route's name grammar and the version is concrete (name-outside-grammar, version-not-concrete)
@@ -30,10 +30,13 @@
 # The concrete version grammar as an ERE: `KIT_CONCRETE_VERSION_RE` (shared/kit.ts) with each `(?:` written `(`. A test holds
 # the two equal. The route grammar's 64-byte bound is applied by `_kit_store_version_ok`.
 KIT_CONCRETE_VERSION_ERE='^([0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$'
-KIT_STORE_NAME_ERE='^[a-z0-9._@-]{1,96}$'
+KIT_STORE_NAME_ERE='^[a-z0-9_@][a-z0-9._@-]{0,95}$'
 
-_kit_store_name_ok() { local LC_ALL=C; [[ "$1" =~ $KIT_STORE_NAME_ERE && "$1" != . && "$1" != .. ]]; }
-_kit_store_version_ok() { local LC_ALL=C; [[ "$1" =~ $KIT_CONCRETE_VERSION_ERE ]] && [ "${#1}" -le 64 ]; }
+# STRICTER THAN THE ROUTE GRAMMAR, on purpose, because a name or version here becomes a directory name in the store: a name
+# does not start with `-` (an option to any tool handed it) or `.` (ccd's census skips dot entries, so it would be invisible and
+# could pose as a work area), and a version holds no `..` (no path segment of its own, `1.0-..`).
+_kit_store_name_ok() { local LC_ALL=C; [[ "$1" =~ $KIT_STORE_NAME_ERE ]]; }
+_kit_store_version_ok() { local LC_ALL=C; [[ "$1" =~ $KIT_CONCRETE_VERSION_ERE && "$1" != *..* ]] && [ "${#1}" -le 64 ]; }
 
 _kit_store_create() {   # rc 0 when ~/.ccrc/kit stands as a directory of mode 0700 after it; rc 1 and a reason line otherwise
   local d="$HOME/.ccrc/kit"
@@ -126,8 +129,12 @@ _kit_store_put() {
   [ -n "$why" ] || list=$(_kit_tree_listing "$stage") || why="stage-failed"
   [ -n "$why" ] || { printf '%s\n' "$digest" > "$nd/.$v.sha256.tmp.$$" && mv -f -- "$nd/.$v.sha256.tmp.$$" "$nd/.$v.sha256" \
     && printf '%s\n' "$list" > "$nd/.$v.list.tmp.$$" && mv -f -- "$nd/.$v.list.tmp.$$" "$nd/.$v.list"; } || why="stage-failed"
-  [ -n "$why" ] || [ ! -e "$dest" ] || why="stage-failed"
-  [ -n "$why" ] || mv -- "$stage" "$dest" 2>/dev/null || why="stage-failed"
+  # `_plat_mv_notdir` (ccrc's) never nests: GNU `mv -fT` refuses a non-empty `$dest`, macOS refuses a directory it sees first. A
+  # version that appears after that look on macOS takes the stage as a child: seen by its name, removed, and refused.
+  if [ -z "$why" ]; then
+    if ! _plat_mv_notdir "$stage" "$dest" 2>/dev/null; then [ -e "$dest" ] && why="store-differs" || why="stage-failed"
+    elif [ -e "$dest/.stage.$$" ]; then rm -rf -- "${dest:?}/.stage.$$"; why="store-differs"; fi
+  fi
   if [ -n "$why" ]; then
     chmod -R u+rwx -- "$stage" 2>/dev/null; rm -rf -- "$stage"; rm -f -- "$nd/.$v.sha256.tmp.$$" "$nd/.$v.list.tmp.$$"
     _kit_store_say "$n@$v" "not staged — $why"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 0
@@ -188,6 +195,21 @@ _kit_store_lane_records() {   # <lane> <config dir>; rc 1 when installed_plugins
   done <<<"$rows"
 }
 
+# A run killed without a trap leaves `.work.<pid>`, `<name>/.stage.<pid>` and `<name>/.<version>.{sha256,list}.tmp.<pid>`. Each
+# is removed when its pid is no longer alive (a live pid, which may be a recycled one, is left alone). Only entries named by a
+# literal prefix under the store, with an all-digit pid suffix, one level down at most; every operand follows `--`.
+_kit_store_sweep() {   # <store>, which exists
+  local p pid
+  for p in "$1"/.work.* "$1"/*/.stage.* "$1"/*/.*.sha256.tmp.* "$1"/*/.*.list.tmp.*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    pid="${p##*.}"
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    kill -0 "$pid" 2>/dev/null && continue
+    [ -d "$p" ] && [ ! -L "$p" ] && chmod -R u+rwx -- "$p" 2>/dev/null
+    rm -rf -- "$p"
+  done
+}
+
 _kit_store_stage() {   # rc 0 unless the store is missing (1) or the roster cannot be read (2); prints one line per version, one summary
   local LC_ALL=C us=$'\037' store="$HOME/.ccrc/kit" work roster lane cfg recs name version why real sha key=""
   [ -d "$store" ] || { _kit_store_say WARN "— ~/.ccrc/kit is missing; nothing staged"; return 1; }
@@ -197,6 +219,7 @@ _kit_store_stage() {   # rc 0 unless the store is missing (1) or the roster cann
       cfg=$(_ccrc_cfg_dir "$lane") && [ -n "$cfg" ] && printf '%s\037%s\n' "$lane" "$cfg"
     done; : ) || roster=""
   [ -n "$roster" ] || { _kit_store_say WARN "— no usable roster at ~/.ccrc/accounts.sh; nothing staged"; return 2; }
+  _kit_store_sweep "$store"
   work="$store/.work.$$"
   rm -rf -- "$work"; mkdir -m 700 -- "$work" || { _kit_store_say WARN "— could not make a work directory under ~/.ccrc/kit; nothing staged"; return 1; }
   recs="$work/records"; : > "$recs"

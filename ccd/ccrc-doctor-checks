@@ -249,7 +249,7 @@ CCRC_DOCTOR_CHECKS=(
   accounts
   credentials auto-memory   # one line, as `flock timeout`: _check_auto-memory follows _check_credentials (Overlord W1a launch profiles PR B)
   pools
-  pool-sync cap-floor overlord-mods kit-launch   # one line, as `flock timeout`: _check_cap-floor (Overlord W1 pool set), then _check_overlord-mods (sandbox A2) and _check_kit-launch (Kit W3 PR B) are at the END of this file, just before the four model-advance checks
+  pool-sync cap-floor overlord-mods kit-launch kit-store   # one line, as `flock timeout`: _check_cap-floor (Overlord W1 pool set), then _check_overlord-mods (sandbox A2), _check_kit-launch (Kit W3 PR B) and _check_kit-store (Kit W24) are at the END of this file, just before the four model-advance checks
   transcripts transcript_work   # one line, as `flock timeout`: _check_transcript_work is at the END of this file
   update-sync server-caps approval-verifier-runnable approval-key approval-key-colocated approval-digest-mismatch overlord-journals   # one line, as `flock timeout`: _check_server-caps is APPENDED near the end of this file, just before _check_oom-policy; the four approval checks are at the very END, and _check_overlord-journals (Overlord W2 act journal A) sits just before _check_overlord-mods
   graphify
@@ -13059,6 +13059,28 @@ _check_kit-launch() {
   [ "${#fail[@]}" -eq 0 ] || return 1; [ "${#warn[@]}" -eq 0 ] || return 2
   [ "$live" -gt 0 ] || { _dr_pass kit-launch "no session launches on a live kit"; return 0; }
   _dr_pass kit-launch "$live live kit launch(es) read, each loading its own settings file with no hook but ccrc's"
+}
+
+# ── kit-store: the package store `~/.ccrc/kit` (Kit W24, D-9903) ──
+# Install creates it and stages the plugin versions its lanes' caches prove (`_inst_kit_store`); a box installed before that has
+# none. Absent is a FAIL, whose cure is `_fix_kit-store`: the library's own create then stage, the two calls the install step
+# makes (`ccd/lib/ccrc-kit-store.sh`, which ccrc sources at load, so doctor reaches it as install does). A mode other than 0700
+# is a WARN, so `--fix`, which runs on a FAIL only, leaves it to the operator. Counts version directories, never a dot entry.
+# A server box SKIPs: it hosts no sessions.
+_check_kit-store() {
+  local role="" d="$HOME/.ccrc/kit" m n v
+  [ -f "${BOX_ENV_FILE:-}" ] && [ -r "${BOX_ENV_FILE:-}" ] && role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
+  [ "$role" != server ] || { _dr_skip kit-store "this box records CCRC_ROLE=server, so it hosts no sessions and stages no package"; return 3; }
+  [ -d "$d" ] || { _dr_fail kit-store "the kit package store ~/.ccrc/kit is absent" "run '$DR_CCRC doctor --fix', which creates it and stages the plugin versions its lanes' caches prove"; return 1; }
+  m="$(_plat_mode "$d")"
+  [ "$m" = 700 ] || { _dr_warn kit-store "the kit package store ~/.ccrc/kit has mode $m, not 700" "chmod 700 ~/.ccrc/kit"; return 2; }
+  n=0; for v in "$d"/*/*/; do [ -d "${v%/}" ] && [ ! -L "${v%/}" ] && n=$((n + 1)); done   # a glob skips dot entries; no tool a contained PATH may lack
+  _dr_pass kit-store "~/.ccrc/kit holds $n package versions"
+}
+_fix_kit-store() {
+  _kit_store_create || { echo "FIX kit-store: refused — ~/.ccrc/kit could not be made a directory of mode 0700"; return 1; }
+  _kit_store_stage && echo "FIX kit-store: made ~/.ccrc/kit (mode 0700) and staged what the lanes' plugin caches prove, as install does" \
+    || echo "FIX kit-store: made ~/.ccrc/kit (mode 0700); staging could not run, see its line above"
 }
 
 # ── model-advance-held-back, model-held-behind, model-sessions-behind, model-advance-blocked ──
