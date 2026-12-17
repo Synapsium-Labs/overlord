@@ -1,0 +1,222 @@
+# ccrc-kit-store.sh -- the kit package store, `~/.ccrc/kit`, and the plugin versions install stages into it (Kit W24, D-9903).
+#
+# SOURCED by ccd/ccrc (beside lib/ccrc-graphify-engine.sh), never run. Functions only. Bash 3.2 subset: no associative arrays,
+# no mapfile, no case-changing expansions. It needs from the sourcing shell what ccrc already holds: `_plat_sha256`, `CCD_OS`
+# (`linux` or `darwin`), and jq, find, cp and stat on the PATH.
+#
+# ONE OWNER: this file decides what is staged and why a version is not; `_inst_kit_store` (ccd/ccrc) only creates the store and asks.
+# Staging reads the rostered lanes' own plugin caches (`<config dir>/plugins/cache/<marketplace>/<plugin>/<version>/`, named
+# by `plugins/installed_plugins.json`) and writes ONLY under `~/.ccrc/kit` (R7: no home is edited). The layout, which ccd's
+# census (`_kit_store_list`) reads and skips every dot entry of:
+#   ~/.ccrc/kit/<plugin>@<marketplace>/<version>/        the staged copy, never rewritten once there
+#   ~/.ccrc/kit/<name>/.<version>.sha256                  the digest staged (`_kit_tree_digest`), one line
+#   ~/.ccrc/kit/<name>/.<version>.list                    the size listing staged (`_kit_tree_listing`)
+#   ~/.ccrc/kit/<name>/.stage.<pid>, ~/.ccrc/kit/.work.<pid>   work areas, removed before the run ends
+#
+# THE RULES, in this order, for every install record of every lane:
+#   1 the name fits the route's name grammar and the version is concrete (name-outside-grammar, version-not-concrete)
+#   2 `installPath`, resolved, is `<resolved plugins/cache>/<marketplace>/<plugin>/<version>` (install-path-mismatch)
+#   -- a version already in the store stops here (rule 5): nothing of its content is read --
+#   3 a manifest that states a version states this one (manifest-version-mismatch)
+#   4 a 12-to-40-hex version is a prefix of the recorded `gitCommitSha` (commit-mismatch)
+#   5 a version already in the store is left as it is: each lane copy's size listing is compared with the one recorded at
+#     staging, and only a copy whose listing differs is digested (`kept`, or store-differs, reported and never rewritten).
+#     THE LIMIT: a same-size change to a kept version is not seen until its listing changes; the bytes staged stay as they were.
+#   6 every proven copy of a version not yet staged has one digest across the lanes (copies-differ)
+#   7 the copy goes to a stage directory, its digest is checked again, the sidecars are written, and it is renamed into place
+# A refusal never stops the rest. The three runtime markers Claude Code writes into a cached version (`.in_use`,
+# `.links_materialized`, `.orphaned_at`) are left out of a copy, its listing and its digest, at the top level only.
+
+# The concrete version grammar as an ERE: `KIT_CONCRETE_VERSION_RE` (shared/kit.ts) with each `(?:` written `(`. A test holds
+# the two equal. The route grammar's 64-byte bound is applied by `_kit_store_version_ok`.
+KIT_CONCRETE_VERSION_ERE='^([0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$'
+KIT_STORE_NAME_ERE='^[a-z0-9._@-]{1,96}$'
+
+_kit_store_name_ok() { local LC_ALL=C; [[ "$1" =~ $KIT_STORE_NAME_ERE && "$1" != . && "$1" != .. ]]; }
+_kit_store_version_ok() { local LC_ALL=C; [[ "$1" =~ $KIT_CONCRETE_VERSION_ERE ]] && [ "${#1}" -le 64 ]; }
+
+_kit_store_create() {   # rc 0 when ~/.ccrc/kit stands as a directory of mode 0700 after it; rc 1 and a reason line otherwise
+  local d="$HOME/.ccrc/kit"
+  { mkdir -p -- "$d" && chmod 700 -- "$d" && [ -d "$d" ]; } 2>/dev/null && return 0
+  echo "install: kit store: WARN — could not make ~/.ccrc/kit a directory of mode 0700; no package is staged"
+  return 1
+}
+
+# The regular files of a tree as `<path> <bytes>` and its links as `<path> -> <target>`, relative, the top-level markers left
+# out, unsorted. `find -printf` is GNU's; macOS has none, so its arm asks `stat`. Both read no file's content.
+_kit_tree_entries() {   # <dir> -> lines; rc 1 when the tree cannot be walked all the way
+  local out
+  if [ "${CCD_OS-}" = darwin ]; then
+    out=$(cd -- "$1" 2>/dev/null && find . \( -path ./.in_use -o -path ./.links_materialized -o -path ./.orphaned_at \) -prune -o \
+      -type f -exec stat -f '%N %z' {} + -o -type l -exec stat -f '%N -> %Y' {} +) || return 1
+  else
+    out=$(cd -- "$1" 2>/dev/null && find . \( -path ./.in_use -o -path ./.links_materialized -o -path ./.orphaned_at \) -prune -o \
+      -type f -printf '%p %s\n' -o -type l -printf '%p -> %l\n') || return 1
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out" | cut -c3-
+}
+
+_kit_tree_listing() {   # <dir> -> sorted `<path> <bytes>` lines, content never read; rc 1 when the tree cannot be walked
+  local out
+  out=$(_kit_tree_entries "$1") || return 1
+  [ -z "$out" ] || printf '%s\n' "$out" | LC_ALL=C sort
+}
+
+_kit_tree_digest() {   # <dir> -> sha256 hex over the sorted `<path> <sha256>` lines; rc 1 when the tree cannot be read
+  local sums links all
+  # `find -exec` runs a program, never a shell function, so this names the two programs `_plat_sha256` chooses between.
+  if [ "${CCD_OS-}" = darwin ]; then
+    sums=$(cd -- "$1" 2>/dev/null && find . \( -path ./.in_use -o -path ./.links_materialized -o -path ./.orphaned_at \) -prune -o \
+      -type f -exec shasum -a 256 {} +) || return 1
+  else
+    sums=$(cd -- "$1" 2>/dev/null && find . \( -path ./.in_use -o -path ./.links_materialized -o -path ./.orphaned_at \) -prune -o \
+      -type f -exec sha256sum {} +) || return 1
+  fi
+  links=$(_kit_tree_entries "$1" | grep -- ' -> ') || links=""
+  all=$({ [ -z "$sums" ] || printf '%s\n' "$sums" | awk '{ h = $1; sub(/^[^ ]+ +\.\//, ""); print $0 " " h }'
+          [ -z "$links" ] || printf '%s\n' "$links"; } | LC_ALL=C sort) || return 1
+  printf '%s\n' "$all" | _plat_sha256 | cut -d' ' -f1
+}
+
+# `<tree>` -> the bytes its listing counts: regular files only, a link's target is no size.
+_kit_listing_bytes() { awk '!/ -> / && $NF ~ /^[0-9]+$/ { s += $NF } END { print s + 0 }'; }
+
+_kit_store_say() { echo "install: kit store: $1 $2"; }   # <name@version> <outcome>
+
+# Rule 3 and 4 for one lane copy (`<dir> <version> <commit>`): prints the refusal word and returns 1, or returns 0.
+_kit_store_prove() {
+  local m="$1/.claude-plugin/plugin.json" got
+  if [ -e "$m" ] || [ -L "$m" ]; then
+    # `-` states no version, `v<version>` a string, `x` anything else; a manifest jq cannot read proves nothing.
+    got=$(jq -r 'if type == "object" and has("version") then (if (.version | type) == "string" then "v" + .version else "x" end) else "-" end' "$m" 2>/dev/null) || got="x"
+    [ "$got" = "-" ] || [ "$got" = "v$2" ] || { echo manifest-version-mismatch; return 1; }
+  fi
+  if [[ "$2" =~ ^[0-9a-f]{12,40}$ && -n "$3" && "$3" != "$2"* ]]; then echo commit-mismatch; return 1; fi
+  return 0
+}
+
+# One version already in the store (rule 5). Reads the globals of `_kit_store_group`; the store's content is never read here
+# unless a lane copy's size listing differs from the staged one.
+_kit_store_have() {
+  local n="$_KS_NAME" v="$_KS_VERSION" i got want_list="" want_sum="" differ="" unread=""
+  [ ! -f "$_KS_STORE/$n/.$v.list" ] || want_list=$(cat -- "$_KS_STORE/$n/.$v.list" 2>/dev/null)
+  [ ! -f "$_KS_STORE/$n/.$v.sha256" ] || want_sum=$(cat -- "$_KS_STORE/$n/.$v.sha256" 2>/dev/null)
+  for i in "${!_KS_LANES[@]}"; do
+    if got=$(_kit_tree_listing "${_KS_PATHS[$i]}") && [ -n "$want_list" ] && [ "$got" = "$want_list" ]; then continue; fi
+    if got=$(_kit_tree_digest "${_KS_PATHS[$i]}"); then
+      [ -n "$want_sum" ] && [ "$got" = "$want_sum" ] || differ="${differ:+$differ, }${_KS_LANES[$i]}"
+    else unread="${unread:+$unread, }${_KS_LANES[$i]}"; fi
+  done
+  if [ -n "$differ" ]; then _kit_store_say "$n@$v" "not staged — store-differs ($differ)"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1))
+  elif [ -n "$unread" ]; then _kit_store_say "$n@$v" "not staged — copy-unreadable ($unread)"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1))
+  else _kit_store_say "$n@$v" kept; KIT_STORE_KEPT=$((KIT_STORE_KEPT + 1)); fi
+}
+
+# Rule 7: copy `<src>` (proven, digest `<digest>`) into `<name>/<version>`, sidecars first, then the rename. A crash before the
+# rename leaves sidecars and a stage directory, which the next run overwrites and removes; no version directory is ever partial.
+_kit_store_put() {
+  local src="$1" digest="$2" n="$_KS_NAME" v="$_KS_VERSION" nd="$_KS_STORE/$_KS_NAME" e why="" list bytes
+  local stage="$nd/.stage.$$" dest="$nd/$v"
+  mkdir -p -- "$nd" && rm -rf -- "$stage" && mkdir -- "$stage" || why="stage-failed"
+  if [ -z "$why" ]; then
+    while IFS= read -r -d '' e; do cp -a -- "$e" "$stage/" || why="copy-failed"
+    done < <(find "$src" -mindepth 1 -maxdepth 1 ! -name .in_use ! -name .links_materialized ! -name .orphaned_at -print0)
+  fi
+  [ -n "$why" ] || [ "$(_kit_tree_digest "$stage")" = "$digest" ] || why="copy-changed"
+  [ -n "$why" ] || list=$(_kit_tree_listing "$stage") || why="stage-failed"
+  [ -n "$why" ] || { printf '%s\n' "$digest" > "$nd/.$v.sha256.tmp.$$" && mv -f -- "$nd/.$v.sha256.tmp.$$" "$nd/.$v.sha256" \
+    && printf '%s\n' "$list" > "$nd/.$v.list.tmp.$$" && mv -f -- "$nd/.$v.list.tmp.$$" "$nd/.$v.list"; } || why="stage-failed"
+  [ -n "$why" ] || [ ! -e "$dest" ] || why="stage-failed"
+  [ -n "$why" ] || mv -- "$stage" "$dest" 2>/dev/null || why="stage-failed"
+  if [ -n "$why" ]; then
+    chmod -R u+rwx -- "$stage" 2>/dev/null; rm -rf -- "$stage"; rm -f -- "$nd/.$v.sha256.tmp.$$" "$nd/.$v.list.tmp.$$"
+    _kit_store_say "$n@$v" "not staged — $why"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 0
+  fi
+  bytes=$(printf '%s\n' "$list" | _kit_listing_bytes)
+  KIT_STORE_STAGED=$((KIT_STORE_STAGED + 1)); KIT_STORE_BYTES=$((KIT_STORE_BYTES + bytes))
+  _kit_store_say "$n@$v" staged
+}
+
+# One version not yet in the store (rules 3, 4, 6, 7).
+_kit_store_new() {
+  local n="$_KS_NAME" v="$_KS_VERSION" i why d first="" lanes="" differs=0 ok_lanes=()
+  for i in "${!_KS_LANES[@]}"; do
+    if why=$(_kit_store_prove "${_KS_PATHS[$i]}" "$v" "${_KS_SHAS[$i]}"); then
+      if d=$(_kit_tree_digest "${_KS_PATHS[$i]}"); then
+        [ -n "$first" ] || { first="$d"; _KS_FIRST="${_KS_PATHS[$i]}"; }
+        [ "$d" = "$first" ] || differs=1
+        ok_lanes+=("${_KS_LANES[$i]}")
+      else _kit_store_say "$n@$v" "not staged — copy-unreadable (${_KS_LANES[$i]})"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); fi
+    else _kit_store_say "$n@$v" "not staged — $why (${_KS_LANES[$i]})"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); fi
+  done
+  [ -n "$first" ] || return 0
+  if [ "$differs" = 1 ]; then
+    for i in "${ok_lanes[@]}"; do lanes="${lanes:+$lanes, }$i"; done
+    _kit_store_say "$n@$v" "not staged — copies-differ ($lanes)"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 0
+  fi
+  _kit_store_put "$_KS_FIRST" "$first"
+}
+
+_kit_store_group() {   # one name@version's proven-so-far copies, in _KS_NAME, _KS_VERSION, _KS_LANES, _KS_PATHS, _KS_SHAS
+  [ "${#_KS_LANES[@]}" -gt 0 ] || return 0
+  if [ -d "$_KS_STORE/$_KS_NAME/$_KS_VERSION" ]; then _kit_store_have; else _kit_store_new; fi
+}
+
+# Rules 1 and 2 for one lane: one record per install record, `name US version US lane US refusal US resolved path US commit`.
+_kit_store_lane_records() {   # <lane> <config dir>; rc 1 when installed_plugins.json cannot be read
+  local us=$'\037' lane="$1" cfg="$2" rows name version ip sha why real cache market plugin
+  rows=$(jq -r '
+    def clean: if type == "string" then gsub("[\u0000-\u001f\u007f]"; "?") else "" end;
+    (if type != "object" then error("shape") elif has("plugins") then .plugins elif ((keys - ["version"]) | length) == 0 then {} else error("shape") end)
+    | if type == "object" then to_entries[] else error("shape") end
+    | .key as $k | (.value | if type == "array" then .[] else . end)
+    | if type == "object" then [($k | clean), (.version | clean), (.installPath | clean), (.gitCommitSha | clean)] | join("\u001f") else error("shape") end
+  ' "$cfg/plugins/installed_plugins.json" 2>/dev/null) || return 1
+  [ -n "$rows" ] || return 0
+  cache=$(cd -- "$cfg/plugins/cache" 2>/dev/null && pwd -P) || cache=""
+  while IFS="$us" read -r name version ip sha; do
+    why=""; real=""
+    if ! _kit_store_name_ok "$name"; then why="name-outside-grammar"
+    elif ! _kit_store_version_ok "$version"; then why="version-not-concrete"
+    else
+      market="${name#*@}"; plugin="${name%%@*}"
+      if [ -n "$cache" ] && [ "$market" != "$name" ] && [[ "$market" != *@* && -n "$plugin" && -n "$market" && "$ip" == /* ]] \
+        && real=$(cd -- "$ip" 2>/dev/null && pwd -P) && [ "$real" = "$cache/$market/$plugin/$version" ]; then :
+      else why="install-path-mismatch"; real=""; fi
+    fi
+    printf '%s\037%s\037%s\037%s\037%s\037%s\n' "$name" "$version" "$lane" "$why" "$real" "$sha"
+  done <<<"$rows"
+}
+
+_kit_store_stage() {   # rc 0 unless the store is missing (1) or the roster cannot be read (2); prints one line per version, one summary
+  local LC_ALL=C us=$'\037' store="$HOME/.ccrc/kit" work roster lane cfg recs name version why real sha key=""
+  [ -d "$store" ] || { _kit_store_say WARN "— ~/.ccrc/kit is missing; nothing staged"; return 1; }
+  roster=$( # shellcheck source=/dev/null
+    . "$HOME/.ccrc/accounts.sh" 2>/dev/null || exit 1
+    for lane in ${CCRC_ACCOUNTS[@]+"${CCRC_ACCOUNTS[@]}"}; do
+      cfg=$(_ccrc_cfg_dir "$lane") && [ -n "$cfg" ] && printf '%s\037%s\n' "$lane" "$cfg"
+    done; : ) || roster=""
+  [ -n "$roster" ] || { _kit_store_say WARN "— no usable roster at ~/.ccrc/accounts.sh; nothing staged"; return 2; }
+  work="$store/.work.$$"
+  rm -rf -- "$work"; mkdir -m 700 -- "$work" || { _kit_store_say WARN "— could not make a work directory under ~/.ccrc/kit; nothing staged"; return 1; }
+  recs="$work/records"; : > "$recs"
+  while IFS="$us" read -r lane cfg; do
+    [ -n "$lane" ] || continue
+    [ -e "$cfg/plugins/installed_plugins.json" ] || [ -L "$cfg/plugins/installed_plugins.json" ] || continue
+    _kit_store_lane_records "$lane" "$cfg" >> "$recs" \
+      || echo "install: kit store: lane-unreadable: $lane — its installed_plugins.json could not be read; nothing is staged from it"
+  done <<<"$roster"
+  KIT_STORE_STAGED=0; KIT_STORE_BYTES=0; KIT_STORE_KEPT=0; KIT_STORE_REFUSED=0
+  _KS_STORE="$store"; _KS_LANES=(); _KS_PATHS=(); _KS_SHAS=(); _KS_NAME=""; _KS_VERSION=""
+  sort "$recs" > "$work/sorted"
+  while IFS="$us" read -r name version lane why real sha; do
+    if [ "$key" != "$name$us$version" ]; then
+      _kit_store_group; key="$name$us$version"; _KS_NAME="$name"; _KS_VERSION="$version"; _KS_LANES=(); _KS_PATHS=(); _KS_SHAS=()
+    fi
+    if [ -n "$why" ]; then _kit_store_say "$name@$version" "not staged — $why ($lane)"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1))
+    else _KS_LANES+=("$lane"); _KS_PATHS+=("$real"); _KS_SHAS+=("$sha"); fi
+  done < "$work/sorted"
+  _kit_store_group
+  rm -rf -- "$work"
+  echo "install: kit store: $KIT_STORE_STAGED staged ($KIT_STORE_BYTES bytes), $KIT_STORE_KEPT kept, $KIT_STORE_REFUSED not staged at ~/.ccrc/kit (no home written)"
+}

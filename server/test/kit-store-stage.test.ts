@@ -1,0 +1,484 @@
+// Kit W24, Task 3: install creates the kit package store (`~/.ccrc/kit`, 0700) and stages every installed plugin version it can
+// prove from the rostered lanes' own plugin caches. The library, ccd/lib/ccrc-kit-store.sh, decides and copies; `_inst_kit_store`
+// (ccd/ccrc) is the install step that asks. Everything runs in a FIXTURE HOME with two lanes, never the live one.
+//
+// Condition A (the coordinator's yes): a second run copies nothing for a version the store holds and reads no kept copy's
+// content, held by a lane copy made unreadable. Condition B: no backup row names the store or `~/.ccrc` whole.
+import { describe, it, expect } from 'vitest';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mkTmp } from './tmpHelpers.js';
+import { spawnSyncGroup } from './spawnGroup.js';
+
+const ROOT = path.resolve(__dirname, '../..');
+const LIB = path.join(ROOT, 'ccd/lib/ccrc-kit-store.sh');
+const CCRC_TEXT = fs.readFileSync(path.join(ROOT, 'ccd/ccrc'), 'utf8');
+
+/** A top-level shell function's text, `name() {` to the closing `}` at column 0. */
+function fnText(src: string, name: string): string {
+  const open = src.indexOf(`\n${name}() {`);
+  if (open < 0) throw new Error(`${name} is not in the file`);
+  const close = src.indexOf('\n}\n', open);
+  if (close < 0) throw new Error(`${name} has no closing brace`);
+  return src.slice(open + 1, close + 3);
+}
+
+const DASH = '\u2014';
+const LANES = ['lane-a', 'lane-b'] as const;
+type Lane = (typeof LANES)[number];
+
+interface Record { installPath: string; version: string; gitCommitSha?: string; scope: string }
+interface Rig { home: string; store: string; recs: { [L in Lane]: { [key: string]: Record[] } } }
+
+const cfgOf = (r: Rig, lane: Lane): string => path.join(r.home, `.claude-${lane}`);
+
+function rig(): Rig {
+  const home = mkTmp('kit-store-');
+  fs.mkdirSync(path.join(home, '.ccrc'), { recursive: true });
+  const cases = LANES.map((l) => `${l}) printf '%s\\n' "$HOME/.claude-${l}" ;;`).join(' ');
+  fs.writeFileSync(
+    path.join(home, '.ccrc', 'accounts.sh'),
+    `CCRC_ACCOUNTS=(${LANES.join(' ')})\n_ccrc_cfg_dir() { case "$1" in ${cases} *) return 1 ;; esac; }\n`,
+  );
+  for (const l of LANES) fs.mkdirSync(path.join(home, `.claude-${l}`, 'plugins'), { recursive: true });
+  return { home, store: path.join(home, '.ccrc', 'kit'), recs: { 'lane-a': {}, 'lane-b': {} } };
+}
+
+interface Plant {
+  files?: { [rel: string]: string };
+  /** The manifest's version: a string states it, `null` states none, `'absent'` writes no manifest file. */
+  manifest?: string | null | 'absent';
+  sha?: string;
+  /** Overrides the record's installPath (absolute). */
+  installPath?: string;
+  /** Writes no files; records only. */
+  noTree?: boolean;
+}
+
+const BASE_FILES = { 'a.txt': 'alpha\n', 'hooks/hooks.json': '{"hooks":{}}\n', 'sub/.in_use': 'nested marker is content\n' };
+
+/** One install record for `key` in `lane`, and the cache directory it names (unless told otherwise). */
+function plant(r: Rig, lane: Lane, key: string, version: string, o: Plant = {}): string {
+  const [plugin, market] = key.split('@') as [string, string];
+  const dir = path.join(cfgOf(r, lane), 'plugins', 'cache', market, plugin, version);
+  if (!o.noTree) {
+    for (const [rel, body] of Object.entries(o.files ?? BASE_FILES)) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), body);
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    const m = o.manifest === undefined ? version : o.manifest;
+    if (m !== 'absent') {
+      fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify(m === null ? { name: plugin } : { name: plugin, version: m }));
+    }
+  }
+  const rec: Record = { installPath: o.installPath ?? dir, version, scope: 'user' };
+  if (o.sha !== undefined) rec.gitCommitSha = o.sha;
+  (r.recs[lane][key] ??= []).push(rec);
+  flush(r, lane);
+  return dir;
+}
+
+function flush(r: Rig, lane: Lane): void {
+  fs.writeFileSync(path.join(cfgOf(r, lane), 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: r.recs[lane] }));
+}
+
+interface Out { code: number | null; out: string; err: string; lines: string[] }
+
+function bash(r: Rig, body: string): Out {
+  const script = [
+    fnText(CCRC_TEXT, '_plat_sha256'),
+    'CCD_OS=linux',
+    'INST_DEGRADED=()',
+    `. ${JSON.stringify(LIB)}`,
+    body,
+  ].join('\n');
+  const p = spawnSyncGroup('bash', ['-c', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '', HOME: r.home, TMPDIR: r.home },
+    timeout: 120_000,
+  });
+  return { code: p.status, out: p.stdout, err: p.stderr, lines: p.stdout.split('\n').filter((l) => l !== '') };
+}
+
+const stage = (r: Rig, extra = ''): Out => bash(r, `_kit_store_create && _kit_store_stage\n${extra}`);
+
+const has = (o: Out, re: RegExp): boolean => o.lines.some((l) => re.test(l));
+const say = (nv: string, rest: string): RegExp => new RegExp(`^install: kit store: ${nv.replace(/[.+*?^${}()|[\]\\]/g, '\\$&')} ${rest}`);
+
+const inStore = (r: Rig, name: string, version: string, ...rel: string[]): string => path.join(r.store, name, version, ...rel);
+const sidecar = (r: Rig, name: string, version: string, ext: 'sha256' | 'list'): string => path.join(r.store, name, `.${version}.${ext}`);
+const mode = (p: string): number => fs.statSync(p).mode & 0o777;
+
+/** Every file and directory under `dir`, with each file's content hash; for "nothing changed" comparisons. */
+function hashTree(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string): void => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { out.push(`d ${p}`); walk(p); }
+      else if (e.isSymbolicLink()) out.push(`l ${p} ${fs.readlinkSync(p)}`);
+      else out.push(`f ${p} ${createHash('sha256').update(fs.readFileSync(p)).digest('hex')}`);
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
+/** What the spec's digest is: sha256 over the sorted `<path> <sha256>` lines of the files, the top-level markers left out. */
+function expectedDigest(dir: string): string {
+  const lines: string[] = [];
+  const walk = (d: string, rel: string): void => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (rel === '' && ['.in_use', '.links_materialized', '.orphaned_at'].includes(e.name)) continue;
+      if (e.isDirectory()) walk(path.join(d, e.name), r);
+      else lines.push(`${r} ${createHash('sha256').update(fs.readFileSync(path.join(d, e.name))).digest('hex')}`);
+    }
+  };
+  walk(dir, '');
+  lines.sort();
+  return createHash('sha256').update(`${lines.join('\n')}\n`).digest('hex');
+}
+
+const canRead000 = process.getuid?.() === 0; // root reads a mode-000 file, so the unreadable-copy case cannot bite there
+
+describe('the store and what it stages', () => {
+  it('stages one proven copy of an equal pair, leaves the top-level markers out, writes the digest and the listing, and makes the store 0700', () => {
+    const r = rig();
+    const a = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    fs.mkdirSync(path.join(a, '.in_use'));
+    fs.writeFileSync(path.join(a, '.in_use', 'x'), 'pid\n');
+    fs.writeFileSync(path.join(a, '.orphaned_at'), '1\n');
+    const o = stage(r);
+    expect(o.code, o.err).toBe(0);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(true);
+    expect(mode(r.store)).toBe(0o700);
+    expect(fs.readFileSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'), 'utf8')).toBe('alpha\n');
+    expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', '.in_use'))).toBe(false);
+    expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', '.orphaned_at'))).toBe(false);
+    // only the TOP-LEVEL markers are left out: a nested `.in_use` is content
+    expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'sub', '.in_use'))).toBe(true);
+    const digest = fs.readFileSync(sidecar(r, 'pkg-a@src-a', '1.0.0', 'sha256'), 'utf8');
+    expect(digest).toMatch(/^[0-9a-f]{64}\n$/);
+    expect(digest.trim()).toBe(expectedDigest(inStore(r, 'pkg-a@src-a', '1.0.0')));
+    expect(digest.trim()).toBe(expectedDigest(a));
+    // the listing: sorted `<path> <bytes>`, the markers left out, one line per file
+    const sizes = [...Object.keys(BASE_FILES), '.claude-plugin/plugin.json']
+      .map((rel) => `${rel} ${fs.statSync(path.join(a, rel)).size}`).sort();
+    expect(fs.readFileSync(sidecar(r, 'pkg-a@src-a', '1.0.0', 'list'), 'utf8').split('\n').filter(Boolean)).toEqual(sizes);
+    const total = sizes.reduce((n, l) => n + Number(l.split(' ').pop()), 0);
+    expect(o.lines.at(-1)).toBe(`install: kit store: 1 staged (${total} bytes), 0 kept, 0 not staged at ~/.ccrc/kit (no home written)`);
+    // the sidecars and the work directory are dot entries; no stage directory is left behind
+    expect(fs.readdirSync(path.join(r.store, 'pkg-a@src-a')).filter((n) => n.startsWith('.stage.'))).toEqual([]);
+    expect(fs.readdirSync(r.store).filter((n) => n.startsWith('.work.'))).toEqual([]);
+  });
+
+  it('copies-differ: two lanes whose copies differ stage nothing for that version, and the rest still stage', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-a', 'pkg-b@src-b', '1.0.0');
+    plant(r, 'lane-b', 'pkg-b@src-b', '1.0.0', { files: { ...BASE_FILES, 'hooks/hooks.json': '{"hooks":{"x":1}}\n' } });
+    const o = stage(r);
+    expect(o.code).toBe(0);
+    expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} copies-differ \\(lane-a, lane-b\\)`))).toBe(true);
+    expect(fs.existsSync(path.join(r.store, 'pkg-b@src-b', '1.0.0'))).toBe(false);
+    expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'))).toBe(true);
+    expect(o.lines.at(-1)).toMatch(/1 staged \(\d+ bytes\), 0 kept, 1 not staged at /);
+  });
+
+  it('version-not-concrete: a version such as unknown is not staged', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-c@src-c', 'unknown', { manifest: null });
+    const o = stage(r);
+    expect(has(o, say('pkg-c@src-c@unknown', `not staged ${DASH} version-not-concrete`))).toBe(true);
+    expect(fs.existsSync(path.join(r.store, 'pkg-c@src-c'))).toBe(false);
+  });
+
+  it('name-outside-grammar: a key outside the route grammar is not staged', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'Pkg-X@src-x', '1.0.0', { noTree: true });
+    const o = stage(r);
+    expect(has(o, say('Pkg-X@src-x@1.0.0', `not staged ${DASH} name-outside-grammar`))).toBe(true);
+  });
+
+  it('manifest-version-mismatch: a manifest that states another version is refused; one that states none, or no manifest, is fine', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-d@src-d', '2.0.0', { manifest: '1.9.0' });
+    plant(r, 'lane-a', 'pkg-f@src-f', '3.0.0', { manifest: null });
+    plant(r, 'lane-a', 'pkg-g@src-g', '4.0.0', { manifest: 'absent' });
+    const o = stage(r);
+    expect(has(o, say('pkg-d@src-d@2.0.0', `not staged ${DASH} manifest-version-mismatch \\(lane-a\\)`))).toBe(true);
+    expect(fs.existsSync(path.join(r.store, 'pkg-d@src-d'))).toBe(false);
+    expect(has(o, say('pkg-f@src-f@3.0.0', 'staged$'))).toBe(true);
+    expect(has(o, say('pkg-g@src-g@4.0.0', 'staged$'))).toBe(true);
+  });
+
+  it('commit-mismatch: a 12-to-40-hex version must be a prefix of the recorded commit', () => {
+    const r = rig();
+    const v = '0123456789ab';
+    plant(r, 'lane-a', 'pkg-e@src-e', v, { manifest: null, sha: `${v}cdef0123456789abcdef0123456789ab` });
+    plant(r, 'lane-a', 'pkg-h@src-h', v, { manifest: null, sha: 'ffffffffffffffffffffffffffffffffffffffff' });
+    plant(r, 'lane-a', 'pkg-i@src-i', v, { manifest: null });
+    const o = stage(r);
+    expect(has(o, say(`pkg-e@src-e@${v}`, 'staged$'))).toBe(true);
+    expect(has(o, say(`pkg-h@src-h@${v}`, `not staged ${DASH} commit-mismatch \\(lane-a\\)`))).toBe(true);
+    expect(fs.existsSync(path.join(r.store, 'pkg-h@src-h'))).toBe(false);
+    // no commit recorded: nothing to compare, so it is staged
+    expect(has(o, say(`pkg-i@src-i@${v}`, 'staged$'))).toBe(true);
+  });
+
+  it('install-path-mismatch: a record whose installPath is outside plugins/cache, or not <marketplace>/<plugin>/<version>, is refused', () => {
+    const r = rig();
+    const out = path.join(r.home, 'elsewhere', 'pkg-j', '1.0.0');
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, 'a.txt'), 'x');
+    plant(r, 'lane-a', 'pkg-j@src-j', '1.0.0', { noTree: true, installPath: out });
+    // under the cache, but one level up: it names the plugin directory, not the version's
+    const wrong = path.join(cfgOf(r, 'lane-a'), 'plugins', 'cache', 'src-k', 'pkg-k');
+    fs.mkdirSync(path.join(wrong, '1.0.0'), { recursive: true });
+    plant(r, 'lane-a', 'pkg-k@src-k', '1.0.0', { noTree: true, installPath: wrong });
+    // a link out of the cache: resolved, it lies outside
+    const link = path.join(cfgOf(r, 'lane-a'), 'plugins', 'cache', 'src-l', 'pkg-l');
+    fs.mkdirSync(link, { recursive: true });
+    fs.symlinkSync(out, path.join(link, '1.0.0'));
+    plant(r, 'lane-a', 'pkg-l@src-l', '1.0.0', { noTree: true, installPath: path.join(link, '1.0.0') });
+    const o = stage(r);
+    for (const nv of ['pkg-j@src-j@1.0.0', 'pkg-k@src-k@1.0.0', 'pkg-l@src-l@1.0.0']) {
+      expect(has(o, say(nv, `not staged ${DASH} install-path-mismatch \\(lane-a\\)`)), nv).toBe(true);
+    }
+    expect(fs.readdirSync(r.store).filter((n) => !n.startsWith('.'))).toEqual([]);
+  });
+
+  it('a lane with no installed_plugins.json adds nothing; one that cannot be parsed is reported and the other lane still stages', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    fs.writeFileSync(path.join(cfgOf(r, 'lane-b'), 'plugins', 'installed_plugins.json'), '{');
+    const o = stage(r);
+    expect(o.code).toBe(0);
+    expect(has(o, /^install: kit store: lane-unreadable: lane-b\b/)).toBe(true);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(true);
+    // a lane with no file at all is silent
+    fs.rmSync(path.join(cfgOf(r, 'lane-b'), 'plugins', 'installed_plugins.json'));
+    expect(has(stage(r), /lane-unreadable/)).toBe(false);
+  });
+});
+
+describe('idempotence and what a kept copy costs (condition A)', () => {
+  it('a second run keeps every staged version, copies nothing, and reads as 0 staged (0 bytes)', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-a', 'pkg-m@src-m', '2.1.0');
+    stage(r);
+    const dirs = ['pkg-a@src-a/1.0.0', 'pkg-m@src-m/2.1.0'].map((d) => path.join(r.store, d));
+    const inos = dirs.map((d) => fs.statSync(d).ino);
+    const before = hashTree(r.store);
+    const o = stage(r);
+    expect(o.code).toBe(0);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$'))).toBe(true);
+    expect(has(o, say('pkg-m@src-m@2.1.0', 'kept$'))).toBe(true);
+    expect(o.lines.at(-1)).toMatch(/^install: kit store: 0 staged \(0 bytes\), 2 kept, 0 not staged at ~\/\.ccrc\/kit \(no home written\)$/);
+    expect(dirs.map((d) => fs.statSync(d).ino)).toEqual(inos);
+    expect(hashTree(r.store)).toEqual(before);
+  });
+
+  it.skipIf(canRead000)('a second run with every file of a kept copy unreadable (sizes unchanged) is still kept: no kept copy was read', () => {
+    const r = rig();
+    const a = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    stage(r);
+    const files: string[] = [];
+    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+    walk(a);
+    for (const f of files) fs.chmodSync(f, 0o000);
+    try {
+      const o = stage(r);
+      expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$')), o.out).toBe(true);
+      expect(o.lines.at(-1)).toMatch(/0 staged \(0 bytes\), 1 kept, 0 not staged/);
+    } finally {
+      for (const f of files) fs.chmodSync(f, 0o644);
+    }
+  });
+
+  it('a lane copy that gains a file is digested, store-differs, and the staged directory is left as it was', () => {
+    const r = rig();
+    const a = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    stage(r);
+    const before = hashTree(r.store);
+    const ino = fs.statSync(path.join(r.store, 'pkg-a@src-a', '1.0.0')).ino;
+    fs.writeFileSync(path.join(a, 'extra.txt'), 'new\n');
+    const o = stage(r);
+    expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} store-differs \\(lane-a\\)`))).toBe(true);
+    expect(o.lines.at(-1)).toMatch(/0 staged \(0 bytes\), 0 kept, 1 not staged/);
+    expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'extra.txt'))).toBe(false);
+    expect(fs.statSync(path.join(r.store, 'pkg-a@src-a', '1.0.0')).ino).toBe(ino);
+    expect(hashTree(r.store)).toEqual(before);
+  });
+
+  it('a lane copy whose listing differs but whose bytes equal the staged digest is kept (the digest decides)', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    stage(r);
+    const list = sidecar(r, 'pkg-a@src-a', '1.0.0', 'list');
+    fs.writeFileSync(list, 'something else 1\n');
+    const o = stage(r);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$'))).toBe(true);
+  });
+
+  it('a staged version whose digest file no longer matches the lanes\' copy is store-differs and the directory is unchanged', () => {
+    const r = rig();
+    const a = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    stage(r);
+    fs.writeFileSync(sidecar(r, 'pkg-a@src-a', '1.0.0', 'sha256'), `${'0'.repeat(64)}\n`);
+    // a changed size makes lane-a's listing differ, so its copy is digested against the (tampered) digest
+    fs.writeFileSync(path.join(a, 'a.txt'), 'alpha, longer\n');
+    const before = hashTree(path.join(r.store, 'pkg-a@src-a', '1.0.0'));
+    const o = stage(r);
+    expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} store-differs \\(lane-a\\)`))).toBe(true);
+    expect(hashTree(path.join(r.store, 'pkg-a@src-a', '1.0.0'))).toEqual(before);
+  });
+
+  it('the stated limit: a same-size change to a kept copy is not seen (listing equal, so kept), and the staged bytes stay as they were', () => {
+    const r = rig();
+    const a = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    stage(r);
+    fs.writeFileSync(path.join(a, 'a.txt'), 'ALPHA\n');
+    const o = stage(r);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$'))).toBe(true);
+    expect(fs.readFileSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'), 'utf8')).toBe('alpha\n');
+  });
+
+  it('a run after lane-a moves pkg-a to 1.1.0 stages 1.1.0 beside 1.0.0 and leaves 1.0.0 untouched', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    stage(r);
+    const old = path.join(r.store, 'pkg-a@src-a', '1.0.0');
+    const oldIno = fs.statSync(old).ino;
+    const oldTree = hashTree(old);
+    r.recs['lane-a']['pkg-a@src-a'] = [];
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.1.0', { files: { ...BASE_FILES, 'a.txt': 'alpha 1.1\n' } });
+    const o = stage(r);
+    expect(has(o, say('pkg-a@src-a@1.1.0', 'staged$'))).toBe(true);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$'))).toBe(true);
+    expect(fs.readFileSync(inStore(r, 'pkg-a@src-a', '1.1.0', 'a.txt'), 'utf8')).toBe('alpha 1.1\n');
+    expect(fs.statSync(old).ino).toBe(oldIno);
+    expect(hashTree(old)).toEqual(oldTree);
+  });
+});
+
+describe('R7: no home is written', () => {
+  it('no file under either lane\'s config directory changed', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-a', 'pkg-c@src-c', 'unknown', { manifest: null });
+    plant(r, 'lane-b', 'pkg-d@src-d', '2.0.0', { manifest: '1.9.0' });
+    const before = LANES.map((l) => hashTree(cfgOf(r, l)));
+    stage(r);
+    stage(r);
+    expect(LANES.map((l) => hashTree(cfgOf(r, l)))).toEqual(before);
+    expect(fs.readdirSync(r.home).filter((n) => n.startsWith('kit-store.'))).toEqual([]);
+  });
+
+  it('a link inside a copy is staged as a link and counted in the digest, so two lanes with different targets differ', () => {
+    const r = rig();
+    const a = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    const b = plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    fs.symlinkSync('a.txt', path.join(a, 'link'));
+    fs.symlinkSync('a.txt', path.join(b, 'link'));
+    const o = stage(r);
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(true);
+    expect(fs.readlinkSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'link'))).toBe('a.txt');
+    const r2 = rig();
+    const a2 = plant(r2, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    const b2 = plant(r2, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    fs.symlinkSync('a.txt', path.join(a2, 'link'));
+    fs.symlinkSync('hooks/hooks.json', path.join(b2, 'link'));
+    expect(has(stage(r2), say('pkg-a@src-a@1.0.0', `not staged ${DASH} copies-differ`))).toBe(true);
+  });
+});
+
+describe('_kit_store_create', () => {
+  it('creates the store 0700 when absent, and sets 0700 on one that stands with mode 0755', () => {
+    const r = rig();
+    const o = bash(r, '_kit_store_create; echo "rc=$?"');
+    expect(o.out).toContain('rc=0');
+    expect(mode(r.store)).toBe(0o700);
+    fs.chmodSync(r.store, 0o755);
+    expect(bash(r, '_kit_store_create; echo "rc=$?"').out).toContain('rc=0');
+    expect(mode(r.store)).toBe(0o700);
+  });
+
+  it('answers rc 1 and a reason line when the store cannot stand as a directory', () => {
+    const r = rig();
+    fs.writeFileSync(r.store, 'a file where the store belongs\n');
+    const o = bash(r, '_kit_store_create; echo "rc=$?"');
+    expect(o.out).toContain('rc=1');
+    expect(o.lines.some((l) => /^install: kit store: WARN/.test(l))).toBe(true);
+  });
+});
+
+describe('_inst_kit_store', () => {
+  const step = (r: Rig, role: string, pre = ''): Out =>
+    bash(r, [pre, fnText(CCRC_TEXT, '_inst_kit_store'), `INST_ROLE=${role}`, '_inst_kit_store; echo "rc=$? degraded=[${INST_DEGRADED[*]-}]"'].join('\n'));
+
+  it('INST_ROLE=server stages nothing and creates nothing', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    const o = step(r, 'server');
+    expect(o.out).toContain('rc=0 degraded=[]');
+    expect(o.out).toContain('skipped');
+    expect(fs.existsSync(r.store)).toBe(false);
+  });
+
+  it('a fleet-role box stages, and the run is not degraded', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    const o = step(r, 'fleet');
+    expect(o.out).toContain('rc=0 degraded=[]');
+    expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(true);
+    expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'))).toBe(true);
+  });
+
+  it('a store that cannot be created warns and adds kit-store to INST_DEGRADED once; it never stops the install', () => {
+    const r = rig();
+    fs.writeFileSync(r.store, 'blocked\n');
+    const o = step(r, 'fleet');
+    expect(o.out).toContain('rc=0 degraded=[kit-store]');
+  });
+
+  it('no usable roster warns, adds kit-store to INST_DEGRADED once, and stages nothing', () => {
+    const r = rig();
+    fs.rmSync(path.join(r.home, '.ccrc', 'accounts.sh'));
+    const o = step(r, 'fleet');
+    expect(o.out).toContain('rc=0 degraded=[kit-store]');
+    expect(o.lines.some((l) => /WARN/.test(l))).toBe(true);
+  });
+});
+
+describe('condition B: no backup row copies the store or ~/.ccrc whole', () => {
+  /** The code of `_upd_backup_set` and `_upd_backup` (comments dropped) that names the store or `~/.ccrc` as a whole source. */
+  function violations(text: string): string[] {
+    return text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '')).filter((l) => /\.ccrc\/kit\b|(\$HOME|\$\{HOME\}|~)\/\.ccrc\/?["'\s]|(\$HOME|\$\{HOME\}|~)\/\.ccrc\/?$/.test(l));
+  }
+  const body = (): string => `${fnText(CCRC_TEXT, '_upd_backup_set')}\n${fnText(CCRC_TEXT, '_upd_backup')}`;
+
+  it('the real backup names neither the store nor ~/.ccrc whole as a copy source', () => {
+    expect(violations(body())).toEqual([]);
+  });
+
+  it('goes red when a row is added that names the store, or ~/.ccrc whole', () => {
+    expect(violations(`${body()}\n  _upd_backup_copy "$HOME/.ccrc/kit" kit-store`)).toHaveLength(1);
+    expect(violations(`${body()}\n  _upd_backup_copy "$HOME/.ccrc" ccrc-home`)).toHaveLength(1);
+    expect(violations(`${body()}\n  cp -a "$HOME/.ccrc"/ "$UPD_BACKUP_DIR/x"`)).toHaveLength(1);
+  });
+});

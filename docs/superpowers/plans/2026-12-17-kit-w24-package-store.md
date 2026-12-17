@@ -441,4 +441,6 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
   does not hold, decided in `laneArmRowRefusal` with a required kit read (Decision 3).
 - **D-9907** — A layer write that adds a package a Live row composes is checked against the store (Decision 4).
 - **D-9908** — `kit-flow-budget-1`: one budget decider in `needsRefusalOf`, read by Publish, the default and Move.
-- D-9909 is held for a growth waiver if one is needed; D-9910 is spare.
+- **D-9909** — A growth waiver for the new `ccd/lib/ccrc-kit-store.sh` (Task 3, Decision 6): the staging rules live in the
+  library, which is all new code (+165 net code lines), so that ccd/ccrc stays under its limit.
+- D-9910 is spare.
