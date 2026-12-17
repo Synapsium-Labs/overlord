@@ -2850,7 +2850,7 @@ export function registerCoordRoutes(
     if (r.kind === 'retired') return reply.code(200).send({ ok: true, ...(await capsViewMeasured(coord)) });
     if (r.kind === 'refused') return reply.code(400).send({ ok: false, error: 'bad-request', detail: r.detail });
     // A stop is the settings writer's guard, which this door passes none of.
-    if (r.kind === 'guard-stopped') throw new Error(`caps write stopped with no guard: ${r.stop.kind}`);
+    if (r.kind === 'guarded') throw new Error(`caps write stopped with no guard: ${r.stop.kind}`);
     // D-8792 (review 2875 F1): the worker readings are taken after the lock is released, never inside it.
     return reply.code(200).send({ ok: true, ...(await capsViewMeasured(coord, r.view)) });
   });

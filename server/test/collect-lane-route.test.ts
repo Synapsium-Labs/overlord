@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Deps } from '../src/server.js';
 import { registerCoordRoutes } from '../src/coord/routes.js';
+import { sourceOfSymbol } from './scan/symbols.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { NotifyLog } from '../src/notifylog.js';
@@ -858,13 +859,12 @@ describe('the handler never branches on the device label', () => {
   // the account audit's own name), so the intent of this pin, exactly one actor read in the POST and no device branching, is now:
   // one `doorActorOf(req)` in the slice, and the helper defined once in routes.ts as `deviceActor(sessionAuth(req).device)` or `flag-off`.
   it('the POST slice holds exactly one doorActorOf(req), the one helper over deviceActor(sessionAuth(req).device)', () => {
-    const raw = ROUTES_SRC();
-    const body = stripComments(sliceTo(raw, POST_DECL));
+    const body = stripComments(sliceTo(ROUTES_SRC(), POST_DECL));
     expect(body.length).toBeGreaterThan(400);
     expect(body.split('doorActorOf(req)').length - 1).toBe(1);
-    const helpers = stripComments(raw).match(/const doorActorOf = [^\n]*/g) ?? [];
-    expect(helpers, 'doorActorOf is defined once in routes.ts').toHaveLength(1);
-    expect(helpers[0]).toBe("const doorActorOf = (req: FastifyRequest): string => (deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off');");
+    // Keyed on the symbol (ARCH-06's counting rule), which also throws when the helper is declared twice.
+    const helper = sourceOfSymbol('server/src/coord/routes.ts', 'registerCoordRoutes.doorActorOf');
+    expect(helper).toBe("const doorActorOf = (req: FastifyRequest): string => (deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off');");
   });
 
   it('no other device word in code', () => {

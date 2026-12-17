@@ -115,7 +115,7 @@ export type StallStop = Exclude<StallLevelWriteDecision, { readonly kind: 'write
  *  stop, or `null` to go on. With a guard a compare-and-set conflict is `moved` (the row changed under the write), never a retry. */
 export type StallGuard = (live: StallSettingsRead) => StallStop | null;
 
-export type StallApplyGuarded = StallApply | { readonly kind: 'guard-stopped'; readonly stop: StallStop };
+export type StallApplyGuarded = StallApply | { readonly kind: 'guarded'; readonly stop: StallStop };
 
 /** `POST /api/coord/stall-watch`'s write: measured at most twice (on the row read, and once more on the row a conflict found),
  *  confirmed when the effect asks it and `decided.confirm` is not its key, written over the row measured, and recorded as a
@@ -136,7 +136,7 @@ export async function applyStallSettings(deps: CoordSettingActDeps, decided: { r
   for (let measure = 0; measure < 2 && written === null; measure++) {
     if (guard !== undefined) {
       const stop = guard(expected);
-      if (stop !== null) return { kind: 'guard-stopped', stop };
+      if (stop !== null) return { kind: 'guarded', stop };
     }
     // An effect measured on a row that could not be read would be measured on the wrong row: refused, and nothing written.
     if (expected.kind === 'unreadable') throw new Error(`stall settings unreadable, nothing written: ${expected.detail}`);
@@ -146,7 +146,7 @@ export async function applyStallSettings(deps: CoordSettingActDeps, decided: { r
     }
     const w = deps.coord.setStallSettings(decided.patch, at, expected);
     if (w.kind === 'written') written = w;
-    else if (guard !== undefined) return { kind: 'guard-stopped', stop: { kind: 'moved', detail: 'the setting changed while it was being written' } };
+    else if (guard !== undefined) return { kind: 'guarded', stop: { kind: 'moved', detail: 'the setting changed while it was being written' } };
     else expected = w.before;
   }
   if (written === null) throw new Error('stall settings changed outside the server twice during one write; nothing written');
@@ -200,7 +200,7 @@ const runCloseLiveOf = (coord: CoordStore, group: RunCloseGroup): RunCloseLive =
   return s.kind === 'row' ? { kind: 'row', choice: s[RUN_CLOSE_FIELD[group]], updatedAt: s.updatedAt } : { kind: 'unreadable', detail: s.detail };
 };
 
-export type RunCloseApply = ActRefusal | { readonly kind: 'written' } | { readonly kind: 'guard-stopped'; readonly stop: RunCloseStop };
+export type RunCloseApply = ActRefusal | { readonly kind: 'written' } | { readonly kind: 'guarded'; readonly stop: RunCloseStop };
 
 /** What the writer's guard found on the row the write was about to replace: `moved`, `unchanged`, `unmeasured` or a refusal. */
 export type RunCloseStop = Exclude<RunCloseWriteDecision, { readonly kind: 'write' }>;
@@ -220,7 +220,7 @@ export async function applyRunClose(deps: CoordSettingActDeps, req: { readonly g
   const held = decideRunCloseHeld(req.choice, names);
   if (held !== null) return { kind: 'refused', word: held.word, detail: held.detail };
   const stop = guard === undefined ? null : guard(live, names);
-  if (stop !== null) return { kind: 'guard-stopped', stop };
+  if (stop !== null) return { kind: 'guarded', stop };
   deps.coord.setRunCloseChoice(req.group, req.choice, deps.now());
   const line = runCloseFeedLine(req.group, live.choice, req.choice, actor);
   if (line !== null) {
@@ -282,7 +282,7 @@ export type CapsGuard = (live: CoordCapNow, current: CoordCaps) => CapsStop | nu
 export type CapsApply =
   | { readonly kind: 'retired' }
   | { readonly kind: 'refused'; readonly word: 'bad-request'; readonly detail: string }
-  | { readonly kind: 'guard-stopped'; readonly stop: CapsStop }
+  | { readonly kind: 'guarded'; readonly stop: CapsStop }
   | { readonly kind: 'written'; readonly before: CoordCapNow; readonly view: CoordCapsView & { readonly capNow: CoordCapNow } };
 
 /** `POST /api/coord/caps`'s write. The SHAPE is decided first and outside the hold, by this request alone: a malformed body is
@@ -314,7 +314,7 @@ export async function applyCaps(deps: CoordSettingActDeps, body: unknown, guard?
     coord.setCaps(merged.next, deps.now(), merged.mode);
     return { kind: 'wrote', before: was, view: deps.capsView() } as const;
   });
-  if (held.kind === 'stop') return { kind: 'guard-stopped', stop: held.stop };
+  if (held.kind === 'stop') return { kind: 'guarded', stop: held.stop };
   const { before, view } = held;
   // A `run_events` row would be WRONG here: there is no run, and `recordRunEvent` writes `fromState === toState`, which
   // `pushNewRuns` skips outright. The durable feed is where a coordination change with no run belongs.
@@ -373,7 +373,7 @@ function stallLevelWriter(deps: CoordSettingActDeps): SettingWriter {
         return w.kind === 'write' ? null : w;
       });
       switch (r.kind) {
-        case 'guard-stopped': return r.stop;
+        case 'guarded': return r.stop;
         case 'confirm': return { kind: 'refused', word: 'confirm-required', detail: confirmRequiredDetail(STALL_LEVEL_ENTRY) };
         case 'written': return { kind: 'applied' };
       }
@@ -417,7 +417,7 @@ function runCloseWriter(deps: CoordSettingActDeps, group: RunCloseGroup): Settin
         return w.kind === 'write' ? null : w;
       });
       switch (r.kind) {
-        case 'guard-stopped': return r.stop;
+        case 'guarded': return r.stop;
         // A refusal is the owner's: its word and detail unchanged. Only an unreadable row is a read that did not measure.
         case 'refused': return r.word === 'state-unreadable' ? { kind: 'unmeasured', why: r.detail ?? r.word } : refusedOf(r);
         case 'written': return { kind: 'applied' };
@@ -465,7 +465,7 @@ function workersCapWriter(deps: CoordSettingActDeps): SettingWriter {
       });
       switch (r.kind) {
         case 'written': return { kind: 'applied' };
-        case 'guard-stopped': return r.stop;
+        case 'guarded': return r.stop;
         case 'refused': return r;
         case 'retired': return { kind: 'unmeasured', why: 'the change names only a cap that no longer exists' };
       }

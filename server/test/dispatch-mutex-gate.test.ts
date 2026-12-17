@@ -21,6 +21,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sourceOfSymbol } from './scan/symbols.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(here, '..', 'src');
@@ -238,10 +239,9 @@ describe('D-46: dispatchRun/closeRun are never invoked outside CoordMutex', () =
     const builders = tsFilesUnder(srcRoot).sort()
       .filter((f) => /\bconst settingActDeps\b/.test(blankCommentsAndStrings(readFileSync(f, 'utf8')))).map((f) => path.relative(srcRoot, f));
     expect(builders, 'the act\'s deps are built somewhere else').toEqual([path.join('coord', 'routes.ts')]);
-    const routes = blankCommentsAndStrings(readFileSync(path.join(srcRoot, 'coord', 'routes.ts'), 'utf8'));
-    const at = routes.indexOf('const settingActDeps');
-    const built = routes.slice(at, routes.indexOf('\n  });', at));
-    expect(built, 'the act\'s serialiser is no longer bound to coordMutex.run').toMatch(/\bserial:\s*\(fn\)\s*=>\s*coordMutex\.run\(fn\)/);
+    // Keyed on the symbol (ARCH-06's counting rule), never on a slice of the file's text.
+    const built = blankCommentsAndStrings(sourceOfSymbol('server/src/coord/routes.ts', 'registerCoordRoutes.settingActDeps'));
+    expect(built,'the act\'s serialiser is no longer bound to coordMutex.run').toMatch(/\bserial:\s*\(fn\)\s*=>\s*coordMutex\.run\(fn\)/);
     const setCapsSites = ALL_SITES.filter((s) => s.name === 'coord.setCaps');
     expect(setCapsSites.map((s) => s.file), 'a caps write outside the one act').toEqual([SERIAL_GUARD_FILE]);
     // The guard is not honoured for any other target outside the lock in that file.

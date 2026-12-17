@@ -64,6 +64,29 @@ section S3. Base `ca8db85ffc`. This note is what the programme ledger should lea
 - `settings-automation-writers-coord.test.ts`: the writer map holds more than the C5 paths, so its exact key check is
   `arrayContaining` over them.
 
+CI on the first pushed head found more pins over the moved door code that no local run had read. They are fixed in two
+rounds:
+
+- **Ten pins and census rows moved to the acts and deciders that now hold the code**, in `stall-settings-route`,
+  `coord-caps-route`, `lane-record-count`, `dispatch-mutex-gate`, `run-cap-derived` and
+  `delegation-wave3.integration`. Their intent is unchanged: one writer for each of the stall and caps writes, and the
+  caps readings still come after the coordination lock.
+- **`dispatch-mutex-gate` accepts the caps act's `deps.serial` hold as a guard**, in `coordSettingActs.ts` only. A new
+  case pins that the act's dependencies are built in one place, `routes.ts`'s `settingActDeps`, which binds `serial` to
+  `coordMutex.run`. Its negative cases show the spelling guards nothing in another file.
+- **Two source changes, not pin moves:**
+  - the delegation act's dependencies pass `runCcd` straight through, as its siblings do, which the consolidation
+    census expects;
+  - an act's "the writer's guard stopped it" result is the one word `guarded`. As `stopped`, the hibernation census
+    read it as a session lifecycle word, and as `guard-stopped` the coordination scanner in `mail-routes` read it as an
+    undeclared refusal code.
+- **The repointed pins are keyed on the parsed symbol** (`scan/symbols.ts`: `registerCoordRoutes.doorActorOf`,
+  `registerCoordRoutes.settingActDeps`, and `applyStallSettings`'s implementation) and not on literal text in a file
+  read. ARCH-06's ratchet in `single-definition/advance-switches` counts literal pins over `coord/routes.ts` and every
+  other source file, and it may only shrink: the first repointing had raised `routes.ts` from 37 to 42 and given
+  `coordSettingActs.ts` 4. The stall door's textual check that its handler sends the act's refusal is dropped, because
+  M26's 409 already proves it through HTTP.
+
 ## Known limits (the Tasks 3 and 4 review)
 
 - **`fleet.update.auto` and `.notify` cannot read unreadable.** The store folds a word this build does not know to

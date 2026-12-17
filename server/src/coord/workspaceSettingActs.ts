@@ -235,7 +235,7 @@ export type ScopeSweepStop = Exclude<ScopeSweepWriteDecision, { readonly kind: '
  *  `null` to run it. The act lists once for it; a change between two listings is never one the guard decided on. */
 export type ScopeSweepGuard = (before: ScopeSweepView) => ScopeSweepStop | null;
 
-export type ScopeSweepApplyGuarded = ScopeSweepApply | { readonly kind: 'guard-stopped'; readonly stop: ScopeSweepStop };
+export type ScopeSweepApplyGuarded = ScopeSweepApply | { readonly kind: 'guarded'; readonly stop: ScopeSweepStop };
 
 /** `POST /api/coord/scope-sweep`'s act: the skew gate (`unsupported` for a box whose `ccd caps` lacks the verb), the view before,
  *  `ccd scope-sweep-busy --state on|off` through the agent's whitelist (a verb that never ran answers its own reason, one that
@@ -247,7 +247,7 @@ export async function applyScopeSweep(deps: ScopeSweepActDeps, on: boolean, acto
   if (!ccdCan(deps.fleetState(), 'scopeSweepBusy')) return { kind: 'refused', word: 'unsupported' };
   const before = await scopeSweepNow(deps);
   const stop = guard === undefined ? null : guard(before);
-  if (stop !== null) return { kind: 'guard-stopped', stop };
+  if (stop !== null) return { kind: 'guarded', stop };
   const res = await deps.runCcd(CCD_ARGV.scopeSweepBusy(on ? 'on' : 'off'));
   if (res.ran === false) return { kind: 'refused', word: 'fleetFailed', detail: notRanSentence('ccd scope-sweep-busy', res) };
   if (!res.ok) return { kind: 'refused', word: 'fleetFailed', stderr: res.stderr };
@@ -278,7 +278,7 @@ function scopeSweepWriter(deps: ScopeSweepActDeps): SettingWriter {
         const d = decideScopeSweepWrite(c.from, to, before.busy);
         return d.kind === 'write' ? null : d;
       });
-      if (r.kind === 'guard-stopped') return r.stop;
+      if (r.kind === 'guarded') return r.stop;
       if (r.kind === 'refused') return refusedOf(r);
       const requested: MarkerState = body.on ? 'set' : 'clear';
       return r.after.busy === requested ? { kind: 'applied' }
