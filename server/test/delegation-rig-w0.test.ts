@@ -1203,6 +1203,14 @@ describe('the Kit W3 scenarios (Task 1: M8 the instructions carriers, M9 the Ove
       expect(s.env).toEqual({ CCRC_KIT_W0_LANE_ENV: 'KIT-W3-OVERLORD-LANE-ENV-CANARY' });
     });
 
+    it('the --settings file carries the row\'s plugin keep-off, as the fleet launches it (wave 394 F5)', () => {
+      const row = launchRowOf('overlord').surfaceSettings as { enabledPlugins: Record<string, boolean>; deniedMcpServers: { serverName: string }[] };
+      expect(Object.keys(row.enabledPlugins).length, 'the row names a plugin kept off').toBeGreaterThan(0);
+      expect(row.deniedMcpServers.length, 'the row denies a plugin\'s server').toBeGreaterThan(0);
+      expect(settingsText().enabledPlugins).toEqual(row.enabledPlugins);
+      expect(settingsText().deniedMcpServers).toEqual(row.deniedMcpServers);
+    });
+
     it('keeps wave 4 and 5\'s home canaries once each, plants no CLAUDE.md in the config, and the lane env canary in the --settings file only', () => {
       const s = readKit(KIT_W3_OVERLORD);
       const live = readKit(KIT_W2_LIVE);
@@ -1621,8 +1629,14 @@ describe('the Kit W3 role scenarios and the hand run (Task 6)', () => {
     expect(args.slice(at + p.flags.length)).toEqual(['--mcp-config', '@RIG_ROOT@/kit-w3-door-mcp.json', '--plugin-dir', '@RIG_KIT_CCRC@', '--plugin-dir', '@RIG_HOME@/.ccrc/kit/pkg-a/1.0.0']);
     expect(s.kitLiveSettings).toBeUndefined();
     expect(s.launch.env).toEqual(p.env);
+    // The row's plugin keep-off rides the launch's one --settings file, as the fleet launches it (wave 394 F5).
+    const row = launchRowOf('overlord').surfaceSettings as { enabledPlugins: Record<string, boolean>; deniedMcpServers: { serverName: string }[] };
+    const sf = JSON.parse(filesOf(n).find((x) => x.in === 'root' && x.path === 'kit-w3-overlord-settings.json')?.text as string);
+    expect(Object.keys(row.enabledPlugins).length, 'the row names a plugin kept off').toBeGreaterThan(0);
+    expect(sf.enabledPlugins).toEqual(row.enabledPlugins);
+    expect(sf.deniedMcpServers).toEqual(row.deniedMcpServers);
     expect(s.launch.settings.env).toEqual({ CCRC_KIT_W0_LANE_ENV: KIT_W3_LANE[n] });
-    const door = filesOf(n).find((x) => x.path === 'kit-w3-door-mcp.json');
+    const door =filesOf(n).find((x) => x.path === 'kit-w3-door-mcp.json');
     expect(Object.keys(JSON.parse(door?.text as string).mcpServers)).toEqual(['door']);
     expect(filesOf(n).filter((x) => x.path.toLowerCase().endsWith('claude.md')).map((x) => [x.in, x.path])).toEqual([['root', 'fixhome/.claude/CLAUDE.md']]);
     expect(writesFixtureSettings(filesOf(n))).toEqual([]);

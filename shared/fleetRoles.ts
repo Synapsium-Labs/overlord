@@ -141,11 +141,11 @@ const UNLISTED_BUILT_INS = ['EndConversation'] as const;
  *  plugin's id set to `false` in `--settings` removes a built-in's registration (shown on `cc-plugin-diff@builtin`). The rig
  *  cannot make `easel` itself appear (its fixture is an API-key account), so proof on `easel` is owed to the first signed-in
  *  start. A row renders each id as `enabledPlugins: false` and each server as a `deniedMcpServers` entry. */
-const PLUGINS_OFF: Readonly<Record<string, string>> = { 'cc-plugin-easel@builtin': 'easel' };
+export const PLUGINS_OFF: Readonly<Record<string, string>> = { 'cc-plugin-easel@builtin': 'easel' };
 /** The env switch beside `PLUGINS_OFF` (D-9864): `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS=1` skips plugin tool-server discovery
  *  (measured on 2.1.350 in the capture rig, shown on a `--plugin-dir` plugin), so a plugin this table does not name yet
  *  registers no tool server on a surfaced start either. */
-const SKIP_PLUGIN_MCP_ENV = { CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' } as const;
+export const SKIP_PLUGIN_MCP_ENV = { CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' } as const;
 /** The Overlord's surface (spec §3.6 H1, W0-15 to W0-19, the W0 results' proposals 1, 3 and 5): its doors' tools only,
  *  every other tool denied (the cron tools included, proposal 3), one reader type on `sonnet` with one read tool (C55),
  *  the project source alone, and the staged `ccrc-overlord` skill and the constitution, linked by ccd. */
@@ -187,7 +187,8 @@ export const RESEARCHER_SURFACE: LaunchSurface = {
   skills: [],
   stagedSkills: {},
   memory: 'lib/researcher-constitution.md',
-  // None yet: the research body's start is measured on its own (the task note's follow-up), so its row keeps its digest.
+  // None yet: the research body's start is measured on its own (the task note's follow-up), so this row renders no
+  // `claudeMdExcludes` key. Its digest did change with `pluginsOff` on the next line (D-9864), which every surfaced row carries.
   instructionExcludes: [],
   pluginsOff: PLUGINS_OFF,
   constitutionSha256: '02f0207f3d201ed1675f75aea304973fd401f7f2f57ec15033f6c245a9744f13',

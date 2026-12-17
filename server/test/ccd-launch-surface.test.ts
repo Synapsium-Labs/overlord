@@ -14,6 +14,7 @@ import path from 'node:path';
 import { makeCcdHarness, ghContainedEnv, CCD, type CcdHarness } from './ccdWsHelpers.js';
 import { committedDigest } from './sim/launchProfileSets.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
+import { BROWSER_MCP_SERVERS_DEFAULT } from '../../shared/api.js';
 
 const ID = 'lane-a-project-a';
 const UUID = 'deadbeef-0000-4000-8000-000000000000';
@@ -50,10 +51,10 @@ const seed = (route: readonly (readonly [string, string])[]): void => {
 };
 const OVERLORD: readonly (readonly [string, string])[] = [['profile', 'overlord'], ['profiledigest', DIGEST]];
 /** `_spawn_start` with `mode`; the tmux new-session lines, the status, stderr and the journal. */
-const spawn = (mode: 'new' | 'resume', pre = ''): { lines: string[]; status: number | null; err: string; journal: string[] } => {
+const spawn = (mode: 'new' | 'resume', pre = '', extra: NodeJS.ProcessEnv = {}): { lines: string[]; status: number | null; err: string; journal: string[] } => {
   h.sh(`rm -f "$HOME/ccd-calls" "$HOME/pane-up"`);
   const r = spawnSync('bash', ['-c', 'a_src=$A_SRC a_snip=$A_SNIP; unset A_SRC A_SNIP; source "$a_src"; eval "$a_snip"'], {
-    env: ghContainedEnv(h.home, { ...h.env(), A_SRC: CCD, A_SNIP: `${RESUME_DIES} ${pre} _spawn_start ${ID} ${mode}` }, { systemd: true, tmux: true, net: true }),
+    env: ghContainedEnv(h.home, { ...h.env(extra), A_SRC: CCD, A_SNIP: `${RESUME_DIES} ${pre} _spawn_start ${ID} ${mode}` }, { systemd: true, tmux: true, net: true }),
     cwd: h.home, encoding: 'utf8',
   });
   const log = path.join(h.home, '.cc-sessions', 'swap.log');
@@ -143,6 +144,36 @@ describe('a standing profiledigest renders the overlord surface whole (Review Fo
     expect(l).toContain(` CCRC_LAUNCH_PROFILE=overlord:${d} `);
     expect(l).not.toContain('CLAUDE_CODE_DISABLE_AUTO_MEMORY');
   });
+});
+
+describe('the plugin keep-off survives the browser lane, which writes its own deniedMcpServers (D-9864, wave 394 F1)', () => {
+  // The harness pins the browser default to `on`, so the case above never runs the browser lane's merge. Here the box default is
+  // unset, which reads `off`: ccd merges the two browser servers' denial into the row's one `--settings`, and a composition that
+  // replaced the row's list, or the row's `enabledPlugins`, would drop the keep-off with no other case red.
+  const BOX_OFF = { CCRC_BROWSER_MCP_DEFAULT: '' };
+  const cases: { role: 'overlord' | 'researcher' }[] = [{ role: 'overlord' }, { role: 'researcher' }];
+  for (const { role } of cases) {
+    it(`${role}: with the browser lane off, the one --settings carries the plugin keep-off beside the browser denial, on both lines`, () => {
+      seed([['profile', role], ['profiledigest', committedDigest(role)]]);
+      const row = JSON.parse(fs.readFileSync(PROFILES, 'utf8'))[role] as { surfaceSettings: { enabledPlugins: Record<string, boolean>;
+        deniedMcpServers: { serverName: string }[] } };
+      // Needs to be in the row, or the loop below proves nothing.
+      expect(row.surfaceSettings.enabledPlugins['cc-plugin-easel@builtin']).toBe(false);
+      expect(row.surfaceSettings.deniedMcpServers).toContainEqual({ serverName: 'easel' });
+      const { lines, status } = spawn('resume', '', BOX_OFF);
+      expect(status).toBe(0);
+      expect(lines).toHaveLength(2);
+      expect(h.reg(ID, 'browsermcp'), 'the browser lane composed its denial').toBe('off');
+      for (const l of lines) {
+        const s = settingsOf(l);
+        expect(s.deniedMcpServers, 'the browser servers, denied by the lane').toEqual(expect.arrayContaining(
+          BROWSER_MCP_SERVERS_DEFAULT.split(',').map((serverName) => ({ serverName }))));
+        expect(s.deniedMcpServers, 'the plugin keep-off, from the row').toContainEqual({ serverName: 'easel' });
+        expect(s.enabledPlugins, 'the plugin kept off').toStrictEqual(row.surfaceSettings.enabledPlugins);
+        expect(l).toContain(' CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS=1 ');
+      }
+    });
+  }
 });
 
 describe('each failure refuses the spawn: no pane, one journal line naming its reason, rc 1 (Review Focus 2; review 2135 F8)', () => {
