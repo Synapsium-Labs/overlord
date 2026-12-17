@@ -15,6 +15,7 @@ import { INSTRUMENT, PHOSPHOR, REFINED } from '@overlord/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type DistServer } from './app';
 import { expectStampedTheme } from './stampedTheme';
+import { longTasksFrom, observeLongTasks } from './longTasks';
 import { RUN_COLUMNS } from '../src/ledgers/runsClaimsWords';
 
 const NOW = Date.now();
@@ -197,14 +198,8 @@ for (const width of [1280, 390] as const) {
       const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme: 'light', width }, FIXTURE);
       try {
         await routeTab(ctx);
-        await ctx.addInitScript(() => {
-          const w = window as unknown as { __longTasks: number[] };
-          w.__longTasks = [];
-          try {
-            new PerformanceObserver((list) => { for (const e of list.getEntries()) w.__longTasks.push(e.duration); })
-              .observe({ type: 'longtask', buffered: true });
-          } catch { /* no long-task timing in this build: the array stays empty and the case says so below */ }
-        });
+        // The page's long tasks with their starts (`browser/longTasks.ts`): the boot's are heard too, and set aside by the mark below.
+        await ctx.addInitScript(observeLongTasks);
         await page.goto(`${server!.origin}/programmes/prog-a`);
         await page.locator('[role="tab"][data-tab="runs"]').waitFor({ timeout: 30_000 });
         // Let the screen's reads land (the closed runs' first page is the screen's, read on arrival) before the clock starts.
@@ -224,8 +219,11 @@ for (const width of [1280, 390] as const) {
             el.click();
             if (ok()) done();
           });
-          const w = window as unknown as { __longTasks: number[] };
-          w.__longTasks.length = 0;
+          const w = window as unknown as { __longTasks: { start: number; duration: number }[] };
+          // The mark, then a yield, so the tab's work runs in a task that starts after it: the boot's long tasks, whose reports can
+          // land after this line, start before it and are not this case's.
+          const mark = performance.now();
+          await new Promise((r) => setTimeout(r, 0));
           const rows = (): number => document.querySelectorAll('.prc-fold-body li.prc-row').length;
           const mount = await timed(document.querySelector<HTMLElement>('[role="tab"][data-tab="runs"]')!,
             () => document.querySelectorAll('[data-testid="programme-runs"] > .prc-rows > li.prc-row').length >= 8
@@ -251,17 +249,20 @@ for (const width of [1280, 390] as const) {
             more.push(await timed(button, () => rows() > before));
             await quiet();
           }
-          return { mount, open, more, viewed, drawn: rows(), longTasks: [...w.__longTasks] };
+          return { mount, open, more, viewed, drawn: rows(), mark, tasks: [...w.__longTasks] };
         });
+        const longTasks = longTasksFrom(t.tasks, t.mark);
         // The measured numbers go in the note and the wave-done; the targets are 200 ms, 50 ms and 50 ms, asserted generously.
-        console.log(`runs-claims timing at ${width}px: ${JSON.stringify({ ...t, longTasks: t.longTasks.map(Math.round) })}`);
+        const { tasks, mark, ...shown } = t;
+        console.log(`runs-claims timing at ${width}px: ${JSON.stringify({ ...shown, longTasks: longTasks.map(Math.round),
+          beforeTheMark: tasks.filter((x) => x.start < mark).map((x) => Math.round(x.duration)) })}`);
         expect(t.drawn, 'every closed run drawn by Show more, over four find pages').toBe(188);
         // The stimulus, not the clock: the last press is made with Show more inside the viewport, as a person's press has it.
         expect(t.viewed.at(-1), 'Show more is inside the viewport when the last press is made').toBe(true);
         expect(t.mount, 'the tab mounts to settled').toBeLessThan(1000);
         expect(t.open, 'Finished opens').toBeLessThan(250);
         for (const ms of t.more) expect(ms, 'a Show more draws').toBeLessThan(250);
-        for (const ms of t.longTasks) expect(ms, 'no long task over 200 ms').toBeLessThanOrEqual(200);
+        for (const ms of longTasks) expect(ms, 'no long task over 200 ms').toBeLessThanOrEqual(200);
         expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
       } finally {
         await ctx.close();
