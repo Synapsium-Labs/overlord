@@ -971,7 +971,8 @@ describe("the session header's crumb", () => {
       fireEvent.click(toggle, { detail: 1 });
       expect(toggle, 'a drag ends in a click: no toggle').toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(toggle, { detail: 2 });
-      expect(toggle, 'a double click selects a word: no toggle').toHaveAttribute('aria-expanded', 'false');
+      // The first click of a mouse double click (detail 1) toggles; the second (detail 2) does not, whatever the selection.
+      expect(toggle, 'the second click of a double click: no toggle').toHaveAttribute('aria-expanded', 'false');
       window.getSelection()!.removeAllRanges();
       fireEvent.click(toggle, { detail: 1 });
       expect(toggle, 'a plain click toggles').toHaveAttribute('aria-expanded', 'true');

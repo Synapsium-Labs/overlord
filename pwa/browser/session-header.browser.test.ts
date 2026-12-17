@@ -393,7 +393,7 @@ describe('a status wrapped under the title takes its own taps on a phone (review
 // A LONG PROJECT NAME LEAVES THE TITLE ITS FLOOR (review 4838 G6's F4 half and G10, desktop polish wave 264, D-9876).
 // Instrument's crumb sits inside the heading with the title; it was drawn whole at every width (wave 229), so a long project
 // name took the whole row and left the title 0 px. The crumb is capped against the title's row (`.chat-title-wrap`, a size
-// container): 5rem less the row's width, so the title keeps its floor, `floorOf()` (5rem less the separator and the heading's
+// container): the row's width less 5rem, so the title keeps its floor, `floorOf()` (5rem less the separator and the heading's
 // two gaps), and the crumb gives way below it with an ellipsis. Refined's crumb is outside the heading and is untouched.
 /** The longest project name, in letters, whose crumb is whole at 390 (and at 900) beside `ws-c-a-branch-title` in Instrument
  *  (phosphor), measured by `!textCut` (both checks) at the trigger and one past it, on this build, 2026-12-17: 43 at 390
@@ -427,7 +427,7 @@ const CRUMB_FIXTURE: AppFixture = {
 };
 
 /** The reads, defined once in the page (`window.__crumb`): `cut` is `textCut`'s two checks (the integer one and the Range one
- *  within 0.01 px), `floorOf` the title's derived floor and `capOf` the row less 5rem. */
+ *  within 0.01 px; it mirrors `pwa/src/lib/textCut.ts#textCut`, so change the tolerance in both), `floorOf` the title's derived floor and `capOf` the row less 5rem. */
 async function installReads(page: Page): Promise<void> {
   await page.evaluate(() => {
     const q = (s: string): HTMLElement => document.querySelector<HTMLElement>(s)!;

@@ -29,7 +29,10 @@ touch pointer and at 1280), the accessible name and description read through the
 | G9 | wording | see section 7 | corrected |
 | G11 | unmeasured | see section 8 | open, unmeasured |
 
-## 2. Task 1: the title is a toggle only where it is cut (G2, G3's pin, G12a, G4's case)
+## 2. Task 1: the title is a toggle only where the heading is cut (G2, G3's pin, G12a, G4's case)
+
+Since the final review fix wave (section 11, D-9895) the title is the toggle wherever the heading draws an ellipsis: its own
+box is cut, or Instrument's in-heading crumb is. The Task 1 lines below say "cut" for the title's own box, as built then.
 
 - **Step 0, 440e1c97d5 (measured).** `nameCut` moved from the Docs head to `lib/textCut.ts` as `textCut`, with the integer
   read (`scrollWidth > clientWidth`) folded in; `rowFits` calls it. A move with a rename and a fold, no new test (call 6056
@@ -256,3 +259,39 @@ button. No defect was measured, so no change was planned; the item stays open as
   configuration.
 - **Not run by this task, left to the controller's guards (step 2).** The whole-tree guards (the censuses, the word
   censuses, `anchors`, `citations`, the ring totality tests, `deviation-refs`, the private-name scan) are the controller's.
+
+## 11. Final review fix wave (D-9895)
+
+- **I-1, the finding.** Task 3's crumb ellipsis (D-9876) and Task 1's toggle together left a crumb cut beside an uncut title
+  with no way to be read: the title was a plain span, with no tap and no hover title. On main the crumb was never cut, so
+  this was a regression. The coordinator ruled the cure in call 6140 and issued D-9895.
+- **I-1, the cure (measured).** The title is the toggle wherever the heading draws an ellipsis: the title's own box, or
+  Instrument's in-heading crumb (`.chat-title > .chat-crumb`, absent in Refined). `useTitleCut` reads `textCut` on both
+  and observes both with one `ResizeObserver`, under the same discipline: no read and no observer while open, one read and
+  a fresh observer on close. `titleToggle` is unchanged; its `cut` now means the heading's. The crumb counts because its
+  ellipsis would otherwise have no way to be read. Opening wraps the crumb whole (Task 3's observation, two lines at 390).
+- **I-1, red first (measured).** At FIX_BASE cb91253f4f the new cases failed: unit 2 of 124 in `header.test.tsx` (a cut
+  crumb beside an uncut title gives a button; a crumb that becomes cut on a resize), browser 4 of 134 in
+  `session-header` (the short-title case at 900 in both themes, and the new 390 case with `OVER_SHORT`, a project just over
+  the trigger beside `ws-e`, in both themes). Green after the change: unit 152 of 152 over `header`, `text-cut`,
+  `coordinator-badge` and `shape-census`; browser 284 of 284 over `session-header` and `session-polish`.
+- **Mutants (measured, none committed).** (1) The hook ignores the crumb (reads the title only): unit 2 of 124 red, browser
+  4 of 134 red, the same cases as red first. (2) The crumb is observed but not read after a resize: unit 1 of 124 red
+  (the narrowing case); the browser cases read it at mount, so they stay green by design.
+- **Assertions changed deliberately.** Task 3's first browser case said a whole title is a SPAN; it now says so only
+  where nothing in the heading is cut, and a BUTTON where the Instrument crumb is cut beside a whole title. The short-title
+  case at 900 asserted a span and now asserts the button and the open crumb whole (both checks); at 1280 and in Refined it
+  still asserts a span. The unit stub `stubTitleCut` takes a second argument naming the crumb. Every other uncut-heading
+  case still reads a plain span in both skins (the suites above are green).
+- **M-1.** The `titleClickToggles` comment and the unit message now say the first click of a mouse double click toggles and
+  the second does not, so a double click opens a cut title and selects the word; a fast second tap on Android inside the
+  double-tap interval is ignored. No behaviour change.
+- **M-2.** The test comment now reads "the row's width less 5rem".
+- **M-3.** D-5545's comment block in `chat.css` names `.chat-title > .chat-crumb` as the exception since D-9876.
+- **M-5.** `installReads`'s comment says it mirrors `pwa/src/lib/textCut.ts#textCut`, so the tolerance changes in both.
+- **M-6.** The two long comment lines in `chat.css` are rewrapped.
+- **M-4, a follow-up candidate (not done).** The open title beside a capped crumb is a narrow column at 390, because the
+  heading never wraps its items. Candidate: `flex-wrap: wrap` on the heading while it is open.
+- **Concern (inferred).** The crumb node is looked up when the effect runs (`[el, open]`). A crumb replaced by a different
+  element while the title stays (a rename turning the span into a typed label) is not re-observed until the next
+  title swap or open and close; the title's own observer and the next close read still correct it.

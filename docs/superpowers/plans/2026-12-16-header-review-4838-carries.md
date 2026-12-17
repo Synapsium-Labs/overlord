@@ -2,7 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Close the header items of review 4838 (G2 to G12) that still hold on main: the uncut title stops being a toggle,
+**Goal:** Close the header items of review 4838 (G2 to G12) that still hold on main: the title stops being a toggle
+where the heading is not cut (it is one where the heading is cut: the title, or Instrument's in-heading crumb, D-9895),
 the title's text can be selected, a long project name can no longer squeeze the title to nothing, and the proof gaps get
 cases that can fail.
 
@@ -178,9 +179,11 @@ stays as now.
   with its comment; `rowFits` calls `textCut(here)` in place of its two reads. A move: `docs-desk-head.test.tsx`,
   `browser/docs-compact-head.browser.test.ts` and `browser/docs-drawer-ways-in.browser.test.ts` pass unchanged.
 - Produces: `titleToggle(s: { open: boolean; cut: boolean; focused: boolean }): boolean` in `sessionHeaderView.ts` (L1):
-  `open || cut || focused`.
+  `open || cut || focused`. Where the heading is cut (D-9895): `cut` is true when the title's box is cut or Instrument's
+  in-heading crumb (`.chat-title > .chat-crumb`) is, so a cut crumb beside a whole title still gives the toggle that opens it.
 - Produces: `useTitleCut(el: HTMLElement | null, open: boolean): boolean` in `session/useTitleCut.ts` (L4): `textCut(el)`
-  read in a layout effect when `el` changes and on every callback of one `ResizeObserver` on `el`, the title's own box.
+  read in a layout effect when `el` changes and on every callback of one `ResizeObserver` on `el`, the title's own box
+  (and, since D-9895, the heading's own crumb, read and observed the same way under the same open and close rule).
   That one observer is enough: an uncut title's box is its text's width, so a longer text, or a narrower row, resizes the
   box at the moment it becomes cut, and a cut box resizes when the row widens or the text shortens below it. No heading
   observer and no `MutationObserver` (C8). While `open`, a read is skipped and the last closed reading stands (C9: open,
@@ -535,3 +538,10 @@ run's (claim 11158) and are not edited.
   row, 372 px) and 93 at 1280 (row 698 px). At 900 a 59-character project's crumb (389 px) is therefore cut beside any
   title, the title floor winning as call 6039 ruled (call 6047 point 1); on main the title there is 0 px. The build
   re-measured the four widths on its own tree and they match: 33 at 320, 43 at 390, 44 at 900 and 93 at 1280.
+- **D-9895** — the session title is a toggle wherever the heading is cut, the title or Instrument's in-heading crumb. The
+  final review's I-1 found that a crumb cut beside an uncut title (D-9876's ellipsis) had no way to be read whole: the
+  title was a plain span, so there was no tap and no hover title, a regression against main, where the crumb was never
+  cut. The coordinator ruled the cure in call 6140: `useTitleCut` reads `textCut` on the title and on the heading's own
+  crumb (`.chat-title > .chat-crumb`, absent in Refined) and observes both boxes under the same rule (no read and no
+  observer while open, one read and fresh observers on close), so a cut crumb makes the title the button, and opening it
+  wraps the crumb whole. A title and a crumb that are both whole stay a plain span.

@@ -59,8 +59,9 @@
 /* ONE LINE, CUT (desktop polish wave 229, the console visual polish's round 2, row R2-C): the session's title is one line at
    every width, in both skins, cut with an ellipsis; the whole title is its `title` on hover (`HeaderTitleText`) and its text
    to a screen reader, once. The heading is a row of its parts: Instrument's crumb and separator before the title, the title,
-   and a coordinator's badge after it. Only the title gives way, and the crumb only below the title's floor (the crumb rule below; its
-   earlier whole drawing is D-5545, at the foot); the separator and the badge never shrink, so a coordinator's badge stays on screen right after the cut name. Where the line
+   and a coordinator's badge after it. Only the title gives way, and the crumb only below the title's floor (the crumb rule
+   below; its earlier whole drawing is D-5545, at the foot); the separator and the badge never shrink, so a coordinator's
+   badge stays on screen right after the cut name. Where the line
    is too narrow for the title and the status, the status wraps under the title (`.chat-title-wrap`), as before. */
 .chat-title {
   display: flex;
@@ -172,7 +173,8 @@ button.chat-title-text { cursor: pointer; }
 .chat-coord-part { display: inline-block; max-width: 100%; }
 /* D-5545: THE HEADER IS THE FULL SET. The title wrapped instead of ellipsising
    until desktop polish wave 229, which cuts it to one line (above); Refined's
-   crumb, on a line of its own above the title, still wraps here. The
+   crumb, on a line of its own above the title, still wraps here. Instrument's in-heading crumb is the exception since
+   D-9876: the `.chat-title > .chat-crumb` rule above cuts it with an ellipsis below the title's floor. The
    coordination row is clause boxes in a wrapping flex row with a gap and NO
    separator glyph, so a wrapped line never starts with, or holds, a lone `·`
    (#633's leftover). The details row (`SessionDetails`, in the overview card's

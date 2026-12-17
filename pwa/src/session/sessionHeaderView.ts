@@ -246,7 +246,9 @@ export function titleToggle(s: { open: boolean; cut: boolean; focused: boolean }
 /** Whether a click on the title's toggle button toggles it (review 4838 G5): a drag across the title's text selects it and
  *  ends in a click, and a double click selects a word; neither is a tap. `detail` is the click's count (0 for Enter and
  *  Space, which click with no pointer, so they always toggle); `selectionInTitle` is a non-collapsed selection with an end
- *  inside the button. Pure: the DOM reads are `HeaderTitleText`'s. */
+ *  inside the button. Only the repeat is refused, never the first click: the first click of a mouse double click (detail 1)
+ *  toggles and the second (detail 2) does not, so a double click opens a cut title and selects the word; and a fast second
+ *  tap on Android inside the double-tap interval (detail 2) is ignored. Pure: the DOM reads are `HeaderTitleText`'s. */
 export function titleClickToggles(c: { detail: number; selectionInTitle: boolean }): boolean {
   if (c.detail > 1) return false;
   return !(c.detail >= 1 && c.selectionInTitle);
