@@ -16,7 +16,9 @@ import { api, ApiError } from '../src/lib/api';
 import { navigate } from '../src/lib/router';
 import { resetAcks } from '../src/lib/seen';
 import { setSkin } from '../src/lib/skin';
+import { PANEL_VIEW_KEY } from '../src/ledgers/panelView';
 import { FleetScreen } from '../src/screens/FleetScreen';
+import { useProjectsStore, type ProjectsState } from '../src/stores/projects';
 import { SKIN_SETS } from '../src/skins';
 import { SkinSetProvider } from '../src/skins/frame';
 import { GROUP_MODE_KEY } from '../src/skins/instrument/FleetTable';
@@ -32,9 +34,10 @@ vi.mock('../src/fleet/useHoldView', async (load) => {
   return { useHoldView: (...args: Parameters<typeof real.useHoldView>): void => { holdKeys.push(args[1]); real.useHoldView(...args); } };
 });
 
-// This wave's programmes read, counted alone: `usePrograms`, the hook the fleet screen's read calls, is handed a reader that
-// counts its calls and reads through the api as the default does. Another holder of the same read (the console's projects
-// index, the Runs board) calls the api directly, so it never reaches this count.
+// The programmes read, counted: `usePrograms`, the hook the fleet screen's read calls, is handed a reader that counts its
+// calls and reads through the api as the default does. It counts every caller of the hook on screen that keeps the default
+// reader (the Runs board is one), and so measures this wave's read alone only because the fleet screen mounts no other caller
+// (last fix round, F4). The console's projects index reads the programmes through the api itself, so it never reaches this count.
 const listReads = vi.hoisted((): { calls: number } => ({ calls: 0 }));
 vi.mock('../src/screens/usePrograms', async (load) => {
   const real = await load<typeof import('../src/screens/usePrograms')>();
@@ -166,6 +169,9 @@ describe('the list led by programmes (Refined)', () => {
     const store = newStore();
     store.setState(frames(w));
     renderFleet(<FleetCards selectedId={null} onOpen={noop} />, store);
+    // What this case guards (last fix round, F7): no lead section is drawn, every child is a project card, and the view
+    // hold's key has no lead segment. Both renders sit under no programmes context, so they take the same branch and the
+    // markup equality below cannot go red on its own; it only records that the two read the same.
     expect(document.querySelector('.fleet-lead')).toBeNull();
     const byDefault = list().innerHTML;
     cleanup();
@@ -538,11 +544,48 @@ describe('one programmes read in each skin and mode', () => {
     ['Instrument Status', (w: World) => { mountInstrument(w, 'status'); }],
     ['Instrument project', (w: World) => { mountInstrument(w, 'project'); }],
   ] as const)('%s: one call on mount, never one per programme', async (_name, mount) => {
-    // This wave's reader alone (`listReads`, above): the console's projects index also reads the programmes, through the api.
+    // The hook's default-reader calls (`listReads`, above), which on the fleet screen are this wave's read alone; the console's
+    // projects index also reads the programmes, through the api, uncounted.
     listReads.calls = 0;
     mount(join(billing(false), portApi(), stalled(), orphan(), plainC()));
     await settle();
     expect(listReads.calls).toBe(1);
     cleanup();
+  });
+});
+
+// The read wraps the side panel, never its fallback (last fix round, F1). The panel draws its fallback bare while the console
+// index is pending or failed, and inside its view switch once the index answers: two places in its tree, so the fallback
+// remounts when the index answers. Each case mounts with the index pending, moves it to one state, and counts this wave's
+// read at one. The read put back inside the fallback reads twice on the repositories case.
+describe('one programmes read through every state of the side panel (last fix round, F1)', () => {
+  const index = (products: ProductsState['products']): void => {
+    act(() => useProjectsStore.setState({ products, programmes: { state: 'answered', value: [], at: 1 }, portfolio: { state: 'absent' } }));
+  };
+  const pending = (): void => {
+    useProjectsStore.setState({ products: { state: 'loading' }, programmes: { state: 'loading' }, portfolio: { state: 'loading' } });
+  };
+  const ANSWERED: ProductsState['products'] = { state: 'answered', value: { ok: true, products: [], unassigned: [] }, at: 1 };
+  const pressed = (): string | null =>
+    document.querySelector('.panel-view [aria-pressed="true"]')?.getAttribute('data-panel-view') ?? null;
+  beforeEach(pending);
+  afterEach(pending);
+
+  it.each([
+    ['index pending', null, null, null, true],
+    ['answered, tree view', ANSWERED, null, 'projects', false],
+    ['answered, repositories view', ANSWERED, 'repositories', 'repositories', true],
+    ['failed', { state: 'unmeasured', error: 'down' }, null, null, true],
+  ] as const)('%s: one call', async (_name, to, stored, view, listDrawn) => {
+    if (stored !== null) window.localStorage.setItem(PANEL_VIEW_KEY, stored);
+    listReads.calls = 0;
+    mountRefined(join(billing(false), portApi(), stalled(), orphan(), plainC()));
+    await settle();
+    if (to !== null) index(to as ProductsState['products']);
+    await settle();
+    // The state was reached: the switch shows only once the index answered, and the list is drawn unless the tree is.
+    expect(pressed()).toBe(view);
+    expect(document.querySelector('section.fleet-lead') !== null).toBe(listDrawn);
+    expect(listReads.calls).toBe(1);
   });
 });
