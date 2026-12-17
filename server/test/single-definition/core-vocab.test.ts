@@ -967,7 +967,11 @@ describe('Build 7 nouns', () => {
       // The operator's projects (Projects P1): `productsStore.ts` is the one writer of `products`, `product_repositories` and
       // `programs.product` and their reads, in `programmeLifecycleStore.ts`' idiom: it takes the handle by argument and names it
       // by `import type`; the doors reach it through the port the composition root binds (`productsStoreOver`).
-      'productsStore.ts']);
+      'productsStore.ts',
+      // The tick's batched reads (D-9884): `runBatchStore.ts` holds run hydration's two batch reads (the work-item tally and the
+      // unread-mail count), moved out of `store.ts` in `reviewCapStore.ts`' idiom: it takes the handle by argument and names it
+      // by `import type`, and `CoordStore` keeps the delegates.
+      'runBatchStore.ts']);
     const coordFiles = sources(coordDir);
 
     it('visits the whole directory — a moved directory must turn this red, not disarm it', () => {

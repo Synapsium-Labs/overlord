@@ -652,7 +652,7 @@ describe('plan show carries the work map', () => {
     await put(PLAN);
     const runId = holdT1();
     step(runId, 'dispatched', 'closing', 'done');
-    const failed = vi.spyOn(coord, 'run').mockReturnValue({ ok: false, kind: 'run-unreadable', detail: 'x' } as never);
+    const failed = vi.spyOn(coord, 'runsById').mockImplementation((ids) => new Map(ids.map((id) => [id, { ok: false, kind: 'run-unreadable', detail: 'x' } as const])));
     const res = await read();
     failed.mockRestore();
     expect([res.statusCode, view(res).epics.length, workOf(res)]).toEqual([200, 2, { unreadable: 'run-unreadable' }]);
@@ -810,7 +810,7 @@ describe('plan show carries the work map', () => {
     const runId = holdT1();
     step(runId, 'dispatched', 'closing', 'done');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const failed = vi.spyOn(coord, 'run').mockReturnValue({ ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as never);
+    const failed = vi.spyOn(coord, 'runsById').mockImplementation((ids) => new Map(ids.map((id) => [id, { ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as const])));
     try {
       const res = await read();
       expect([res.statusCode, view(res).epics.length, workOf(res)]).toEqual([200, 2, { unreadable: 'run-unreadable' }]);

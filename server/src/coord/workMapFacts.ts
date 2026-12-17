@@ -21,7 +21,7 @@ import { doneEvidenceVerdict, type DoneEvidenceFacts, type EvidenceVerdict, type
 
 /** The consumer's port: exactly the `CoordStore` members the two bodies read, plus the members of the port `withLastMoves`
  *  itself declares, which `workMapFactsOf` passes the store to. */
-export type WorkMapFactsCoordPort = Pick<CoordStore, 'goalsFor' | 'linkingFor' | 'programmeWorkRuns' | 'itemsFor' | 'readLanding' | 'run'>
+export type WorkMapFactsCoordPort = Pick<CoordStore, 'goalsFor' | 'linkingFor' | 'programmeWorkRuns' | 'itemsFor' | 'readLanding' | 'runsById'>
   & Parameters<typeof withLastMoves>[0];
 
 // ── The view ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -156,12 +156,15 @@ export function workMapFactsOf(
     const storedEvidence = facts.flatMap((d) => (d.evidence === null ? [] : [{ project: d.project, evidence: d.evidence }]));
     const evidence = new Map<string, EvidenceVerdict>();
     const prLinks = new Map<string, TicketDoneFacts['links']>();
+    // Every evidence run in ONE read (D-9884), each answer the one `run(id)` gives: the unattended
+    // lane reads every programme's map each pass, and a `run(id)` per done ticket cost about nine statements a ticket.
+    const evidenceRuns = coord.runsById(facts.flatMap((d) => (d.evidence !== null && d.evidence !== 'malformed' && 'runId' in d.evidence ? [d.evidence.runId] : [])));
     for (const d of facts) {
       if (d.evidence === null) continue;
       let run: DoneEvidenceFacts['run'] = null;
       let landed: DoneEvidenceFacts['landed'] = null;
       if (d.evidence !== 'malformed' && 'runId' in d.evidence) {
-        const r = coord.run(d.evidence.runId);
+        const r = evidenceRuns.get(d.evidence.runId)!;
         if (!r.ok) {
           warn(`ccrc-server: the work map of ${slug} could not read evidence run ${d.evidence.runId} (${r.kind}: ${r.detail})`);
           return { ok: false, unreadable: r.kind };

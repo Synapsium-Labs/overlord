@@ -15,9 +15,13 @@ type SeriesRead = { readonly ok: true; readonly runs: readonly BindingRun[] } | 
  *  reader and the bound-worker reader. */
 export interface BindingReadPort {
   bindingRunsOf(id: string, ids?: 'proven' | 'ordinal'): SeriesRead;
+  /** `bindingRunsOf` for many sessions in one read, every id asked answered (D-9884). */
+  bindingRunsFor(ids: readonly string[]): ReadonlyMap<string, SeriesRead>;
   openRunsForSession(sessionId: string, excludeRunId?: number, incarnation?: Incarnation, role?: 'worker' | 'claimant'): OpenSiblingsResult;
   runsNamingSession(sessionId: string, incarnation?: Incarnation): RunsNamingSessionResult;
   run(id: number): RunReadResult;
+  /** `run` for many ids in one read, every id asked answered (D-9884). */
+  runsById(ids: readonly number[]): ReadonlyMap<number, RunReadResult>;
 }
 
 /** EVERY coordinator that currently has `sessionId` working for it (the id-string rule: a coordinator or a manual workspace
@@ -126,6 +130,20 @@ export interface SessionBindings {
   parent(minter: string | null, incarnation: Incarnation): { parent: string | null; series: SeriesRead };
   card(incarnation: Incarnation): SessionRunRead;
   claimants(incarnation?: Incarnation): string[];
+}
+
+/** `bindingsOver` for many sessions with their series read ONCE (`bindingRunsFor`, D-9884): each session's five answers are
+ *  the ones `bindingsOver(port, id)` gives it, the proven series answered from the one read and every other read the
+ *  port's own. The fleet assembly asks it for every row, where a series read per row scanned `runs` once each. */
+export function bindingsOverMany(
+  port: Pick<BindingReadPort, 'openRunsForSession' | 'bindingRunsOf' | 'bindingRunsFor'>, sessionIds: readonly string[],
+): Map<string, SessionBindings> {
+  const series = port.bindingRunsFor(sessionIds);
+  const batched: Pick<BindingReadPort, 'openRunsForSession' | 'bindingRunsOf'> = {
+    openRunsForSession: port.openRunsForSession.bind(port),
+    bindingRunsOf: (id, ids) => ((ids ?? 'proven') === 'proven' ? series.get(id) : undefined) ?? port.bindingRunsOf(id, ids),
+  };
+  return new Map(sessionIds.map((id) => [id, bindingsOver(batched, id)]));
 }
 
 /** `bindingsOf`'s body over a consumer-declared port, so a port (the archive door's, a test fake) answers through the

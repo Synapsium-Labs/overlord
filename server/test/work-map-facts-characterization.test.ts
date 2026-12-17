@@ -113,7 +113,7 @@ const CASES: Record<string, Case> = {
       ok(await planVerb(x, 'prog-a', '', SMALL), 'put');
       await runOn(x, 1, 'e1-t1', 'dispatched', 'closing', 'done');
     },
-    fail: (x) => { vi.spyOn(x.coord, 'run').mockReturnValue({ ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as never); },
+    fail: (x) => { vi.spyOn(x.coord, 'runsById').mockImplementation((ids) => new Map(ids.map((id) => [id, { ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as const]))); },
   },
   // `{ pr }` evidence read through the landing line: pull request 12 landed (its carrier's auto ticket folds into e1-t2), and
   // pull request 13 is on no line.

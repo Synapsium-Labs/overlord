@@ -44,11 +44,23 @@ export function incarnationOfMark(port: Pick<BindingReadPort, 'run'>, sessionId:
  *  `CoordStore.bindingsOf` answers it; re-exported here for the wire's readers. */
 export { sessionRunRead, type SessionRunRead } from './bindingReads.js';
 
-/** Each of `sessions`' incarnation, read once. A mark is the registry's reading of the session, as the fleet row carries it. */
+/** Each of `sessions`' incarnation, read once. A mark is the registry's reading of the session, as the fleet row carries it.
+ *  Every child's minting run is read in ONE batch (`runsById`), each answer the one `run(id)` gives, so the frame costs the
+ *  same few statements for one child or fifty (D-9884). */
 export function incarnationsOfSessions(
-  port: Pick<BindingReadPort, 'run'>, sessions: readonly { readonly id: string; readonly child: ChildMark }[],
+  port: Pick<BindingReadPort, 'runsById'>, sessions: readonly { readonly id: string; readonly child: ChildMark }[],
 ): ReadonlyMap<string, Incarnation> {
-  return new Map(sessions.map((s) => [s.id, incarnationOfMark(port, s.id, s.child)]));
+  const minting = mintingRunsOf(port, sessions);
+  return new Map(sessions.map((s) => [s.id, incarnationOfMark(minting, s.id, s.child)]));
+}
+
+/** The minting runs of every child in `sessions`, read in one batch, as the `run` port `incarnationOfMark` asks: every id it
+ *  is asked for is a child's mark here, so the batch answers each. Used for one synchronous pass over those sessions. */
+export function mintingRunsOf(
+  port: Pick<BindingReadPort, 'runsById'>, sessions: readonly { readonly child: ChildMark }[],
+): Pick<BindingReadPort, 'run'> {
+  const read = port.runsById(sessions.flatMap((s) => (s.child.kind === 'child' ? [s.child.runId] : [])));
+  return { run: (id) => read.get(id) ?? port.runsById([id]).get(id)! };
 }
 
 /** `RunSummary.childIds` for every run in `runs`: `childrenOf(claimant)`, read once per distinct claimant. `incarnations` is the
@@ -56,21 +68,21 @@ export function incarnationsOfSessions(
  *  children (`[]`). A claimant whose series cannot be read leaves its runs WITHOUT the field (absence permits, never a false
  *  empty list), and `onUnreadable` says which and why. */
 export function withChildIds(
-  port: Pick<BindingReadPort, 'bindingRunsOf'>, runs: readonly RunSummary[], incarnations: ReadonlyMap<string, Incarnation>,
+  port: Pick<BindingReadPort, 'bindingRunsFor'>, runs: readonly RunSummary[], incarnations: ReadonlyMap<string, Incarnation>,
   onUnreadable: (claimant: string, detail: string) => void,
 ): RunSummary[] {
   const incarnationFor = (sessionId: string): Incarnation => incarnations.get(sessionId) ?? unbornIncarnation(sessionId, 'not-a-child');
+  // Every claimant's series in ONE read (D-9884), decided and reported in the runs' order as before.
+  const claimants = [...new Set(runs.flatMap((r) => (r.claimedBy === null ? [] : [r.claimedBy])))];
+  const series = port.bindingRunsFor(claimants);
   const byClaimant = new Map<string, readonly number[] | null>();
-  const childIdsFor = (claimant: string): readonly number[] | null => {
-    if (!byClaimant.has(claimant)) {
-      const series = port.bindingRunsOf(claimant);
-      if (!series.ok) onUnreadable(claimant, series.detail);
-      byClaimant.set(claimant, series.ok ? childrenOf(series.runs, claimant, incarnationFor).map((r) => r.id) : null);
-    }
-    return byClaimant.get(claimant) ?? null;
-  };
+  for (const claimant of claimants) {
+    const read = series.get(claimant)!;
+    if (!read.ok) onUnreadable(claimant, read.detail);
+    byClaimant.set(claimant, read.ok ? childrenOf(read.runs, claimant, incarnationFor).map((r) => r.id) : null);
+  }
   return runs.map((run) => {
-    const childIds = run.claimedBy === null ? [] : childIdsFor(run.claimedBy);
+    const childIds = run.claimedBy === null ? [] : (byClaimant.get(run.claimedBy) ?? null);
     return childIds === null ? run : { ...run, childIds };
   });
 }
