@@ -74,8 +74,10 @@ coordinator's second one), and its Project mode stays by repository.
 - **The read's other holders**: the Runs board and the Programme screen call `usePrograms` themselves, as before. The fleet
   list's read is a third call site of the same hook, not a second mechanism. Main's projects index store
   (`stores/projects.ts`, programme console C1, absorbed at the merge-queue ejection below) is a further holder: it reads
-  `GET /api/programmes` through the api itself, beside its products and portfolio reads, so with the fleet list on screen
-  the console reads it twice per change. Sharing one holder is a follow-up.
+  `GET /api/programmes` through the api itself, beside its products and portfolio reads, so the fleet screen reads it twice
+  per change whichever view the side panel draws: the fleet list's read wraps the panel, so it stays mounted while the panel
+  draws the project tree, which reads nothing of it (last fix round, F2; call 6218 accepts that unused read, the price of
+  one read that survives a switch between the tree and the repository cards). Sharing one holder is a follow-up.
 - **The lead heads inherit the page ink**: a secondary ink for the count and the lone row's project label would need a row
   in the contrast audit; left for a later wave.
 - **Nine existing card cases draw the projects lead.** Where a case is about a project card as such (a bracket never
@@ -139,8 +141,8 @@ average 8 to 27:
 Each mutant was applied with the file tools to one file, the files holding its cases were run, and the file was restored
 and its sha256 checked against the value taken before (the coordinator's mutation runner mutates Python modules, not
 TypeScript). The build round counted 39: 38 in TypeScript (M1 to M31 with the splits below; M24 was never assigned),
-of which 37 were killed and one, M13b, is equivalent, and one in CSS, B1, killed in the browser. The fix round adds its
-own below the table. The case named is the one the runner printed red ("and others" where more went red); "model" is the
+of which 37 were killed and one, M13b, is equivalent, and one in CSS, B1, killed in the browser. Fix round 1 adds M32 and
+M33 and the last fix round M34 and M35, all killed, in the table. The case named is the one the runner printed red ("and others" where more went red); "model" is the
 panel model's suite, "list" the list's, "box" the programme box's.
 
 | Id | File | Mutation | Went red |
@@ -155,8 +157,8 @@ panel model's suite, "list" the list's, "box" the programme box's.
 | M8 | `programmePanel.ts` | the led state read from `fleetBoxes` instead of the panel's needs rule | model `a dead coordinator's asking worker…`, `every asking row shows once under Needs you` |
 | M9 | `programmePanel.ts` | an asking worker counted in a programme and in `needsLone` | list `group order: Needs you, Programmes, then the quiet group`, and others |
 | M10 | `programmePanel.ts` | the footer counts the box's own rows only (far rows drawn after the fold) | model `the footer counts far members`, `the tray folds as a card does` |
-| M11a | `programmeBoxes.ts` | `boxOrder` given an ascending title tie | model `equal programmes keep input order` (after `326f875fe4`) |
-| M11a2 | `programmeBoxes.ts` | `boxOrder` given a descending title tie | model `equal programmes keep input order` (after `326f875fe4`) |
+| M11a | `programmeBoxes.ts` | `boxOrder` given an ascending title tie | model `two boxes with no known move keep card order` (after `326f875fe4`; re-measured in the last fix round, F6: the case this row named before stays green, as its fixture sorts orphans only) |
+| M11a2 | `programmeBoxes.ts` | `boxOrder` given a descending title tie | model `two boxes with no known move keep card order` (after `326f875fe4`; re-measured as M11a) |
 | M11b | `programmeBoxes.ts` | `programmeOrder` reads an unknown move as 0 | model `equal programmes keep input order` |
 | M11c | `programmeBoxes.ts` | `programmeOrder`'s oldest-known-first tie removed | list `the view hold: the key carries the lead segment only when programmes lead, and moves with what they draw`, and others |
 | M11d | `programmePanel.ts` | the panel's sort given a descending title tie | model `equal programmes keep input order` (after `326f875fe4`) |
@@ -185,6 +187,8 @@ panel model's suite, "list" the list's, "box" the programme box's.
 | M31 | `FleetCards.tsx` | a second read mounted inside the programme-led list | list `Refined: one call on mount, never one per programme` |
 | M32 (fix round 1, F1) | `useRollupClock.ts` | the programme boundary dropped from the clock (`null` in its place) | list, both wake cases (a second programme crossing its threshold while its lead keeps moving; a claimant-less orphan crossing its own): `expected [] to deeply equal [ 'docs-sweep' ]` |
 | M33 (fix round 1, F2) | `FleetTable.tsx` | a closed Programmes group draws nothing again | list, both Instrument closed-group cases: `expected [] to deeply equal ['docs-sweep','search-index']` and the open-session case |
+| M34 (last fix round, F3) | `statusGroups.ts` | `statusKept` keeps a box only when the panel's kept set holds it (the code at `fec7dda12a`) | model, the new gone-box case: `expected [] to deeply equal [ 'box:billing' ]`, and the F2 case's empty-kept line: `expected [] to deeply equal [ 'box:search-index' ]` |
+| M35 (last fix round, F1) | `FleetScreen.tsx` | the read put back inside the side panel's fallback (the placement the ejection's merge first had) | list `answered, repositories view: one call`: `expected 2 to be 1`; the pending, tree-view and failed cases stay green, as the fallback mounts once on those paths |
 | B1 | `programmeBox.css` | the coordinator line's wrap removed | browser, at 1280 in both skins: `docs-sweep's coordinator words are drawn whole` (an assertion inside `at 1280: Needs you, Programmes, then the quiet group…` in Refined and `at 1280: Needs you and Programmes hold the four programmes…` in Instrument) |
 
 The first pass left four alive. Three were one gap: the order cases' programmes all carried the fixture's one title, so a
@@ -208,6 +212,27 @@ default does, and the index, which calls the api itself, never reaches that coun
 edit outside the ejection's named path). Mutants, each applied and restored by the file tools with the sha checked: the
 read mounted twice in `FleetScreen.tsx` turns all three cases red (`expected 2 to be 1`); a read per programme drawn
 in `FleetCards` turns the Refined case red (`expected 2 to be 1`; Instrument's modes do not draw that path).
+
+The shape of that per-programme mutant, so its number reproduces (last fix round, F5): the ejection round's mutant was not
+written down, and the review measured a hook call per kicker row on Refined at 2 and a read wrapping each of the fixture's
+four drawn programmes at 5. Re-measured in the last fix round with one written shape: the line
+`usePrograms({ live: [], seen: false });` added as the first line of `ProgrammeRowKicker` (`ProgrammeBox.tsx`, the component
+both skins draw for a programme with no box of its own), and its import. One call per kicker drawn; the fixture draws one
+kicker. Refined and Instrument Status read 2, Instrument project stays green, as it draws no kicker. The side-panel cases
+read 2 when pending, on the tree view (it drew the list while pending) and when failed, and 3 on the repositories view (the
+fallback remounts there). Applied and restored by the file tools, the sha checked.
+
+### The last fix round (review 6181, operator item 1290, call 6218)
+
+Main absorbed first (`8b0d3ec3a0`): the one conflict was the architecture spec's context rows, kept on both sides (main's
+new C2 to C4 rows, this wave's `FleetProgrammesRead.tsx` in C1). F3: a closed Status Programmes fold now keeps every box the
+box model reads stalled, whatever the panel's kept set says. A gone box is ranked by its coordinator's own ask only, so it
+can stall while the panel puts its programme in Needs you for a worker's ask on its card; the panel's ranking is not changed.
+The new gone-box case was red before the fix (M34), and the F2 case's empty-kept line now expects the stalled box. F1: four
+side-panel cases (index pending, answered with the tree view, answered with the repositories view, failed), each mounting
+with the index pending and moving it to its state, each counting the read at one. They are green at `fec7dda12a` too, whose
+placement is right; M35, the old placement, turns the repositories case red. F4 and F7 are comments in the list file, F2,
+F5 and F6 are in this note, and F8 is the PR description.
 
 ## 5. Pictures
 
