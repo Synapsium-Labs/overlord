@@ -159,16 +159,19 @@ Survivors and weak kills, left and named:
 
 ## Departures, by slug
 
-- D-9912, compaction-resumption-own-cursor: compaction start rows keep a cursor of their own (the newest compaction
+The first four carry this run's issued deviation numbers. The numbers are left out of this note because the tree's floor
+guard refuses a reference no plan defines yet; the wave-done mail maps each slug to its number for the ledger fold.
+
+- **compaction-resumption-own-cursor**: compaction start rows keep a cursor of their own (the newest compaction
   resumption row of the session, else the generation's `startReportedAt`), not M2's compaction scope cursor. A compaction
   line whose scope row M2 had already written would otherwise never get its resumption row. The plan asks for both in one
   pass.
-- D-9913, turn-end-keyed-on-turnat: the turn-end row is keyed on (session, programme, turnAt), as the plan's Global
+- **turn-end-keyed-on-turnat**: the turn-end row is keyed on (session, programme, turnAt), as the plan's Global
   constraints say. The spec's text still names `stopAt`. `turnAt` is the one time a turn's start and end lines share,
   and a skewed `stopAt` would make two rows of one turn.
-- D-9914, a1-reporting-reads-to-u6: R3 (the health shares beside R1 and R2), R4's time to a first phase, and the phase
+- **a1-reporting-reads-to-u6**: R3 (the health shares beside R1 and R2), R4's time to a first phase, and the phase
   wakes are reporting reads over records A1 writes. They are U6's, with the report that reads R1 and R2.
-- D-9915, resumption-history-and-gap-words: two answers the spec does not spell. `no-history`: a turn end before the
+- **resumption-history-and-gap-words**: two answers the spec does not spell. `no-history`: a turn end before the
   programme's step history began is unmeasured, never `not-ready`, because a count read from absent history is a silent
   0. The gap row: the lane records the span it did not observe, and a turn across it answers `no-recent-pass` and counts
   nothing, as the spec asks for that span; `lastJudgedAt` is overwritten each pass, so U6 needs the span kept.
