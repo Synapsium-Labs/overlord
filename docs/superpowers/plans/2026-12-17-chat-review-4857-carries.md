@@ -235,3 +235,10 @@ bound and the narrow-pane premise.
   short temp root; from `ui/`: `ccrc test -- npm test`. Record the first full run's word for the wave-done's `suite:` line.
 - [ ] **Step 3:** Commit the note; push once; open the draft PR naming the ticket `visual-polish-r2-chat-review-4857-carries`
   in words.
+
+## Deviations found
+
+- **D-9911** (m3a-cap-value): Task 4's mutant M3a, `calc(100% - 60px)`, capped the tool well below the prose width at 768,
+  so the old check failed as well and the mutant could not tell the two checks apart. It ran as `calc(100% - 20px)`, between
+  the prose width and the stretch less 40px. Only the mutant's value changed: no product or test code moved for it. The task
+  note, `docs/superpowers/programs/desktop-polish/chat-review-4857-carries.md`, holds both runs.
