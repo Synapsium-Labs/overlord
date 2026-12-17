@@ -217,6 +217,15 @@ the scratch clone:
 - **M3b:** the paragraph cut to eight words. 16 red, the four 320 and 390 views among them. Every failure is the premise
   "not vacuous: the paragraph wraps" (1 or 2 lines).
 
+## Found, not fixed
+
+The whole-branch review found that the clock left in an in-place card, the body's, changes nothing on screen. While the call
+runs, its line reads "running…" with no time, and a duration shows only once the result is in, when no clock ticks. So the
+body's once-a-second tick only re-renders the body. It predates this wave, and the ordinary card's body runs the same clock
+beside its row's, which does show the time. Dropping it is a change of its own, outside F6, which asked only that a card drawn in place run no row clock.
+The in-place test's header now says what that tick does. A follow-up would drop the body's clock and pin a running in-place
+card at zero ticks.
+
 ## Departures
 
 - `D-TBD-m3a-cap-value`: the plan's M3a value, `calc(100% - 60px)`, caps the box below the prose width at 768, so the old

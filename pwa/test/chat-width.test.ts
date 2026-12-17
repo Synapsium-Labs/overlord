@@ -152,7 +152,8 @@ describe('the chat\'s rules: the reading edge (wave 228, after D-8059)', () => {
 
   it('an image-only paragraph keeps the column', () => {
     // The renderer marks a paragraph whose only content is images (`isImageOnlyParagraph`, `markdown.tsx`), which the
-    // prose rule would cap at the reading edge. This rule outranks it (one more class in its selector) and comes after it.
+    // prose rule would cap at the reading edge. This rule outranks it (the same three classes, the prose rule's `:is`
+    // counting as one, and one element more) and comes after it.
     const want = norm('.chat-item .msg-assist > p.msg-img-only');
     const top = topLevel(CHAT);
     const at = top.findIndex((r) => r.prelude === want);

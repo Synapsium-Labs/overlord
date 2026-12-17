@@ -1,8 +1,9 @@
 // The in-place tool card (desktop polish wave 268, review 4857 F5 and F6). Drawn in place (`ToolCard`'s `inPlace`), a call
-// draws no row of its own, so it must run no row clock either: a running one ticks once, for its body's "running…" line,
-// and a finished one ticks never. The count is a difference between two renders under fake timers, so a timer some other
-// part of the card owns (motion) is in both counts and cancels out. The stories case reads the stories file as text: the
-// two in-place cards have a story each, the file's way of showing a state.
+// draws no row of its own, so it must run no row clock either: a running one ticks once, the body's own clock (whose
+// "running…" line shows no time, so that tick only re-renders the body), and a finished one ticks never. The count is a
+// difference between two renders under fake timers, so a timer some other part of the card owns (motion) is in both
+// counts and cancels out. The stories case reads the stories file as text: the two in-place cards have a story each, the
+// file's way of showing a state.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
