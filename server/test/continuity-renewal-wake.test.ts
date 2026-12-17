@@ -269,7 +269,7 @@ interface RigOpts {
 }
 
 const readyListBound = (world: World, names: readonly string[]) => (_session: string, program: string, now: number) =>
-  readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), paused: names.includes('coordinator-paused') }, program, now);
+  readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause: names.includes('coordinator-paused') ? 'set' : 'clear' }, program, now);
 
 async function rig(o: RigOpts = {}): Promise<Rig> {
   const world = await World.create();
@@ -440,7 +440,7 @@ function addReadyTicket(r: Rig, key: string): number {
   return id;
 }
 const readyKeys = (r: Rig): string[] => {
-  const l = readyListFor(r.s as never, { plan: r.world.plan, verdicts: verdictsReadOf(undefined), paused: false }, PROG, r.wall());
+  const l = readyListFor(r.s as never, { plan: r.world.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, PROG, r.wall());
   if (l.kind !== 'read') throw new Error(`fixture: the ready list reads ${l.kind}`);
   return l.ready.map((x) => x.ticketKey);
 };

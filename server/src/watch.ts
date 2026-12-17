@@ -6586,7 +6586,7 @@ export class FleetWatcher {
       this.generationsProc ??= this.deps.time.entropy.uuid();
       // M2-3: the stall lane's ready-list read (`readyListFor`), at the lane's time, for the start scope record and the wakes.
       const readyListOf = names === undefined ? undefined : (_s: string, program: string, now: number) => readyListFor(coord,
-        { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), paused: names.includes(COORDINATOR_PAUSE_MARKER) }, program, now);
+        { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), pause: names.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear' }, program, now);
       const pass = generationsPass({ coord, clock: this.deps.time.clock, entropy: this.deps.time.entropy, proc: this.generationsProc,
         log: (line) => console.warn(line), retried: this.generationsRetried, emptyTries: this.generationsEmptyTries,
         renewalRefusals: this.generationsRenewalRefusals, readyListOf, latch: w1.latch,

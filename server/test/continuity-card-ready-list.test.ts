@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderCard, snapshotFactsJson, snapshotFactsOf } from '../src/continuity/card.js';
 import { CARD_REGISTRY_UNREAD } from '../src/continuity/card.js';
-import { gatherCardFacts, type CardFactsDeps, type CardReadyReader } from '../src/continuity/cardFacts.js';
+import { gatherCardFacts, type CardFactsDeps } from '../src/continuity/cardFacts.js';
 import {
   NEXT_STEPS_CAP_BYTES, cardReadyListOf, type CardFacts, type CardNextSteps, type CardNote, type CardReadyProgramme, type CardReadyStep, type CardSection, type Fact,
 } from '../../shared/continuity-card.js';
@@ -334,12 +334,12 @@ const deps = (world: World, over: Partial<CardFactsDeps> = {}): CardFactsDeps =>
   incarnation: async (): Promise<ChildReclaimGeneration> => ({ kind: 'value', v: INC }), declaredIntent: () => true, ...over,
 });
 /** The closure `server.ts` binds: `readyListFor` over the world's real plan store, at the asked time. */
-const listsOf = (world: World, pause: CardReadyReader['pause'] = 'clear'): NonNullable<CardFactsDeps['readyLists']> => async (now) => ({
-  pause, listOf: (program: string, paused: boolean): ReadyList => readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), paused }, program, now),
+const listsOf = (world: World, pause: 'set' | 'clear' | 'unread' = 'clear'): NonNullable<CardFactsDeps['readyLists']> => async (now) => ({
+  listOf: (program: string): ReadyList => readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause }, program, now),
 });
 /** A reader that answers `list` whatever it is asked, for the cases that stub the reader's answer. */
-const answering = (list: (program: string, paused: boolean) => ReadyList, pause: CardReadyReader['pause'] = 'clear'): NonNullable<CardFactsDeps['readyLists']> =>
-  async () => ({ pause, listOf: list });
+const answering = (list: (program: string) => ReadyList): NonNullable<CardFactsDeps['readyLists']> =>
+  async () => ({ listOf: list });
 const gather = (world: World, over: Partial<CardFactsDeps> = {}, id = ME) => gatherCardFacts(deps(world, over), id, T0);
 const readyOf = (f: CardFacts): readonly CardReadyProgramme[] => {
   const r = f.readyList;
@@ -372,7 +372,7 @@ describe('gatherCardFacts: the ready list is exactly readyStepsOf\'s answer', ()
     world.openRun({ ticket: 'tb', wave: 1, worker: WORKER, dispatchedAt: T0 - 2 * H, state: 'working', tipRow: true });
     openEpisode(world, 'ta', 'moving');
     openEpisode(world, 'tc', null);
-    const expected = readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), paused: false }, PROG, T0);
+    const expected = readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, PROG, T0);
     if (expected.kind !== 'read') throw new Error('fixture');
     expect(expected.ready.map((s) => s.ticketKey)).toEqual(['ta', 'tc']);
     const g = await gather(world, { readyLists: listsOf(world) });
@@ -425,14 +425,29 @@ describe('gatherCardFacts: the ready list is exactly readyStepsOf\'s answer', ()
     const world = await worldWith();
     // RAW SQL: the plan's end record, as the plan-end door writes it (the lifecycle state stays active, so the programme is bound).
     world.coord.db.prepare("UPDATE programs SET planEnd = 'done', planEndWhy = NULL, planEndAt = ? WHERE slug = ?").run(T0 - H, PROG);
-    const asked: boolean[] = [];
-    const reader = await listsOf(world, 'unread')(T0);
-    const g = await gather(world, { readyLists: async () => reader === null ? null : { pause: 'unread', listOf: (p, paused) => { asked.push(paused); return reader.listOf(p, paused); } } });
+    const g = await gather(world, { readyLists: listsOf(world, 'unread') });
     expect(readyOf(g.facts)).toEqual([{ programme: PROG, list: { kind: 'held', hold: 'plan-ended' } }]);
-    expect(asked).toEqual([false]);   // asked as if clear, never as if set (a set marker would answer `paused` first)
     // A clear marker reads the same hold; a set one reads `paused`, as `readyStepsOf` orders them.
     expect(readyOf((await gather(world, { readyLists: listsOf(world, 'clear') })).facts)[0]!.list).toEqual({ kind: 'held', hold: 'plan-ended' });
     expect(readyOf((await gather(world, { readyLists: listsOf(world, 'set') })).facts)[0]!.list).toEqual({ kind: 'held', hold: 'paused' });
+  });
+
+  // R1's `card-pause-unread-word`: `readyListFor` takes the pause's three words itself, so `readyStepsOf` answers an unread
+  // marker (a definite hold first, else `unmeasured: pause-unread`) and no caller re-implements that order.
+  it('readyListFor under an unread pause: a programme that is not held reads unmeasured pause-unread, never a list', async () => {
+    const world = await worldWith();
+    const reads = { plan: world.plan, verdicts: verdictsReadOf(undefined) };
+    expect(readyListFor(world.coord as never, { ...reads, pause: 'unread' }, PROG, T0)).toEqual({ kind: 'unmeasured', why: 'pause-unread' });
+    // The same programme under a clear marker lists its steps, and under a set one is held `paused`.
+    expect(readyListFor(world.coord as never, { ...reads, pause: 'clear' }, PROG, T0).kind).toBe('read');
+    expect(readyListFor(world.coord as never, { ...reads, pause: 'set' }, PROG, T0)).toEqual({ kind: 'held', hold: 'paused' });
+  });
+
+  it('readyListFor under an unread pause keeps a definite hold: a plan-ended programme reads held plan-ended', async () => {
+    const world = await worldWith();
+    world.coord.db.prepare("UPDATE programs SET planEnd = 'done', planEndWhy = NULL, planEndAt = ? WHERE slug = ?").run(T0 - H, PROG);
+    const reads = { plan: world.plan, verdicts: verdictsReadOf(undefined) };
+    expect(readyListFor(world.coord as never, { ...reads, pause: 'unread' }, PROG, T0)).toEqual({ kind: 'held', hold: 'plan-ended' });
   });
 
   it('a throw anywhere makes the whole fact unmeasured, naming what, never an empty list', async () => {
@@ -691,7 +706,7 @@ describe('the lead rule is scoped by the start scope the mint stored (spec §10.
     expect(world.coord.openUnattendedOf(PROG)).toEqual([]);
     dispatch(world, 'ta', 1);
     // `ta` has left the ready list: a scope rebuilt from the list now would not name it.
-    const now = readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), paused: false }, PROG, T0);
+    const now = readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, PROG, T0);
     if (now.kind !== 'read') throw new Error('fixture');
     expect(now.ready.map((s) => s.ticketKey)).toEqual(['tb', 'tc']);
     expect(leadOf((await gather(world, { readyLists: listsOf(world) })).facts).moved).toMatchObject({ by: 'move' });
@@ -886,7 +901,7 @@ async function renewalRig() {
   const host = new FakeHost({ s, land: () => land('startup', uuids.shift()!) });
   const retried = new Set<number>(); const empties: EmptyTries = new Map();
   const deps = { coord: s, clock: { wall, mono: wall }, entropy: fakeTime().ports.entropy, proc: 'p1', log: () => undefined, retried, emptyTries: empties,
-    readyListOf: (_s: string, program: string, now: number) => readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), paused: false }, program, now) } as unknown as GenerationsDeps;
+    readyListOf: (_s: string, program: string, now: number) => readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, program, now) } as unknown as GenerationsDeps;
   const liveRows = (): GenRow[] => { const r = s.liveGenerations(); if (!r.ok) throw new Error(r.detail); return r.rows; };
   const pass = (readings: (g: GenRow) => GenReadings | undefined = () => undefined) => {
     const m = new Map<number, GenReadings>();
