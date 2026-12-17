@@ -214,7 +214,7 @@ import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
-import { classifyAddFailure, planCreate, planCreateProduct, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
+import { classifyAddFailure, planCreate, planCreateProduct, productArgvOf, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
 import type { LinkingMode } from '../../shared/linking.js';
 import { classifyProjectAddFailure, planProjectAdd } from './projectAdd.js';
 import type { ProjectAddAnswer } from '../../shared/projectAdd.js';
@@ -3996,6 +3996,11 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     if (productPlan.kind === 'refuse') return refuseRoute(reply, productPlan.refusal.error, productPlan.refusal.extra);
     const product = productPlan.kind === 'product' ? productPlan.product : null;
     if (product !== null && (deps.coord === undefined || !productsStoreOver(deps.coord.db).exists(product))) return refuseRoute(reply, 'unknown-product');
+    // D-9887: a project is named only for one of its own repositories; `productArgvOf` decides, before any ccd run.
+    if (product !== null && deps.coord !== undefined
+      && productArgvOf({ product, repositories: deps.coord.productRepositoriesOf(product) }, project, true).omitted === 'repository-not-in-product') {
+      return refuseRoute(reply, 'repository-not-in-product');
+    }
     // NAMED WORKSPACES (S5): what to do with `name`/`wrapper` is `planCreate`'s (L1, `workspaceCreate.ts`), decided
     // before any argv exists; this handler only acts on it. `plain` is today's create, below, untouched.
     const plan = planCreate(project, body, {

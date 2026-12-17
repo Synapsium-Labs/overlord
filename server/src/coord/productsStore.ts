@@ -244,6 +244,13 @@ export function productOfProgramme(db: DatabaseSync, slug: string): number | nul
   return row === undefined ? null : Number(row.id);
 }
 
+/** A project's repositories, sorted; none for an id the store does not hold (D-9887). */
+export function productRepositoriesOf(db: DatabaseSync, id: number): string[] {
+  const rows = db.prepare('SELECT repository FROM product_repositories WHERE product = ? ORDER BY repository').all(id) as unknown as
+    { repository: string }[];
+  return rows.map((r) => r.repository);
+}
+
 /** The operator's Assign: the programme belongs to this project from now on (whatever it belonged to before). */
 export function assignProgramme(db: DatabaseSync, slug: string, product: number): ProgrammeAssign {
   return tx(db, (): ProgrammeAssign => {
