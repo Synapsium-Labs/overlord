@@ -285,4 +285,12 @@ Commit: `docs(desktop-polish): wave 269's task note, the History timeline carrie
 
 ## Deviations found
 
-None yet. A departure is written in the task note as `D-TBD-<short-slug>` with its reason; the coordinator allocates.
+Both numbers were issued by the allocator for this wave's run. The task note holds the full account of each.
+
+- **D-9916** (fade-edge-bound): Task 2's edge bound (every device pixel in the 2 px under the clip top within 12 of the
+  sheet's ground) cannot pass with the plan's own 12 px linear mask, whose first 2 px pass up to a sixth of the ink. The
+  CSS is as planned; the case compares each device row's faded peak with the same pixels unfaded (mask forced off),
+  within the mask's alpha share plus 12, and a separate assertion pins the 12 px stop.
+- **D-9917** (mark-fill-not-background): Task 1's fill, `background: currentColor` (and `CanvasText` in forced colours),
+  turned the contrast gate red and dropped main's 12 measured mark rows. The fill is an inset box-shadow layer with the
+  border at 0, and in forced colours, where shadows are dropped, a 4 px border closes the disc.
