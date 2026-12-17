@@ -391,11 +391,43 @@ describe('project membership (the sibling file)', () => {
     ['a project id off the grammar', [...HEAD, 'product 07', 'end']],
     ['a repository off the grammar', [...HEAD, 'product 7', 'repo 7 ../repo-a', 'end']],
     ['a repository of `-`', [...HEAD, 'product 7', 'repo 7 -', 'end']],
+    // Every line of this one is on the grammar and `end` is there once: only the check that `end` is the last line refuses it,
+    // and read whole it would name project 7 without `repo-a`, which the reader answers as not-member.
+    ['an end line that is not the last line', [...HEAD, 'product 7', 'end', 'repo 7 repo-c']],
   ] as const)('a malformed file (%s) is unmeasured', (_n, lines) => {
     plantProducts({ 7: 'repo-b' }, { members: false });
     plantRepos([...lines]);
     expect(side()).toBe('named pool-a|rc=0');
     expect(errLines()).toEqual([MEMBER_NOTE('is in a malformed project membership file')]);
+  });
+
+  // The reader's bound: it reads at most 65536 bytes and takes a file that fills them for malformed, the line the writer
+  // draws too (`ccd-pool-sync` refuses a document of 65536 bytes or more). A whole, well-formed file of exactly 65535 bytes is
+  // read and answered, and one of exactly 65536 is unmeasured. Project 7 never holds `repo-a` in either, so a file read whole
+  // answers not-member, which places by the repository's own tag, and one refused answers by the project's pool, with a note.
+  /** A well-formed membership file of exactly `size` bytes, as the lines `plantRepos` writes: the header, project 7, repo
+   *  lines for it at the grammar's longest name (the last one shorter, to land on the size), then `end`. */
+  const reposOfSize = (size: number): string[] => {
+    const prefix = 'repo 7 ';
+    const head = [...HEAD, 'product 7'];
+    const room = size - Buffer.byteLength(`${[...head, 'end'].join('\n')}\n`, 'utf8');
+    const perLine = prefix.length + 128 + 1;
+    const full = Math.floor(room / perLine);
+    const last = room - full * perLine;
+    const name = (n: number, len: number): string => `n${String(n).padStart(4, '0')}`.padEnd(len, 'x');
+    const lines = Array.from({ length: full }, (_v, n) => `${prefix}${name(n, 128)}`);
+    if (last > 0) lines.push(`${prefix}${name(full, last - prefix.length - 1)}`);
+    return [...head, ...lines, 'end'];
+  };
+  it.each([
+    ['of 65535 bytes is read whole: project 7 does not hold the repository', 65535, 'named pool-b', [NOTE('does not hold repository repo-a')]],
+    ['of 65536 bytes fills the read: unmeasured', 65536, 'named pool-a', [MEMBER_NOTE('is in a malformed project membership file')]],
+  ] as const)('(bound) a well-formed membership file %s', (_n, size, word, notes) => {
+    plantProducts({ 7: 'repo-b' }, { members: false });
+    plantRepos(reposOfSize(size));
+    expect(fs.statSync(FILE()).size, 'the premise: the file is exactly this long').toBe(size);
+    expect(side()).toBe(`${word}|rc=0`);
+    expect(errLines()).toEqual(notes);
   });
 
   it('(6) two reads of an unmeasured session write one note; a different reason is logged once more', () => {
