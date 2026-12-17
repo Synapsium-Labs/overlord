@@ -291,3 +291,7 @@ moves it by the normal gated auto-pool swap, which the swap log records.
   (through `productArgvOf`) and the console create (through its `409 repository-not-in-product`); the one other writer is
   the operator's own `ccd ws-add --product` by hand, whose project choice is theirs. Sessions minted before this build are
   the exception, and they are corrected once the sibling arrives.
+- **D-9889** — the sibling's one reader, `_product_repos_member`, grows `ccd/lib/pool-set.sh` past the growth limit
+  (+43 net code lines against the merge-base, and the ccd program row +43), a waiver entry
+  (`server/test/growth-waivers/D-9889-ccd-lib-pool-set-sh.json`). It sits beside `_product_pool_source`, its pairing
+  partner, in the library that owns the project arm, and is not moved to a new file.
