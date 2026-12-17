@@ -1290,6 +1290,10 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
         expect(b.b, 'inside the header, bottom').toBeLessThanOrEqual(m.head.b + 0.01);
         expect(m.next, "the badge is the heading's item right after the name").toBe(true);
         expect(b.l, "the badge's left edge is at or after the name's left").toBeGreaterThanOrEqual(m.name.l);
+        // The name's box is the open title's block; the badge sits beside it, after its right edge, on its first line.
+        expect(b.l, "the badge is after the name's box").toBeGreaterThanOrEqual(m.name.r - 0.01);
+        expect(b.t, "the badge sits within the name's box, below its top").toBeGreaterThanOrEqual(m.name.t);
+        expect(b.b, "the badge sits within the name's box, above its bottom").toBeLessThanOrEqual(m.name.b);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
