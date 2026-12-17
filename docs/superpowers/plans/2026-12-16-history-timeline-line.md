@@ -241,7 +241,8 @@ Expected, from the measurement:
 - (d) FAILS at 390 at scale 1, in both skins, and at scale 1.5 in Instrument.
 - The pressed case FAILS in both skins: the pressed ground covers the line, and a pressed gap draws no dashes.
 - The first case FAILS on `.htl::before`.
-- The mark case (B1) and the focus case (B2, B3) PASS on main. Their red is their mutants', in Task 3.
+- The mark case (B1) and the focus case (B2, B3) PASS on main. Their red is their mutants', in Task 3. (Measured
+  otherwise for the focus case: it is red on main, D-9892.)
 
 Record each failure line, by view, for the task note. Refined at 1.5x has no seam on main, so that view is red only
 through (a) and (b). The note records that as D-9872 (S5): (d) is pinned red-first at 1x in
@@ -415,7 +416,7 @@ wave-done fingerprint after the PR's fast run on the exact tip.
 
 ## Deviations found
 
-Numbers D-9871 and D-9872 were issued to this wave by the coordinator.
+Numbers D-9871 and D-9872 were issued to this wave by the coordinator, and D-9892 in review fix round 1.
 
 - **D-9871** (`line-drawn-once`): wave 230's first case asserted that every event row draws its own stretch of the
   line. That assertion was the defect's mechanism, so it is replaced by "no event row draws a stretch of the line of
@@ -423,3 +424,8 @@ Numbers D-9871 and D-9872 were issued to this wave by the coordinator.
 - **D-9872** (`refined-1p5x-no-seam`): Refined at 1.5x measured no row-to-row seam on main, so (d) has no red first in
   that view. Breaks (a) and (b) and the coverage count hold that view red; (d) is red first at 1x in both skins and at
   1.5x in Instrument.
+- **D-9892** (`focus-red-on-main`): the plan predicted the focus case (B2, B3) passes on main and gets its red only from
+  its mutant. Measured, it is red on main in all six line views (`expected 'line' to be 'ring'` at the bottom stroke):
+  the next row's own `::before` stretch is positioned and later in tree order than the focused control, so it paints
+  over the ring's outer band. The cure's `.htl .htl-head:focus-visible { z-index: 3; }` holds the ring whole, and M46
+  guards that rule.
