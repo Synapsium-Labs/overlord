@@ -19,16 +19,33 @@ Four proof gaps are closed (F16a, F17, F22, F25). The wording items are fixed: F
 rest. F18 and F19 no longer reproduce, and the corrections are recorded below. No new token, theme value, font, package
 or drawn text.
 
+## Fix round 1 (review of 76b2b1398c)
+
+- **F1, fixed:** a reopened sheet no longer fades its timeline while the history is read again. The tab stays mounted
+  while the sheet is closed, so the scrolled mark outlived its scroller. It is now read from each scroller as it
+  mounts. A jsdom reopen case, red at 76b2b1398c, and M75 pin it.
+- **F2, accepted with the text corrected:** D-9916 now says what the edge read catches and that the stop assertion
+  carries the length. The mask's other longhands are a recorded proof gap.
+- **F3, fixed:** the browser file's header names two disagreements (a done row and a refused one), and the mark a disc
+  ringed in its row's ground.
+- **F4, fixed:** the first case reads the mark's fill colour and spread from its inset layer, so it guards the disc's
+  fill and tone again (M58 reds it).
+- **F5, fixed:** D-9917 says the mark is an 8 px disc in forced colours, departing from the 7 px constraint, and why.
+- **F6, recorded:** M66's form is a deviation of its own, D-9918.
+- **F7, fixed:** the visibility read's comment names F25.
+- **F8, fixed:** the F20 red-first line quotes each case's own message.
+- **F9 and F10, recorded** under Limits.
+
 ## What changed
 
 | File | Change |
 |---|---|
 | `pwa/src/session/history-timeline.css` | The mark: filled by an inset box-shadow layer, with its ring in `--htl-ring`. `--htl-ring` is the sheet's ground on `.htl`, the hover ground on a hovered control and the pressed ground on a pressed one. In forced colours a Canvas outline and a 4 px border keep the disc filled and apart from its dot. The scroller: `scroll-padding` is 16 px at the top (the fade plus the focus ring's reach) and 4 px on the other sides. It also has an alpha-only top mask while `data-scrolled='true'`, none in forced colours. Header comments say "disc", not "notch". |
-| `pwa/src/session/HistoryTab.tsx` | One boolean of presentational state: the scroller carries `data-scrolled="true"` while its `scrollTop > 0`. It is set after the opening scroll and kept by `onScroll`. The at-rest screen-reader span reads `HISTORY_WORDS.saidDisagrees`. |
+| `pwa/src/session/HistoryTab.tsx` | One boolean of presentational state: the scroller carries `data-scrolled="true"` while its `scrollTop > 0`. It is read from each scroller as it mounts (fix round 1, F1), set after the opening scroll and kept by `onScroll`. The at-rest screen-reader span reads `HISTORY_WORDS.saidDisagrees`. |
 | `pwa/src/session/journalWords.ts` | `HISTORY_WORDS.saidDisagrees: 'observed and declared disagree'`. The opened chip keeps `CORROBORATION_WORD.disagrees` ('disagrees'). |
-| `pwa/test/history-tab.test.tsx` | New case: opening scrolls the timeline, and only it, to its end, and marks it scrolled until it is back at the top (F17). The spoken word at rest and the chip's word. The exact-time case calls `exactWhen` (F16b). |
+| `pwa/test/history-tab.test.tsx` | New case: opening scrolls the timeline, and only it, to its end, and marks it scrolled until it is back at the top (F17). New case: reopened, the timeline does not fade while its history is read again (fix round 1, F1). The spoken word at rest and the chip's word. The exact-time case calls `exactWhen` (F16b). |
 | `pwa/test/journal-words.test.ts` | Pins `saidDisagrees` beside `CORROBORATION_WORD.disagrees`. |
-| `pwa/browser/history-timeline.browser.test.ts` | The mark case (six views). The fade case (four views). The scroll case reads all four scroll-padding sides, the foot's padding and the ring's reach. `lineColumn` skips the faded band. `tone()` asserts the token is defined (F16a). The fitting case asserts the title in view and no fade (F25). Header and case comments are fixed (F24). |
+| `pwa/browser/history-timeline.browser.test.ts` | The mark case (six views). The fade case (four views). The scroll case reads all four scroll-padding sides, the foot's padding and the ring's reach. `lineColumn` skips the faded band. `tone()` asserts the token is defined (F16a). The fitting case asserts the title in view and no fade (F25). The first case reads the mark's fill colour and spread from its inset layer (fix round 1, F4). Header and case comments are fixed (F24; the file header in fix round 1, F3). |
 
 ## Measured, before and after
 
@@ -65,7 +82,12 @@ or drawn text.
 - **Scroll case:** red in all four views on `a row brought in at the top is clear of the fade and its ring: expected 4 to be >= 16`.
 - **jsdom:** the new case was red on `a timeline scrolled off its top says so: expected null to be 'true'`. The write
   assertion passed on main, as planned: F17 is a gap, not a defect.
-- **F20:** both spoken-word cases were red: `expected 'disagrees' to be 'observed and declared disagree'`.
+- **F20:** both spoken-word cases were red, each with its own message. The history-tab case read
+  `expected 'disagrees' to be 'observed and declared disagree'`. The journal-words case read
+  `expected undefined to be 'observed and declared disagree'`, because main has no such entry (corrected in fix round 1,
+  F8, as the review measured it).
+- **F1 (fix round 1):** the reopen case was red at 76b2b1398c on
+  `reopened at its top, it does not fade: expected true to be false`.
 
 ## Mutants
 
@@ -75,7 +97,7 @@ D-numbers.
 
 | Mutant | Replacement | Killed by |
 |---|---|---|
-| M58 | the mark's fill removed | `the mark is a solid disc (no hole at its centre)`, six views (re-run on the final inset fill: six views) |
+| M58 | the mark's fill removed | `the mark is a solid disc (no hole at its centre)`, six views (re-run on the final inset fill: six views). Fix round 1: the inset layer removed also reds the first case, `the mark is filled in the attention tone`, four views |
 | M59 | `--htl-ring: var(--bg-hover)` removed | `the mark's ring takes the hovered row's ground`, 1280 views |
 | M60 | `--htl-ring: var(--bg-pressed)` removed | `the mark's ring takes the pressed row's ground`, six views |
 | M61 | the mark's forced-colours rule removed | `in forced colours the mark stays apart from its dot` and `… is drawn`, six views (re-proven on the final rule: its outline alone, and its border alone, each red in six views) |
@@ -83,7 +105,7 @@ D-numbers.
 | M63 | the fade rule without `[data-scrolled='true']` | `at its top the timeline does not fade`, four views |
 | M64 | `onScroll` removed | jsdom: `back at its top it does not` |
 | M65 | the layout effect's scrolled read removed | jsdom: `a timeline scrolled off its top says so` |
-| M66 | a second write `el.scrollTop = 0` after the opening scroll | jsdom: `only the timeline is scrolled, once, to its end` |
+| M66 | a second write `el.scrollTop = 0` after the opening scroll (not the plan's form, D-9918) | jsdom: `only the timeline is scrolled, once, to its end`. The plan's form, the write to the end replaced by a write of 0, measured in fix round 1: killed by the same assertion |
 | M67 | `scroll-padding: var(--sp-1)` (main's value) | `a row brought in at the top is clear of the fade and its ring`, four views |
 | M68 | scroll padding bottom 0 | `the timeline keeps a focus ring of room on every side …`, four views |
 | M69 | scroller padding bottom 0 | `the timeline's foot keeps a ring's room`, four views |
@@ -92,8 +114,10 @@ D-numbers.
 | M72 | `saidDisagrees` back to 'disagrees' | jsdom and journal-words spoken word |
 | M73 | the forced-colours `mask-image: none` removed | `in forced colours the timeline's edge does not fade`, four views |
 | M74 | the fade's opaque stop 8 px instead of 12 | `the fade runs 12px of the edge`, three views; the edge read first in the fourth |
+| M75 | the mark not read from a scroller as it mounts (fix round 1) | jsdom: `reopened at its top, it does not fade` |
 
-17 of 17 killed, none survived.
+18 of 18 killed, none survived. M75 and the fix-round re-runs of M58 and M66 were made in the work tree, one replacement
+at a time through the edit tool, and each was restored from the commit.
 
 ## Gates at the tip
 
@@ -140,6 +164,14 @@ taken away.
 - The scrolled marker follows a scroll event, so the fade appears on the frame after a scroll starts.
 - In forced colours the mark is an 8 px disc (a 4 px border closes it there), 1 px wider than at rest.
 - The fade-length assertion reads Chrome's serialisation of the computed mask. A change in that string fails loudly.
+- The fade's length rests on that string alone: the mask's size, position, origin, repeat and composite are a proof
+  gap no assertion reads (see D-9916). A shifted fade is caught by the pixels.
+- Latent (F9): the fade case's unmasked picture clips by the image's width in device pixels as if it were CSS pixels.
+  At a device scale above 1 the clip would be too wide and the two pictures' strides would differ. The case runs the
+  four 1x views only, so it never trips.
+- Measured, not asserted (F10): the review ran the mark case under a forced-colours palette with a dark and with a light
+  colour scheme. The mark stayed apart from its dot in 6 of 6 views under each. The branch asserts the default emulated
+  palette only.
 
 ## Deviations found
 
@@ -150,7 +182,12 @@ taken away.
     (mask forced off), within the mask's alpha share plus 12. It requires real ink there (above 36).
   - A per-pixel form flaked under load, because anti-aliasing falls on different pixels with and without a mask, so the
     case compares row peaks.
-  - It is red with the fade absent (M62) or shortened (M74). A separate assertion pins the 12 px stop.
+  - What the edge read catches, as the review measured it (fix round 1, F2): an absent fade (M62), a fade whose opaque
+    stop is up to about 6 px, and a fade shifted down by `mask-position`. It does not prove the 12 px length: with the
+    stop at 8 px (M74) it caught one view of four, and at 10 px none.
+  - The separate stop assertion, `the fade runs 12px of the edge`, carries the length: it reds when the stop moves (8
+    and 10 px measured). It reads the computed mask's string, so the mask's size, position, origin, repeat and composite
+    are a recorded proof gap. The coordinator accepted this with the text corrected, and no new bound.
 - **D-9917, the mark's fill is not a background.** The plan's fill was `background: currentColor`, with
   `background: CanvasText` in forced colours.
   - That turned the contrast gate red. A rule that sets both a colour and a paint is self-grounded to the auditor, so it
@@ -158,6 +195,14 @@ taken away.
   - The fill is now an inset box-shadow layer with the border at 0, because a 3.5 px border still left a part-tinted
     centre pixel.
   - In forced colours, where shadows are dropped, a 4 px border closes the disc.
+  - So in forced colours the mark is an 8 px disc, departing from the plan's constraint that it stays a 7 px disc. The
+    border grows the `border-box` 7 px box, top and left fixed, so it also sits half a pixel right and down. A border
+    is the one fill forced colours keep, and its width rounds to whole pixels: 3.5 px computed as 3 and left a hole.
   - No `forced-color-adjust` and no auditor change. The older ring assertion reads the ring from the last shadow layer.
+- **D-9918, the M66 mutant's form.** The plan's M66 is "the layout effect's write `el.scrollTop = 0`". The build ran it
+  as an added second write of 0 after the opening scroll; no reason was recorded, and the plan's wording reads both ways.
+  - Both forms are killed by the same assertion, `only the timeline is scrolled, once, to its end`: the added form at
+    the build and again by the review, and the plan's form (the write to the end replaced by a write of 0) measured in
+    fix round 1, `expected [['htl-scroll', 0]] to deeply equal [['htl-scroll', 640]]`.
 
 A Canvas and CanvasText separation check was added to the mark case, so its forced-colours reads cannot pass vacuously.

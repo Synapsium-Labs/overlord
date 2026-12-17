@@ -285,12 +285,20 @@ Commit: `docs(desktop-polish): wave 269's task note, the History timeline carrie
 
 ## Deviations found
 
-Both numbers were issued by the allocator for this wave's run. The task note holds the full account of each.
+Each number was issued by the allocator for this wave's run. The task note holds the full account of each.
 
 - **D-9916** (fade-edge-bound): Task 2's edge bound (every device pixel in the 2 px under the clip top within 12 of the
   sheet's ground) cannot pass with the plan's own 12 px linear mask, whose first 2 px pass up to a sixth of the ink. The
   CSS is as planned; the case compares each device row's faded peak with the same pixels unfaded (mask forced off),
-  within the mask's alpha share plus 12, and a separate assertion pins the 12 px stop.
+  within the mask's alpha share plus 12. That edge read catches an absent fade, a stop up to about 6 px and a shifted
+  fade, not the 12 px length (an 8 px stop passed it in three views of four, a 10 px stop in all four). The separate
+  stop assertion carries the length; the mask's size, position, origin, repeat and composite are a recorded proof gap
+  (fix round 1, F2, accepted with no new bound).
 - **D-9917** (mark-fill-not-background): Task 1's fill, `background: currentColor` (and `CanvasText` in forced colours),
   turned the contrast gate red and dropped main's 12 measured mark rows. The fill is an inset box-shadow layer with the
-  border at 0, and in forced colours, where shadows are dropped, a 4 px border closes the disc.
+  border at 0, and in forced colours, where shadows are dropped, a 4 px border closes the disc. So in forced colours the
+  mark is an 8 px disc, departing from the Global Constraint that it stays a 7 px disc: a border is the one fill forced
+  colours keep, and its width rounds to whole pixels, so 3.5 px left a hole (fix round 1, F5).
+- **D-9918** (m66-form): Task 4's M66 ("the layout effect's write `el.scrollTop = 0`") was run as an added second write of
+  0 after the opening scroll; no reason was recorded, and the wording reads both ways. The plan's form, the write to the
+  end replaced by a write of 0, was measured in fix round 1: killed by the same assertion as the form run (F6).
