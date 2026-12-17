@@ -81,22 +81,29 @@ function layerAddedNamesOf(before: KitLayer | null, after: KitLayer): string[] {
   return [...new Set(after.packages.filter((n) => !had.has(n) && n !== KIT_CCRC_PACKAGE && !isGatewayServicePackage(n)))].sort(compare);
 }
 
-/** True when a Live Kit launch row composes the layer: a role layer is its own role's row, a project layer every Kit row's. */
-function liveRowComposes(after: KitLayer, liveRoles: readonly KitLaunchRole[]): boolean {
-  return after.scope === 'project' ? liveRoles.length > 0 : (liveRoles as readonly string[]).includes(after.key);
+/** The Kit launch rows a layer write reads: `liveRoles` are Live, `unreadableRoles` are rows whose state could not be read (a read
+ *  that failed, or a stored token this build does not know). Doubt about a row's state never skips the check, so a row in doubt
+ *  composes the layer as a Live one does: for arming, doubt never arms; for a write that guards a launch, doubt requires the check. */
+export interface KitRowStates { liveRoles: readonly KitLaunchRole[]; unreadableRoles: readonly KitLaunchRole[] }
+
+/** True when a Live Kit launch row, or one in doubt, composes the layer: a role layer is its own role's row, a project layer every
+ *  Kit row's. */
+function liveRowComposes(after: KitLayer, rows: KitRowStates): boolean {
+  const roles: readonly string[] = [...rows.liveRoles, ...rows.unreadableRoles];
+  return after.scope === 'project' ? roles.length > 0 : roles.includes(after.key);
 }
 
 /** Whether a layer write must be asked of the package store: a Live row composes the layer AND the write adds a name. The door asks
  *  this BEFORE it reads the census, so a Shadow row, a removal and a write that keeps the list never touch ccd (Kit W24, D-9907). */
-export function layerStoreCheckNeededOf(i: { before: KitLayer | null; after: KitLayer; liveRoles: readonly KitLaunchRole[] }): boolean {
-  return liveRowComposes(i.after, i.liveRoles) && layerAddedNamesOf(i.before, i.after).length > 0;
+export function layerStoreCheckNeededOf(i: KitRowStates & { before: KitLayer | null; after: KitLayer }): boolean {
+  return liveRowComposes(i.after, i) && layerAddedNamesOf(i.before, i.after).length > 0;
 }
 
-/** What a layer write that adds a name asks of the package store (Kit W24, D-9907): `ok` when no Live row composes the layer or the
+/** What a layer write that adds a name asks of the package store (Kit W24, D-9907): `ok` when no Live row (or row in doubt) composes the layer or the
  *  write adds no name; else `kitArmVerdictOf` over the ADDED names only, so a name already in the layer is not asked again. The
  *  built-in `ccrc` package is no part of a layer write, so its staging is not asked (the verdict is given a read one). */
-export function layerStoreRefusalOf(i: {
-  before: KitLayer | null; after: KitLayer; liveRoles: readonly KitLaunchRole[]; store: KitStoreView; hold: PackageStoreState | { state: 'unmeasured' };
+export function layerStoreRefusalOf(i: KitRowStates & {
+  before: KitLayer | null; after: KitLayer; store: KitStoreView; hold: PackageStoreState | { state: 'unmeasured' };
 }): KitArmVerdict {
   if (!layerStoreCheckNeededOf(i)) return { kind: 'ok' };
   return kitArmVerdictOf({ names: layerAddedNamesOf(i.before, i.after), store: i.store, hold: i.hold, ccrc: { state: 'read', version: '', skills: [] } });

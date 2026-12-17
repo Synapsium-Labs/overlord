@@ -65,7 +65,7 @@ import { decideKit, layerRefusalOf, layerSeedRefusalOf, layerWidens, roleLayersH
 import { driftHomesOf, driftOf, type DriftSession } from './driftOf.js';
 import { KIT_HAND_ROLE, kitHandRouteOf } from './handRoute.js';
 import { layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf } from './kitArm.js';
-import { kitCensusFor, liveKitRolesOf } from './kitArmRead.js';
+import { kitCensusFor, kitRowStatesOf } from './kitArmRead.js';
 import { pinnedFlowLayersOf, sessionFlowView, type FlowLayerReads } from './flowLayerRead.js';
 import { readHomeCensus } from './homeCensus.js';
 import { readLaunchCensus } from './launchCensus.js';
@@ -107,8 +107,9 @@ export interface KitRouteDeps {
    *  list. Absent, or answering undefined (no coordination store): no flow reading, no `flowLayers` and no row `flow`, as before. */
   readonly flowReads?: () => FlowLayerReads | undefined;
   /** One Shadow lanes row as stored (`CoordStore.laneArmSetting`; Kit W24): which Kit launch rows are Live decides whether a layer
-   *  write is asked of the package store. Failure contract: the row's own `absent` and `unreadable` answers, which read as not Live
-   *  through `laneArmRowViewOf`, the one reading of a row. REQUIRED, so a composition that wires none does not compile. */
+   *  write is asked of the package store. Failure contract: the row's own `absent` and `unreadable` answers. Read through
+   *  `laneArmRowViewOf`, the one reading of a row, an `unreadable` row (or an unknown token) is doubt, and doubt requires the
+   *  check (`kitArm.ts#layerStoreCheckNeededOf`); an `absent` row is Shadow. REQUIRED, so a composition that wires none does not compile. */
   readonly laneArm: (lane: LaneArmLane) => LaneArmRead;
 }
 
@@ -270,10 +271,10 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const before = got.view.layers.find((l) => l.scope === after.scope && l.key === after.key) ?? null;
     // Kit W24 (D-9907): a write that ADDS a name to a layer a Live Kit launch row composes is asked of the fleet box's package store,
     // read here (ccd over the agent link, outside any hold) only when the decider says it matters. A check that cannot be made refuses.
-    const liveRoles = liveKitRolesOf(deps.laneArm);
-    if (layerStoreCheckNeededOf({ before, after, liveRoles })) {
+    const rows = kitRowStatesOf(deps.laneArm);
+    if (layerStoreCheckNeededOf({ before, after, ...rows })) {
       const c = await kitCensusFor(deps);
-      const verdict = c.kind === 'unread' ? c.verdict : layerStoreRefusalOf({ before, after, liveRoles, store: got.view, hold: packageStoreOf(c.line) });
+      const verdict = c.kind === 'unread' ? c.verdict : layerStoreRefusalOf({ before, after, ...rows, store: got.view, hold: packageStoreOf(c.line) });
       if (verdict.kind !== 'ok') {
         const { word, detail, gaps } = layerStoreWordOf(verdict);
         return refuseRoute(reply, word, word === 'kit-store' ? { detail, gaps } : { detail });

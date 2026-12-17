@@ -15,7 +15,7 @@ import { laneArmRowViewOf, type LaneArmKitRead, type LaneArmRead } from '../coor
 import type { RunCcd } from '../coord/ports.js';
 import type { CoordStore } from '../coord/store.js';
 import type { FleetState } from '../fleetstate.js';
-import { kitArmNamesOf, kitArmVerdictOf, type KitArmVerdict } from './kitArm.js';
+import { kitArmNamesOf, kitArmVerdictOf, type KitArmVerdict, type KitRowStates } from './kitArm.js';
 import { pinnedFlowLayersOf, type FlowLayerReads } from './flowLayerRead.js';
 import { readHomeCensus } from './homeCensus.js';
 import { kitStoreRead } from './kitDispatch.js';
@@ -46,10 +46,19 @@ export async function kitCensusFor(deps: Pick<KitArmReadDeps, 'runCcd' | 'fleetS
   return { kind: 'read', line: census.line };
 }
 
-/** The Kit launch roles whose Shadow lanes row is Live, through the row's one reading (`laneArmRowViewOf`: live only on an exact
- *  `live` while the row's gate is open; an absent or unreadable row is not Live). A layer write asks this to know which rows compose it. */
-export function liveKitRolesOf(laneArm: (lane: LaneArmLane) => LaneArmRead): KitLaunchRole[] {
-  return (Object.keys(KIT_ROLE_LANES) as KitLaunchRole[]).filter((role) => laneArmRowViewOf(KIT_ROLE_LANES[role], laneArm(KIT_ROLE_LANES[role])).live);
+/** The Kit launch rows a layer write asks about, through the row's one reading (`laneArmRowViewOf`): the roles whose row is Live
+ *  (exact `live`, gate open), and, separately, those whose state could not be read (`unreadable`) or holds a token this build does
+ *  not know (`unknown`). It reports the facts; `kitArm.ts#layerStoreCheckNeededOf` decides that doubt requires the check. An absent
+ *  row (never written) is the owner's own Shadow reading. */
+export function kitRowStatesOf(laneArm: (lane: LaneArmLane) => LaneArmRead): KitRowStates {
+  const liveRoles: KitLaunchRole[] = [];
+  const unreadableRoles: KitLaunchRole[] = [];
+  for (const role of Object.keys(KIT_ROLE_LANES) as KitLaunchRole[]) {
+    const view = laneArmRowViewOf(KIT_ROLE_LANES[role], laneArm(KIT_ROLE_LANES[role]));
+    if (view.live) liveRoles.push(role);
+    else if (view.stored === 'unreadable' || view.stored === 'unknown') unreadableRoles.push(role);
+  }
+  return { liveRoles, unreadableRoles };
 }
 
 export async function kitArmReadFor(deps: KitArmReadDeps, lane: LaneArmLane, live: boolean): Promise<LaneArmKitRead> {

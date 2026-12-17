@@ -557,6 +557,28 @@ describe('PUT /api/kit/layers/:scope/:key', () => {
       expect(worker(r)?.packages).toEqual(['pkg-a@market-a']);
     });
 
+    it('a Kit row whose state cannot be read is doubt, and doubt requires the check: an adding write reads the census (fail closed)', async () => {
+      const r = await rig({ seeded: true });
+      r.laneArm.rows.set(KIT_ROLE_LANES.worker, { kind: 'unreadable', detail: 'database is locked' });
+      const before = events(r);
+      expect(await put(r, 'role', 'worker', { packages: ['pkg-a@market-a', 'pkg-b@market-a'] }))
+        .toMatchObject({ status: 409, body: { error: 'kit-store', gaps: [{ name: 'pkg-b@market-a', reason: 'not-staged' }] } });
+      expect(r.runs).toBe(1);
+      expect(events(r)).toBe(before);
+      expect((await put(r, 'role', 'worker', { packages: ['pkg-a@market-a', 'pkg-h@market-a'] })).status).toBe(200);   // the store holds it
+      expect(r.runs).toBe(2);
+    });
+
+    it('a stored choice token this build does not know is doubt too; a removal with a row in doubt reads no census', async () => {
+      const r = await rig({ seeded: true });
+      r.laneArm.rows.set(KIT_ROLE_LANES.plain, { kind: 'row', choice: 'paused', updatedAt: 1, importedAt: null, imported: null });
+      expect(await put(r, 'project', 'project-a', { packages: ['pkg-b@market-a'] })).toMatchObject({ status: 409, body: { error: 'kit-store' } });
+      expect(r.runs).toBe(1);
+      r.laneArm.rows.set(KIT_ROLE_LANES.worker, { kind: 'unreadable', detail: 'database is locked' });
+      expect((await put(r, 'role', 'worker', { packages: [] })).status).toBe(200);
+      expect(r.runs).toBe(1);
+    });
+
     it('the two new words have their one status each', () => {
       expect(KIT_DOOR_REFUSALS['kit-store']).toBe(409);
       expect(KIT_DOOR_REFUSALS['version-not-concrete']).toBe(409);

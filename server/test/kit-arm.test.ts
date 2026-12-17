@@ -112,8 +112,8 @@ describe('kitArmVerdictOf', () => {
 describe('layerStoreRefusalOf (Kit W24, D-9907: what a layer write that adds a name asks of the store)', () => {
   const store = storeOf([pkg('pkg-a@src-a', '1.0.0'), pkg('pkg-b@src-a', '2.0.0'), pkg('pkg-c@src-a', '3.0.0')]);
   const STAGED_A = held(['pkg-a@src-a', ['1.0.0']]);
-  const ask = (before: KitLayer | null, after: KitLayer, liveRoles: readonly KitLaunchRole[], hold: PackageStoreState | { state: 'unmeasured' }) =>
-    layerStoreRefusalOf({ before, after, liveRoles, store, hold });
+  const ask = (before: KitLayer | null, after: KitLayer, liveRoles: readonly KitLaunchRole[], hold: PackageStoreState | { state: 'unmeasured' },
+    unreadableRoles: readonly KitLaunchRole[] = []) => layerStoreRefusalOf({ before, after, liveRoles, unreadableRoles, store, hold });
   const NOT_STAGED_B: KitArmVerdict = { kind: 'gaps', storeAbsent: false, gaps: [{ name: 'pkg-b@src-a', version: '2.0.0', reason: 'not-staged' }] };
 
   it('adding an unstaged package to the layer of a Live role is gaps naming only the added name', () => {
@@ -159,11 +159,25 @@ describe('layerStoreRefusalOf (Kit W24, D-9907: what a layer write that adds a n
 
   it('layerStoreCheckNeededOf is the question the door asks before it reads the census', () => {
     const after = layer('role', 'worker', ['pkg-b@src-a']);
-    expect(layerStoreCheckNeededOf({ before: null, after, liveRoles: ['worker'] })).toBe(true);
-    expect(layerStoreCheckNeededOf({ before: null, after, liveRoles: ['reviewer'] })).toBe(false);
-    expect(layerStoreCheckNeededOf({ before: after, after, liveRoles: ['worker'] })).toBe(false);
-    expect(layerStoreCheckNeededOf({ before: null, after: layer('project', 'project-a', ['pkg-a@src-a']), liveRoles: ['overlord'] })).toBe(true);
-    expect(layerStoreCheckNeededOf({ before: null, after: layer('role', 'worker', ['ccrc']), liveRoles: ['worker'] })).toBe(false);
+    const needed = (i: { before: KitLayer | null; after: KitLayer; liveRoles: readonly KitLaunchRole[]; unreadableRoles?: readonly KitLaunchRole[] }) =>
+      layerStoreCheckNeededOf({ unreadableRoles: [], ...i });
+    expect(needed({ before: null, after, liveRoles: ['worker'] })).toBe(true);
+    expect(needed({ before: null, after, liveRoles: ['reviewer'] })).toBe(false);
+    expect(needed({ before: after, after, liveRoles: ['worker'] })).toBe(false);
+    expect(needed({ before: null, after: layer('project', 'project-a', ['pkg-a@src-a']), liveRoles: ['overlord'] })).toBe(true);
+    expect(needed({ before: null, after: layer('role', 'worker', ['ccrc']), liveRoles: ['worker'] })).toBe(false);
+  });
+
+  it('a Kit row whose state cannot be read counts as composing: an adding write is checked, a removing one is not (fail closed)', () => {
+    const after = layer('role', 'worker', ['pkg-b@src-a']);
+    const needed = (a: KitLayer, before: KitLayer | null, unreadableRoles: readonly KitLaunchRole[]) => layerStoreCheckNeededOf({ before, after: a, liveRoles: [], unreadableRoles });
+    expect(needed(after, null, ['worker'])).toBe(true);
+    expect(needed(after, null, ['reviewer'])).toBe(false);                                   // another role's row is not this layer's
+    expect(needed(layer('project', 'project-a', ['pkg-b@src-a']), null, ['plain'])).toBe(true);
+    expect(needed(layer('role', 'worker', []), after, ['worker'])).toBe(false);                // a removal adds nothing
+    expect(ask(null, after, [], STAGED_A, ['worker'])).toEqual(NOT_STAGED_B);
+    expect(ask(null, layer('role', 'worker', ['pkg-a@src-a']), [], STAGED_A, ['worker'])).toEqual({ kind: 'ok' });
+    expect(ask(null, after, [], { state: 'unmeasured' }, ['worker']).kind).toBe('store-unmeasured');
   });
 
   it('layerStoreWordOf: each non-ok verdict is the door word its own remedy needs', () => {
