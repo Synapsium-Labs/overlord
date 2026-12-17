@@ -135,9 +135,11 @@ export function HeaderBack({ onBack }: { onBack: () => void }): ReactNode {
  *  THE WHOLE TITLE ON A TAP, WHERE IT IS CUT (review fix round 1; review 4838 G2): a touch screen has no hover, so a cut
  *  title is a real button. A tap, a click, Enter or Space shows the whole title, wrapped (`chat.css`, the `aria-expanded`
  *  rules), and the next cuts it to one line again; `aria-expanded` says which to a screen reader, and the header grows only
- *  while it is open. Where the heading is cut, the title or Instrument's in-heading crumb (D-9895: the crumb's ellipsis has no
- *  other way to be read), the title is the toggle. A heading that is not cut has nothing to toggle, so the title is no control: a plain span, with no tab stop, no
- *  `aria-expanded` and no hover title repeating what is drawn. The box is a button only while it is cut (`useTitleCut`), open
+ *  while it is open. Where the heading is cut, the title or Instrument's in-heading crumb (D-9895: the crumb's ellipsis has
+ *  no other way to be read), the title is the toggle. A heading that is not cut has nothing to toggle, so the title is no
+ *  control: a plain span, with no tab stop, no `aria-expanded` and no hover title repeating what is drawn (where only the
+ *  crumb is cut, the button's hover title does repeat the drawn title). The box is a button only while the heading is cut
+ *  (`useTitleCut`), open
  *  (the tap that closes it must find the node it opened) or focused (a ring is not swapped away under the keyboard):
  *  `titleToggle`. The swap remounts the typed label (`TypedLabel`), so a rename typing into a title that becomes cut part
  *  way shows the rest of the name at once: accepted, the typing is a flourish under a second long and the name is whole
@@ -164,7 +166,8 @@ export function HeaderTitleText({ view }: { view: SessionHeaderView }): ReactNod
   // keeps focus within the document, and dropping it here would turn an uncut title into a span and leave focus on the body
   // when the window comes back.
   const [focused, setFocused] = useState(false);
-  const cut = useTitleCut(el, whole);
+  // The crumb's node is replaced when `renames` flips (a span becomes a typed label) and inserted or removed with the crumb.
+  const cut = useTitleCut(el, whole, `${view.renames}|${view.crumb !== null}`);
   const name = view.renames && !view.coordinatorRole
     ? <TypedLabel className="chat-title-typed" text={view.title} />
     : view.title;

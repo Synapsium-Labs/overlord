@@ -292,6 +292,30 @@ button. No defect was measured, so no change was planned; the item stays open as
 - **M-6.** The two long comment lines in `chat.css` are rewrapped.
 - **M-4, a follow-up candidate (not done).** The open title beside a capped crumb is a narrow column at 390, because the
   heading never wraps its items. Candidate: `flex-wrap: wrap` on the heading while it is open.
-- **Concern (inferred).** The crumb node is looked up when the effect runs (`[el, open]`). A crumb replaced by a different
-  element while the title stays (a rename turning the span into a typed label) is not re-observed until the next
-  title swap or open and close; the title's own observer and the next close read still correct it.
+- **Concern, corrected in section 12.** This bullet first said that a crumb replaced while the title stays is mended by the
+  title's own observer or the next close read. That was false: both read the crumb the effect captured, a detached node
+  after the replacement. See N-1 in section 12, found and cured.
+
+## 12. Residual round (the scoped re-review's N-1 to N-3 and O-1)
+
+- **N-1, found and cured (measured).** `useTitleCut` looked the crumb up only when `el` or `open` changed. On a cold deep
+  link the header draws from the fallback (no row, so `renames` is false and the crumb is a plain span, or absent before
+  the projects load); the row's arrival replaces the crumb with a typed label, or inserts it, while the title's node stays.
+  The hook then read a detached node, whose `textCut` is false, and a crumb cut beside a whole title stayed unreadable
+  until the screen remounted. The cure: the hook takes a `crumbKey` dependency, which `HeaderTitleText` builds from
+  `view.renames` and whether the view has a crumb, so the effect looks the crumb up again. No `MutationObserver`; the hook
+  still only reads the DOM. Case: `a crumb node replaced when the row arrives is read and observed` (`header.test.tsx`):
+  render with no session and a fallback crumb, re-render with the row, stub the new crumb cut, fire the crumb's
+  observation, expect the button. Red at f8ad937072: 1 failed of 125. The stub now treats a detached element as uncut, so
+  a stale node reads as the browser reads it. Mutant: the `crumbKey` dependency dropped from the effect's list: red 1 of
+  125, green restored.
+- **N-2, the crumb's observation pinned (measured).** The unit stub records what each observer observes, and
+  `fire('chat-crumb')` calls only the observers that observe a crumb; "a crumb that becomes cut when the row narrows" and
+  the N-1 case use it. Mutant: the `ro.observe(crumb)` line deleted: red, green restored (counts in the report).
+- **N-3.** The fix wave's long lines in `chat.css`, the hook, the component's comment and the browser file are wrapped, and
+  the stale `chat.css` comment ("a button only while it is cut") and the component's "no hover title" sentence now say
+  where the heading is cut and that a crumb-only button's hover title repeats the title.
+- **O-1, the open crumb wraps anywhere (measured).** The open heading's crumb had no `overflow-wrap`, so a project name
+  with no hyphen stayed cut when opened. One rule, `.chat-title:has(> .chat-title-text[aria-expanded='true']) >
+  .chat-crumb { overflow-wrap: anywhere; }`, changes nothing closed. Case: `an unbreakable project name reads whole when
+  the title is opened at 390` (Instrument, `project_alpha_beta_…`, both themes); red at f8ad937072, 2 failed of 136.

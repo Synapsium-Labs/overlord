@@ -413,7 +413,9 @@ const UNDER = crumbSession(LETTERS.slice(0, TRIGGER_390 - 2), 'ws-c', 'ws-c-a-br
 const OVER = crumbSession(LETTERS.slice(0, TRIGGER_390 + 3), 'ws-c', 'ws-c-a-branch-title');
 const OVER_SHORT = crumbSession(LETTERS.slice(0, TRIGGER_390 + 3), 'ws-e', 'ws-e');
 const FITS_SHORT = crumbSession(LETTERS.slice(0, TRIGGER_900 - 2), 'ws-e', 'ws-e');
-const CRUMB_SESSIONS = [LONG_CRUMB, LONG_CRUMB_SHORT, UNDER, OVER, OVER_SHORT, FITS_SHORT];
+// A project name with no break opportunity (underscores, no hyphen), longer than the crumb's cap at 390.
+const UNBREAKABLE = crumbSession('project_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota', 'ws-e', 'ws-e');
+const CRUMB_SESSIONS = [LONG_CRUMB, LONG_CRUMB_SHORT, UNDER, OVER, OVER_SHORT, UNBREAKABLE, FITS_SHORT];
 const CRUMB_FIXTURE: AppFixture = {
   api: {
     ...FIXTURE.api,
@@ -426,8 +428,9 @@ const CRUMB_FIXTURE: AppFixture = {
   fleetFrames: [{ type: 'fleet', sessions: CRUMB_SESSIONS }],
 };
 
-/** The reads, defined once in the page (`window.__crumb`): `cut` is `textCut`'s two checks (the integer one and the Range one
- *  within 0.01 px; it mirrors `pwa/src/lib/textCut.ts#textCut`, so change the tolerance in both), `floorOf` the title's derived floor and `capOf` the row less 5rem. */
+/** The reads, defined once in the page (`window.__crumb`): `cut` is `textCut`'s two checks (the integer one and the Range
+ *  one within 0.01 px; it mirrors `pwa/src/lib/textCut.ts#textCut`, so change the tolerance in both), `floorOf` the
+ *  title's derived floor and `capOf` the row less 5rem. */
 async function installReads(page: Page): Promise<void> {
   await page.evaluate(() => {
     const q = (s: string): HTMLElement => document.querySelector<HTMLElement>(s)!;
@@ -629,7 +632,10 @@ describe("a long project name leaves the session title its floor (review 4838 G6
           const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
           const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
           const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
-          return { crumbCut: cut(crumb), titleCut: cut(title), tag: title.tagName, expanded: title.getAttribute('aria-expanded'), text: title.textContent };
+          return {
+            crumbCut: cut(crumb), titleCut: cut(title), tag: title.tagName, expanded: title.getAttribute('aria-expanded'),
+            text: title.textContent,
+          };
         });
         expect(closed.text).toBe('ws-e');
         expect(closed.titleCut, 'the title is whole').toBe(false);
@@ -645,6 +651,31 @@ describe("a long project name leaves the session title its floor (review 4838 G6
         });
         expect(open.crumbCut, 'open: the crumb reads whole').toBe(false);
         expect(open.text).toBe(OVER_SHORT.project);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    // Final review O-1: an unbreakable project name (no hyphen to wrap at) is cut when closed, and the open heading wraps it
+    // anywhere, so opening reads it whole.
+    it(`an unbreakable project name reads whole when the title is opened at 390 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, UNBREAKABLE.id, CRUMB_FIXTURE);
+      try {
+        const closed = await page.evaluate(() => {
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          return { cut: crumb.scrollWidth > crumb.clientWidth, tag: document.querySelector('.chat-head .chat-title-text')!.tagName };
+        });
+        expect(closed.cut, 'closed, the crumb is cut').toBe(true);
+        expect(closed.tag).toBe('BUTTON');
+        await page.click('.chat-head .chat-title-text');
+        await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('aria-expanded') === 'true');
+        const open = await page.evaluate(() => {
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          return { scroll: crumb.scrollWidth, client: crumb.clientWidth, text: crumb.textContent };
+        });
+        expect(open.text).toBe(UNBREAKABLE.project);
+        expect(open.scroll, `open: the crumb reads whole (${open.scroll} vs ${open.client})`).toBeLessThanOrEqual(open.client + 1);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

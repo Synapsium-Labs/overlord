@@ -41,7 +41,7 @@ const stubTitleCut = (cut: boolean, box: 'title' | 'crumb' = 'title'): (() => vo
   const client = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
   const cls = box === 'title' ? 'chat-title-text' : 'chat-crumb';
   const wide = (el: Element, own: PropertyDescriptor, cutWidth: number): number =>
-    cut && el.classList.contains(cls) ? cutWidth : (own.get as () => number).call(el) as number;
+    cut && el.isConnected && el.classList.contains(cls) ? cutWidth : (own.get as () => number).call(el) as number;
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get(this: HTMLElement) { return wide(this, scroll, 400); } });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(this: HTMLElement) { return wide(this, client, 100); } });
   const restore = (): void => {
@@ -53,19 +53,26 @@ const stubTitleCut = (cut: boolean, box: 'title' | 'crumb' = 'title'): (() => vo
   return restore;
 };
 
-/** A `ResizeObserver` stub that records its callbacks. `fire()` calls each connected one with no entries, inside `act`. A
- *  `disconnect()` drops the observer's callback, as a real observer stops delivering, so `fire()` never reaches a callback
- *  the component has let go of. */
-const captureResizeObservers = (): (() => void) => {
-  const live = new Set<ResizeObserverCallback>();
+/** A `ResizeObserver` stub that records its callbacks and what each observes. `fire()` calls each connected one with no
+ *  entries, inside `act`; `fire('chat-crumb')` calls only the observers that observe an element of that class, so a
+ *  callback reaches the test only if the component observed that box (final review N-2). A `disconnect()` drops the
+ *  observer's callback, as a real observer stops delivering, so `fire()` never reaches a callback the component has let go of. */
+const captureResizeObservers = (): ((observed?: string) => void) => {
+  const live = new Map<ResizeObserverCallback, Element[]>();
   vi.stubGlobal('ResizeObserver', class {
     private readonly cb: ResizeObserverCallback;
     constructor(cb: ResizeObserverCallback) { this.cb = cb; }
-    observe(): void { live.add(this.cb); }
+    observe(el: Element): void { live.set(this.cb, [...(live.get(this.cb) ?? []), el]); }
     unobserve(): void {}
     disconnect(): void { live.delete(this.cb); }
   });
-  return () => { act(() => { for (const cb of [...live]) cb([], {} as ResizeObserver); }); };
+  return (observed) => {
+    act(() => {
+      for (const [cb, els] of [...live]) {
+        if (observed === undefined || els.some((e) => e.classList.contains(observed))) cb([], {} as ResizeObserver);
+      }
+    });
+  };
 };
 
 afterEach(() => {
@@ -859,8 +866,27 @@ describe("the session header's crumb", () => {
       const { box } = renderTitle();
       expect(box().tagName).toBe('SPAN');
       stubTitleCut(true, 'crumb');
-      fire();
+      // Only the crumb's observation fires: the title's own box does not resize when only the crumb is cut (N-2).
+      fire('chat-crumb');
       expect(box().tagName).toBe('BUTTON');
+    });
+
+    // Final review N-1: on a cold deep link the header draws from the fallback (no row, so the crumb is a plain span), and the
+    // row's arrival swaps the crumb for a typed label while the title's node stays. The hook must read the new crumb.
+    it('a crumb node replaced when the row arrives is read and observed', () => {
+      const fire = captureResizeObservers();
+      const fallback = { title: 'ProjectC', crumb: 'project-a', wrapper: 'claude' };
+      const view = render(<SessionHeaderHost {...props({ session: null, fallback })} />);
+      const h1 = screen.getByRole('heading', { level: 1 });
+      const crumbBefore = h1.querySelector('.chat-title > .chat-crumb');
+      expect(crumbBefore, 'the fallback draws a crumb').not.toBeNull();
+      view.rerender(<SessionHeaderHost {...props({ session: wsSession(), fallback })} />);
+      const crumbAfter = h1.querySelector('.chat-title > .chat-crumb');
+      expect(crumbAfter, 'the row replaced the crumb node').not.toBe(crumbBefore);
+      expect(h1.querySelector('.chat-title-text')!.tagName).toBe('SPAN');
+      stubTitleCut(true, 'crumb');
+      fire('chat-crumb');
+      expect(h1.querySelector('.chat-title-text')!.tagName).toBe('BUTTON');
     });
 
     it('an open title stays a button when it no longer measures cut, and closing reads it again', () => {
