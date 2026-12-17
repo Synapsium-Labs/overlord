@@ -9,11 +9,15 @@
 //     disagreement in the attention tone, and the exact time in plain view; the same control folds it again;
 //   * the sheet opens scrolled to the newest event with its title still in view; only the timeline scrolls, never the
 //     sheet's body, and with everything fitting nothing scrolls; nothing scrolls sideways at a phone or a desk;
-//   * on a phone every event's control is at least 44px tall.
+//   * the line is drawn unbroken: past the day headings, under an opened row, under the pointer and a pressed row, with
+//     no seam where two rows meet, at 390 and 1280 at 1x and at 390 at 1.5x;
+//   * a focused row's ring is whole across the line, and the line runs through the focused row;
+//   * the tap floor is read at every row: 44px (56px) on a phone or a touch screen, 32px (48px) at a desk with a mouse;
+//   * Declared is drawn, and nothing scrolls sideways with rows open.
 // `CCRC_SHOTS=<a directory>` keeps the pictures for the operator (closed, with one event opened, and folded again by
-// Enter with its focus ring showing, at 390 and 1280,
-// both skins, the Phosphor and the light palette) and the characters the sheet draws at rest; that case asserts nothing
-// a build before the timeline lacks, so the same file takes the "before" pictures on main.
+// Enter with its focus ring showing, at 390 and 1280, in both skins, the Phosphor and the light palette) and the
+// characters the sheet draws at rest; that case asserts nothing a build before the timeline lacks, so the same file
+// takes the "before" pictures on main.
 //
 // Run: `( cd pwa && CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/history-timeline.browser.test.ts )`.
 import { writeFileSync } from 'node:fs';
@@ -796,6 +800,16 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           const pb = await strokeAt(page, x, box.y + box.height + 3, ringColours.ring);
           return [nearest(pt, ringColours), nearest(pb, ringColours)];
         };
+        // The line inside the focused control's own box: the control's ground must not cover it (its dot's rows aside).
+        const insideLine = async (head: Locator): Promise<number> => {
+          const read = await readRow(page, geo, await rowIndex(head));
+          const skip = dotRow(geo, read.g);
+          // The box's outermost device row at each end is left out: a row's edge can fall between two device pixels (the
+          // first row's top does, at half a CSS px), and that row is the edge's anti-aliasing, not the control's ground.
+          const lit = read.rows.slice(1, -1).filter((r) => !skip(r.r));
+          expect(lit.length, 'the focused row was read').toBeGreaterThan(10);
+          return Math.min(...lit.map((r) => r.t));
+        };
         // The first row, reached by the keyboard from the sheet's close control.
         const heads = sheet.locator('.htl-event .htl-head');
         const first = heads.first();
@@ -806,6 +820,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(await first.evaluate((el) => el.matches(':focus-visible')), 'the first row shows a focus ring').toBe(true);
         await page.waitForTimeout(150);
         for (const stroke of await strokes(first)) expect.soft(stroke, 'the focus ring is whole across the line (first row)').toBe('ring');
+        expect.soft(await insideLine(first), 'the line runs through a focused row').toBeGreaterThanOrEqual(SEAM_T);
         // A middle row, the 8th, focused after a key press, so it is a keyboard focus.
         await page.keyboard.press('Tab');
         const middle = heads.nth(7);
@@ -813,6 +828,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(await middle.evaluate((el) => el.matches(':focus-visible')), 'the middle row shows a focus ring').toBe(true);
         await page.waitForTimeout(150);
         for (const stroke of await strokes(middle)) expect.soft(stroke, 'the focus ring is whole across the line (a middle row)').toBe('ring');
+        expect.soft(await insideLine(middle), 'the line runs through a focused row').toBeGreaterThanOrEqual(SEAM_T);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

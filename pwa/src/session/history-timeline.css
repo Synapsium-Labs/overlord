@@ -116,7 +116,8 @@
 }
 .htl .htl-head:active { color: var(--ink-primary); background: var(--bg-pressed); }
 .htl .htl-gap:has(> .htl-head:active)::before { background: var(--bg-pressed); }
-/* A focused control is lifted over the line and the first heading's mask, so its ring is whole. */
+/* A focused control is lifted over the line and the first heading's mask, so its ring is whole. A row both focused
+   and hovered or pressed then covers the line with its ground, a stated limit. */
 .htl .htl-head:focus-visible { z-index: 3; }
 .htl .htl-sentence { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .htl .htl-ago {

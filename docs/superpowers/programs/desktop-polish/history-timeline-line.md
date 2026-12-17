@@ -16,8 +16,8 @@ Task note for desktop-polish wave 262, the carries of the History timeline revie
   sideways with an event and the gap open. The tap floor is read at every row and every width, plus a touch screen at a
   desk.
 - **Proof.** A browser case is red on main and green at the tip for each break: (a) past the day headings, (b) under an
-  opened row, (c) under the pointer and a pressed row, and (d) row-to-row seams. Each runs in both skins, at 390 and 1280,
-  1x and 1.5x. Nineteen mutants are each killed by a named assertion.
+  opened row, (c) under the pointer and a pressed row, and (d) row-to-row seams. The line case runs in both skins at
+  390 and 1280 at 1x, and at 390 at 1.5x; the hover reads run at 1280; the pressed reads run at 390. Nineteen mutants are each killed by a named assertion.
 - **Kept from wave 230 (measured).** The contrast gate reads ALL 15372 PASS, uncovered 181 (main 181). The dots' tones,
   the gap's dashed stretch, the mark and its ring, the sheet body's zero overflow and the scroll padding are unchanged.
   The characters drawn at rest are 402 at the tip and 402 on main, measured in the same hour (section 6).
@@ -136,6 +136,10 @@ removing it changes no pixel of this sheet. It keeps the timeline's z-indexes in
 - **A row that is focused and also hovered or pressed covers the line for its height.** The focused control is lifted
   to `z-index: 3`, above the line, and its hover or pressed ground is opaque. The plan states this limit (call 6022); no
   case reads it. Fixing it would mean narrowing that ground off the line's column, which is a design change.
+- **Hovering or pressing an opened gap tints the whole gap row's mask.** That includes the stretch beside its panel, so
+  the dash gaps beside the panel show the hover or pressed ground while the ground around them is the sheet's. It is a
+  2px column, a few colour steps off. Curing it would split the mask in two (control and panel), which is a design
+  change, so it is a stated limit, and no case reads it (the hover and pressed reads take the gap closed).
 - The line-end check assumes a solid end. A dashed stretch at the very end of the list would read as a short line.
 - Dot rows are skipped by the line-ness reads. The dot and its ring are checked by their own cases.
 
