@@ -2,7 +2,7 @@
 // 2026-10-01 section 4.9) so chat and the Docs screen share one set of components. Moved unchanged: the image
 // test, `absolute`, `openExternal`, the highlight.js registration (a module side effect), `LANG_LABEL`,
 // `nodeText`, `keystrokeParts`, `CodeBlock`, `TableWrap`, and today's `mdComponents` split into
-// `SHARED_COMPONENTS` (code, pre, table) and `CHAT_COMPONENTS` (those plus chat's `a` and `img`). `ChatMarkdown`
+// `SHARED_COMPONENTS` (code, pre, table) and `CHAT_COMPONENTS` (those plus chat's `a`, `img`, `p`, `code` and `span` arms; `p` marks an image-only paragraph, desktop polish wave 268). `ChatMarkdown`
 // is both of `MessageBubble`'s Markdown sites. `markdown-golden.test.tsx` holds chat's output byte for byte.
 // Hardened per ruling U3 (W4 Task 6; section 4.12): a message of at most `CHAT_SYNC_MAX_BYTES` UTF-8 bytes is
 // pre-scanned, then rendered as before; a longer one parses in `chatRunner`'s worker; whatever is not formatted

@@ -106,4 +106,11 @@ describe('the worker path marks it the same (desktop polish wave 268, F2)', () =
     vi.restoreAllMocks();
     expect(await viaWorker(sentence)).toEqual(UNMARKED);
   });
+
+  it('a linked image alone is marked on the worker path too', async () => {
+    const linked = '[![badge](https://example.com/b.svg)](https://example.com/page)';
+    expect(classesOf(linked)).toEqual(MARKED);
+    cleanup();
+    expect(await viaWorker(linked)).toEqual(MARKED);
+  });
 });
