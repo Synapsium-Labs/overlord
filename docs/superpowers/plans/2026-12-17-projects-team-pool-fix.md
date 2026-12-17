@@ -64,6 +64,18 @@ its Linear team). CLAUDE.md's account-pools paragraph.
    `textFactsOfTeam` with the binding's team in Task 1; if no step can reach such an issue, it is left, and the task note
    says why.
 
+4. **Ruling 1 amended after Task 3's Step 0 (P and Q).** Step 0 measured that one supervisor tick SWAPS a live session whose
+   pool side moves to a repository tag its account does not serve (`_auto_swap_check` → `_pool_ok` 1 → the auto-pool
+   affinity swap through `_dispatch_swap`, behind the usual gates). `repo` lines inside `$REG/product-pools` would make an
+   older reader read the whole projection malformed after a rollback, and a newer reader meeting an older file before its
+   first pull would read every project session as a non-member: both would swap sessions fleet-wide. **P (yes):** the
+   membership goes in a sibling file, `$REG/product-repos`, from the same `ccd-pool-sync` pull; `$REG/product-pools` stays
+   byte-identical to main's; a sibling that is absent, unreadable, torn, stale, malformed, of another epoch than
+   `product-pools`, or silent about the project, is membership UNMEASURED, which keeps today's P2 answer (the project's pool)
+   with one note per session. **Q (accepted):** after an install, a live session whose project does not hold its repository
+   is moved by the normal gated auto-pool swap to its repository's pool, as it was placed before P2; no hold is built. The
+   seven conditions are Task 3's tests.
+
 Also ruled: characterize first in Tasks 2 and 3 too (green-before pins of today's `--product` argv and today's
 `ccd-product-pool` placements); no growth waiver is pre-ruled, so a growth-check trip is mailed to the coordinator with the
 measured growth.
@@ -73,12 +85,17 @@ measured growth.
 | Box | Answer |
 |---|---|
 | newer server, older ccd | the server withholds `--product` for a repository the project does not hold; an older ccd places as P2 does |
-| older server (P2 or later), newer ccd | P2's epoch already carries `repositories`, so the newer writer writes `repo` lines and the reader tests membership |
-| server before P2 | no `products` key: no products file, every session placed by its repository, as before |
-| newer file, older reader (a rollback before the next sync) | the older reader reads `repo` as an unknown key, the whole projection `malformed`, and places every session by its repository until the older writer rewrites the file (at most one pull, 60 s): the pre-P2 placement, never a refusal |
-| older file, newer reader (an upgrade before the next sync) | no `repo` lines: every project session is `does not hold repository`, placed by its repository until the next pull |
+| older server (P2 or later), newer ccd | P2's epoch already carries `repositories`, so the newer writer writes `$REG/product-repos` and the reader tests membership |
+| server before P2 | no `products` key: neither file is written, every session placed by its repository, as before |
+| newer files, older ccd (a rollback) | the older reader never reads `$REG/product-repos`, and `$REG/product-pools` is byte for byte what it reads today: P2's placement, nothing moves |
+| older files, newer ccd (an upgrade before the first pull) | `product-pools` present, sibling absent: membership unmeasured, today's P2 answer (the project's pool), one note per session; the first pull writes the sibling |
+| a box with no `ccd-pool-sync` timer (role `both` or `server`), or a fleet box before its first pull | no `product-pools`: every project session places by its repository, as P2 does today ("has no products projection"); the sibling is never asked |
 
 No new capability token: the server neither sends nor reads anything new from ccd.
+
+**Steady state (Ruling 4, Q).** Once the sibling arrives, a live session whose project does not hold its repository reads
+as a non-member and is placed by its repository's pool; when that pool is one its account does not serve, the next tick
+moves it by the normal gated auto-pool swap, which the swap log records.
 
 ## Review Focus
 
@@ -87,7 +104,8 @@ No new capability token: the server neither sends nor reads anything new from cc
    repository's mode, which is the owner's; D-9886).
 3. A project with no repositories (just created, or every repository removed): dispatch sends no `--product` and journals
    `product-omitted:repository-not-in-product`.
-4. A projection without `repo` lines read by the newer reader: placed by the repository, noted once, never refused.
+4. A box where `product-pools` stands but the sibling does not yet (the newer reader before its first pull): the
+   project's pool, as today, noted once per session, never refused and never moved.
 5. A repository removed from a project after a session was minted with its `.product`: the next read places it by its
    repository, noted once.
 
@@ -177,17 +195,34 @@ No new capability token: the server neither sends nor reads anything new from cc
 ### Task 3: ccd places by a project's pool only for its own repositories (Ruling 1)
 
 **Files:**
-- Modify: `ccd/ccd-pool-sync` (render `repo` lines), `ccd/lib/pool-set.sh` (`_product_pool_source` takes the repository),
-  `ccd/ccd` (the `ws-add` call site passes `"$project"`)
+- Modify: `ccd/ccd-pool-sync` (render the sibling `$REG/product-repos` after `product-pools`), `ccd/lib/pool-set.sh` (the
+  sibling's one reader; `_product_pool_source` takes the repository), `ccd/ccd` (the `ws-add` call site passes `"$project"`),
+  `server/src/server.ts` (the epoch route's comment names both files)
 - Test: `server/test/ccd-pool-sync.test.ts`, `server/test/ccd-product-pool.test.ts`, `server/test/pool-accounts-route.test.ts`
 
-**Interfaces:**
-- Grammar: `epoch <n> / issued <n> / lease <n> / prod <id> <repository|-> ... / repo <id> <repository> ... / end`;
-  `<repository>` matches the `prod` source grammar; a repeated `repo` pair is malformed.
-- `_product_pool_source <project-id> <repository>`: as today, then `PRODUCT_POOL_WHY="does not hold repository <repository>"`
-  when no `repo <id> <repository>` line stands (checked before the `-` source test, after `is not in the products projection`).
-- Writer: `row["repositories"]` absent → no `repo` lines for that project; present and not a list of strings → the row is
-  unrenderable (file unchanged, as today); an entry off the grammar is skipped.
+**Interfaces (Ruling 4, P):**
+- `$REG/product-pools`: unchanged, byte for byte (condition 1).
+- `$REG/product-repos` grammar: `epoch <n>` / `issued <n>` / `lease <n>` / `product <id>` (one per project the file covers,
+  every project of the answer) / `repo <id> <repository>` (one per membership) / `end`; `<id>` and `<repository>` take the
+  `prod` line's grammars; a `repo` line whose id has no `product` line, a repeated `product` id or `repo` pair, a repeated
+  header field, an unknown key or a missing `end` is malformed. Its name spelled once on each side, as `product-pools` is
+  (`PRODUCT_REPOS_NAME` in `pool-set.sh`, beside `PRODUCT_POOLS_NAME`; the writer's own variable beside `PRODUCTS_NAME`).
+- Writer: from the same answer, after `product-pools` is rendered and installed (its code path untouched). `products`
+  absent → writes nothing (as today). A row whose `repositories` is absent or not a list of strings, or a body over 65535
+  bytes, leaves the sibling as it was (it lapses at its lease); a repository off the grammar is skipped; the epoch, issued and
+  lease are the answer's (the same three numbers `product-pools` carries). Written on every 200 answer, epoch unchanged or
+  not (condition 4).
+- Reader: `_product_repos_member <project-id> <repository> <product-pools epoch>` → `PRODUCT_MEMBER` = `member` | `not-member`
+  | `unmeasured`, with `PRODUCT_MEMBER_WHY` for `unmeasured` (`has no project membership file (<f> absent)`, `is in an
+  unreadable project membership file`, `is in a malformed project membership file`, `is in a stale project membership
+  file`, `is in a project membership file of another epoch`, `is not in the project membership file`). Bounded and
+  fork-free, `_product_pool_source`'s discipline. `_product_pool_source` keeps its parse and records the epoch value it read.
+- `_product_pool_source <project-id> <repository>`: as today until a named project with a source repository is found
+  (every earlier reason unchanged, and `-` still falls back). Then: `member` → today's answer (the source's tag);
+  `not-member` → `PRODUCT_POOL_WHY="does not hold repository <repository>"` (the caller falls back to the repository, as
+  for any reason); `unmeasured` → today's answer AND `PRODUCT_POOL_NOTE="membership unmeasured: <why>"`, which each caller
+  logs through `_product_note` (one line per session per reason, `$REG/<id>.productnote`) with the text
+  `ccd: note: <id>: placed by its project's pool (<source>) — <reason>`; never untagged, never a refusal.
 
 - [ ] **Step 0: characterize and measure.** Confirm `ccd-product-pool.test.ts` pins today's placements (a projection naming
   the project places by its source's tag; every fall-back reason places by the repository's tag) green on this branch.
@@ -196,20 +231,32 @@ No new capability token: the server neither sends nor reads anything new from cc
   reader with an older-format file, so its pool side becomes its repository's; what does one supervisor tick do (note only,
   strand, or swap)? Write both answers in the report. **A strand or a swap stops this task:** report BLOCKED with the
   measurement, and the controller mails the coordinator before any of Steps 1 to 6.
-- [ ] **Step 1: failing tests** (fixture HOMEs through `makeCcdHarness`). Convergence (a): with an epoch unchanged and an
-  older-format file on disk, one pull leaves the `repo` lines in it (red first if the write is gated on the epoch, fixed in
-  Step 3). `ccd-pool-sync.test.ts`: products with
-  `repositories: ['repo-a','repo-b']` render `repo <id> repo-a` and `repo <id> repo-b`; `repositories: 'x'` leaves the file
-  unchanged and still writes the epoch. `ccd-product-pool.test.ts`: a session of `repo-a` with `.product` naming a project
-  whose source is `repo-b` and which holds `repo-a` places by `repo-b`'s tag; the same project without a `repo <id> repo-a`
-  line places by `repo-a`'s own tag (named, untagged, unreadable, malformed each as `repo-a`'s file says) with one note
-  naming `does not hold repository repo-a`; a projection with no `repo` lines does the same; `ws-add --product` of a
-  repository the project does not hold places by the repository's tag and still writes `.product`.
-  `pool-accounts-route.test.ts`: the cross-side case's rendered file carries the `repo` lines.
+  **Done:** (a) the sync rewrites on every 200 answer, nothing compares the epoch; (b) a swap (case 2), so Ruling 4 replaced
+  the shape. `ccd-product-pool.test.ts` already pinned every placement (38 green).
+- [ ] **Step 0b: characterize `product-pools`' bytes (condition 1).** In `ccd-pool-sync.test.ts`, pin the exact bytes the
+  sync renders into `$REG/product-pools` for an answer with two projects (one with a source and repositories, one with
+  none), green before any change; this test is not edited afterwards.
+- [ ] **Step 1: failing tests** (fixture HOMEs through `makeCcdHarness`; each names its condition).
+  `ccd-pool-sync.test.ts`: (P) the sibling's exact bytes for that answer (`product <id>` for both projects, `repo` lines
+  for the one with repositories); (4) same epoch with the sibling absent, one pull writes it; same epoch with new
+  repositories, one pull rewrites it; (P) `repositories: 'x'` leaves the sibling as it was and still writes `product-pools`
+  and the epoch document; an answer without `products` writes neither.
+  `ccd-product-pool.test.ts`, a session of `repo-a` whose `.product` names project 7 with source `repo-b`: member (`repo 7
+  repo-a`) places by `repo-b`'s tag, no note; (2) a sibling naming `product 7` with no `repo 7 repo-a` (and with no `repo`
+  at all) places by `repo-a`'s own tag (named, untagged, unreadable, malformed each as `repo-a`'s tag file says) with one
+  note naming `does not hold repository repo-a`; (2) a sibling that does not name project 7 is unmeasured: `repo-b`'s tag,
+  one note; (3) a sibling whose epoch differs from `product-pools`' is unmeasured; unmeasured too: absent, unreadable,
+  malformed (each defect of the grammar above), stale; (6) two reads of an unmeasured session write one note, not two;
+  `ws-add --product 7` of `repo-a` with a non-member sibling places by `repo-a`'s tag and still writes `.product`.
+  `pool-accounts-route.test.ts`: the cross-side case renders the sibling through the real sync.
 - [ ] **Step 2: run, see red.**
-- [ ] **Step 3: implement.** Reader and writer as the interface says; both call sites pass the session's repository.
+- [ ] **Step 3: implement** as the interfaces say. Before writing it, check what `product-pools` touches beyond these files
+  (condition 7: a census, doctor, `ccd/contexts.tsv`, any reader or purge that enumerates `$REG`'s dotless root files, the
+  session-id collision of a dotless name) and mirror each for `product-repos`, or say in the report why none applies.
 - [ ] **Step 4: run green**, plus `test/ccd-auto-swap-pool.test.ts`.
-- [ ] **Step 5: measure red.** Drop the membership test from `_product_pool_source`; the not-held cases go red; restore.
+- [ ] **Step 5: measure red**, each with Edit and reverted with Edit: (P/2) make `_product_repos_member` answer `member` for
+  a project it does not name; (3) drop the epoch pairing; (1) make the writer add a line to `product-pools`; (4) skip the
+  sibling write when the epoch is unchanged; (6) log the unmeasured note on every read. Each goes red; record the output.
 - [ ] **Step 6: commit** `fix(ccd): a session's project places it only when the project holds its repository (D-9888)`.
 
 ### Task 4: guards, note, PR
@@ -231,6 +278,16 @@ No new capability token: the server neither sends nor reads anything new from cc
 - **D-9887** — dispatch's `--product` is decided by `productArgvOf` (L1, `workspaceCreate.ts`, beside `planCreateProduct`)
   from `productOfProgramme` and the new `productRepositoriesOf`; a withheld project journals
   `product-omitted:repository-not-in-product` beside `product-omitted:no-product-argv-cap`, membership first.
-- **D-9888** — a project's repositories reach the fleet box as `repo <id> <repository>` lines in
-  `$REG/product-pools`, from the same `ccd-pool-sync` pull, and `_product_pool_source` tests the session's repository against
-  them; a missing line is one more fall-back reason, never a refusal.
+- **D-9888** — a project's repositories reach the fleet box in a second sibling file, `$REG/product-repos` (`product <id>` per
+  project covered, `repo <id> <repository>` per membership), written by the same `ccd-pool-sync` pull after
+  `$REG/product-pools`, which stays byte for byte what it was. A second file, not lines in `product-pools`, because an older
+  reader reads any unknown line as the whole `product-pools` projection malformed (a rollback would then move every project
+  session), while an older reader never reads a sibling. A session whose project the sibling names without its repository
+  is placed by its repository, as a session with no project is. A sibling that cannot answer (absent, unreadable, torn,
+  stale, malformed, of another epoch than `product-pools`, or silent about the project) is membership unmeasured, and keeps
+  the project's pool, P2's answer, with one note per session: never untagged and never a refusal. Keeping the project's pool
+  there, rather than reading it as undecidable, is sound because every writer of `$REG/<id>.product` has checked membership
+  before it writes: the field is written only by `ccd ws-add --product`, which the server composes in two places, dispatch
+  (through `productArgvOf`) and the console create (through its `409 repository-not-in-product`); the one other writer is
+  the operator's own `ccd ws-add --product` by hand, whose project choice is theirs. Sessions minted before this build are
+  the exception, and they are corrected once the sibling arrives.
