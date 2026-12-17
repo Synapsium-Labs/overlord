@@ -8241,6 +8241,10 @@ export class CoordStore {
     return this.hydrateMail(rows);
   }
 
+  /** Whether `toId` has any QUEUED delivery (the state test is in the query, so no page of newer rows hides one). Queued is in
+   *  `OUTSTANDING_STATES_SQL`, so this is `outstandingMailFor`'s `queued` rows, unwindowed. Read-only. */
+  hasQueuedMailFor(toId: string): boolean { return this.db.prepare("SELECT 1 FROM mail_deliveries WHERE toId = ? AND state = 'queued' LIMIT 1").get(toId) !== undefined; }
+
   /**
    * D-6777 (mail inbox, spec §3.3 step 3): the caller's INBOX SET, oldest first
    * — the deliveries a session can print AND ack, still shown by its mailbox.

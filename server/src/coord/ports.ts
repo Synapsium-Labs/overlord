@@ -73,7 +73,7 @@ export type WatcherCoordMember =
   | 'driftFindingRows' | 'driftFindingsOpenAt' | 'driftHeldQuestions' | 'driftOpenRuns' | 'driftOutstandingDeliveries'
   | 'driftPushesOnDay' | 'driftStallToldRows' | 'dueDeliveries' | 'eraseDocComments' | 'firstMailIdWithPrefix' | 'firstMoveSince' | 'foldPrLineage' | 'generationsCursor' | 'goalsFor' | 'goalsStamp' | 'goneSince'
   | 'handoverBefore'
-  | 'handoverOf' | 'hasMailWithSubject' | 'hasNotice' | 'hasOutstandingMail' | 'heldApprovalRowsByChild' | 'heldApprovalsFor'
+  | 'handoverOf' | 'hasMailWithSubject' | 'hasNotice' | 'hasOutstandingMail' | 'hasQueuedMailFor' | 'heldApprovalRowsByChild' | 'heldApprovalsFor'
   | 'heldAskFor' | 'heldQuestionRows' | 'holdAccount' | 'holdParked' | 'importLaneArmMarker' | 'ingestJournal' | 'insertApprovalAt' | 'insertAsk'
   | 'insertCensusRow' | 'insertDelegationEvents' | 'insertDigestResponses' | 'insertMail' | 'insertObservation' | 'insertRunNoticeMail' | 'insertStallObservation' | 'intentFor' | 'isPinned' | 'itemById'
   | 'itemHistory' | 'itemsFor' | 'itemsTitledFrom' | 'journalGenerations' | 'judgeUnattendedProgramme' | 'landingReadProjects' | 'laneArmSetting' | 'lapseApproval' | 'lapseClaimRow' | 'lastRunBySession' | 'laterReviewClosedFor' | 'laterReviewMovedAt'

@@ -153,8 +153,8 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   // Plan M2-3: the start scope record's writes and the wake's gather (spec §10.4, §11.4 and §13)
   | 'activeBoundProgrammesOf' | 'stepWordsAt' | 'firstMoveSince' | 'noteStartScope' | 'startScopeOf' | 'newestCompactionScopeAt'
   | 'outcomeBefore' | 'startById' | 'hasNotice' | 'currentAsksFor' | 'handoverBefore'
-  // Review 6023 F4: the wake's queued hold reads the outstanding deliveries, whose state test is in the query
-  | 'outstandingMailFor'
+  // Review 6023 F4: the wake's queued hold asks the store whether any delivery is queued; the state test is in its query
+  | 'hasQueuedMailFor'
   // Own lists W3: the hold's expected surface reads the Overlord's own lists through `overlordExpectedSurface`
   | 'claudeBuildOwnLists'>;
 
@@ -962,12 +962,10 @@ export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
       moved,
     });
   }
-  // Review 6023 F4, narrowed, not closed (review 6070 F4): the read is the outstanding deliveries (queued, delivered and
-  // abandoned; the state test in the query), so a queued one behind 100 or more newer ACKED rows still holds. The window is
-  // still `CARD_MAIL_MAX` outstanding rows, filtered to `queued` here: a queued delivery behind 100 or more newer outstanding or
-  // abandoned rows is missed. The cure is a reader with `state = 'queued'` in its query, in `store.ts`.
+  // Review 6023 F4, closed (review 6070 F4): the reader holds the `queued` state test in its query and answers for any
+  // delivery of the recipient, so a queued one behind any number of newer outstanding, abandoned or acked rows still holds.
   let queued: WakeFacts['queued'];
-  try { queued = coord.outstandingMailFor(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'); } catch (e) { queued = unmeasured('its deliveries', e); }
+  try { queued = coord.hasQueuedMailFor(id); } catch (e) { queued = unmeasured('its deliveries', e); }
   const resumeIn = (h: ReturnType<GenerationsCoord['handoverOf']>): boolean => h.ok && h.handover !== null && (h.handover.note.resume ?? '') !== '';
   const notes = coord.liveNotes(g.identity);
   return {
