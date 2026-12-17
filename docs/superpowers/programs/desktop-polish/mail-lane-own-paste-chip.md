@@ -29,9 +29,10 @@ Base `8f31f8156b` (origin/main).
   `renderPairStandsLine` bounds one. Every other fixed line is at most 136.
 - **Measured, the stash lane (every mail but the provider-retry row).** Before, the clear was tried before the stash
   branch, so a chip on a delivery with a prior attempt was cleared even when a stash was already held. Now that chip
-  meets `stash-occupied` or `stash-failed`, which `decideSendFailure` handles as it handles a person's draft: a row never
-  delivered counts attempts and then parks (`MAIL_MAX_ATTEMPTS`) with one escalation to the operator, and a delivered
-  replay backs off with no ceiling. No new loop or page.
+  meets `stash-occupied` or `stash-failed`. The rest of this bullet is read from the code (`decideSendFailure`), not
+  run: it handles them as it handles a person's draft, so a row never delivered counts attempts and then parks
+  (`MAIL_MAX_ATTEMPTS`) with one escalation to the operator, and a delivered replay backs off with no ceiling. No new
+  loop or page. Only the `stash-occupied` case is pinned by a test (Task 1's chip over a stash already held).
 - **Sourced, the provider-retry row (`draft: 'refuse'`).** A chip there is refused `draft-present`, which
   `decideSendFailure` makes a hold of `MAIL_TURN_HOLD_MS`: no attempt counted, no park, no escalation. The ladder never
   queues a second nudge while one is outstanding and withdraws a queued one when the session moves past the failure.
@@ -46,7 +47,11 @@ Base `8f31f8156b` (origin/main).
   the call (`ownPasteChip`).
 - `server/src/watch.ts`: the `clearMailResidue: prior` argument and its `prior` are gone; the nudge's comment now says
   639 characters plus 2 per id character, at or under the floor up to an 80-character id.
-- `server/test/mail-prompt-forms.test.ts`: the floor guard (below).
+- Tests. `server/test/mail-prompt-forms.test.ts`: the floor guard (below). Task 1's new cases: the
+  `lane-draft-never-blocks.test.ts` describe's chip and fence replay cases (a chip with a line count, one without, a
+  stranded `ccrc-mail` fence, and a chip on a delivery with earlier failed attempts), its stash-occupied chip case and
+  its own-nudge resume case (resumed with Enter only, never cleared or stashed), and the `provider-retry-lane.test.ts`
+  chip case (refused as a person's draft is).
 
 ## Before and after
 
@@ -65,8 +70,10 @@ Base `8f31f8156b` (origin/main).
 - **After (measured).** The Task 2 run of the twelve named files under heavy shared load: 2649 passed, 12 failed, all
   twelve `Test timed out` (mail-sweep three, the whole-tree scanners nine), none an assertion and none in a send file.
   The nine timed-out files re-run alone: 9 files, 655 tests, all passed. `mail-prompt-forms.test.ts`: 15 passed.
-  The source typecheck is clean. The test-project typecheck did not finish on the shared box (memory-cap kills); the
-  one run that finished reported only missing-module errors in `agent/src`, none in `server/`.
+  The source typecheck is clean. The test-project typecheck: the one run that finished reported errors only in
+  `agent/src` (a missing module, `ws`, and the implicit-any errors that follow from it), none in `server/`. After
+  installing the agent package's dependencies, the test typecheck was killed by the test slice's memory cap twice more
+  under shared load. It is re-run before the push, and otherwise CI's typecheck job is the arbiter.
 - **The reader sweep (measured, a search of the tree after the removal).** Three lines name either symbol, all history
   comments saying wave 266 removed the arm: two in `server/test/send.test.ts` and one in
   `server/test/single-definition/vocabularies.test.ts`. Nothing in `pwa`, `agent`, `ccd`, `shared`, `deploy` or the
@@ -78,6 +85,14 @@ Base `8f31f8156b` (origin/main).
   `{ ok: false, error: 'draft-present' }` with no key sent.
 - **Moved** (`send.test.ts`): the `draft-clear-failed`, `dialog-open` and unreadable-box cases exercised the clear
   through a chip. They now start from a proven `/clear` with `ownStrandedClear`, the arm that is left, with the same keys.
+- **Changed after the final review** (`send.test.ts`): the blank-marker case ("a BLANK marker row with a human's rows
+  below it is refused, never cleared") now passes `ownStrandedClear: true` beside `resumeIfOwn`, so the clear arm's text
+  gate (`isStrandedClear`) is consulted on a blank marker row and must answer false; with `resumeIfOwn` alone the gate
+  was never reached and the case guarded nothing. Proof: a throwaway mutant making `isStrandedClear` return true when
+  the marker row's draft is empty (`draftOf(ansiPane) === '' || …`) put that case red (`draft-clear-failed` where
+  `draft-present` is expected; 1 failed, 149 passed of 150), and with the revert `git diff --quiet server/src` held.
+  The same review folded the duplicate `draft-clear-failed` case: its only-`C-u` key-set assertion now sits in the
+  `draft-clear-failed` case above it.
 - **Moved** (`send-paste-chip.test.ts`): the cleared-residue case is now the proven stranded `/clear`.
 - **Rewritten** (`mail-sweep.test.ts`): case (c) now guards the defect (no `C-u`, the chip stashed, the nudge delivered);
   (c, continued) and (d) are retitled, assertions unchanged.
@@ -144,9 +159,12 @@ next. None was committed. Runs went through the test slice.
     head, so a changed head reds it (it did not stay green, as the plan expected);
   - the crossing case (the longer head puts the 80-character id at 812).
 
-  Stayed green: "every line the lane can type, read from the table that chooses it, begins with the head" (every line
-  still begins with the head), the fixed-line case and the floor-is-800 case. So the fence assertion is not redundant with
-  the head pin: only it names a head that opens a fence.
+  Stayed green: the per-line case ("every line the lane can type, read from the table that chooses it, begins with the
+  head": every line still begins with the mutated head), the fixed-line case and the floor-is-800 case. The fixture-based
+  head case ("each begins with the mail prompt's head, followed by a space") went red, as listed above. So the fence
+  assertion is not redundant with the per-line case: only it names a head that opens a fence.
+  The first fence assertion alone killed the mutant, which is why the second (subsumed) assertion was removed in the
+  review fix.
 
 ## Known limit and its consequence
 
