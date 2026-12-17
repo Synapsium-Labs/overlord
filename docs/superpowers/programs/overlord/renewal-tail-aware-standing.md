@@ -268,6 +268,8 @@ millisecond finding was measured.
 
 ## D-numbers
 
-D-9919 to D-9922 were issued to this wave. The first two are used: D-9919 for the tail-aware standing deciders (the tail
-derived from the renewal, the per-stay standing of a tailed stay, the wiring owed), D-9920 for the memo keyed by programme.
-D-9921 and D-9922 are returned unused. The coordinator defines D-9919 and D-9920 on its ledger pull request.
+Four numbers were issued to this wave, 9919 to 9922. This wave has no plan to define them in, so none is spelled with
+its prefix here: no tracked file may name a number above the ledger's high-water until a plan's Deviations section
+defines it (`deviation-refs`). The first two are used: 9919 for the tail-aware standing deciders (the tail derived from
+the renewal, the per-stay standing of a tailed stay, the wiring owed), 9920 for the memo keyed by programme. 9921 and 9922
+are returned unused. The coordinator defines 9919 and 9920 on its ledger pull request.
