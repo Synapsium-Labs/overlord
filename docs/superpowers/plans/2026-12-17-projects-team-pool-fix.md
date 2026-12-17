@@ -39,22 +39,36 @@ its Linear team). CLAUDE.md's account-pools paragraph.
 | `planRoutes.ts` `textRefusal` (door of every plan verb) | only the handed-issue close passes `handed.teamKey`; its project's key comes from `linkingFor(project, programme)`, which overlays the programme's project's `trackerOf` team (D-9814), so the two can differ | **yes**, on the handed close; every other call passes no issue team and answers as today |
 | `textFactsOf` (`planSync.ts` drift restore's comment) | the binding's `teamKey` against each owning project's fact; a bound issue whose team differs from its project's (moved, or the project's tracker source changed) | **yes** |
 | `inboundLane.ts` `textRefusal` (close comment re-check) | `row.teamKey` against `linkingOf(project)`, where `project` is the owner of that team in the row's own workspace | goes through the decider; the keys are equal by how the owner is found, so no answer changes |
-| `planSyncSteps` (`d.facts`, `tpl.fact`) | not a caller of either function: it judges by the project facts only, and every step writes into the project's own team | not changed by this wave (Question 3) |
+| `planSyncSteps` (`d.facts`, `tpl.fact`) | not a caller of either function: it judges by the project facts only; a bound issue's binding may still name another team | measured in Task 1, Step 2b (Ruling 3) |
 
-## Questions for the coordinator (ruled before code)
+## Rulings (the coordinator, on this plan)
 
-1. **ccd's read of a project's repositories (fix 2, ccd side).** ccd cannot read them today: `$REG/product-pools` carries
-   `prod <id> <source|->` only, though `GET /api/pools/epoch` already serves `products[id].repositories` (P2). Proposed
-   smallest shape: the same writer, `ccd-pool-sync`, adds one line per membership, `repo <id> <repository>`, to the same file
-   from the same answer; `_product_pool_source <id> <repository>` answers the project's pool only when a `repo <id> <the
-   session's repository>` line stands, else the reason `does not hold repository <r>`, and the caller places by the
-   repository exactly as for any other projection reason (one note per session per reason). No new file, verb or token.
-2. **The console create (`POST /api/projects/:project/workspaces` with `product`, D-9815) shares defect 2.** The operator
-   names the project there. Proposed: refuse `409 repository-not-in-product` (the existing products refusal word) through
-   the same decider, never a silent drop, as D-9815 refuses a missing cap. Say no to leave it out of this wave.
-3. **`planSyncSteps`.** Not a caller of the two functions; it writes each text into the project's team. Proposed: leave it.
+1. **ccd's read of a project's repositories: yes** to the shape. ccd cannot read them today: `$REG/product-pools` carries
+   `prod <id> <source|->` only, though `GET /api/pools/epoch` already serves `products[id].repositories` (P2). The same
+   writer, `ccd-pool-sync`, adds one line per membership, `repo <id> <repository>`, to the same file from the same answer;
+   `_product_pool_source <id> <repository>` answers the project's pool only when a `repo <id> <the session's repository>`
+   line stands, else the reason `does not hold repository <r>`, and the caller places by the repository exactly as for any
+   other projection reason (one note per session per reason). No new file, verb or token. Conditions, each a test or a
+   measurement in the task note: (a) convergence: the sync rewrites the file when the epoch is unchanged but the rendered
+   content differs; (b) the upgrade window: measure what a supervisor tick does to a live session whose pool side changes
+   from the project's pool to the repository's (note only, strand, or swap); a strand or a swap stops Task 3 and is mailed
+   to the coordinator before it lands; (c) vocabulary: `run.project`, `product_repositories` rows, the epoch's
+   `repositories` and ccd's `$project` are the same string, and one test seeds a project through the real repositories door
+   (`POST /api/products/:id/repositories`) whose repository then passes `productArgvOf`.
+2. **The console create: yes.** Refuse `409 repository-not-in-product` through `productArgvOf`, with no ccd run. The word
+   means what it means at the products door it comes from: a repository named in the request is not one of that project's
+   repositories. The console's create sheet shows a 409 it has no word for through its `other` sentence
+   (`classifyAddError`, `pwa/src/fleet/workspaceAddWords.ts`), so no PWA words change.
+3. **`planSyncSteps`: measure first** (Task 1, Step 2b). A binding in team `BBB` under a public project keeping `AAA`, and a
+   step that updates that bound issue with a text naming `BBB-1`: if a step is sent today, its facts go through
+   `textFactsOfTeam` with the binding's team in Task 1; if no step can reach such an issue, it is left, and the task note
+   says why.
 
-## Mixed versions (fix 2's ccd side, if Question 1 is yes)
+Also ruled: characterize first in Tasks 2 and 3 too (green-before pins of today's `--product` argv and today's
+`ccd-product-pool` placements); no growth waiver is pre-ruled, so a growth-check trip is mailed to the coordinator with the
+measured growth.
+
+## Mixed versions (fix 2's ccd side, Ruling 1)
 
 | Box | Answer |
 |---|---|
@@ -105,10 +119,18 @@ No new capability token: the server neither sends nor reads anything new from cc
   and `textRefusalOf(['see BBB-1'], …)` is `'tracker id'`. Replace the old `textFactOfTeam` cases with these (same rows).
   `plan-routes.test.ts`: the handed close of an issue in team `BBB`, its project keeping team `AAA` (public), with a why that
   names `BBB-12`, is refused `linear-text-public`, detail `tracker id: BBB-12`.
+- [ ] **Step 2b: measure `planSyncSteps` (Ruling 3).** In `plan-sync-policy.test.ts`, a snapshot whose ticket's project
+  is public with team `AAA` and whose ticket binding is `bound` in team `BBB` with a stale fingerprint (so an update is
+  due), the ticket's body naming `BBB-1`: assert the ticket's step is a `skip` with `why: 'text-public'`. Do the same for a
+  review note on that bound ticket (no `note` step). Record in the report whether each passes today (a step is sent) or is
+  already skipped. A step sent today makes the assertion a red-first test fixed in Step 4 (`d.facts` and `tpl.fact`
+  expanded through `textFactsOfTeam` with the binding's team key); a skip today keeps the test as a pin and the task note
+  says why no step reaches such an issue.
 - [ ] **Step 3: run, see red** (`ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/plan-sync-policy.test.ts test/plan-routes.test.ts`):
   the new cases fail, the characterization passes.
 - [ ] **Step 4: implement.** The three callers take `textFactsOfTeam` (spread or flatMap); `planRoutes.ts`'s `textRefusal`
-  asks `textVerdictOf` and keeps its detail shape; it imports no `publicTextVerdict` any more.
+  asks `textVerdictOf` and keeps its detail shape; it imports no `publicTextVerdict` any more. `planSyncSteps` only as
+  Step 2b found.
 - [ ] **Step 5: run green**, plus `test/plan-inbound.test.ts` and `test/linking-final-fixes.test.ts`.
 - [ ] **Step 6: measure red.** Revert `textFactsOfTeam` to answer `[owner]` alone; the Step 2 cases go red; restore.
 - [ ] **Step 7: commit** `fix(plan): the public-text check judges a text against every team key that speaks for it (D-9886)`.
@@ -118,9 +140,9 @@ No new capability token: the server neither sends nor reads anything new from cc
 **Files:**
 - Modify: `server/src/coord/productsStore.ts` (new read), `server/src/coord/store.ts` (its `CoordStore` method),
   `server/src/workspaceCreate.ts` (new decider), `server/src/coord/dispatch.ts` (the `--product` composition),
-  `server/src/server.ts` (the console create, only if Question 2 is yes)
+  `server/src/server.ts` (the console create, Ruling 2)
 - Test: `server/test/products-store.test.ts`, `server/test/workspace-create-plan.test.ts`,
-  `server/test/dispatch-product-argv.test.ts`, `server/test/workspace-create.test.ts` (Question 2)
+  `server/test/dispatch-product-argv.test.ts`, `server/test/workspace-create.test.ts`, `server/test/products-routes.test.ts`
 
 **Interfaces:**
 - Produces: `productRepositoriesOf(db: DatabaseSync, id: number): string[]` (sorted; `[]` for an unknown id) and
@@ -131,13 +153,20 @@ No new capability token: the server neither sends nor reads anything new from cc
   the cap; else no cap → `{null,'no-product-argv-cap'}`; else `{product, null}`.
   Dispatch journals `product-omitted:<omitted>` when `omitted` is set.
 
+- [ ] **Step 0: characterize.** Before touching any fixture, confirm `dispatch-product-argv.test.ts` and the console
+  create's product cases in `workspace-create.test.ts` pin today's argv (`--product <id>` with the cap, nothing and the
+  `no-product-argv-cap` event without it) and run green on this branch; add the pin where a case is missing.
+  Fixtures whose project does not hold the run's repository (today they still send `--product`) are re-seeded so the
+  project holds it, and that change is a commit of its own, green before Step 1.
 - [ ] **Step 1: failing tests.** `products-store.test.ts`: `productRepositoriesOf` answers `['repo-a','repo-b']` for a
   project created with `['repo-b','repo-a']`, `[]` for an unknown id. `workspace-create-plan.test.ts`: the four rows above.
   `dispatch-product-argv.test.ts`: a programme assigned to a project whose repositories do not include `demo` mints with no
   `--product` in the `ws-add` argv and journals `product-omitted:repository-not-in-product`, with or without
   `product-argv-v1`; a project holding `demo` still sends `--product <id>` (the existing case).
-  (Question 2 yes) `workspace-create.test.ts`: a create naming a project that does not hold the path's repository answers
-  `409 repository-not-in-product` and runs no ccd.
+  `workspace-create.test.ts`: a create naming a project that does not hold the path's repository answers
+  `409 repository-not-in-product` and runs no ccd. `products-routes.test.ts` (Ruling 1c): a repository added through
+  `POST /api/products/:id/repositories` is read back by `productRepositoriesOf` as the same string, and
+  `productArgvOf({product, repositories}, <that string>, true)` answers the project.
 - [ ] **Step 2: run, see red.**
 - [ ] **Step 3: implement.** Dispatch reads `productOfProgramme` and, when non-null, `productRepositoriesOf`, asks
   `productArgvOf(read, run.project, capSupported(…, PRODUCT_ARGV_CAP))`, and only acts on its answer.
@@ -145,7 +174,7 @@ No new capability token: the server neither sends nor reads anything new from cc
 - [ ] **Step 5: measure red.** Make `productArgvOf` skip the membership test; the dispatch and decider cases go red; restore.
 - [ ] **Step 6: commit** `fix(dispatch): a session's project is passed only when the project holds the run's repository (D-9887)`.
 
-### Task 3: ccd places by a project's pool only for its own repositories (only if Question 1 is yes)
+### Task 3: ccd places by a project's pool only for its own repositories (Ruling 1)
 
 **Files:**
 - Modify: `ccd/ccd-pool-sync` (render `repo` lines), `ccd/lib/pool-set.sh` (`_product_pool_source` takes the repository),
@@ -160,7 +189,16 @@ No new capability token: the server neither sends nor reads anything new from cc
 - Writer: `row["repositories"]` absent → no `repo` lines for that project; present and not a list of strings → the row is
   unrenderable (file unchanged, as today); an entry off the grammar is skipped.
 
-- [ ] **Step 1: failing tests** (fixture HOMEs through `makeCcdHarness`). `ccd-pool-sync.test.ts`: products with
+- [ ] **Step 0: characterize and measure.** Confirm `ccd-product-pool.test.ts` pins today's placements (a projection naming
+  the project places by its source's tag; every fall-back reason places by the repository's tag) green on this branch.
+  Measure (a): does `ccd-pool-sync` rewrite `$REG/product-pools` when the epoch is unchanged and the rendered content
+  differs? Measure (b), through the harness: a live session whose `.product` placed it on its project's pool meets the newer
+  reader with an older-format file, so its pool side becomes its repository's; what does one supervisor tick do (note only,
+  strand, or swap)? Write both answers in the report. **A strand or a swap stops this task:** report BLOCKED with the
+  measurement, and the controller mails the coordinator before any of Steps 1 to 6.
+- [ ] **Step 1: failing tests** (fixture HOMEs through `makeCcdHarness`). Convergence (a): with an epoch unchanged and an
+  older-format file on disk, one pull leaves the `repo` lines in it (red first if the write is gated on the epoch, fixed in
+  Step 3). `ccd-pool-sync.test.ts`: products with
   `repositories: ['repo-a','repo-b']` render `repo <id> repo-a` and `repo <id> repo-b`; `repositories: 'x'` leaves the file
   unchanged and still writes the epoch. `ccd-product-pool.test.ts`: a session of `repo-a` with `.product` naming a project
   whose source is `repo-b` and which holds `repo-a` places by `repo-b`'s tag; the same project without a `repo <id> repo-a`
@@ -186,11 +224,13 @@ No new capability token: the server neither sends nor reads anything new from cc
 ## Deviations found
 
 - **D-9886** — the issue's own team key, when it differs from the team the project keeps, is judged under the owner's mode
-  (the repository's visibility, D-9814), not as `unknown`: a private repository's text stays unrefused, and a public one's is
-  refused for a tracker id of either team. With no owner the issue's team stays `unknown`, as before.
+  (the repository's visibility, D-9814), not as `unknown`. The mode describes where the text lands, the repository's
+  visibility; the issue's key is only a pattern to detect in it. So judging that key under the owner's mode is not a
+  widening: a private repository's text stays unrefused, as today, and a public one's is now refused for a tracker id of
+  either team. With no owner the issue's team stays `unknown`, as before.
 - **D-9887** — dispatch's `--product` is decided by `productArgvOf` (L1, `workspaceCreate.ts`, beside `planCreateProduct`)
   from `productOfProgramme` and the new `productRepositoriesOf`; a withheld project journals
   `product-omitted:repository-not-in-product` beside `product-omitted:no-product-argv-cap`, membership first.
-- **D-9888** — (if Question 1 is ruled yes) a project's repositories reach the fleet box as `repo <id> <repository>` lines in
+- **D-9888** — a project's repositories reach the fleet box as `repo <id> <repository>` lines in
   `$REG/product-pools`, from the same `ccd-pool-sync` pull, and `_product_pool_source` tests the session's repository against
   them; a missing line is one more fall-back reason, never a refusal.
