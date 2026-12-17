@@ -344,7 +344,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
   const work = useWorkRead(slug, `${planKey(slug, heard, view)}#${epoch}`);
   const runFacts = useMemo(() => runFactsOf(slug, heard), [slug, heard]);
   const chips = useMemo(() => liveChipsOf(runs, sessions, slug), [runs, sessions, slug]);
-  const [runDrawer, setRunDrawer] = useState<{ runId: number; ticket: DrawerTicket | null } | null>(null);
+  const [runDrawer, setRunDrawer] = useState<{ runId: number; ticket: DrawerTicket | null; abandon: boolean } | null>(null);
   const [brief, setBrief] = useState<BriefTarget | null>(null);
   const fleetSessions = sessions ?? NO_SESSIONS;
   const entries = view === null || sessions === null || runs === null ? [] : needsYou(view.items, sessions, runs);
@@ -416,7 +416,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
             <WorkMapTab slug={slug} read={work} runs={runFacts} runHref={(id) => runPath(id)} itemHref={itemHref}
               epicHref={(key) => epicPath(slug, key)}
               documents={<ProgrammeDocsPanel slug={slug} read={keyDocsRead} />}
-              chips={chips} onOpenRun={(runId, ticket) => setRunDrawer({ runId, ticket })} onOpenBrief={setBrief}
+              chips={chips} onOpenRun={(runId, ticket, act) => setRunDrawer({ runId, ticket, abandon: act === 'abandon' })} onOpenBrief={setBrief}
               goals={(figures, source) => (
                 <ProgrammeGoals slug={slug} title={title} read={read} held={held} reread={reread} homeProject={home}
                   stateWord={lifecycle === null ? null : lifecycleWord(lifecycle)} itemHref={itemHref} figures={figures} doneWhenSource={source} />
@@ -443,7 +443,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
         </div>
       </div>
       <RunDrawer runId={runDrawer?.runId ?? null} ticket={runDrawer?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}
-        claims={{ onOpen: () => setTab('runs') }} onClose={() => setRunDrawer(null)} />
+        claims={{ onOpen: () => setTab('runs') }} onClose={() => setRunDrawer(null)} opensAbandon={runDrawer?.abandon === true} />
       <BriefDrawer target={brief} onClose={() => setBrief(null)} />
       <DocsDrawer {...docs.drawer} fallbackFocus={() => tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null} />
     </DocsDrawerOpenerContext>

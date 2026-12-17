@@ -7,10 +7,11 @@
 // the run page, the Inbox and the run's claims.
 //
 // THE FALLBACK (the operator's rulings of 2026-12-15). Abandon run, and Reclaim when its claimant reads gone, are offered only on a
-// run the stall watch escalated to the operator (`fallbackActsOf`). Each opens the existing sheet over the existing door:
+// run carrying the stall watch's last alarm (`fallbackActsOf`). Each opens the existing sheet over the existing door:
 // `AbandonSheet` (`POST /api/runs/:id/abandon`), naming the run, its ticket and what the abandon does to the ticket
 // (`abandonTicketLine`), and `ResumeSheet` at its hand-over step (`POST /api/runs/:id/reclaim`). Each sheet says its door's
-// refusals in the door's own words.
+// refusals in the door's own words. Opened with `opensAbandon` (a chip's "Abandon run…", D-9877), the drawer starts at the abandon
+// sheet when the fallback is still offered, and that sheet's Keep it lands on the drawer; otherwise it opens as a chip's tap does.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button, Sheet, cn, useNow } from '@overlord/ui';
 import type { FleetSession, RunRecordAnswer, RunSummary } from '../../../shared/api';
@@ -63,7 +64,7 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
   return <div className="rdw-fact"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function RunDrawer({ runId, ticket, runs, sessions, fleetFrameSeen, claims, onClose, readRecord = readRecordDefault, readSignals = readSignalsDefault }: {
+export function RunDrawer({ runId, ticket, runs, sessions, fleetFrameSeen, claims, onClose, opensAbandon = false, readRecord = readRecordDefault, readSignals = readSignalsDefault }: {
   runId: number | null;
   ticket: DrawerTicket | null;
   /** The runs frame (open runs), or null before it landed. */
@@ -73,14 +74,17 @@ export function RunDrawer({ runId, ticket, runs, sessions, fleetFrameSeen, claim
   fleetFrameSeen: boolean;
   claims: ClaimsDoor | null;
   onClose: () => void;
+  /** Start at the abandon sheet (a chip's "Abandon run…"), when `fallbackActsOf` still offers it. */
+  opensAbandon?: boolean;
   readRecord?: (id: number) => Promise<RunRecordAnswer>;
   readSignals?: (id: number) => Promise<RunSignalsAnswer>;
 }): ReactNode {
   const now = useNow(30_000);
   const record = useRead(runId, readRecord);
   const signals = useRead(runId, readSignals);
-  const [sheet, setSheet] = useState<'abandon' | 'reclaim' | null>(null);
-  useEffect(() => { setSheet(null); }, [runId]);
+  // The sheet the operator chose for THIS opening; before any choice, the opening's own (`opensAbandon`). A new run id starts afresh.
+  const [chosen, setChosen] = useState<{ readonly runId: number; readonly sheet: 'abandon' | 'reclaim' | null } | null>(null);
+  useEffect(() => { setChosen(null); }, [runId]);
   const byId = useMemo(() => new Map((sessions ?? []).map((s) => [s.id, s])), [sessions]);
   if (runId === null) return null;
   const live = runs?.find((r) => r.id === runId) ?? null;
@@ -89,6 +93,8 @@ export function RunDrawer({ runId, ticket, runs, sessions, fleetFrameSeen, claim
   const session = run === null ? null : workerOf(run, byId);
   const worker = run === null ? null : workerStateOf(run, session, sessions !== null);
   const acts = fallbackActsOf(run);
+  const sheet = chosen !== null && chosen.runId === runId ? chosen.sheet : opensAbandon && acts.abandon ? 'abandon' : null;
+  const setSheet = (next: 'abandon' | 'reclaim' | null): void => setChosen({ runId, sheet: next });
   const suite = signals.kind === 'reading' ? null : suiteReadOf(signals.kind === 'ok' ? signals.answer : null);
   const presence = run === null ? 'unknown' : coordinatorPresence(run.claimedBy, coordinatorOf(run, byId), fleetFrameSeen);
   const href = runPath(runId);

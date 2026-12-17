@@ -16,8 +16,9 @@
 // PROGRAMME CONSOLE C5 (spec 2026-12-15 §5.3, §5.3a). With `onOpenRun`, a ticket's current run is a live chip (its run state, its
 // worker's state and its last move, `chips`) that opens the run drawer; with `onOpenBrief`, a ticket's name opens the ticket (its
 // Linear issue, else its brief). A ticket, a checkpoint and an epic each carry a badge per open operator item that blocks it or a
-// node under it (`blockingItemsOf`). Every decision is `liveChipWords.ts`'.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+// node under it (`blockingItemsOf`). Every decision is `liveChipWords.ts`'. D-9877: a chip whose run carries the stall watch's
+// last alarm (`LiveChip.fallback`) has a secondary "Abandon run…" beside it, opening the run drawer at the abandon confirmation.
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Button, TEXT_LINK, TextInput, TextLink, cn, useNow } from '@overlord/ui';
 import type { PlanView, WorkItemView, WorkMapView } from '../../../shared/plan';
 import { inAppClick } from '../fleet/settingsText';
@@ -44,7 +45,7 @@ import { KeryxDrawer, type KeryxTarget } from './KeryxDrawer';
 import { ticketNameLabel, ticketTargetOf } from './ticketTargetWords';
 import type { DrawerTicket } from './RunDrawer';
 import {
-  blockingBadgeWords, blockingItemsOf, chipLabel, chipParts, WORKER_STATE_TONE, type LiveChip,
+  RUN_DRAWER_WORDS, blockingBadgeWords, blockingItemsOf, chipLabel, chipParts, fallbackAbandonLabel, WORKER_STATE_TONE, type LiveChip,
 } from './liveChipWords';
 import './programmeWork.css';
 
@@ -72,8 +73,9 @@ export interface WorkMapTabProps {
   documents?: ReactNode;
   /** Programme console C5: the live chip of each run the runs frame holds (`liveChipOf`), by run id. */
   chips?: ReadonlyMap<number, LiveChip>;
-  /** Opens the run drawer from a ticket's chip; absent, the run pill links the run page as before. */
-  onOpenRun?: (runId: number, ticket: DrawerTicket | null) => void;
+  /** Opens the run drawer from a ticket's chip (with `'abandon'` from the chip's fallback act, at the abandon confirmation);
+   *  absent, the run pill links the run page as before. */
+  onOpenRun?: (runId: number, ticket: DrawerTicket | null, act?: 'abandon') => void;
   /** Opens a ticket's brief from its name when no Linear issue can be opened; absent, the name is text. */
   onOpenBrief?: (target: BriefTarget) => void;
 }
@@ -218,14 +220,23 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
             const openRun = ctx.onOpenRun;
             if (openRun !== undefined && p.runId === it.runId) {
               const parts = chip === undefined ? [pillWords(p)] : chipParts(chip, ctx.now);
+              const drawerTicket: DrawerTicket = { key: it.key, title: it.title ?? untitledWords(it), state: t.ticket?.state ?? null };
               return (
-                <Button key={p.runId} variant="ghost" size="fit" className="pw-chip" data-chip={p.runId}
-                  aria-label={chipLabel(p.runId, parts)}
-                  onClick={() => openRun(p.runId, { key: it.key, title: it.title ?? untitledWords(it), state: t.ticket?.state ?? null })}>
-                  <span data-tone={toneOf(chip?.state ?? p.state ?? 'unknown')} className="pw-run-label">{parts[0]}</span>
-                  {chip !== undefined && <span data-tone={toneOf(WORKER_STATE_TONE[chip.worker])} className="pw-run-label" data-worker={chip.worker}>{parts[1]}</span>}
-                  {chip !== undefined && parts[2] !== undefined && <span className="pw-run-label">{parts[2]}</span>}
-                </Button>
+                <Fragment key={p.runId}>
+                  <Button variant="ghost" size="fit" className="pw-chip" data-chip={p.runId}
+                    aria-label={chipLabel(p.runId, parts)}
+                    onClick={() => openRun(p.runId, drawerTicket)}>
+                    <span data-tone={toneOf(chip?.state ?? p.state ?? 'unknown')} className="pw-run-label">{parts[0]}</span>
+                    {chip !== undefined && <span data-tone={toneOf(WORKER_STATE_TONE[chip.worker])} className="pw-run-label" data-worker={chip.worker}>{parts[1]}</span>}
+                    {chip !== undefined && parts[2] !== undefined && <span className="pw-run-label">{parts[2]}</span>}
+                  </Button>
+                  {chip?.fallback === true && (
+                    <Button variant="danger-ghost" size="fit" className="pw-chip-abandon" data-fallback={p.runId}
+                      aria-label={fallbackAbandonLabel(p.runId)} onClick={() => openRun(p.runId, drawerTicket, 'abandon')}>
+                      {RUN_DRAWER_WORDS.abandonFallback}
+                    </Button>
+                  )}
+                </Fragment>
               );
             }
             // A run pill is a stand-alone control, so it is built as the Waiting card's ghost anchors are (`GHOST_ANCHOR`): the

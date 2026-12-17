@@ -7,9 +7,13 @@
 // never a guess. Tapping the chip opens the run drawer; the ticket's NAME opens the ticket (`ticketTargetWords.ts#ticketTargetOf`): two targets.
 //
 // THE FALLBACK. Machinery acts on a stuck run, and the coordinator abandons and re-dispatches. Abandon run is offered only on an
-// open run the stall watch escalated to the operator at its last rung (`RunSummary.stallEscalation`, decided on the server by
-// `stallEscalation.ts`), and Reclaim beside it only when that run's claimant reads gone (`coordinatorGone`), so both stay a
-// visible fallback (`fallbackActsOf`). The doors re-measure; this decides only what is offered.
+// open run on which the stall watch raised its arm's last alarm that the worker is not moving (`RunSummary.stallEscalation`,
+// decided on the server by `stallEscalation.ts#STALL_FALLBACK_RUNG`, the one table of which alarms count; D-9877 added frozen,
+// dead and failed), and Reclaim beside it only when that run's claimant reads gone (`coordinatorGone`), so both stay a visible
+// fallback (`fallbackActsOf`). The chip carries the answer (`LiveChip.fallback`), so the work map and the epic page put a
+// secondary "Abandon run…" where the alarm is shown, opening the run drawer at the abandon confirmation. The doors re-measure;
+// this decides only what is offered. Frozen, dead and failed reach the coordinator or the operator and the field does not say
+// which, so no word here says who was told.
 //
 // THE BADGES. A node carries every open operator item that blocks it or a node under it, each once, in id order
 // (`blockingItemsOf`): a ticket its own (`WorkItemView.itemIds`), a checkpoint its own item and its tickets', an epic all of them.
@@ -45,13 +49,15 @@ export function workerStateOf(
   return session.status === 'busy' ? 'working' : 'idle';
 }
 
-/** One live chip: the run, its state word and tone key, its worker's state, and its last move (absent: not read). */
+/** One live chip: the run, its state word and tone key, its worker's state, whether the fallback Abandon is offered on it
+ *  (`fallbackActsOf`), and its last move (absent: not read). */
 export interface LiveChip {
   readonly runId: number;
   readonly wave: number | null;
   readonly word: string;
   readonly state: string;
   readonly worker: WorkerState;
+  readonly fallback: boolean;
   readonly lastMoveAt?: number | null;
 }
 
@@ -60,6 +66,7 @@ export function liveChipOf(run: RunSummary, session: Pick<FleetSession, 'status'
   const worker = workerStateOf(run, session, sessionsHeard);
   return {
     runId: run.id, wave: run.wave, word: runStateWord(run), state: worker === 'stalled' ? 'stuck' : run.state, worker,
+    fallback: fallbackActsOf(run).abandon,
     ...(run.lastMoveAt === undefined ? {} : { lastMoveAt: run.lastMoveAt }),
   };
 }
@@ -84,8 +91,8 @@ export function chipParts(chip: LiveChip, now: number): string[] {
 /** The chip's accessible name: what tapping it does, then its words. */
 export const chipLabel = (runId: number, parts: readonly string[]): string => `Open run ${runId}: ${parts.join(', ')}`;
 
-/** What the fallback offers on a run (the operator's ruling): Abandon on an escalated open run, Reclaim too when its claimant
- *  reads gone. Nothing on a closed run, a run the frame does not hold (`null`), or one the stall watch has not escalated. */
+/** What the fallback offers on a run (the operator's ruling): Abandon on an open run carrying the stall watch's last alarm,
+ *  Reclaim too when its claimant reads gone. Nothing on a closed run, a run the frame does not hold (`null`), or one with no alarm. */
 export function fallbackActsOf(run: Pick<RunSummary, 'state' | 'stallEscalation' | 'coordinatorGone' | 'claimedBy'> | null): {
   readonly abandon: boolean; readonly reclaim: boolean;
 } {
@@ -93,9 +100,10 @@ export function fallbackActsOf(run: Pick<RunSummary, 'state' | 'stallEscalation'
   return { abandon, reclaim: abandon && run.coordinatorGone === true && run.claimedBy !== null };
 }
 
-/** The stall rung's words in the drawer: "The stall watch told you at r3 of the quiet ladder, 2h ago". */
+/** The stall rung's words in the drawer: "The stall watch raised its last alarm (frozen, rung 1) 2h ago, …". It names no
+ *  recipient: frozen, dead and failed reach the coordinator or the operator, and the field does not say which (D-9877). */
 export function escalationWords(e: NonNullable<RunSummary['stallEscalation']>, now: number): string {
-  return `The stall watch told you (${e.arm}, rung ${e.rung}) ${elapsedWords(Math.max(0, now - e.at))} ago, and nothing has moved since.`;
+  return `The stall watch raised its last alarm (${e.arm}, rung ${e.rung}) ${elapsedWords(Math.max(0, now - e.at))} ago, and nothing has moved since.`;
 }
 
 /** What abandoning the run does to its ticket, from the abandon arm (`closeDecide.ts#abandonMove`: the run ends `failed`) and
@@ -129,12 +137,16 @@ export const RUN_DRAWER_WORDS = {
   title: (runId: number): string => `Run ${runId}`,
   state: 'State', worker: 'Worker', lastMove: 'Last move', lastReport: 'Last report', tip: 'Tip', checks: 'Checks', stall: 'Stall watch',
   reading: 'Reading the run…', failed: 'The run could not be read.', none: 'none yet', notRead: 'not read', noMove: 'no move yet',
-  noEscalation: 'The stall watch has not escalated this run to you.',
+  noEscalation: 'The stall watch has raised no last alarm on this run.',
   openRun: 'Open the run page', claims: 'Its claims', close: 'Close',
   mail: (unread: number): string => (unread > 0 ? `Its mail (${unread} unread)` : 'Its mail'),
-  fallbackLead: 'Its coordinator abandons or re-dispatches a stuck run. The stall watch escalated this one to you, so you can step in.',
+  fallbackLead: 'Its coordinator abandons or re-dispatches a stuck run. The stall watch raised its last alarm on this one, so you can step in.',
   abandon: 'Abandon run', reclaim: 'Reclaim',
+  /** The secondary act beside a chip that carries the alarm: it opens this drawer at the abandon confirmation. */
+  abandonFallback: 'Abandon run…',
 } as const;
+/** The chip-side act's accessible name: what it does and why it is offered. */
+export const fallbackAbandonLabel = (runId: number): string => `Abandon run ${runId}: the stall watch raised its last alarm on it`;
 
 /** The brief drawer's words (`BriefDrawer.tsx`; D-9809: a brief is mail, so it opens in a drawer of its own). */
 export const BRIEF_WORDS = {

@@ -25,7 +25,7 @@ import { workerOf } from '../fleet/runWords';
 import { BriefDrawer, type BriefTarget } from './BriefDrawer';
 import { RunDrawer, type DrawerTicket } from './RunDrawer';
 import { KeryxDrawer, type KeryxTarget } from './KeryxDrawer';
-import { WORKER_STATE_WORD, workerStateOf, type WorkerState } from './liveChipWords';
+import { RUN_DRAWER_WORDS, WORKER_STATE_WORD, fallbackAbandonLabel, fallbackActsOf, workerStateOf, type WorkerState } from './liveChipWords';
 import { ticketNameLabel, ticketTargetOf } from './ticketTargetWords';
 import {
   EPIC_TEXT, checkpointStateWords, epicStateWords, evidenceWords, linearHref, metWords, runWords, ticketKindWords, ticketStateWords,
@@ -94,10 +94,10 @@ function CheckpointRow({ checkpoint, repo, home }: { checkpoint: CheckpointView;
   );
 }
 
-/** The page's openers (C5): the run drawer from a chip, the brief drawer from a name; C7: the Keryx drawer from a Keryx ticket's
- *  name. */
+/** The page's openers (C5): the run drawer from a chip (D-9877: at the abandon confirmation from the chip's fallback act), the
+ *  brief drawer from a name; C7: the Keryx drawer from a Keryx ticket's name. */
 interface Openers {
-  readonly run: (runId: number, t: DrawerTicket) => void; readonly brief: (t: BriefTarget) => void; readonly keryx: (t: KeryxTarget) => void;
+  readonly run: (runId: number, t: DrawerTicket, act?: 'abandon') => void; readonly brief: (t: BriefTarget) => void; readonly keryx: (t: KeryxTarget) => void;
 }
 
 function TicketRow({ ticket, open, tracker }: { ticket: TicketView; open: Openers; tracker: PlanView['tracker'] | null }): ReactNode {
@@ -115,6 +115,11 @@ function TicketRow({ ticket, open, tracker }: { ticket: TicketView; open: Opener
     const run = ticket.runId === null ? undefined : s.runs.find((r) => r.id === ticket.runId);
     if (run === undefined) return null;
     return workerStateOf(run, workerOf(run, new Map(s.sessions.map((x) => [x.id, x]))), s.fleetFrameSeen);
+  });
+  // D-9877: whether the fallback Abandon is offered (`fallbackActsOf`), read as a boolean for the same reason.
+  const fallback = useFleetStore((s) => {
+    const run = ticket.runId === null ? undefined : s.runs.find((r) => r.id === ticket.runId);
+    return run !== undefined && fallbackActsOf(run).abandon;
   });
   // C7 (D-9818): the one reader, with the programme's project's tracker: Keryx in its drawer, Linear or Jira in a new tab, else the brief.
   const target = ticketTargetOf(ticket, tracker);
@@ -143,6 +148,12 @@ function TicketRow({ ticket, open, tracker }: { ticket: TicketView; open: Opener
             {worker !== null && <span className="ep-worker" data-worker={worker}>{WORKER_STATE_WORD[worker]}</span>}
           </Button>
         )}
+        {fallback && ticket.runId !== null && (
+          <Button variant="danger-ghost" size="fit" className="ep-chip-abandon" data-fallback={ticket.runId} aria-label={fallbackAbandonLabel(ticket.runId)}
+            onClick={() => open.run(ticket.runId!, { key: ticket.key, title: ticket.title, state: ticket.state }, 'abandon')}>
+            {RUN_DRAWER_WORDS.abandonFallback}
+          </Button>
+        )}
         {url !== null && <External href={url}>{EPIC_TEXT.openInLinear}</External>}
       </span>
     </li>
@@ -161,12 +172,12 @@ export function EpicLine({ head, line, role }: { head: ReactNode; line: string; 
 
 /** The epic's checkpoints (when `showCheckpoints`) and tickets, side by side from 1280. `head` is the page's own header. */
 /** The page's run drawer, over the frames it alone subscribes to, so a frame re-draws the drawer and not the page. */
-function EpicRunDrawer({ at, claimsHref, onClose }: { at: { runId: number; ticket: DrawerTicket } | null; claimsHref: string | null; onClose: () => void }): ReactNode {
+function EpicRunDrawer({ at, claimsHref, onClose }: { at: { runId: number; ticket: DrawerTicket; abandon: boolean } | null; claimsHref: string | null; onClose: () => void }): ReactNode {
   const { sessions, runs } = useHeard(useFleetStore);
   const fleetFrameSeen = useFleetStore((s) => s.fleetFrameSeen);
   return (
     <RunDrawer runId={at?.runId ?? null} ticket={at?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}
-      claims={claimsHref === null ? null : { href: claimsHref }} onClose={onClose} />
+      claims={claimsHref === null ? null : { href: claimsHref }} onClose={onClose} opensAbandon={at?.abandon === true} />
   );
 }
 
@@ -177,10 +188,10 @@ export function EpicBody({ epic, showCheckpoints, head, after, programmeHref = n
   /** The plan read's tracker (programme console C7): what a ticket's name opens in; absent, a project with no tracker set. */
   tracker?: PlanView['tracker'] | null;
 }): ReactNode {
-  const [runAt, setRunAt] = useState<{ runId: number; ticket: DrawerTicket } | null>(null);
+  const [runAt, setRunAt] = useState<{ runId: number; ticket: DrawerTicket; abandon: boolean } | null>(null);
   const [brief, setBrief] = useState<BriefTarget | null>(null);
   const [keryx, setKeryx] = useState<KeryxTarget | null>(null);
-  const open: Openers = { run: (runId, ticket) => setRunAt({ runId, ticket }), brief: setBrief, keryx: setKeryx };
+  const open: Openers = { run: (runId, ticket, act) => setRunAt({ runId, ticket, abandon: act === 'abandon' }), brief: setBrief, keryx: setKeryx };
   // Only a checkpoint's pull request evidence can need the repository, so the Upkeep page (no checkpoints) reads no project list.
   const repo = useRepoSlug(showCheckpoints ? epic.project : null);
   return (
