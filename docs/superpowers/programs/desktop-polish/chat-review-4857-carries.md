@@ -134,8 +134,91 @@ Mutants, over `chat-image-paragraph` and `markdown-golden` (186 cases):
 - **M2c:** `isImageOnlyParagraph` stops counting a linked image. Two cases go red: "a linked image alone is marked" and
   "a linked image alone is marked on the worker path too".
 
-The stylesheet half is held until another wave of this programme lands its change to the same files. It covers the rule
-that selects the class, the chat-width case, and the browser measures with M2b. Until then the old rule in `chat.css`
-still applies, so no width changes yet.
+### F2, the stylesheet half: only the marked paragraph takes the column
 
-<!-- filled task by task -->
+This half waited for another wave of this programme, which changed `chat.css` and the browser file, to land. Main was then
+merged into this branch, and the three files were claimed.
+
+The rule `.chat-item .msg-assist > p:has(> .msg-img-link, > .msg-img)` becomes `.chat-item .msg-assist > p.msg-img-only`.
+Its comment names the renderer's mark. The `chat-width` case expects the new selector, and its title is now "an image-only
+paragraph keeps the column".
+
+The browser leg no longer builds an image by hand. `measureReading` renders four one-paragraph replies through
+`MessageBubble`, node-side, with `renderToStaticMarkup` under the sync highlight:
+
+- a plain image;
+- a bare image address;
+- a linked image;
+- a sentence with an inline image.
+
+Each paragraph is parsed in a `<template>` in the page. Every `src` is removed and each image is set to 2400 by 8, so
+nothing is fetched. The paragraph goes into the reply, is measured, and is removed.
+
+The check: in every 768, 1280 and 1440 view, the plain, bare and linked paragraphs are within 1 px of the column, and the
+sentence is within 1 px of the prose width.
+
+Red, before the stylesheet change:
+
+- `chat-width`: 1 failed, 10 passed.
+- Browser, filtered to the measure cases: 6 failed, 34 passed. The linked check failed at 768 in all four views (70.97 px
+  short of the column) and at refined 1280 in both themes (32.95 px short).
+- Instrument 1280 and every 1440 view passed. There the prose cap equals the column, so no width check can tell the two
+  rules apart.
+
+Green at the tip:
+
+- The five jsdom files pass (327 cases): `chat-width`, `chat-image-paragraph`, `markdown-golden`, `render-hast` and
+  `chat-links`.
+- `tsc --noEmit` passes. The PWA's typecheck includes `browser/`.
+- Browser, measure cases: 40 passed.
+
+Measured widths, in px:
+
+| View | Column | Prose | Plain, bare, linked | Sentence |
+|---|---|---|---|---|
+| refined 768 | 608 | 537.03 | 608 | 537.03 |
+| refined 1280 | 928 | 895.05 | 928 | 895.05 |
+| refined 1440 | 742.41 | 742.41 | 742.41 | 742.41 |
+| instrument 768 | 608 | 537.03 | 608 | 537.03 |
+| instrument 1280 | 908 | 908 | 908 | 908 |
+| instrument 1440 | 748 | 748 | 748 | 748 |
+
+Mutants, each run in the scratch clone over the browser measure cases and reverted there:
+
+- **M2b:** the stylesheet goes back to the old selector. `chat-width`'s case goes red. The browser goes red in the same 6
+  views, on the linked check.
+- **M2b2:** the stylesheet frees any paragraph that holds an image anywhere (`p:has(.msg-img)`). This frees the linked image
+  too, so it shows the sentence check's own red: the same 6 views, on "a sentence with an inline image keeps the reading
+  measure". The red run before the cure could not show it, because the linked check fails first.
+- **M2a, browser arm:** the `p` arm never marks. The same 6 views go red, first on the plain image.
+- **M2c, browser arm:** the linked image is not counted. The same 6 views go red, on the linked check.
+
+### F3: the two loose browser checks
+
+The desk half was closed by wave 237: `stretch - well` measured 38 px in every desk view. This wave built only the 768
+bound and the narrow-pane premise.
+
+- The 768, 1280 and 1440 case now holds every view to `stretch - well <= 40`. The 768 view's `well > proseWidth` check is
+  gone. It measured 38 px in all twelve views.
+- The 320 and 390 case first checks that its paragraph wraps, more than three lines (measured 17 and 14).
+- Green: browser, measure cases, 40 passed, twice.
+
+These are tighter checks over present behaviour, so they pass on the base by design. Their red comes from mutants, run in
+the scratch clone:
+
+- **M3a:** a stylesheet line that caps the tool output box short of the stretch.
+  - Built as the plan wrote it (`calc(100% - 60px)`), the box measured 510 px at 768, below the prose width (537). The old
+    check failed too, so this mutant could not tell the two checks apart.
+  - Built with `calc(100% - 20px)` (see the departure below), the box sits between the prose width and the stretch less
+    40 at 768.
+  - The old checks, the browser file at the commit before this task: 8 red, the desk views only (58 > 40). All four 768
+    views pass.
+  - The new checks: 12 red, the four 768 views among them (58 > 40).
+- **M3b:** the paragraph cut to eight words. 16 red, the four 320 and 390 views among them. Every failure is the premise
+  "not vacuous: the paragraph wraps" (1 or 2 lines).
+
+## Departures
+
+- `D-TBD-m3a-cap-value`: the plan's M3a value, `calc(100% - 60px)`, caps the box below the prose width at 768, so the old
+  check fails as well. It ran as `calc(100% - 20px)`, which falls between the two bounds. This changes the mutant's value
+  only. No product or test code changes because of it.
