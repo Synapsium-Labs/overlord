@@ -197,8 +197,7 @@ const READY_LIST_WHAT = 'the ready list';
  *  through the server's reader mapped field for field (no second filter, no reordering) with the step-side word of the step's
  *  open episode now. A pause marker the registry listing could not read is answered by `readyStepsOf` itself (the server binds
  *  the word `unread`): a definite hold first, such as `plan-ended`, else unmeasured per programme; a server with no store to
- *  read, or any throw, makes the whole fact unmeasured, never an
- *  empty list. */
+ *  read, or any throw, makes the whole fact unmeasured, never an empty list. */
 async function readyListFactOf(deps: CardFactsDeps & { readonly readyLists: NonNullable<CardFactsDeps['readyLists']> }, id: string, now: number): Promise<Fact<readonly CardReadyProgramme[]>> {
   try {
     const { coord } = deps;

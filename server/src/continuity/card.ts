@@ -505,7 +505,7 @@ function nextStepsSections(f: CardFacts): readonly CardSection[] {
     if (notes.length > 0) out.push(`notes: ${notes.map((n) => n.id).join(', ')}`);
     out.push(`read each note whole with \`ccrc-api note list ${oneLine(f.sessionId)} --before <id+1> --limit 1\``);
   }
-  // Items 3 and 4 (R1-1): the server's ready list, after the notes. Never trimmed by rank; past the budget the steps go by key.
+  // Items 3 and 4 (R1-1): the server's ready list, after the notes. Never trimmed by rank; past the budget the lines turn to the by-key form with a count, then are cut at a line and key boundary (`readyListWithinBudget`).
   if (ready !== null) {
     if (ready.kind === 'unmeasured') out.push(`Could not read ${oneLine(ready.what)}, so the ready steps cannot be listed here.`);
     else if (ready.value.length === 0) out.push('No programme is bound to you, so no ready list is shown.');

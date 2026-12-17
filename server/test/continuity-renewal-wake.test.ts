@@ -633,7 +633,7 @@ function stayTrigger(r: Rig): Parameters<typeof wakeFactsOf>[3] {
 }
 const factsNow = (r: Rig) => wakeFactsOf(r.deps(), r.gen(), calm(FREE), stayTrigger(r), [], r.wall());
 
-describe('the queued hold reads the outstanding deliveries, its state test in the query (F4)', () => {
+describe('the queued hold reads the queued deliveries, its state test in the query (F4)', () => {
   it('a delivery queued to the coordinator BEHIND 101 newer acked deliveries still holds the wake: nothing is typed', async () => {
     const r = await rig();
     mailToCoord(r, 'old and still queued', false);
