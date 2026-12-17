@@ -322,9 +322,10 @@ describe('an inline text ignores the twin', () => {
 
 // Fix round 1 (desktop polish wave 261): five drawings the first round's cases let through.
 describe('fix round 1', () => {
+  // RUNBOOK's worded link draws a host span with its own leading space. jsdom's accessible-name library drops it, Chrome
+  // keeps it, so a description is matched with the space before the bracket optional (deviation D-9882); the DOM text
+  // pins the space.
   const RUNBOOK = 'Read [the runbook](https://runbooks.example.com/x) first.\n\n```bash\nnpm test\n```';
-  // The host's span carries its own leading space. jsdom's accessible-name library drops it, Chrome keeps it, so a
-  // description is matched with the space before the bracket optional (deviation D-9882); the DOM text pins the space.
   const parserOf = () => vi.fn<MarkdownParser>(async (src, opts) => parseMarkdown(src, opts.profile));
   const anchorsOf = (el: Element): { href: string | null; text: string | null }[] =>
     Array.from(el.querySelectorAll('a')).map((a) => ({ href: a.getAttribute('href'), text: a.textContent }));
