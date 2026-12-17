@@ -27,8 +27,10 @@ one line at 390 for a one-digit position, every phone control at least 44, the c
 
 Measured on main 7a330d6fd2, in Chrome (the shared build), both skins, both PHOSPHOR and light (identical figures in every
 cell, diffed: spacing reads no colour), at 360, 390, 900, 1280, 1440, 1600 and 1920. The after figures are the same scratch
-measure re-run at the tip of Task 4 (0fadaf9a9a), and every figure that moved is one of the three cures below; nothing else
-moved (the session screen's working clock aside).
+measure re-run at the tip of Task 4 (0fadaf9a9a) at 390, 900, 1280, 1440, 1600 and 1920 (its width set has no 360), and
+every figure that moved is one of the three cures below; nothing else moved (the session screen's working clock aside).
+At 360 the after figures are the browser cases' (the digest's phone case, and the run strip's and item strip's phone
+cases, at 360 and 390 in both skins), not the scratch measure's.
 
 The scratch measure and its baseline live in the worker session's temp root (its scratchpad's `measure/` folder:
 `measure.config.ts`, `spacing.measure.test.ts`, `extra.measure.test.ts`, `digest.measure.test.ts`, `report.mjs`, the
@@ -160,6 +162,12 @@ Proposed for the fold: a heading of their own after §17.5, "The absorb before l
 - Widths between 1440 and 1600 (inferred: the parting began where the pane passed 1120; the shared measure closes it at
   every width).
 - A real touch laptop (touch at a desk was emulated).
+- The scratch re-measure at the tip at 360 (above: the browser cases hold that width).
+
+Carried (the final review's minors, none needed before merge): no case pins that a `.wl` without a `.wl-head` (a
+programme's, an epic's or an upkeep's root, the item route's wrappers) keeps 72rem in Refined from 1600, so a mutant dropping
+the hook's `:has(> .wl-head)` is caught by none; the Instrument above-1440 case reads the cap and the left edge, not the
+right; and the padding probe's helper has a second ancestor check that cannot fire and an unchecked `closest()`.
 
 ## 8. Deviations
 
