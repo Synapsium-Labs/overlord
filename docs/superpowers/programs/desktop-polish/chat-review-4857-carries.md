@@ -209,7 +209,7 @@ the scratch clone:
 - **M3a:** a stylesheet line that caps the tool output box short of the stretch.
   - Built as the plan wrote it (`calc(100% - 60px)`), the box measured 510 px at 768, below the prose width (537). The old
     check failed too, so this mutant could not tell the two checks apart.
-  - Built with `calc(100% - 20px)` (see the departure below), the box sits between the prose width and the stretch less
+  - Built with `calc(100% - 20px)` (D-9911, below), the box sits between the prose width and the stretch less
     40 at 768.
   - The old checks, the browser file at the commit before this task: 8 red, the desk views only (58 > 40). All four 768
     views pass.
@@ -228,6 +228,6 @@ card at zero ticks.
 
 ## Departures
 
-- `D-TBD-m3a-cap-value`: the plan's M3a value, `calc(100% - 60px)`, caps the box below the prose width at 768, so the old
+- **D-9911** (m3a-cap-value): the plan's M3a value, `calc(100% - 60px)`, caps the box below the prose width at 768, so the old
   check fails as well. It ran as `calc(100% - 20px)`, which falls between the two bounds. This changes the mutant's value
   only. No product or test code changes because of it.
