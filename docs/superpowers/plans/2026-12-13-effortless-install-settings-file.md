@@ -1480,6 +1480,17 @@ writes its file, and the pinned list moves with it.
     - `server/src/collectLane.ts`: `collectLaneSignInRefusal`, and the two helpers it now exports, `collectBoundedWords`
       and `COLLECT_LANE_WORD_MAX`.
     - `server/src/coord/routes.ts`: the Shadow lanes door, which now asks `laneArmVerdictOf` for its verdict.
+- **D-9896** (S4's claim list). S4 edits `server/src/settings/planner.ts`, S2's file, which the list leaves out, for two
+  planner rules that hold for every writer and so belong to the planner, not to one writer's `check` (whose
+  `OwnerCheck` can refuse or warn, never plan "Do it there"):
+  - a mark on any ancestor of a change's path (a section, one account, one project, one box) plans `refused`, why
+    `unmeasured`, for both body shapes, before any other test of the line (the must-close carried from review 6005's
+    F2). `liveValueAt` answers nothing below a mark, so before this rule such a line read as a default and planned
+    `applies`, and a changes line `moved`;
+  - an account or a project the live document does not hold plans "Do it there", why `not in the live document: add
+    it in Accounts` (place `the Accounts screen`) or `not in the live document: Add project` (place `Add project`), with
+    no value, in a paste and in a changes body, never a write and never a removal. The ancestor rule comes first, so an
+    unread section is never read as an absent account or project.
 
 ## Where things stand
 
