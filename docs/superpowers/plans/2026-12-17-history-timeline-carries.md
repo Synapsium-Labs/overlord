@@ -15,7 +15,10 @@ browser file (real Chrome over the production build) and the jsdom component fil
 
 **Spec:** the wave brief (desktop-polish wave 269, tickets `history-timeline-review-4848-carries` and
 `history-timeline-review-4861-carries`) and its measurement, mailed as `measured` (figures restated in "Measured on
-main" below). The operator's decision behind it: item 1270, the closing waves of
+main" below), and the coordinator's rulings on it (call 6213): F14's fade allowed only while scrolled from the top,
+none at rest, when everything fits or in forced colours, 12 px, from the sheet's own ground; F20 spoken only; F21 a
+filled 7 px disc; F23 a custom property; F26 an outline in Canvas; F16b calls the shared formatter. The operator's
+decision behind it: item 1270, the closing waves of
 `docs/superpowers/programs/desktop-polish/closeout-carries.md`. Prior plans this keeps: wave 230's timeline and wave 262's
 `docs/superpowers/plans/2026-12-16-history-timeline-line.md`.
 
@@ -111,10 +114,10 @@ and "stays apart from its dot". Record each view's messages for the note.
 - `.htl`: declare `--htl-ring: var(--bg-sheet)`.
 - In `@media (hover: hover)` `.htl .htl-head:hover` add `--htl-ring: var(--bg-hover)`; `.htl .htl-head:active` add
   `--htl-ring: var(--bg-pressed)`.
-- `@media (forced-colors: active)`: the mark's selector gets `forced-color-adjust: none; color: CanvasText;
-  background: CanvasText; box-shadow: 0 0 0 1.5px Canvas`. (If the measured case shows the shadow kept and the pixel
-  between reads canvas, keep this form; the fleet stylesheet's outline is the fallback if Chrome drops it:
-  `outline: 1.5px solid Canvas`.)
+- `@media (forced-colors: active)`: the mark's selector gets `outline: 1.5px solid Canvas` (call 6213, the fleet
+  stylesheet's forced-colours precedent: an outline survives where the box-shadow is dropped). If the case reads a hole
+  at the mark's centre in forced colours (its `background: currentColor` forced to Canvas), add `background: CanvasText`
+  in the same block; `forced-color-adjust: none` is not used.
 - Rewrite the header comment's sentence "A disagreement is marked at rest by a notch in the attention tone at the dot's
   corner" to describe the disc and its ring (F24); add one comment line on the ring's ground and on forced colours.
 
@@ -158,6 +161,9 @@ For each of `VIEWS`: `it(\`${named(view)}: a row passing under the title fades i
   sheet's ground is `<= 12`. Message: `a row cut at the top edge fades into it (nothing drawn at full ink on the edge)`.
 - `getComputedStyle(scroller).maskImage !== 'none'`; scroll to 0 and wait two frames: `maskImage === 'none'` and no
   `data-scrolled`. Messages: `the timeline's top edge fades while scrolled`, `at its top the timeline does not fade`.
+- Forced colours (call 6213: the edge is plain there): scroll back to the end, `emulateMedia({ forcedColors: 'active' })`,
+  `maskImage === 'none'` with `data-scrolled` still set. Message: `in forced colours the timeline's edge does not fade`.
+- The fitting case (Task 3 touches it too) also asserts `maskImage === 'none'`: `when everything fits nothing fades`.
 
 - [ ] **Step 3: Strengthen the scroll case's padding read (F22)**
 
@@ -183,8 +189,16 @@ Expected: jsdom red on the attribute; browser red in all four views on "fades in
   write, `setScrolled(el.scrollTop > 0)`; the scroller gets `data-scrolled={scrolled ? 'true' : undefined}` and
   `onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}`. Header comment: one sentence on the fade.
 - `history-timeline.css`: `.htl-scroll { scroll-padding: calc(var(--sp-3) + var(--sp-1)) var(--sp-1) var(--sp-1); }`
-  and `.htl-scroll[data-scrolled='true'] { mask-image: linear-gradient(to bottom, transparent, black var(--sp-3)); }`.
-  Rewrite the header's scroller paragraph to say so.
+  and `.htl-scroll[data-scrolled='true'] { mask-image: linear-gradient(to bottom, transparent, black var(--sp-3)); }`,
+  and in `@media (forced-colors: active)` the same selector gets `mask-image: none`. The mask's stops are alpha only (no
+  colour reaches the screen): the band shows the sheet's own ground behind the scroller, with no new token or theme
+  value. Rewrite the header's scroller paragraph to say so.
+- **How the contrast gate reads the band.** The gate (`pwa/design/contrast-check.mjs`) measures each rule's declared
+  ink against its recovered ground; a mask declares no colour, so it adds no pair and no uncovered rule, and every pair
+  it measured before is unchanged. Inside the 12 px band, text is deliberately faded toward the ground as it leaves
+  view, as a row half under the edge is clipped today; no row is meant to be read there: a row reached by Tab is
+  scrolled in 16 px below the edge, under the band, and every row reads at full contrast once out of it. Task 4 records
+  the gate's ALL PASS and its uncovered count (main 181) at the tip.
 
 - [ ] **Step 7: Run the jsdom file, the whole browser file, and the focus case alone**
 
@@ -252,6 +266,7 @@ time, each run against the cases it can reach, the unmutated clone green first. 
 | M70 | `.htl { --ink-secondary: initial }` appended | `--ink-secondary is defined in the timeline` (survives on main: "Declared is in the secondary ink" passes) |
 | M71 | the sheet's title `visibility: hidden` (`.sheet-panel h2`) | the title is in view when everything fits |
 | M72 | `saidDisagrees` back to `'disagrees'` | jsdom and journal-words spoken word |
+| M73 | drop the forced-colours `mask-image: none` | in forced colours the timeline's edge does not fade |
 
 Mutant numbers are labels inside this wave's note, continuing wave 262's M57; they are not D-numbers.
 
