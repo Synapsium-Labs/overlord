@@ -285,7 +285,7 @@ describe('the stall watch: a recipient that changed between the lane\'s read and
       seedCaseD(home);
       // A mail queued to the worker (a delivery the gate has not landed) has waited MAIL_STUCK_MS past the pane's idle start, so the arm is due beside rung 1.
       at(INBOUND_AT);
-      const queued = queueSystemMail(coord, { program: 'demo-program', wave: 9, waveOf: 9 }, { fromId: COORD, toId: WORKER, runId, kind: 'answer', subject: 'queued for the worker', body: 'b' });
+      const queued = queueSystemMail(coord, { program: 'demo-program', wave: 9, waveOf: 9 }, { fromId: 'coordinator', toId: WORKER, runId, kind: 'answer', subject: 'queued for the worker', body: 'b' });
       if (!queued.queued) throw new Error('mail not queued');
       const stuckId = queued.deliveryId;
       at(RESTART_AT + 60_000 + MAIL_STUCK_MS + 60_000);

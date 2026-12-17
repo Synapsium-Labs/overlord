@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-15-run-notice-provenance-design.md`, sections 2 to 4 (approved for build 2026-12-16, item 1269). Section 5's producers are not this plan's. Background: the first slice, `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md`, its task note `docs/superpowers/programs/desktop-polish/admission-wake-provenance-writer.md`, and Task 6n of `docs/superpowers/plans/2026-11-23-desktop-polish-completion.md`.
 
-**Base:** `main` at `b9ec0ed384`. **Migration slot: 185, provisional** (main's last entry measured at 184 on 2026-12-16 with `git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'`). The kit flows wave also appends a migration and lands first.
+**Base:** `main` at `b9ec0ed384`. **Migration slot: 187** (planned as 185 when main's last entry measured 184 on 2026-12-16 with `git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'`; Kit wave 18 took 185 and programme console C7 took 186, so the two absorbs moved it to 187). The kit flows wave also appends a migration and lands first.
 
 **Amended for the coordinator's go with changes (call 5929).** That go settled the held files and made review changes M1 to M4, S1 to S7 and N1 to N4; each is folded into the task it touches. The ordering it settled with the kit flows wave: the migration, the version pins, the rewind lines and the slot pin are committed locally only. The push waits for the coordinator's relay of kit's merged-commit mail. Then main is absorbed by `git merge`, the last migration is measured again, and this slice's entry is renumbered to the next free slot. On the textual conflicts at the end of the schema and on the pins, keep theirs and put this slice's after it. Wave 255's proposed changes to the helper and the vocabulary are not built here.
 
@@ -56,7 +56,7 @@ Claims stay with their holders, as settled by the go; this slice claims only the
 
 | File | Change | Held now by |
 |---|---|---|
-| `server/src/coord/schema.ts` | the new migration (provisional slot 185) | kit flows W5b worker, run 6086 (claim 11062): commit locally, push after kit lands |
+| `server/src/coord/schema.ts` | the new migration (slot 187 after the absorbs) | kit flows W5b worker, run 6086 (claim 11062): commit locally, push after kit lands |
 | `server/src/coord/store.ts` | predicate, matcher, writer | own lists W3 worker, run 6123 (claim 11081): edit allowed, outside the own-lists section |
 | `server/src/coord/ports.ts` | the port member's new name, in its sorted place | own lists W3 worker, run 6123 (claim 11081): edit allowed |
 | `server/test/runSessionCensus.ts` | the matcher's `NOT_BINDING_SITES` entries | own lists W3 worker, run 6123 (claim 11101): edit allowed |
@@ -90,9 +90,9 @@ Claims stay with their holders, as settled by the go; this slice claims only the
 **Files:**
 - Modify: `server/src/coord/schema.ts` (the new last entry), `server/src/coord/store.ts` (`insertAdmissionWakeMail` → `insertRunNoticeMail`), `server/src/coord/ports.ts` (the member word, in its sorted place), `server/src/coord/rundefsTx.ts` (the helper), `server/src/coord/admissionWakeTx.ts` (calls the helper)
 - Modify tests:
-  - `coord-db.test.ts`: all three version pins, 184 → 185 (N1), plus one `MIGRATIONS[184]` comment line.
+  - `coord-db.test.ts`: all three version pins, 186 → 187 (N1; planned 184 → 185 before the absorbs), plus one `MIGRATIONS[186]` comment line.
   - The four rewind chains (`run-close-switch`, `limit-samples-store`, `overlord-autostart-store`, `overlord-consent-store`): a first line `ALTER TABLE admission_wake_mail DROP COLUMN notice; // run notice provenance`, with no number (M4). `limit-samples-store`'s pin `COORD_SCHEMA_VERSION - 59` becomes `- 60`.
-  - `migration-slots.test.ts`: one row, `[185, 'ALTER TABLE admission_wake_mail ADD COLUMN notice']`.
+  - `migration-slots.test.ts`: one row, `[186, 'ALTER TABLE admission_wake_mail ADD COLUMN notice']` (the row is a 0-based `MIGRATIONS` index, D-9857).
   - `admission-wake-provenance.test.ts`: the wrapped port's method name, plus the new-wake case pins `notice = 'admission-wake'` (S3).
   - `single-definition/admission-wake-mail.test.ts`.
 - These schema, pin, rewind and slot edits are committed locally only until the kit flows wave lands (see the header).

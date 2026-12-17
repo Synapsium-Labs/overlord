@@ -36,15 +36,20 @@ written. Measured by the claimant-changed case, which reads both the answer and 
 | 2 | the upgrade file 4 of 4 red (no entry adds the column); the census red, `[]` against `[admissionWakeTx.ts]` | census 7 of 7, upgrade 4 |
 | 3 | `run-notice-provenance.test.ts` 6 of 15 red (the mismatch cases answered `recorded` or `duplicate`); the census 3 red | 15, census green |
 | 4 | the census red (`[admissionWakeTx.ts]` against `+rundefsTx.ts`); transaction cases 8 of 26 red; faults 10 of 10; lanes 12 of 12 | all green |
-| 5 | the census red (lacking `turnReportTx.ts`); 13 cases red (five report faults, five door faults, the evidence row, the claimant change) | all green |
+| 5 | the census red (lacking `turnReportTx.ts`); the run counted 13 cases red, but the report names twelve (five report faults, five door faults, the evidence row, the claimant change) and not the thirteenth | all green |
 | 6 fix | `update-stall`'s `'stall'` one-home row red (§4, `stall-word-two-vocabularies`) | 128 of 128 |
 
-Every commit is green on its own (M1), so each task's red census, cases and source share one commit.
+Each task's red census, cases and source share one commit (M1), but not every commit is green on its own: five commits, from
+`d54dd45bca` to `03f3ece001`, have one single-definition row red, `update-stall`'s "`'stall'` is a quoted literal in one
+source file". Task 1 added the notice word `'stall'` to `RUN_NOTICE_WORDS`, and the scan's exemption landed only in
+`fe0e6cb092`, once Task 6's verification found the clash between the two vocabularies (D-9856). History is not rewritten;
+the review counted the five commits by reading the scan at each sha, and nobody ran them.
 
 ## 3. Deletion-sensitive proof, by hand (measured)
 
 Each mutant was one edit, a run of the named files, and `git checkout` of the file. There were 21 mutants, all 21 went red,
-and none survived. P, F and L are the three `run-notice-provenance*` files (61 green before).
+and none survived. P, F and L are three of the four `run-notice-provenance*` files (61 green before); the fourth, the upgrade
+file, with its four cases, was not in those runs.
 
 | id | edit | red after |
 |---|---|---|
@@ -58,7 +63,7 @@ and none survived. P, F and L are the three `run-notice-provenance*` files (61 g
 | g2 | the stall bind deleted | 15 |
 | g3 | the landing bind deleted | 13 |
 | g4 | the turn report's bind deleted | 12 |
-| h | the helper's throw on false deleted | 5 |
+| h | the helper's throw on false deleted | 5 with `admission-wake-provenance` in the run (4 in P, F and L alone) |
 | i | `held = true` on `recipient-changed` in `checksDeliver` deleted | 1 (the checks edge; `checksEnd` has no held path) |
 | j | the cue's mapping changed to `episode-changed` | 1 |
 | k1 to k3 | the stall, landing and turn report binds pass `'admission-wake'` | 13, 12, 12 |
@@ -102,6 +107,15 @@ Two process slips are recorded. Twice an implementer appended code to a tracked 
 file tools: in Task 1, the `RUN_NOTICE_WORDS` append to `rundefs.ts`, and in Task 5, the turn report fault cases in the
 faults file. The bytes are ordinary code that review read, and no other edit bypassed the file tools.
 
+Three points of the first review, accepted by the coordinator's ruling (call 6064):
+- A5: the four rewind lines carry this entry's number (`// 187, …`), though the plan asked for none (M4), because the merges
+  that renumbered them followed each chain's own convention, where every neighbouring line is numbered.
+- A6: the kebab scan in `mail-routes.test.ts` admits every run notice word in any `server/src/coord` file, as the plan's S7
+  asks, so a later refusal code spelled like a notice word would pass it; the vocabulary is closed and defined once.
+- A7: D-9856's exemption is syntactic (the `RUN_NOTICE_WORDS` array literal and a bind call's notice argument, in any scanned
+  file), not bound to the two files: a bind call names the notice word by construction, and a bare copy of the word anywhere
+  still trips the scan, as its CONTROL case pins.
+
 ## 5. Verification (measured)
 
 - Every file named in Tasks 1 to 5, plus the four others the wave touched: green, run in batches of three.
@@ -137,7 +151,9 @@ After the absorb (measured on the merged tree):
 - The migration, upgrade and census files (`coord-db`, `migration-slots`, the four rewind chains, the three upgrade files,
   the admission wake files, `run-session-census` and both single-definition files this wave touches): 15 files, 536 passed.
 - Every test file this wave touches or its plan names, 32 files: green, in batches of eight.
-- `GROWTH_CHECK=1` with `growth-check` and `growth-caps`: 75 passed, 3 skipped.
+- `growth-check` and `growth-caps`: 75 passed, 3 skipped. That run was NOT armed: the variable did not reach the test slice,
+  and `growth-check` printed "skipped, not in CI". So it is no growth evidence, unlike the armed 116 before the absorb; the fix
+  round's armed run is in §7.
 - `deviation-refs` (after a fetch of main), `dtbd`, `anchors`, `citations`, `topology-clean`, `oss-metadata`, and eight
   censuses (`coord-policy-rings`, `run-session-census`, `run-binding-census`, `stall-unattended-census`,
   `consolidation-census`, `landing-entry-census`, `watcher-quiet-census`, `ownership`): green.
@@ -153,3 +169,35 @@ C7 beside this wave's `MIGRATIONS[186]`, the slot row `[186, 'ALTER TABLE admiss
 undoing 187, then 186 (C7's four columns), then 185. Measured on the merged tree: the server typecheck clean; the migration,
 upgrade, notice and census files with C7's two new store tests, 15 files, 419 passed; both single-definition files this wave
 touches, 135 passed.
+
+## 7. Review fix round 1 (the coordinator's call 6064)
+
+- F3: in the restarted arm, rung 1 to a worker rebound after the read was refused `recipient-changed`, while rung 2 still
+  told the coordinator the worker had been sent its own notice. Rung 2 now follows rung 1 in the pass (the ruling's first
+  choice, not the reworded body): the restarted verdicts run in their own loop in `watch.ts`, which stops at a refused write,
+  and `applyStallSession` answers `applied` or `refused`. The next pass judges the run afresh. `stallRestartedRungs`' comment
+  says so. The restarted-arm case now asserts the coordinator mail in both passes and that the second pass ran. Measured: red at
+  `928fa195fb` (`expected [ { id: 3, …(3) } ] to deeply equal []`), green after. Changing the loop's `break` to `continue`
+  reddens that case alone. A new case pins that the other session arms still apply in the same pass (mail stuck beside a
+  refused rung 1), and changing `break` to `return` reddens that case alone. `watch.ts` was another run's claim (wave 266): the
+  exact hunks went to its holder first, and were applied only after it agreed. The coordinator's call 6080 then confirmed
+  them: the two branches change `watch.ts` about 500 lines apart and merge cleanly, and wave 266 keeps its claim.
+- F1: the stall watch (through the real `sweepStalls`, the run arm's stall check) and the brief lane (through the real
+  `sweepMail`) each have a thrown evidence insert on one pass, then exactly one send on the next. Measured: the next pass sent
+  exactly once in both. A mutant that swallows the throw in `bindRunNoticeMailTx` reddens both, and the checks and sleep fault
+  cases too. The brief pass has no catch of its own, so the throw leaves `sweepMail`, and the tick's catch drops it with no log
+  line. The case pins that escape (`rejects.toThrow`), and the rest of that mail sweep waits for the next one. That is today's
+  behaviour, and this wave does not change it.
+- F2 and A8: §2's and §3's sentences are corrected above. A1 (the admission banner), A2 (the `landing` word's definition), A3
+  (`applyStall`'s refused writes) and A4 (the plan's slot) are fixed in one line each. A5 to A7 are recorded in §4.
+- The task review of this round: spec and quality passed, no Critical or Important findings. Its M3 (the word `applied` also
+  covers non-mail branches; the docstring says it means a mail write), M4 (the brief throw above) and M6 (an unused rewrite
+  argument in a test rig) are left as they are.
+- Verification of this round (measured, through the test slice): the server typecheck is clean. The tests' typecheck first
+  found one error, in this round's new case (a session id passed where `queueSystemMail` takes a system sender word); the
+  case now sends as `coordinator`, which the arm does not read, and the typecheck is clean but for the agent package's
+  missing `ws` types, which this worktree does not install. The lanes file passes 15 of 15. The sixteen stall-watch and
+  notice files pass 977 of 977. Growth-check armed (`GROWTH_CHECK=1`) passes 116 of 116, after three load timeouts on its
+  first run. The guard batch (single-definition, rings, dtbd, deviation-refs after a fresh fetch, anchors, citations,
+  topology-clean, oss-metadata and the censuses) ran 84 files, and its two load timeouts pass alone (88 of 88). On
+  `origin/main` at `6387a5005e` the migration count is 186, so slot 187 is still free, and the conflict probe is clean.
