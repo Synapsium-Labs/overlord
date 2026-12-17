@@ -1,12 +1,33 @@
 // The resumption record's store half and its L1 rules (coordinator unattended work design 2026-12-12 §13; plan A1-1's first part, task
 // T4): `coord_unattended_resumption` and its writers in `unattendedStore.ts`, and the three pure rules in `unattended.ts`
-// (`resumptionUnmeasured`, `turnEndCounts`, `resumptionVerdictOf`). Every case is SEEDED: rows are written through the store's
-// writers on a fresh `coord.db`, plan acts through `notePlanActInTx`, episodes and their step words through `openUnattended`.
-// The wiring of the generations pass and of the unattended lane is a later task. Neutral names only (prog-a, coord-a).
-import { afterEach, describe, expect, it } from 'vitest';
+// (`resumptionUnmeasured`, `turnEndCounts`, `resumptionVerdictOf`). The first half of the file is SEEDED: rows are written through
+// the store's writers on a fresh `coord.db`, plan acts through `notePlanActInTx`, episodes and their step words through
+// `openUnattended`. The second half (task T5, "the generations pass writes the start rows") drives the real `generationsPass` (and,
+// for the gate's binding, the watcher's own `sweepGenerations`) over `helpers/unattendedGateFixture.ts`'s World; each case title
+// says `pass-driven` or `seeded`, and which words arise live and which are seeded. The unattended lane's wiring is a later task.
+// Neutral names only (prog-a, coord-a).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
+import { generationsPass, type EmptyTries, type GenerationsDeps, type GenerationsInput, type GenerationsResult, type GenReadings, type RegistryFacts } from '../src/continuity/generationsLane.js';
+import { runRenewalActs } from '../src/continuity/renewalActs.js';
+import { wakeNoticeOf } from '../src/continuity/renewalWiring.js';
+import { genExpectOf, type GenRow } from '../src/continuity/continuityStore.js';
+import { GEN_ACTIVE } from '../src/continuity/generationMachine.js';
+import type { CompactionLine, CompactionsRead } from '../src/continuity/compactions.js';
+import type { DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from '../src/continuity/sessionHost.js';
+import type { DrainRead } from '../src/continuity/renewalDrain.js';
+import type { UsageRead } from '../src/usage.js';
+import { STALL_SWEEP_MS } from '../src/laneSchedule.js';
+import { readyListFor } from '../src/unattendedWiring.js';
+import { verdictsReadOf } from '../src/coord/workMap.js';
+import { RENEWAL_LANE_PERIOD_MS, STATE_DEADLINE_S } from '../../shared/continuity.js';
+import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
+import { fakeTime } from './fakeTime.js';
+import {
+  COORD_PID, COORD_UUID, MIN, PROG, PROJECT, T0, WORKER, WORKER_PID, WORKER_UUID, World, at, type PlanSpec,
+} from './helpers/unattendedGateFixture.js';
 import { notePlanActInTx, type PlanActKind } from '../src/coord/planActStore.js';
 import { startKeyOf } from '../src/coord/moveScope.js';
 import {
@@ -539,5 +560,542 @@ describe('the words, each spelled once in L0', () => {
     expect(RESUMPTION_VERDICTS).toEqual(['unmeasured', 'zero-count', 'resumed', 'no-move-before-next-start', 'censored', 'open']);
     expect(RESUMPTION_KINDS).toEqual(['start', 'turn-end']);
     expect(new Set(TURN_END_VERDICTS).size).toBe(TURN_END_VERDICTS.length);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// Task T5: the generations pass writes the start rows (R1 at a coordinator's mint, and at each compaction end), behind the stall
+// watch's gate. The rig is `continuity-renewal-wake.test.ts`'s, trimmed and copied (that file exports none): the lane's public
+// pass over `helpers/unattendedGateFixture.ts`'s World, on a real `coord.db`. Raw SQL is said where it is used.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const PERIOD = RENEWAL_LANE_PERIOD_MS;
+const FREE: DrainRead = { held: false };
+const UUIDS = ['22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444'];
+const [COMPACTION_UNREAD, NO_SCOPE_WORD] = [UNMEASURED_START_REASONS[2], SCOPE_MISSING_REASONS[0]];
+const [NO_CURRENT_PHASE_WORD, NO_RECENT_PASS_WORD, , GATE_DISABLED_WORD, GATE_UNREAD_WORD, SCOPE_UNREAD_WORD] = UNMEASURED_START_REASONS;
+
+const usageOf = (ctxTokens: number, ctxWindow: number): UsageRead => ({ kind: 'reading', uuid: null, usage: {
+  ts: 1, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null, ctxTokens, ctxWindow, cost: null, cacheExpiresAt: null, stale: false,
+} });
+const readingsOf = (compactions: CompactionsRead = { kind: 'absent' }, ctx = 10_000): GenReadings => ({
+  usage: usageOf(ctx, 1_000_000), compactions, turn: { ok: false, reason: 'absent' } as never, behind: { kind: 'measured', value: false }, drain: FREE,
+});
+const hardCap = (): GenReadings => readingsOf({ kind: 'absent' }, 260_000);
+const linesOf = (lines: CompactionLine[], skipped = 0): CompactionsRead => ({ kind: 'lines', lines, skipped, eventsAbsent: false });
+const postLine = (atMs: number, trigger: 'auto' | 'manual' = 'auto'): CompactionLine => ({ at: atMs, trigger, phase: 'post', transcript: 't', scope: 'main' });
+
+class FakeHost implements SessionHost {
+  readonly renews: string[] = [];
+  constructor(private readonly f: { land: () => void }) {}
+  async renew(id: string, n: number): Promise<RenewResult> { this.renews.push(`${id} n=${n}`); this.f.land(); return { kind: 'started' }; }
+  async deliver(): Promise<DeliverResult> { return { kind: 'sent' }; }
+  async contextUsage(): Promise<never> { throw new Error('not read here'); }
+  async receipt(): Promise<ReceiptRead> { return { kind: 'none' }; }
+}
+
+type OpenedCall = { session: string; program: string; key: { startKind: string; at: number }; readyCount: number | null; unmeasuredWhy: string | null };
+type Gate = 'enabled' | 'disabled' | 'unread' | 'absent';
+interface RigOpts {
+  plan?: PlanSpec | null;
+  setup?: (world: World) => void;
+  /** `readyListOf` is not bound (an older wiring). */
+  noReadyList?: boolean;
+  /** Stop after the first start has landed: no generation is minted yet. */
+  bare?: boolean;
+  /** The continuity row is live (the soft walk's acts run); the watcher-driven cases leave it in shadow. */
+  live?: boolean;
+  /** Store members that throw while this is set. */
+  fail?: Set<string>;
+  gate?: Gate;
+  gapMs?: number;
+}
+interface Rig {
+  readonly world: World;
+  readonly s: CoordStore;
+  readonly host: FakeHost;
+  readonly names: string[];
+  readonly logs: string[];
+  /** Every `openResumption` call the lane made, as made. */
+  readonly opened: OpenedCall[];
+  /** What the next pass is handed: the gate's word (`absent`: the field is not handed at all), `gapMs`, and whether a mint answers `superseded`. */
+  readonly state: { supersede: boolean; gate: Gate; gapMs: number };
+  wall(): number;
+  advance(ms: number): void;
+  /** A start of the coordinator lands now (its report time is returned); `lane` moves the registry's account. */
+  land(source: string, o?: { lane?: string }): number;
+  pass(readings?: (g: GenRow) => GenReadings | undefined): GenerationsResult;
+  cycle(readings?: (g: GenRow) => GenReadings | undefined): Promise<GenerationsResult>;
+  /** One judged stall pass of the unattended lane (it opens episodes and writes the programme's row). */
+  stall(): Promise<void>;
+  /** The watcher's own `sweepGenerations` over the world's records, with this listing (`undefined`: no listing). */
+  sweep(names: readonly string[] | undefined): Promise<void>;
+  gen(): GenRow;
+}
+
+const readyListBound = (world: World, names: readonly string[]) => (_session: string, program: string, now: number) =>
+  readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause: names.includes('coordinator-paused') ? 'set' : 'clear' }, program, now);
+
+async function rig(o: RigOpts = {}): Promise<Rig> {
+  const world = await World.create();
+  const s = world.coord;
+  world.addSession({ id: COORD, uuid: COORD_UUID, pid: COORD_PID });
+  world.startProgramme(PROG, COORD, COORD_UUID, T0 - 5 * HOUR);
+  if (o.plan !== null) world.putPlan(PROG, o.plan ?? { tickets: ['ta', 'tb'], phases: [{ key: 'p1', refs: ['ta', 'tb'] }] }, T0 - 5 * HOUR + MIN);
+  // RAW SQL: `prog-b` and its one `planned` run claimed by the coordinator, so the lane reads the role from the open claim. `prog-b` is
+  // never bound, and `prog-a` has NO open run: the mint's rows are `activeBoundProgrammesOf`'s, not the claims'.
+  s.db.prepare("INSERT INTO programs (slug, title, createdAt, state) VALUES (?, 'P', 1, 'active')").run(PB);
+  s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES (?, 1, 2, ?, 'planned', ?, 1, 'work')")
+    .run(PB, PROJECT, COORD);
+  o.setup?.(world);
+  at(T0 - 2 * HOUR);
+  world.setIdle(COORD, T0 - 2 * HOUR - 5 * MIN);
+  if (o.live !== false) s.setLaneArm(CONTINUITY_LANE, 'live', 1);
+
+  const wall = (): number => Date.now();
+  const clock = { wall, mono: wall };
+  const entropy = fakeTime().ports.entropy;
+  const logs: string[] = [];
+  const names: string[] = [];
+  world.names = names;
+  const registry: RegistryFacts[] = [{ id: COORD, uuid: COORD_UUID, lane: 'lane-a', child: { kind: 'none' } }];
+  let starts = 0;
+  const land: Rig['land'] = (source, opt = {}) => {
+    starts += 1;
+    const uuid = starts === 1 ? COORD_UUID : UUIDS[starts - 2]!;
+    const reportedAt = wall();
+    const w = s.insertStart({ sessionId: COORD, reportId: `r-${starts}`, uuid, source, model: 'claude-opus-5-5', rowIncarnation: 'inc-1', reportedAt, receivedAt: reportedAt });
+    if (!w.ok) throw new Error('fixture: start not recorded');
+    registry[0] = { ...registry[0]!, uuid, ...(opt.lane === undefined ? {} : { lane: opt.lane }) };
+    return reportedAt;
+  };
+  const host = new FakeHost({ land: () => { land('startup'); } });
+  const opened: OpenedCall[] = [];
+  const state = { supersede: false, gate: o.gate ?? 'enabled' as Gate, gapMs: o.gapMs ?? HOUR };
+  // The store, spied: the lane's resumption writes are recorded, a named member can throw, and a mint can be answered `superseded`.
+  const coord = new Proxy(s, {
+    get(t, k) {
+      const v = Reflect.get(t, k, t) as unknown;
+      if (typeof v !== 'function') return v;
+      if (typeof k === 'string' && o.fail?.has(k) === true) return () => { throw new Error(`fixture: ${k} failed`); };
+      if (k === 'openResumption') return (row: OpenedCall) => { opened.push({ session: row.session, program: row.program, key: row.key, readyCount: row.readyCount, unmeasuredWhy: row.unmeasuredWhy }); return (v as (r: unknown) => unknown).call(t, row); };
+      if (k === 'mintGeneration') return (...a: unknown[]) => (state.supersede ? { ok: false, kind: 'superseded' } : (v as (...x: unknown[]) => unknown).apply(t, a));
+      return (v as (...x: unknown[]) => unknown).bind(t);
+    },
+  }) as unknown as CoordStore;
+  const retried = new Set<number>(); const empties: EmptyTries = new Map();
+  const deps = (): GenerationsDeps => ({
+    coord, clock, entropy, proc: 'p1', log: (l: string) => logs.push(l), retried, emptyTries: empties,
+    ...(o.noReadyList === true ? {} : { readyListOf: readyListBound(world, names) }),
+    ...(state.gate === 'absent' ? {} : { stallDisabled: state.gate }), gapMs: state.gapMs,
+  }) as GenerationsDeps;
+  const liveRows = (): GenRow[] => { const r = s.liveGenerations(); if (!r.ok) throw new Error(r.detail); return r.rows; };
+  const pass: Rig['pass'] = (readings = () => undefined) => {
+    const m = new Map<number, GenReadings>();
+    for (const g of liveRows()) { const x = readings(g); if (x !== undefined) m.set(g.id, x); }
+    return generationsPass(deps(), { registry, readings: m, listedAt: wall() + 1, canRenew: true, names: [...names] } as GenerationsInput);
+  };
+  const acts = (planned: GenerationsResult['planned']): ReturnType<typeof runRenewalActs> => runRenewalActs({
+    coord: s, host, now: wall, log: (l) => logs.push(l), memo: new Set<string>(), notice: wakeNoticeOf({ notifyLog: world.notifyLog }, s), mail: () => true,
+  }, planned);
+  const r: Rig = {
+    world, s, host, names, logs, opened, state, wall, land, pass, gen: () => liveRows()[0]!,
+    advance: (ms) => { at(wall() + ms); },
+    cycle: async (readings) => { const res = pass(readings); if (res.live) await acts(res.planned); return res; },
+    stall: async () => {
+      const now = wall();
+      await world.pass((now - T0) / MIN);
+      at(Math.max(now, wall()));
+    },
+    sweep: async (nm) => { await world.w.sweepGenerations(world.tick().records, wall() + 1, nm); },
+  };
+  land('startup');
+  if (o.bare === true) return r;
+  pass();
+  const g = r.gen();
+  if (!s.stepGeneration(g.id, genExpectOf(g), GEN_ACTIVE, true, wall()).changed) throw new Error('fixture: the generation did not step');
+  r.advance(PERIOD);
+  return r;
+}
+
+/** The soft renewal's walk to the renew call (the wake file's `softWalkToRenew`): the new conversation's start lands inside it.
+ *  `mid` runs while the generation stands at `checkpointed`, a coordinator the stall pass reads `renewing`. */
+async function walkToRenew(r: Rig, mid?: () => Promise<void>): Promise<void> {
+  const g = r.gen();
+  r.s.stepGeneration(g.id, genExpectOf(g), { ...GEN_ACTIVE, state: 'draining', cls: 'soft', proven: g.proven }, true, r.wall());
+  await r.cycle(() => hardCap());
+  expect(r.gen().state).toBe('checkpointed');
+  await mid?.();
+  r.advance(STATE_DEADLINE_S.checkpointed * 1000);
+  await r.cycle();
+  expect(r.host.renews).toEqual([`${COORD} n=1`]);
+}
+/** A renewal's mint: a stall pass first (episodes open on the ready steps), the walk, then the pass that mints. */
+async function renewalMint(r: Rig, o: { stall?: boolean; mid?: () => Promise<void> } = {}): Promise<void> {
+  if (o.stall !== false) await r.stall();
+  await walkToRenew(r, o.mid);
+  r.advance(PERIOD);
+  await r.cycle();
+  expect(r.gen()).toMatchObject({ n: 2, state: 'carded' });
+}
+/** A whole sweep on, one more judged stall pass (the stalls lane runs one only a sweep after the last). */
+async function stallAgain(r: Rig): Promise<void> {
+  r.advance(STALL_SWEEP_MS);
+  const judgedAt = r.wall();
+  await r.stall();
+  expect(r.world.programmeRow()?.lastJudgedAt).toBe(judgedAt);
+}
+const startKeyAtGen = (r: Rig): number => r.gen().startReportedAt;
+/** RAW SQL: the ticket's episode start and the history row writers, for a step word seeded at a chosen time. */
+const episodeStart = (r: Rig, ticket: string): number =>
+  (r.s.db.prepare('SELECT startedAt FROM coord_unattended_episodes WHERE program = ? AND ticketKey = ?').get(PROG, ticket) as { startedAt: number }).startedAt;
+const seedWord = (r: Rig, ticket: string, atMs: number, word: string | null): void => {
+  r.s.db.prepare('INSERT OR REPLACE INTO coord_unattended_step_words (program, ticketId, startedAt, at, word) VALUES (?, ?, ?, ?, ?)')
+    .run(PROG, r.world.tid(ticket), episodeStart(r, ticket), atMs, word);
+  r.s.db.prepare('UPDATE coord_unattended_episodes SET stepWord = ? WHERE program = ? AND ticketKey = ?').run(word, PROG, ticket);
+};
+const compactionRows = (r: Rig): RowSql[] => rows(r.s).filter((x) => x.kind === 'start' && x.startKind === 'compaction');
+
+describe('the generations pass writes the resumption start rows (A1-1, task T5)', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T0); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  // ── R1 at the mint ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  describe('R1 at the mint: one start row per bound programme, keyed by the predecessor\'s stored outcome', () => {
+    it('pass-driven: a FIRST mint writes a start row of startKind unmeasured, at the live row\'s startReportedAt, for a programme with NO open run', async () => {
+      const r = await rig();
+      const g = r.gen();
+      expect(r.s.programOpenRunCount(PROG)).toBe(0);
+      expect(rows(r.s)).toHaveLength(1);
+      // No stall pass has judged the programme yet: the word is `no-recent-pass` (the row stores no scope of its own), the count 0.
+      expect(rows(r.s)[0]).toMatchObject({ kind: 'start', program: PROG, startKind: 'unmeasured', at: g.startReportedAt, readyCount: 0, untilAt: null, unmeasuredWhy: NO_RECENT_PASS_WORD });
+    });
+
+    it('pass-driven: a renewal mint writes startKind renewal with readyCount the ready steps\' number, and bounds the first start\'s row', async () => {
+      const r = await rig();
+      const first = rows(r.s)[0]!;
+      await renewalMint(r);
+      expect(r.world.episodes().map((e) => e.ticket)).toEqual(['ta', 'tb']);
+      const row = startRow(r.s, 'renewal', startKeyAtGen(r));
+      expect(row).toMatchObject({ readyCount: 2, unmeasuredWhy: null, untilAt: null, firstMoveAt: null });
+      expect(rows(r.s).find((x) => x.id === first.id)!.untilAt).toBe(row.at);
+    });
+
+    it.each([
+      ['renewing', async (r: Rig) => { await renewalMint(r, { mid: async () => { await stallAgain(r); } }); }],
+      ['busy', async (r: Rig) => { await r.stall(); r.world.setBusy(COORD, r.wall()); await stallAgain(r); await renewalMint(r, { stall: false }); }],
+      ['coordinator-unmeasured', async (r: Rig) => { await r.stall(); r.world.setLiveWordOnly(COORD, 'idle', null); await stallAgain(r); await renewalMint(r, { stall: false }); }],
+    ])('pass-driven: the coordinator reads %s on a judged stall pass: the count is not lowered (a coordinator-side word is never stored)', async (_word, drive) => {
+      const r = await rig();
+      await drive(r);
+      const stored = r.world.episodes();
+      expect(stored.map((e) => e.stepWord)).toEqual(stored.map(() => null));
+      expect(stored.length).toBe(2);
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r))).toMatchObject({ readyCount: 2, unmeasuredWhy: null });
+    });
+
+    it('pass-driven: a swap landing whose coordinator reads limit (stranded) with ready steps counts at least 1', async () => {
+      const r = await rig();
+      await r.stall();
+      r.world.strand(COORD, r.wall());
+      await stallAgain(r);
+      expect(r.names).toContain(`${COORD}.stranded`);
+      const startAt = r.land('resume', { lane: 'lane-b' });
+      r.pass();
+      const row = startRow(r.s, 'swap', startAt);
+      expect(row.readyCount).toBeGreaterThanOrEqual(1);
+      expect(row.readyCount).toBe(2);
+    });
+
+    it('pass-driven: a mint the store answers superseded writes no start row; the pass that mints it writes one', async () => {
+      const r = await rig({ bare: true });
+      r.state.supersede = true;
+      r.pass();
+      expect(r.opened).toEqual([]);
+      expect(rows(r.s)).toEqual([]);
+      r.state.supersede = false;
+      r.pass();
+      expect(r.opened).toHaveLength(1);
+      expect(rows(r.s)).toHaveLength(1);
+    });
+
+    it('pass-driven: two programmes bound to one coordinator write two rows, neither colliding with the other on its key', async () => {
+      // RAW SQL: `prog-b` (its planned run claimed by the coordinator already) is bound to the same coordinator, as a hand-edited or
+      // older binding can leave it: `startOwnedInTx` refuses a second programme, `activeBoundProgrammesOf` reads the column.
+      const r = await rig({ setup: (w) => {
+        w.coord.db.prepare('UPDATE programs SET coordinator = ?, coordinatorUuid = ? WHERE slug = ?').run(COORD, COORD_UUID, PB);
+      } });
+      const g = r.gen();
+      expect(rows(r.s).map((x) => [x.program, x.startKind, x.at])).toEqual([[PROG, 'unmeasured', g.startReportedAt], [PB, 'unmeasured', g.startReportedAt]]);
+    });
+
+    it('pass-driven: a programme the coordinator holds only a planned run of, with no binding, writes no row', async () => {
+      const r = await rig();
+      expect(rows(r.s).some((x) => x.program === PB)).toBe(false);
+      expect(r.s.activeBoundProgrammesOf().map((b) => b.program)).toEqual([PROG]);
+    });
+
+    it('pass-driven: a dispatch made right after the mint, before any unattended-lane pass, leaves the count the mint took', async () => {
+      const r = await rig();
+      await r.stall();
+      await walkToRenew(r);   // the new conversation's start has landed; the pass that mints has not run
+      r.world.addSession({ id: WORKER, uuid: WORKER_UUID, pid: WORKER_PID });
+      r.world.openRun({ ticket: 'ta', wave: 1, worker: WORKER, dispatchedAt: r.wall() + 2 * MIN, state: 'working' });
+      r.advance(10 * MIN);
+      await r.cycle();
+      expect(r.gen()).toMatchObject({ n: 2 });
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r)).readyCount).toBeGreaterThanOrEqual(1);
+      // A later judged pass ends the dispatched step's episode; the row keeps what the mint counted.
+      await stallAgain(r);
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r)).readyCount).toBe(2);
+    });
+
+    it('pass-driven: the count is the step-side history at the START\'s own time, never the pass\'s: episodes that opened after the start are not in it', async () => {
+      const r = await rig({ bare: true });
+      const startAt = r.wall();
+      r.advance(PERIOD);
+      await r.stall();
+      expect(r.world.episodes()).toHaveLength(2);   // open at the pass, not at the start
+      r.pass();
+      expect(rows(r.s)).toHaveLength(1);
+      expect(rows(r.s)[0]).toMatchObject({ startKind: 'unmeasured', at: startAt, readyCount: 0, unmeasuredWhy: null });
+    });
+  });
+
+  // ── the stored scope ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  describe('the stored scope: the row reads the scope M2 stored for this start, by its key', () => {
+    it('pass-driven: a mint whose stored scope\'s ready half read unmeasured writes scope-unread', async () => {
+      const r = await rig({ bare: true, noReadyList: true });
+      r.advance(PERIOD);
+      await r.stall();
+      r.pass();
+      expect(r.s.startScopeOf(COORD, PROG, 'unmeasured', startKeyAtGen(r))).toMatchObject({ readyRead: 'no-ready-list' });
+      expect(rows(r.s)[0]).toMatchObject({ readyCount: 0, unmeasuredWhy: SCOPE_UNREAD_WORD });
+    });
+
+    it('pass-driven: a start with no stored scope row (its write failed) writes no-scope', async () => {
+      const r = await rig({ bare: true, fail: new Set(['noteStartScope']) });
+      r.advance(PERIOD);
+      await r.stall();
+      r.pass();
+      expect(r.s.db.prepare('SELECT COUNT(*) AS n FROM coord_start_scopes').get()).toEqual({ n: 0 });
+      expect(rows(r.s)[0]).toMatchObject({ startKind: 'unmeasured', unmeasuredWhy: NO_SCOPE_WORD });
+    });
+
+    it('pass-driven: the word order is the programme\'s first, then no-scope, then scope-unread', async () => {
+      // No stall pass has judged the programme: its word wins over the missing scope.
+      const r = await rig({ bare: true, fail: new Set(['noteStartScope']) });
+      r.pass();
+      expect(rows(r.s)[0]).toMatchObject({ unmeasuredWhy: NO_RECENT_PASS_WORD });
+    });
+  });
+
+  // ── compaction ends ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  describe('compaction ends: the rows keep their OWN cursor, and are written in the pass that writes the scope row', () => {
+    it('pass-driven over seeded history: the count is the step-side history at the line\'s time (a step that read moving then and null since counts 0)', async () => {
+      const r = await rig();
+      await r.stall();
+      const x = r.wall();
+      r.advance(MIN);
+      const lineAt = r.wall();
+      r.advance(MIN);
+      // RAW SQL (`seedWord`): ta read `moving` from the pass on and has read null since, after the line.
+      seedWord(r, 'ta', x, 'moving');
+      seedWord(r, 'ta', lineAt + 30_000, null);
+      expect(r.s.stepWordsAt([PROG], lineAt).map((w) => w.stepWord)).toEqual(['moving', null]);
+      expect(r.s.stepWordsAt([PROG], r.wall()).map((w) => w.stepWord)).toEqual([null, null]);
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)])));
+      const row = startRow(r.s, 'compaction', lineAt);
+      expect(row).toMatchObject({ readyCount: 1, unmeasuredWhy: null, untilAt: null });
+      // The same pass wrote the scope row of the same key.
+      expect(r.s.startScopeOf(COORD, PROG, 'compaction', lineAt)).not.toBeNull();
+      // The row before it is bounded by it (the session's next start).
+      expect(rows(r.s)[0]!.untilAt).toBe(lineAt);
+    });
+
+    it('pass-driven: a line already recorded writes nothing on the next pass, and a later line writes its own row', async () => {
+      const r = await rig();
+      await r.stall();
+      r.advance(MIN);
+      const lineAt = r.wall();
+      r.advance(MIN);
+      const lines = [postLine(lineAt)];
+      r.pass(() => readingsOf(linesOf(lines)));
+      expect(compactionRows(r)).toHaveLength(1);
+      const calls = r.opened.length;
+      r.advance(PERIOD);
+      r.pass(() => readingsOf(linesOf(lines)));
+      expect(r.opened).toHaveLength(calls);
+      expect(compactionRows(r)).toHaveLength(1);
+      const later = r.wall() - 5_000;
+      lines.push(postLine(later, 'manual'));
+      r.pass(() => readingsOf(linesOf(lines)));
+      expect(compactionRows(r).map((x) => x.at)).toEqual([lineAt, later]);
+      expect(r.s.newestCompactionResumptionAt(COORD)).toBe(later);
+    });
+
+    it('pass-driven: a line before the generation\'s start is no new line (the cursor falls back to the start)', async () => {
+      const r = await rig();
+      const g = r.gen();
+      r.pass(() => readingsOf(linesOf([postLine(g.startReportedAt - 1_000)])));
+      expect(compactionRows(r)).toEqual([]);
+    });
+
+    it('pass-driven: the journal read unreadable marks the session\'s open start rows compaction-unread, and a fill is then refused', async () => {
+      const r = await rig();
+      await renewalMint(r);
+      const row = startRow(r.s, 'renewal', startKeyAtGen(r));
+      expect(row.unmeasuredWhy).toBeNull();
+      r.pass(() => readingsOf({ kind: 'unreadable' }));
+      const marked = startRow(r.s, 'renewal', row.at);
+      expect(marked.unmeasuredWhy).toBe(COMPACTION_UNREAD);
+      expect(r.s.noteFirstMove(marked.id, row.at + 1)).toBe(false);
+    });
+
+    it('pass-driven: a journal with a line whose time cannot be read (skipped) does the same; a clean or absent journal marks nothing', async () => {
+      const clean = await rig();
+      await renewalMint(clean);
+      clean.pass(() => readingsOf({ kind: 'absent' }));
+      clean.pass(() => readingsOf(linesOf([])));
+      expect(startRow(clean.s, 'renewal', startKeyAtGen(clean)).unmeasuredWhy).toBeNull();
+      const r = await rig();
+      await renewalMint(r);
+      r.pass(() => readingsOf(linesOf([], 1)));
+      expect(startRow(r.s, 'renewal', startKeyAtGen(r)).unmeasuredWhy).toBe(COMPACTION_UNREAD);
+    });
+
+    it('pass-driven: a row that already carries a word keeps it when the journal reads unreadable', async () => {
+      const r = await rig();
+      const first = rows(r.s)[0]!;   // the first start's row carries no-recent-pass and is still open (no later start)
+      expect(first).toMatchObject({ unmeasuredWhy: NO_RECENT_PASS_WORD, untilAt: null });
+      r.pass(() => readingsOf({ kind: 'unreadable' }));
+      expect(rows(r.s).find((x) => x.id === first.id)!.unmeasuredWhy).toBe(NO_RECENT_PASS_WORD);
+    });
+  });
+
+  // ── the gate ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  describe('the gate: a disabled or unread stall watch writes bound-only rows, never a counted one', () => {
+    it('pass-driven: a disabled gate at the mint writes a bound-only row (readyCount null, stall-watch-disabled) that still bounds the row before it', async () => {
+      const r = await rig();
+      await r.stall();
+      r.state.gate = 'disabled';
+      const startAt = r.land('startup');   // the generation is active: a crash
+      r.pass();
+      const row = startRow(r.s, 'restart', startAt);
+      expect(row).toMatchObject({ readyCount: null, unmeasuredWhy: GATE_DISABLED_WORD, untilAt: null });
+      expect(rows(r.s).filter((x) => x.id !== row.id).map((x) => x.untilAt)).toEqual([startAt]);
+    });
+
+    it.each([['unread', 'unread' as Gate], ['absent', 'absent' as Gate]])('pass-driven: a pass handed a gate that is %s writes a bound-only row with stall-watch-unread', async (_n, gate) => {
+      const r = await rig({ bare: true, gate });
+      r.advance(PERIOD);
+      await r.stall();
+      r.pass();
+      expect(rows(r.s)).toHaveLength(1);
+      expect(rows(r.s)[0]).toMatchObject({ readyCount: null, unmeasuredWhy: GATE_UNREAD_WORD });
+    });
+
+    it('pass-driven: a compaction line first read while disabled writes a bound-only row that bounds the row before it', async () => {
+      const r = await rig();
+      await renewalMint(r);
+      const before = startRow(r.s, 'renewal', startKeyAtGen(r));
+      r.advance(MIN);
+      const lineAt = r.wall();
+      r.advance(MIN);
+      r.state.gate = 'disabled';
+      r.pass(() => readingsOf(linesOf([postLine(lineAt)])));
+      const row = startRow(r.s, 'compaction', lineAt);
+      expect(row).toMatchObject({ readyCount: null, unmeasuredWhy: GATE_DISABLED_WORD });
+      expect(rows(r.s).find((x) => x.id === before.id)!.untilAt).toBe(lineAt);
+      expect(rows(r.s).filter((x) => x.readyCount !== null && x.at === lineAt)).toEqual([]);
+    });
+
+    describe('the watcher binds the gate (watch.ts, sweepGenerations): its own pass over the world\'s records', () => {
+      const FIRST = (r: Rig): RowSql => rows(r.s)[0]!;
+      it('pass-driven: a listing with no marker and no chosen level is enabled: a counted row', async () => {
+        const r = await rig({ bare: true, live: false });
+        await r.sweep([]);
+        expect(rows(r.s)).toHaveLength(1);
+        expect(FIRST(r).readyCount).not.toBeNull();
+        expect(FIRST(r).unmeasuredWhy).not.toBe(GATE_DISABLED_WORD);
+        expect(FIRST(r).unmeasuredWhy).not.toBe(GATE_UNREAD_WORD);
+      });
+      it('pass-driven: the stall-watch-disabled marker in the listing writes a bound-only row', async () => {
+        const r = await rig({ bare: true, live: false });
+        await r.sweep([STALL_WATCH_DISABLED_MARKER]);
+        expect(rows(r.s)).toHaveLength(1);
+        expect(FIRST(r)).toMatchObject({ readyCount: null, unmeasuredWhy: GATE_DISABLED_WORD });
+      });
+      it('pass-driven: a level of Off chosen in Settings (no marker) writes the same bound-only row', async () => {
+        const r = await rig({ bare: true, live: false });
+        expect(r.s.setStallSettings({ level: 'off' }, Date.now(), r.s.stallSettings())).toMatchObject({ kind: 'written' });
+        await r.sweep([]);
+        expect(FIRST(r)).toMatchObject({ readyCount: null, unmeasuredWhy: GATE_DISABLED_WORD });
+      });
+      it('pass-driven: no listing at all (names undefined) writes a bound-only row with stall-watch-unread', async () => {
+        const r = await rig({ bare: true, live: false });
+        await r.sweep(undefined);
+        expect(rows(r.s)).toHaveLength(1);
+        expect(FIRST(r)).toMatchObject({ readyCount: null, unmeasuredWhy: GATE_UNREAD_WORD });
+      });
+    });
+  });
+
+  // ── the unmeasured words, through the programme's row ──────────────────────────────────────────────────────────────────
+
+  describe('the unmeasured words: the programme\'s row hands the start its word, by resumptionUnmeasured', () => {
+    it.each([
+      ['in-place-run', UNMEASURED_REASONS[0]],
+      ['no-judged-input', UNMEASURED_REASONS[1]],
+      ['no-plan-store', UNMEASURED_REASONS[2]],
+      ['a failed read\'s own name', 'plan-read-failed'],
+    ])('seeded programme row, pass-driven mint: %s is written on the start as it stands', async (_n, why) => {
+      const r = await rig({ bare: true });
+      r.advance(PERIOD);
+      r.s.countUnmeasured(PROG, why);   // the count-only pass's unmeasured reading, through the store's own writer
+      r.pass();
+      expect(rows(r.s)[0]).toMatchObject({ unmeasuredWhy: why });
+    });
+
+    it('pass-driven: a programme with no current phase and a candidate left writes no-current-phase (R4)', async () => {
+      const r = await rig({ bare: true, plan: { tickets: ['ta'], phases: [] } });
+      r.advance(PERIOD);
+      await r.stall();
+      expect(r.world.programmeRow()).toMatchObject({ lastReading: NO_CURRENT_PHASE_WORD });
+      r.pass();
+      expect(rows(r.s)[0]).toMatchObject({ readyCount: 0, unmeasuredWhy: NO_CURRENT_PHASE_WORD });
+    });
+
+    it('pass-driven: a plan whose phases are finished with no candidate left writes no word and a count of 0: it has no work (R4)', async () => {
+      const r = await rig({ bare: true, plan: { tickets: ['ta'], phases: [{ key: 'p1', refs: ['ta'] }] } });
+      r.world.dropTicket('ta', r.wall());
+      r.advance(PERIOD);
+      await r.stall();
+      expect(r.world.programmeRow()).toMatchObject({ lastReading: 'read' });
+      r.pass();
+      expect(rows(r.s)[0]).toMatchObject({ readyCount: 0, unmeasuredWhy: null });
+    });
+
+    it('pass-driven: no row writes no-recent-pass, and a lastJudgedAt older than the gapMs handed in writes it; a fresh pass inside the gap writes none', async () => {
+      const none = await rig({ bare: true });
+      none.pass();
+      expect(rows(none.s)[0]).toMatchObject({ unmeasuredWhy: NO_RECENT_PASS_WORD });
+      const stale = await rig({ bare: true, gapMs: 5 * MIN });
+      stale.advance(PERIOD);
+      await stale.stall();
+      stale.advance(10 * MIN);
+      stale.pass();
+      expect(rows(stale.s)[0]).toMatchObject({ unmeasuredWhy: NO_RECENT_PASS_WORD });
+      const fresh = await rig({ bare: true, gapMs: 5 * MIN });
+      fresh.advance(PERIOD);
+      await fresh.stall();
+      fresh.advance(MIN);
+      fresh.pass();
+      expect(rows(fresh.s)[0]).toMatchObject({ unmeasuredWhy: null });
+    });
   });
 });
