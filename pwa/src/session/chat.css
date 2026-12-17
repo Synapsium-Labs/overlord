@@ -87,6 +87,9 @@
    clips (`overflow: hidden`); on a coarse pointer it is the grown hit area below, which the heading clips only at the
    sides, so the ring runs from just above the line to about 10 px under it. */
 .chat-title-text { text-align: start; }
+/* THE TITLE'S TEXT CAN BE SELECTED (review 4838 G5): a button's text is not selectable in Chromium without this, and for a
+   named session the name shows only here. The click that ends a drag across it does not toggle (`titleClickToggles`). */
+.chat-title-text { user-select: text; -webkit-user-select: text; }
 button.chat-title-text { cursor: pointer; }
 .chat-title-text:focus-visible { outline-offset: -2px; }
 .chat-title:has(> .chat-title-text[aria-expanded='true']) { white-space: normal; }

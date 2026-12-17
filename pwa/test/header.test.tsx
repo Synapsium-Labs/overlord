@@ -22,6 +22,7 @@ import { sessionFacts } from '../src/fleet/sessionFacts';
 import { labelInName, namesWithoutTheirLabel, shownText } from './labelInName';
 import { PrKeycap } from '../src/session/PrKeycap';
 import { DOOR_EVENT } from '../src/command/door';
+import { titleClickToggles } from '../src/session/sessionHeaderView';
 
 /** Run `session-pr` as a door would (a door event the one `CommandLayer` runs): the header has no PR door since desktop
  *  polish wave 229, nor the overview card since wave 232; the command palette runs it. */
@@ -916,6 +917,58 @@ describe("the session header's crumb", () => {
       hasFocus.mockReturnValue(true);
       act(() => { toggle.blur(); });
       expect(box().tagName).toBe('SPAN');
+    });
+  });
+
+  // Review 4838 G5: the title's text can be selected, and the click that ends a drag across it does not open it.
+  describe('a selection in the title is not a tap', () => {
+    const cutToggle = (): HTMLElement => {
+      stubTitleCut(true);
+      render(<SessionHeaderHost {...props({ session: fleetSession({
+        project: 'project-d', workspace: 'quiet-basin', name: null, branch: 'ws/quiet-basin' }) })} />);
+      return within(screen.getByRole('heading', { level: 1 })).getByRole('button');
+    };
+    const selectIn = (el: HTMLElement): void => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+    afterEach(() => { window.getSelection()?.removeAllRanges(); });
+
+    it('a click that ends a selection inside the title does not toggle it', () => {
+      const toggle = cutToggle();
+      selectIn(toggle);
+      fireEvent.click(toggle, { detail: 1 });
+      expect(toggle, 'a drag ends in a click: no toggle').toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(toggle, { detail: 2 });
+      expect(toggle, 'a double click selects a word: no toggle').toHaveAttribute('aria-expanded', 'false');
+      window.getSelection()!.removeAllRanges();
+      fireEvent.click(toggle, { detail: 1 });
+      expect(toggle, 'a plain click toggles').toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('a double click does not toggle with no selection either', () => {
+      const toggle = cutToggle();
+      fireEvent.click(toggle, { detail: 2 });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('Enter and Space still toggle while a selection sits in the title', () => {
+      const toggle = cutToggle();
+      selectIn(toggle);
+      fireEvent.click(toggle, { detail: 0 });
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('titleClickToggles: a pointer click is refused on a repeat or on a selection, a key click never', () => {
+      expect(titleClickToggles({ detail: 1, selectionInTitle: false })).toBe(true);
+      expect(titleClickToggles({ detail: 1, selectionInTitle: true })).toBe(false);
+      expect(titleClickToggles({ detail: 2, selectionInTitle: false })).toBe(false);
+      expect(titleClickToggles({ detail: 3, selectionInTitle: true })).toBe(false);
+      expect(titleClickToggles({ detail: 0, selectionInTitle: true })).toBe(true);
+      expect(titleClickToggles({ detail: 0, selectionInTitle: false })).toBe(true);
     });
   });
 

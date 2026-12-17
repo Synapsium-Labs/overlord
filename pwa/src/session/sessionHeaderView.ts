@@ -243,6 +243,15 @@ export function titleToggle(s: { open: boolean; cut: boolean; focused: boolean }
   return s.open || s.cut || s.focused;
 }
 
+/** Whether a click on the title's toggle button toggles it (review 4838 G5): a drag across the title's text selects it and
+ *  ends in a click, and a double click selects a word; neither is a tap. `detail` is the click's count (0 for Enter and
+ *  Space, which click with no pointer, so they always toggle); `selectionInTitle` is a non-collapsed selection with an end
+ *  inside the button. Pure: the DOM reads are `HeaderTitleText`'s. */
+export function titleClickToggles(c: { detail: number; selectionInTitle: boolean }): boolean {
+  if (c.detail > 1) return false;
+  return !(c.detail >= 1 && c.selectionInTitle);
+}
+
 /**
  * The words of the quiet state, gated (D-5296, D-6325): `withCoordinatorWords` for a row whose parent holds its
  * question, and only while the row's bucket reads `working`. THE ONE DERIVATION: the header's chip and the ask

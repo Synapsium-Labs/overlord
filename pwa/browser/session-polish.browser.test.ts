@@ -1091,4 +1091,40 @@ describe('round 2, the session header: one line of title, and no PR door', () =>
       }
     });
   }
+
+  // Review 4838 G5: a button's text is not selectable in Chromium by default, and the name shows only here for a named
+  // session. The title's text selects by a drag, and the click that ends the drag does not open the title.
+  for (const view of views([390, 1280])) {
+    it(`a drag across the title selects its text and does not open it (${named(view)})`, async () => {
+      for (const [session, isButton] of [[SESSION, true], [NO_PR, false]] as const) {
+        const { ctx, page, errors } = await openHeader(view, session.id);
+        try {
+          const title = page.locator('.chat-head .chat-title-text');
+          const box = (await title.boundingBox())!;
+          expect(box, 'the title is drawn').not.toBeNull();
+          expect(await title.evaluate((el) => el.tagName), `${session.id}: a button only where cut`)
+            .toBe(isButton ? 'BUTTON' : 'SPAN');
+          const y = box.y + box.height / 2;
+          await page.mouse.move(box.x + 2, y);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width / 2, y, { steps: 8 });
+          await page.mouse.move(box.x + box.width - 2, y, { steps: 8 });
+          await page.mouse.up();
+          const selected = await page.evaluate(() => getSelection()?.toString() ?? '');
+          const text = (session === SESSION ? TITLE : 'ws-b');
+          expect(selected, `${session.id}: the drag selected something`).not.toBe('');
+          expect(text.startsWith(selected.trim()), `${session.id}: "${selected}" is a prefix of the title`).toBe(true);
+          if (isButton) {
+            expect(await title.getAttribute('aria-expanded'), 'the drag did not open the title').toBe('false');
+            await page.evaluate(() => getSelection()?.removeAllRanges());
+            await title.click();
+            expect(await title.getAttribute('aria-expanded'), 'a plain click still opens it').toBe('true');
+          }
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }
+    });
+  }
 });

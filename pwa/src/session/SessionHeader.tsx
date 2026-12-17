@@ -31,7 +31,7 @@ import { COORDINATOR_BADGE, WAITING_ON_WORKERS, type SessionFactSet } from '../f
 // W2 Task S7a (D-5471): every word, chip and state below is the view's (`sessionHeaderView`), the one derivation both
 // skins' session chrome render from. This part holds the hooks (the clock, the pointer query, the flows' doors) and
 // the markup, nothing else.
-import { headerChip, headerTickMs, sessionHeaderView, titleToggle, type ChipMarks, type SessionHeaderView } from './sessionHeaderView';
+import { headerChip, headerTickMs, sessionHeaderView, titleClickToggles, titleToggle, type ChipMarks, type SessionHeaderView } from './sessionHeaderView';
 import { useTitleCut } from './useTitleCut';
 
 export interface SessionHeaderProps {
@@ -176,7 +176,14 @@ export function HeaderTitleText({ view }: { view: SessionHeaderView }): ReactNod
           className="chat-title-text"
           title={view.title}
           aria-expanded={whole}
-          onClick={() => setWholeFor(whole ? null : which)}
+          onClick={(e) => {
+            const sel = getSelection();
+            const button = e.currentTarget;
+            const selectionInTitle = sel !== null && !sel.isCollapsed
+              && ((sel.anchorNode !== null && button.contains(sel.anchorNode))
+                || (sel.focusNode !== null && button.contains(sel.focusNode)));
+            if (titleClickToggles({ detail: e.detail, selectionInTitle })) setWholeFor(whole ? null : which);
+          }}
           onFocus={() => setFocused(true)}
           onBlur={() => { if (document.hasFocus()) setFocused(false); }}
         >
