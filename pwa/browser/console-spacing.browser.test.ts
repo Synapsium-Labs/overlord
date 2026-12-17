@@ -484,6 +484,35 @@ describe('Refined above 1440: the two wide screens (Runs, Waiting on you) share 
           await ctx.close();
         }
       }, 120_000);
+
+      // Review 6235 F2: the Refined hook takes the unscoped list alone. A programme's held list (its Waiting tab, drawn with a
+      // `scope`, so with no `.wl-head`) is a `.wl` inside the programme's own `.wl.pv`; it keeps the ledgers' 72rem.
+      it(`refined, ${view}: a programme's held Waiting list, which draws no head row, keeps the ledgers' 72rem`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme, width }, SCREENS);
+        try {
+          await page.setViewportSize({ width, height });
+          const held = '.shell-detail .pv .wl';
+          await at(page, '/programmes/prog-b/waiting', held, { held });
+          const { maxWidth, rem72, drawn, heads } = await page.evaluate((sel) => {
+            const wl = document.querySelector(sel) as HTMLElement;
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;width:72rem';
+            document.body.appendChild(probe);
+            const out = {
+              maxWidth: getComputedStyle(wl).maxWidth, rem72: getComputedStyle(probe).width,
+              drawn: wl.getBoundingClientRect().width, heads: wl.querySelectorAll(':scope > .wl-head').length,
+            };
+            probe.remove();
+            return out;
+          }, held);
+          expect(drawn, 'the held list is drawn').toBeGreaterThan(0);
+          expect(heads, 'the held list draws no head row of its own').toBe(0);
+          expect(maxWidth, "the held list's max-width against 72rem").toBe(rem72);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
     }
   }
 });
@@ -1004,10 +1033,12 @@ describe("the phone: the item route's step strip is one line at 390 and two at 3
   }
 });
 
-/** The inline padding of each control a selector matches (`pads[i]`), beside the button's own (`own[i]`): the side padding of
- *  a clone of that very control (`cloneNode(true)`), set outside the strip (in the strip's parent, hidden, which has neither
- *  `.wi-nav` nor `.rd-strip` among its ancestors) so no strip rule reaches it and the button's own classes alone pad it. The
- *  figure is read off the control itself, never off a stand-in element carrying a padding class written here. */
+/** The inline padding of each control a selector matches (`pads[i]`), beside the button's own (`own[i]`). `own[i]` is the side
+ *  padding of a copy of that very control (`cloneNode(true)`) with the two classes its call sites add (`wi-back`, `wi-step`)
+ *  taken off, set in the strip's parent, hidden, so it carries the Button component's own classes alone and no strip rule or
+ *  rule on those two classes reaches it. The figure is read off a copy of the control, never off a stand-in element carrying
+ *  a padding class written here. Two throws guard the probe: a control outside any strip names its selector, and a strip
+ *  parent that is itself inside a strip would put the copy under a strip rule. */
 const controlPads = (page: Page, sel: string): Promise<{ own: number[]; pads: number[][] }> =>
   page.evaluate((s) => {
     const controls = [...document.querySelectorAll(s)];
@@ -1016,13 +1047,15 @@ const controlPads = (page: Page, sel: string): Promise<{ own: number[]; pads: nu
     for (const e of controls) {
       const cs = getComputedStyle(e);
       pads.push([parseFloat(cs.paddingLeft), parseFloat(cs.paddingRight)]);
-      const parent = (e.closest('.wi-nav, .rd-strip') as HTMLElement).parentElement as HTMLElement;
+      const strip = e.closest('.wi-nav, .rd-strip');
+      const parent = strip?.parentElement;
+      if (strip === null || parent === null || parent === undefined) throw new Error(`a control outside any strip: ${s}`);
       if (parent.closest('.wi-nav, .rd-strip')) throw new Error('the clone would sit inside a strip');
       const clone = e.cloneNode(true) as HTMLElement;
+      clone.classList.remove('wi-back', 'wi-step');
       clone.style.position = 'absolute';
       clone.style.visibility = 'hidden';
       parent.appendChild(clone);
-      if (clone.parentElement!.closest('.wi-nav, .rd-strip')) throw new Error("the clone's parent has a strip among its ancestors");
       own.push(parseFloat(getComputedStyle(clone).paddingLeft));
       clone.remove();
     }
