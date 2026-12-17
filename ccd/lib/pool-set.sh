@@ -172,7 +172,7 @@ _product_repos_member() {   # project-id repository products-epoch -> PRODUCT_ME
   # project it covers, so `not-member` needs the project named and the pair absent; a project it does not name, another
   # epoch than the products file's (`$3`), a stale, absent, unreadable or malformed file are all `unmeasured`, never a no.
   local LC_ALL=C f="$REG/$PRODUCT_REPOS_NAME" body="" line k v id r now
-  local numRe='^(0|[1-9][0-9]{0,17})$' repoRe='^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$' bad="is in a malformed project membership file"
+  local prodNumRe='^(0|[1-9][0-9]{0,17})$' repoRe='^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$' bad="is in a malformed project membership file"
   local -A mem_hdr=() mem_seen=()   # mem_hdr: each header field once; mem_seen: `P <id>` a project line, `R <id> <repository>` a pair, `I <id>` a project with a pair (names of their own: shellcheck types a name across the whole program)
   PRODUCT_MEMBER=unmeasured; PRODUCT_MEMBER_WHY=''
   [[ ! -e "$f" && ! -L "$f" ]] && { PRODUCT_MEMBER_WHY="has no project membership file ($f absent)"; return 0; }
@@ -184,7 +184,7 @@ _product_repos_member() {   # project-id repository products-epoch -> PRODUCT_ME
     [[ -z "$line" ]] && continue
     k=${line%% *}; v=${line#* }
     case "$k" in
-      epoch|issued|lease) [[ -z "${mem_hdr[$k]+x}" && "$v" =~ $numRe ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; mem_hdr[$k]="$v" ;;
+      epoch|issued|lease) [[ -z "${mem_hdr[$k]+x}" && "$v" =~ $prodNumRe ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; mem_hdr[$k]="$v" ;;
       product) _product_id_valid "$v" && [[ -z "${mem_seen[P $v]+x}" ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }; mem_seen[P $v]=1 ;;
       repo)    id=${v%% *}; r=${v#* }
                [[ "$v" == *' '* ]] && _product_id_valid "$id" && [[ "$r" =~ $repoRe && -z "${mem_seen[R $id $r]+x}" ]] || { PRODUCT_MEMBER_WHY="$bad"; return 0; }
