@@ -275,9 +275,12 @@ migration or Settings card moves; the route table is not touched.
 
 Each departure is written here and in the task note; the coordinator issued the numbers (D-9868 to D-9870).
 
-- **D-9868** — red is a type error. Tasks 1 and 3 said the test file fails to load on the missing export. In vitest a missing
-  named export imports as `undefined`, so the file loads and each new case fails with a `TypeError`; the red runs record
-  that, per case. Each case was still red before its cure.
+- **D-9868** — red is a failed case, not a failed load. Tasks 1 and 3 said the test file fails to load on the missing
+  export. In vitest a missing named export imports as `undefined`, so the file loads and each new case fails on its own.
+  Task 1's three red cases: the words case and the first-line case fail as an `AssertionError`, the in-console-link case
+  as a `TypeError` (reading `link` of `undefined`). Task 3's three fail as a `TypeError` (`debugDoorOf is not a
+  function`). The red runs record each kind, per case (measured again in fix round 1). Each case was still red before its
+  cure.
 - **D-9869** — the census's hit functions. Task 2's census keeps its reading rule and its skip in two small functions of the test
   file, `readHits` and `skippedHits`, which its cases call, so that M5 and M6 have a target; the plan had them inline.
 - **D-9870** — the helper move rewires its caller. The helper move commit also points `manual-pointers.test.ts`'s `pointerHits` at
