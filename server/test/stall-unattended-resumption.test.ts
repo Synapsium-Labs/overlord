@@ -8,6 +8,9 @@
 // Neutral names only (prog-a, coord-a).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { NO_PLAN_CHANGES, applyPlanChanges } from '../src/coord/planStore.js';
+import { callBodyOf } from '../src/coord/coordCalls.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { compactionJournalUnread } from '../src/coord/unattended.js';
@@ -27,7 +30,7 @@ import { RENEWAL_LANE_PERIOD_MS, STATE_DEADLINE_S } from '../../shared/continuit
 import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
 import { fakeTime } from './fakeTime.js';
 import {
-  COORD_PID, COORD_UUID, MIN, PROG, PROJECT, T0, WORKER, WORKER_PID, WORKER_UUID, World, at, type PlanSpec,
+  COORD_PID, COORD_UUID, MIN, PROG, PROJECT, T0, WORKER, WORKER_PID, WORKER_UUID, World, at, min, type PlanSpec,
 } from './helpers/unattendedGateFixture.js';
 import { notePlanActInTx, type PlanActKind } from '../src/coord/planActStore.js';
 import { startKeyOf } from '../src/coord/moveScope.js';
@@ -1183,5 +1186,340 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
       fresh.pass();
       expect(rows(fresh.s)[0]).toMatchObject({ unmeasuredWhy: null });
     });
+  });
+});
+
+// ── task T6: the unattended lane fills first moves, records turn starts (scope rows) and turn ends (turn-end rows) ─────────────
+// Every case here is PASS-DRIVEN over `helpers/unattendedGateFixture.ts`'s World: the real stall pass (`FleetWatcher.sweepStalls`) reads
+// the coordinator's marker and hands it to the unattended lane's pass, which then acts. The rows the lane READS (a start row and its
+// scope, a plan act) are SEEDED through the store's own writers where a case says so; every word the lane writes (a fill, a turn's
+// scope, a turn end, a programme's later word) arises live from the pass. Times are minutes from T0 (`min(n)`); the standard world's
+// coordinator holds an old `done` line (before T0), which the first pass records as a turn end of its own, so a case that counts turn
+// ends passes once first and compares against that.
+
+const WORKER_B = 'worker-b';
+const WORKER_B_UUID = 'b'.repeat(36);
+const NEW_WORD = 'plan';   // the word a broken plan read leaves on the programme's row (`ticketFactsOf`'s `none('plan')`)
+
+const addWorkerB = (w: World): void => { w.addSession({ id: WORKER_B, uuid: WORKER_B_UUID, pid: 4444 }); };
+const runIdOf = (w: World): number => Number((w.coord.db.prepare('SELECT id FROM runs ORDER BY id').get() as { id: number }).id);
+
+/** A start row of the coordinator with its stored scope (both through the store's writers), keyed by `startKeyOf`. */
+const startAt = (w: World, atMs: number, o: {
+  outcome?: GenerationOutcome; tickets?: number[]; noCurrentPhase?: boolean; readyCount?: number | null; unmeasuredWhy?: string | null;
+} = {}): StartKey => {
+  const key = startKeyOf({ by: 'mint', outcome: o.outcome ?? 'renewed', startReportedAt: atMs });
+  w.coord.openResumption({ session: COORD, program: P, key, readyCount: o.readyCount === undefined ? 1 : o.readyCount, unmeasuredWhy: o.unmeasuredWhy ?? null });
+  w.coord.noteStartScope({ session: COORD, program: P, startKind: key.startKind, at: key.at,
+    scope: { tickets: o.tickets ?? [w.tid('tb')], noCurrentPhase: o.noCurrentPhase ?? false }, readyRead: null, scopeReadAt: atMs });
+  return key;
+};
+const startRowOfKey = (w: World, key: StartKey): RowSql =>
+  rows(w.coord).find((r) => r.kind === 'start' && r.startKind === key.startKind && r.at === key.at && r.program === P)!;
+const firstMoveOf = (w: World, key: StartKey): number | null => startRowOfKey(w, key).firstMoveAt;
+const turnEndRows = (w: World): RowSql[] => rows(w.coord).filter((r) => r.kind === 'turn-end');
+const turnScopeCount = (w: World): number =>
+  Number((w.coord.db.prepare("SELECT COUNT(*) AS n FROM coord_start_scopes WHERE session = ? AND startKind = 'turn'").get(COORD) as { n: number }).n);
+/** Minute passes from `from` to `to`, with `events[n]` run half a minute before pass `n` (the world's `before` hook). */
+const runWith = (w: World, from: number, to: number, events: Record<number, () => void> = {}): Promise<void> =>
+  w.run(to, { from, before: (n) => { events[n]?.(); } });
+const callOf = (raw: Record<string, unknown>, now: number) => {
+  const r = callBodyOf(raw, now);
+  if (!r.ok) throw new Error(`fixture: call refused: ${r.detail}`);
+  return r.call;
+};
+const TWO_PHASES: PlanSpec = { tickets: ['ta', 'tb'], phases: [{ key: 'p1', refs: ['ta', 'tb'] }, { key: 'p2', refs: [] }] };
+const addTicket = (w: World, key: string, atMs: number): void => {
+  at(atMs);
+  applyPlanChanges(w.coord.db, P, {
+    ...NO_PLAN_CHANGES(),
+    tickets: { insert: [{ program: P, epicKey: 'e1', checkpointKey: null, key, kind: 'work' as const, title: key, body: 'b', project: PROJECT, source: 'plan' as const }], update: [], drop: [] },
+    phases: { phases: { insert: [], update: [], drop: [] }, refs: [{ phaseKey: 'p1', kind: 'ticket' as const, key }] },
+  }, COORD, atMs, null);
+  w.ticketIds.set(key, Number((w.coord.db.prepare('SELECT t.id AS id FROM plan_tickets t JOIN plan_epics e ON e.id = t.epicId WHERE e.program = ? AND t.key = ?').get(P, key) as { id: number }).id));
+};
+
+describe('the lane fills the first move (A1-1, task T6): pass-driven fill over a seeded start row and its stored scope', () => {
+  const NON_MOVES: ReadonlyArray<[string, (w: World, t: number) => void]> = [
+    ['a wait: mail', (w, t) => { at(t); w.coord.insertMail({ fromId: COORD, fromUuid: COORD_UUID, toId: WORKER, runId: runIdOf(w), kind: 'answer', subject: 'wait: parked on review', body: 'b', artifacts: [] }); }],
+    ['a probe mail', (w, t) => { at(t); w.mailWorker(runIdOf(w), WORKER); }],
+    ['an ack', (w, t) => { at(t - 1); const id = w.mailCoordinator(runIdOf(w), WORKER); w.ack(id, t); }],
+    ['a note', (w, t) => { w.threadNote(t); }],
+    ['an item', (w, t) => { at(t); w.coord.raiseItem({ program: P, runId: null, raisedBy: COORD, kind: 'value', title: 't', why: 'w', how: [], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null }, t); }],
+    ['a routine call record', (w, t) => { at(t); w.coord.insertCall(P, COORD, callOf({ class: 'routine', question: 'which?', options: ['a', 'b'], chosen: 'a', why: 'w', reversible: true }, t), null, t); }],
+    ['a card read', (w, t) => { at(t); readyListFor(w.coord as never, { plan: w.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, P, t); }],
+    // A follow-up filed for the parked run touches the parked run's ticket, which the scope does not hold: ready step B is untouched.
+    ['an act on the parked run\'s ticket, outside the scope (a follow-up filed for it)', (w, t) => { act(w.coord, t, 'ref-added', w.tid('ta')); }],
+  ];
+  it.each(NON_MOVES)('pass-driven fill: %s never fills firstMoveAt', async (_name, doIt) => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const key = startAt(w, min(-5));
+    doIt(w, min(3));
+    await w.pass(5);
+    expect(firstMoveOf(w, key)).toBeNull();
+  });
+
+  const epicOfTb = (w: World): number => w.epicIds.get(P)!;
+  const MOVES: ReadonlyArray<[string, (w: World, t: number) => void, (t: number) => number]> = [
+    ['a dispatch of a scoped ticket (its run opened a minute before)', (w, t) => { addWorkerB(w); w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: t, state: 'working' }); }, (t) => t - MIN],
+    ['a carry out of the phase', (w, t) => { w.carry('tb', 'p1', 'p2', COORD, t); }, (t) => t],
+    ['a reference removed', (w, t) => { w.removeRef('p1', 'tb', COORD, t); }, (t) => t],
+    ['a reference added (act row seeded)', (w, t) => { act(w.coord, t, 'ref-added', w.tid('tb')); }, (t) => t],
+    ['a ticket closed (act row seeded)', (w, t) => { act(w.coord, t, 'ticket-done', w.tid('tb')); }, (t) => t],
+    ['a ticket dropped', (w, t) => { w.dropTicket('tb', t); }, (t) => t],
+    ['an epic dropped over a scoped ticket (act row seeded)', (w, t) => { notePlanActInTx(w.coord.db, { at: t, session: COORD, program: P, kind: 'epic-dropped', ticketId: null, epicId: epicOfTb(w) }); }, (t) => t],
+    ['a block naming a scoped ticket', (w, t) => { at(t); w.coord.insertCall(P, COORD, callOf({ class: 'block', chosen: 'waiting', why: 'w', reversible: true, wakeOn: 'disk', ticket: 'tb' }, t), null, t); }, (t) => t],
+  ];
+  it.each(MOVES)('pass-driven fill: %s fills firstMoveAt', async (_name, doIt, expectedAt) => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const key = startAt(w, min(-5));
+    doIt(w, min(3));
+    await w.pass(5);
+    expect(firstMoveOf(w, key)).toBe(expectedAt(min(3)));
+  });
+
+  it('pass-driven fill: a move by ANOTHER session never fills (the row is this coordinator\'s)', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const key = startAt(w, min(-5));
+    act(w.coord, min(3), 'ticket-done', w.tid('tb'), { session: 'coord-b' });
+    await w.pass(5);
+    expect(firstMoveOf(w, key)).toBeNull();
+  });
+
+  describe('the stored scope (review round 4\'s F1): the row is judged on the scope stored for it, not on the programme as it stands', () => {
+    it('(a) a start with no current phase and a candidate left: a phase declared later fills firstMoveAt, though the programme has a current phase by then', async () => {
+      const w = await World.standard({ plan: { tickets: ['ta', 'tb'], phases: [] } });
+      const key = startAt(w, min(-5), { tickets: [], noCurrentPhase: true });
+      at(min(3));
+      applyPlanChanges(w.coord.db, P, { ...NO_PLAN_CHANGES(), phases: { phases: { insert: [{ key: 'p1', ordinal: 0, title: 'p1', summary: 's' }], update: [], drop: [] }, refs: [{ phaseKey: 'p1', kind: 'ticket' as const, key: 'ta' }, { phaseKey: 'p1', kind: 'ticket' as const, key: 'tb' }] } }, COORD, min(3), null);
+      await w.pass(5);
+      expect(firstMoveOf(w, key)).toBe(min(3));
+    });
+    it('(a, control) a start that HAD a current phase is not filled by a phase declared later', async () => {
+      const w = await World.standard({ plan: { tickets: ['ta', 'tb'], phases: [] } });
+      const key = startAt(w, min(-5), { tickets: [], noCurrentPhase: false });
+      at(min(3));
+      applyPlanChanges(w.coord.db, P, { ...NO_PLAN_CHANGES(), phases: { phases: { insert: [{ key: 'p1', ordinal: 0, title: 'p1', summary: 's' }], update: [], drop: [] }, refs: [] } }, COORD, min(3), null);
+      await w.pass(5);
+      expect(firstMoveOf(w, key)).toBeNull();
+    });
+    it('(b) a step in the ready list at the start with no episode, dispatched afterwards, fills firstMoveAt though it has left the ready list', async () => {
+      const w = await World.standard({ plan: TWO_PHASES });
+      const key = startAt(w, min(-5));
+      addWorkerB(w);
+      w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(3), state: 'working' });
+      const list = readyListFor(w.coord as never, { plan: w.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, P, min(4));
+      expect(list.kind === 'read' && list.ready.map((s) => s.ticketKey)).not.toContain('tb');   // it has left the ready list
+      await w.pass(5);
+      expect(firstMoveOf(w, key)).toBe(min(3) - MIN);
+    });
+  });
+
+  describe('the bound: a row is filled only inside its own span', () => {
+    it('a move after the row\'s untilAt never fills the earlier row\'s firstMoveAt, and fills the later row\'s', async () => {
+      const w = await World.standard({ plan: TWO_PHASES });
+      const first = startAt(w, min(-5));
+      const second = startAt(w, min(10), { outcome: 'swapped' });
+      expect(startRowOfKey(w, first).untilAt).toBe(min(10));
+      addWorkerB(w);
+      w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(20), state: 'working' });
+      await w.pass(22);
+      expect(firstMoveOf(w, first)).toBeNull();
+      expect(firstMoveOf(w, second)).toBe(min(20) - MIN);
+    });
+    it('a row with compaction-unread gets no fill on a later pass', async () => {
+      const w = await World.standard({ plan: TWO_PHASES });
+      const key = startAt(w, min(-5));
+      await w.pass(1);
+      expect(w.coord.noteResumptionUnmeasured(startRowOfKey(w, key).id, UNMEASURED_START_REASONS[2])).toBe(true);
+      addWorkerB(w);
+      w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(3), state: 'working' });
+      await w.pass(5);
+      await w.pass(6);
+      expect(startRowOfKey(w, key)).toMatchObject({ firstMoveAt: null, unmeasuredWhy: UNMEASURED_START_REASONS[2] });
+    });
+    it('a count-0 row and a row carrying a word at the start are never filled, and a row of another coordinator is not this lane\'s fill', async () => {
+      const w = await World.standard({ plan: TWO_PHASES });
+      const zero = startAt(w, min(-5), { readyCount: 0 });
+      const worded = startAt(w, min(-4), { outcome: 'swapped', unmeasuredWhy: UNMEASURED_START_REASONS[1] });
+      addWorkerB(w);
+      w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(3), state: 'working' });
+      await w.pass(5);
+      expect(firstMoveOf(w, zero)).toBeNull();
+      expect(firstMoveOf(w, worded)).toBeNull();
+    });
+  });
+
+  it('a coordinator whose marker does not read still has its first move filled (and writes no turn row)', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const key = startAt(w, min(-5));
+    addWorkerB(w);
+    w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(3), state: 'working' });
+    writeFileSync(path.join(w.home, '.cc-sessions', `${COORD}.turn.json`), 'not a marker');
+    await w.pass(5);
+    expect(firstMoveOf(w, key)).toBe(min(3) - MIN);
+    expect(turnEndRows(w)).toEqual([]);
+    expect(turnScopeCount(w)).toBe(0);
+  });
+});
+
+describe('later unmeasured: a programme that turns unmeasured inside an open row\'s span gives the row its word, once (pass-driven)', () => {
+  it('a programme that turns unmeasured after the mint gets its word on the open row once; a second pass changes nothing', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const key = startAt(w, min(-5));
+    await w.pass(1);
+    expect(startRowOfKey(w, key).unmeasuredWhy).toBeNull();
+    w.breakPlan();
+    await w.pass(2);
+    expect(w.programmeRow()).toMatchObject({ lastReading: 'unmeasured', lastUnmeasuredWhy: NEW_WORD });
+    expect(startRowOfKey(w, key).unmeasuredWhy).toBe(NEW_WORD);
+    // The compare-and-set keeps the first word: a later, different reading changes nothing.
+    w.mendPlan();
+    w.coord.countUnmeasured(P, 'another-word');
+    await w.pass(3);
+    expect(startRowOfKey(w, key).unmeasuredWhy).toBe(NEW_WORD);
+  });
+  it('a row already resolved (firstMoveAt set) keeps no word', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const key = startAt(w, min(-5));
+    addWorkerB(w);
+    w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(3), state: 'working' });
+    await w.pass(4);
+    expect(firstMoveOf(w, key)).toBe(min(3) - MIN);
+    w.breakPlan();
+    await w.pass(5);
+    expect(w.programmeRow()).toMatchObject({ lastReading: 'unmeasured' });
+    expect(startRowOfKey(w, key)).toMatchObject({ firstMoveAt: min(3) - MIN, unmeasuredWhy: null });
+  });
+  it('a row that has an untilAt is not the open row: its span is over, so it takes no later word', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const first = startAt(w, min(-5));
+    startAt(w, min(-2), { outcome: 'swapped' });
+    await w.pass(1);
+    w.breakPlan();
+    await w.pass(2);
+    expect(startRowOfKey(w, first)).toMatchObject({ untilAt: min(-2), unmeasuredWhy: null });
+  });
+});
+
+describe('R2: the lane records turn starts (scope rows) and turn ends (turn-end rows) from the coordinator\'s RAW marker (pass-driven)', () => {
+  it('R2-kinds: a working line writes the turn scope row once and no turn end; restart, clear and loop lines write no turn end; a done and a failed line each write one; a second Stop on one turnAt writes none', async () => {
+    const w = await World.standard();
+    await w.pass(0);
+    const base = turnEndRows(w).length;          // the fixture's own old done line, recorded by the first pass
+    expect(turnScopeCount(w)).toBe(0);
+    // a working line
+    w.setBusy(COORD, min(5));
+    await w.pass(5);
+    await w.pass(6);
+    expect(turnEndRows(w)).toHaveLength(base);
+    expect(turnScopeCount(w)).toBe(1);
+    expect(w.coord.startScopeOf(COORD, P, 'turn', min(5))).not.toBeNull();
+    // its done line: one row, keyed on the turnAt (the turn's start), bounded by the stopAt
+    w.setIdle(COORD, min(20), { turnAt: min(5) });
+    await w.pass(20);
+    await w.pass(21);
+    expect(turnEndRows(w)).toHaveLength(base + 1);
+    expect(turnEndRows(w).at(-1)).toMatchObject({ program: P, startKind: 'turn', at: min(5), untilAt: min(20) });
+    // a second Stop on the same turnAt with a new stopAt writes none
+    w.setIdle(COORD, min(25), { turnAt: min(5) });
+    await w.pass(25);
+    expect(turnEndRows(w)).toHaveLength(base + 1);
+    // a restart line over the recorded done (same turnAt and stopAt, a new `at`), a clear line and a loop line write none
+    w.marker(COORD, { state: 'done', event: 'restart', at: min(30), turnAt: min(5), stopAt: min(25), restartAt: min(30) });
+    await w.pass(30);
+    w.marker(COORD, { state: 'done', event: 'clear', at: min(31), turnAt: null, stopAt: null });
+    await w.pass(31);
+    w.marker(COORD, { state: 'done', event: 'loop', at: min(32), turnAt: min(5), stopAt: min(25) });
+    await w.pass(32);
+    expect(turnEndRows(w)).toHaveLength(base + 1);
+    // a failed line and a done line of NEW turns each write one
+    w.marker(COORD, { state: 'failed', event: 'StopFailure', at: min(40), turnAt: min(36), stopAt: min(40), err: 'unknown' });
+    await w.pass(40);
+    expect(turnEndRows(w)).toHaveLength(base + 2);
+    w.setIdle(COORD, min(50), { turnAt: min(45) });
+    await w.pass(50);
+    expect(turnEndRows(w)).toHaveLength(base + 3);
+    expect(turnEndRows(w).map((r) => r.at)).toEqual(expect.arrayContaining([min(5), min(36), min(45)]));
+    // a restart line over a working line, carrying a stopAt that has no row, is turn-inverted: no row
+    w.marker(COORD, { state: 'done', event: 'restart', at: min(60), turnAt: min(55), stopAt: min(48), restartAt: min(60) });
+    await w.pass(60);
+    expect(turnEndRows(w)).toHaveLength(base + 3);
+  });
+
+  it('R2-kinds: an interrupted working line (live word idle after it) is read raw: a turn scope row, never a turn end (stallMarkView would call it done)', async () => {
+    const w = await World.standard();
+    await w.pass(0);
+    const base = turnEndRows(w).length;
+    w.setBusy(COORD, min(70), { stopAt: min(65) });
+    w.setLiveWordOnly(COORD, 'idle', min(75));
+    await w.pass(76);
+    expect(turnEndRows(w)).toHaveLength(base);
+    expect(w.coord.startScopeOf(COORD, P, 'turn', min(70))).not.toBeNull();
+  });
+
+  it('R2-meet: a pass reads the working line and a later pass the done line with the same turnAt, B ready and no move: the turn end is counted', async () => {
+    const w = await World.standard();
+    await runWith(w, 0, 62, { 61: () => w.setBusy(COORD, min(60)) });
+    expect(w.coord.startScopeOf(COORD, P, 'turn', min(60))).not.toBeNull();
+    await runWith(w, 63, 67, { 66: () => w.setIdle(COORD, min(66), { turnAt: min(60) }) });
+    expect(turnEndRows(w).find((r) => r.at === min(60))).toMatchObject({ kind: 'turn-end', startKind: 'turn', untilAt: min(66), counted: 1, unmeasuredWhy: null });
+  });
+
+  it('R2-between: the previous turn ends at 10 with B ready; C becomes ready at 100; a working line at 110 is read before C is dispatched at 120; the done line at 130: the scope holds B and C, the turn moved, not counted', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    addWorkerB(w);
+    await runWith(w, 0, 131, {
+      5: () => w.setBusy(COORD, min(4)),                       // the previous turn: its working line is read at 5 (scope B)
+      10: () => w.setIdle(COORD, min(9), { turnAt: min(4) }),
+      100: () => addTicket(w, 'tc', min(99)),                  // C becomes ready
+      111: () => w.setBusy(COORD, min(110)),                   // read at 111, before C is dispatched
+      121: () => w.openRun({ ticket: 'tc', wave: 3, worker: WORKER_B, dispatchedAt: min(120), state: 'working' }),
+      131: () => w.setIdle(COORD, min(130), { turnAt: min(110) }),
+    });
+    const scope = w.coord.startScopeOf(COORD, P, 'turn', min(110))!;
+    expect(scope.scope.tickets).toEqual(expect.arrayContaining([w.tid('tb'), w.tid('tc')]));
+    // The earlier turn's scope holds B alone, so a fallback to it (the mutant) would miss C's dispatch.
+    expect(w.coord.startScopeOf(COORD, P, 'turn', min(4))!.scope.tickets).not.toContain(w.tid('tc'));
+    expect(turnEndRows(w).find((r) => r.at === min(110))).toMatchObject({ counted: 0, unmeasuredWhy: null, untilAt: min(130) });
+  });
+
+  it('R2-ready: the coordinator reads busy through its turn (a coordinator-side word is never stored), and the ready step still counts', async () => {
+    const w = await World.standard();
+    await runWith(w, 0, 62, { 61: () => w.setBusy(COORD, min(60)) });
+    expect(w.sessions.get(COORD)!.status).toBe('busy');
+    expect(w.coord.stepWordsAt([P], min(60)).map((r) => r.stepWord)).toEqual([null]);   // B's episode stands, with no word
+    await runWith(w, 63, 67, { 66: () => w.setIdle(COORD, min(66), { turnAt: min(60) }) });
+    expect(turnEndRows(w).find((r) => r.at === min(60))).toMatchObject({ counted: 1 });
+  });
+
+  it('R2-provider: a failed line whose error is a provider token writes a row with counted false and the word provider-failure', async () => {
+    const w = await World.standard();
+    await runWith(w, 0, 12, { 11: () => w.setBusy(COORD, min(10)) });
+    w.marker(COORD, { state: 'failed', event: 'StopFailure', at: min(14), turnAt: min(10), stopAt: min(14), err: 'server_error' });
+    await w.pass(14);
+    expect(turnEndRows(w).find((r) => r.at === min(10))).toMatchObject({ counted: 0, unmeasuredWhy: 'provider-failure' });
+  });
+
+  it('R2-programme-word: a turn end of a programme that reads unmeasured carries the programme\'s own word, never counted', async () => {
+    const w = await World.standard();
+    await runWith(w, 0, 12, { 11: () => w.setBusy(COORD, min(10)) });
+    w.breakPlan();
+    w.setIdle(COORD, min(14), { turnAt: min(10) });
+    await w.pass(14);
+    expect(w.programmeRow()).toMatchObject({ lastReading: 'unmeasured', lastUnmeasuredWhy: NEW_WORD });
+    expect(turnEndRows(w).find((r) => r.at === min(10))).toMatchObject({ counted: 0, unmeasuredWhy: NEW_WORD });
+  });
+
+  it('R2-no-scope-at-end: a done line whose working line no pass read writes its turn-end row and adds no row to the start scope record', async () => {
+    const w = await World.standard();
+    await w.pass(0);
+    const base = turnEndRows(w).length;
+    const scopesBefore = Number((w.coord.db.prepare('SELECT COUNT(*) AS n FROM coord_start_scopes').get() as { n: number }).n);
+    w.setIdle(COORD, min(20), { turnAt: min(15) });
+    await w.pass(20);
+    expect(turnEndRows(w)).toHaveLength(base + 1);
+    expect(turnEndRows(w).at(-1)).toMatchObject({ at: min(15), untilAt: min(20), counted: 0, unmeasuredWhy: 'no-scope' });
+    expect(Number((w.coord.db.prepare('SELECT COUNT(*) AS n FROM coord_start_scopes').get() as { n: number }).n)).toBe(scopesBefore);
   });
 });
