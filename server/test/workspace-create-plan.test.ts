@@ -15,6 +15,11 @@ describe('productArgvOf (D-9887)', () => {
     expect(productArgvOf(read, 'repo-c', false)).toEqual({ product: null, omitted: 'repository-not-in-product' });
     expect(productArgvOf(read, 'repo-A', true)).toEqual({ product: null, omitted: 'repository-not-in-product' });
   });
+  it('a project that holds no repository is withheld for every repository, whatever the cap says', () => {
+    const empty = { product: 7, repositories: [] };
+    expect(productArgvOf(empty, 'repo-a', true)).toEqual({ product: null, omitted: 'repository-not-in-product' });
+    expect(productArgvOf(empty, 'repo-a', false)).toEqual({ product: null, omitted: 'repository-not-in-product' });
+  });
   it('a held repository without the cap is withheld for the cap', () => {
     expect(productArgvOf(read, 'repo-a', false)).toEqual({ product: null, omitted: 'no-product-argv-cap' });
   });

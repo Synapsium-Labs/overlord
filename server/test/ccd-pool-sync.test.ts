@@ -718,4 +718,35 @@ describe('ccd-pool-sync: the project membership file', () => {
     expect(reposExist()).toBe(false);
     expect(productsExist()).toBe(false);
   });
+
+  // The byte bound: a membership document of 65536 bytes or more is refused whole, because the reader reads at most 65536
+  // bytes and takes a file that fills them for malformed. The repositories are built in Node, so the size is a property of the
+  // loop, and the body reaches the curl stub as a file, as the account document's byte-cap case above does.
+  it('(P) a membership document past 65535 bytes leaves the file as it was (or absent), and still writes the products file and the epoch document', () => {
+    const repositories = Array.from({ length: 700 }, (_v, n) => `repo-${String(n).padStart(4, '0')}-${'x'.repeat(100)}`);
+    const rendered = ['epoch 7', 'issued 21', 'lease 2100', 'product 3', ...repositories.map((r) => `repo 3 ${r}`), 'end', ''].join('\n');
+    expect(Buffer.byteLength(rendered, 'utf8'), 'the fixture must render past the bound').toBeGreaterThanOrEqual(65536);
+    const bodyFile = path.join(h.home, 'oversized-membership.json');
+    writeFileSync(bodyFile, JSON.stringify({
+      epoch: 7, issuedAt: 21, leaseUntil: 2100, accounts: {}, products: { '3': { poolOf: 'repo-a', repositories } },
+    }), 'utf8');
+    // Planted afresh at each use: every curl stub of this file lands at the one path, so a stub planted between two runs
+    // replaces this one.
+    const oversized = (): string => path.dirname(stubContainedTool(h.home, 'curl',
+      `${CURL_STUB_HEAD}cat "$HOME/oversized-membership.json" > "$outfile"\nprintf '200'\n`));
+
+    // None stood: the oversized answer leaves no membership file.
+    expect(run(oversized()).rc).toBe(0);
+    expect(reposExist(), 'no previous file: none is written').toBe(false);
+    expect(products()).toBe('epoch 7\nissued 21\nlease 2100\nprod 3 repo-a\nend\n');
+    expect(doc()).toBe('epoch 7\nissued 21\nlease 2100\nend\n');
+
+    // One stood: the oversized answer leaves its bytes as they were.
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    const before = repos();
+    expect(before).toBe('epoch 6\nissued 20\nlease 2000\nproduct 3\nrepo 3 repo-a\nrepo 3 repo-b\nproduct 4\nend\n');
+    expect(run(oversized()).rc).toBe(0);
+    expect(repos(), 'the previous membership file stands, byte for byte').toBe(before);
+    expect(products()).toBe('epoch 7\nissued 21\nlease 2100\nprod 3 repo-a\nend\n');
+  });
 });

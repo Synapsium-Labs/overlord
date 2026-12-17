@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  CCD, ccdSource, makeCcdHarness, plantPoolEpoch, seedAccountsSh, WS_ADD_REAL_SPAWN, type CcdHarness,
+  CCD, ccdSource, makeCcdHarness, plantPoolEpoch, seedAccountsSh, WIDE_PANE, WS_ADD_REAL_SPAWN, type CcdHarness,
 } from './ccdWsHelpers.js';
 import { DEFAULT_TEST_ROSTER } from './helpers.js';
 
@@ -404,6 +404,48 @@ describe('project membership (the sibling file)', () => {
     plantRepos(['epoch 2', 'issued 1', 'lease 9999999999', 'product 7', 'end']);
     side(); side();
     expect(errLines()).toHaveLength(2);
+  });
+
+  // The supervisor's tick, `_auto_swap_check` and `_swap_target` real, `tmux` and `_dispatch_swap` stubbed, as
+  // `ccd-auto-swap-pool.test.ts` drives them. The session's account (`claude`) serves `pool-a`, its project's pool; its
+  // repository (`repo-a`) is tagged `pool-b`, which only `gpt` serves, and `gpt` is installed with a score that would win.
+  const PANE_PID = '4242';
+  const AFFINITY = `
+    tmux() { ${WIDE_PANE} case "\${1:-}" in
+               capture-pane) printf '%s\\n' "────────────────────────" "❯ " "────────────────────────" ;;
+               list-panes)   echo ${PANE_PID} ;;
+             esac; return 0; };
+    _dispatch_swap() { echo "dispatch $1 -> $2" >> "$HOME/ccd-calls"; };
+  `;
+  const tick = (): string => h.sh(`${AFFINITY} _auto_swap_check ${ID}`);
+  const swapLog = (): string => (fs.existsSync(path.join(reg, 'swap.log')) ? fs.readFileSync(path.join(reg, 'swap.log'), 'utf8') : '');
+  const seedSession = (): void => {
+    fs.mkdirSync(path.join(h.home, 'projects', 'repo-a'), { recursive: true });
+    h.sh(`_reg_set ${ID} uuid 11111111-1111-4111-8111-111111111111
+      _reg_set ${ID} project repo-a
+      _reg_set ${ID} workdir "$HOME/projects/repo-a"
+      _reg_set ${ID} wrapper claude
+      _reg_set ${ID} started 1`);
+    // The affinity arm's idle gate: the current account's status file for the pane's pid.
+    const dir = path.join(h.home, '.claude', 'sessions');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${PANE_PID}.json`), JSON.stringify({ status: 'idle', statusUpdatedAt: 1 }));
+  };
+
+  it('(unmeasured) a tick leaves the session on its account while the membership file cannot say: the project\'s pool still decides', () => {
+    plantProducts({ 7: 'repo-b' }, { members: false });
+    seedSession();
+    expect(fs.existsSync(FILE()), 'the membership file is absent').toBe(false);
+    tick();
+    expect(h.calls().join('\n'), 'no move is dispatched').not.toContain('dispatch');
+    expect(h.reg(ID, 'wrapper'), 'the account is unchanged').toBe('claude');
+    expect(h.reg(ID, 'home'), 'no home is re-seeded into the repository\'s pool').toBeNull();
+    expect(swapLog()).toBe('');
+
+    // The same fixture does move once the file says the project does not hold the repository: the repository's pool then decides.
+    plantRepos(['epoch 1', 'issued 1', 'lease 9999999999', 'product 7', 'repo 7 repo-c', 'end']);
+    tick();
+    expect(h.calls().join('\n')).toContain(`dispatch ${ID} -> gpt`);
   });
 });
 

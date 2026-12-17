@@ -152,6 +152,16 @@ describe('dispatch passes the programme\'s project as the session\'s (Projects P
     }
   });
 
+  it('a project that holds no repository is not passed, with or without the token, and the omission is journalled (D-9887)', async () => {
+    for (const ccdVerbs of [WITH_PRODUCT, WITHOUT_PRODUCT]) {
+      const h = harness({ ccdVerbs, inProduct: true, productRepos: [] });
+      expect(await h.dispatch()).toMatchObject({ ok: true });
+      expect(h.wsAdds()[0]).not.toContain('--product');
+      expect(h.events()).toContain('product-omitted:repository-not-in-product');
+      expect(h.events()).not.toContain(OMITTED);
+    }
+  });
+
   it('the resume arm mints nothing, so it passes no project', async () => {
     const h = harness({ ccdVerbs: WITH_PRODUCT, inProduct: true, sessionId: 'demo-held-reef' });
     expect(await h.dispatch()).toMatchObject({ ok: true });
