@@ -34,33 +34,42 @@ last two numbers are unused).
 ## Effect on a live fleet (the coordinator's ruling)
 
 After the fleet box installs this build and its first pull writes `$REG/product-repos`, a live session whose project does not
-hold its repository is placed by its repository's pool. Three outcomes follow on a supervisor tick:
+hold its repository is placed by its repository's pool. What a supervisor tick then does (`_auto_swap_check`, `_pool_ok`,
+`_swap_target`):
 
-- **Swap.** When its account does not serve that pool, the next supervisor tick moves it by the normal gated auto-pool swap
-  (cooldowns, pins, holds, the idle gate and the stagger apply). The swap log shows each such move.
-- **Strand.** When that repository's own tag is unreadable or malformed, the session strands at a hard block when it hits a
-  limit (`_swap_target` rc 4, `_strand_mark`). This is the existing rule for an undecidable tag, applied to that repository,
-  as before P2 (Ruling 4 Q, call 6165). On a quiet tick an undecidable tag only logs a note.
-- **Nothing.** Same pool or untagged: nothing moves.
+- **Re-home.** On the next tick, its home is re-seeded to fit the pool (`rehome`), which writes `.home` and a swap-log line.
+- **Swap.** It swaps, by the normal gated auto-pool swap (cooldowns, pins, holds, the idle gate and the stagger apply), only
+  when its current account fails the pool rule and an available account serves the pool. The swap log shows the swap.
+- **No account serves the pool.** `_swap_target` answers 1. A quiet tick does nothing, and at a hard block the session
+  strands (`_strand_mark`).
+- **Undecidable tag.** When that repository's own tag is unreadable or malformed, a quiet tick logs a note, and at a hard
+  block the session strands (`_swap_target` rc 4, `_strand_mark`). This is the existing rule for an undecidable tag, applied
+  to that repository, as before P2 (Ruling 4 Q, call 6165).
+- **Same pool or untagged:** nothing moves.
 
 Before that first pull, and on a box with no pool sync, nothing moves.
 
-**The flip back on an unmeasured read (accepted, call 6165).** It affects a session placed by its repository whose project
-does not hold that repository:
+**The flip back on an unmeasured read (accepted, calls 6165 and 6173).** It affects a session with a `.product` whose project
+the membership file says does not hold its repository, for example:
 - a session whose repository was removed from its project;
-- a session given `--product` by hand;
+- a session given `--product` by the operator's own hand or by a top-level session's own `ccd ws-add --product`;
 - a session minted before this build.
 
-Any read in which the membership file cannot answer returns such a session to its project's pool, for as long as the file
-cannot answer. That happens:
+When the membership file cannot answer, `_product_pool_source` answers the project's source tag again. That holds only while
+`product-pools` is whole, in its lease, and names the project with a source repository; otherwise the session stays placed by
+its repository. The membership file cannot answer:
 - in the window between the two renames of one pull when the epoch moved (`product-pools` is renamed first, so a read between
   them pairs a new epoch with the old sibling);
-- after a failed sibling write, until the write succeeds or the old file's lease lapses;
-- after a rollback.
+- after a failed sibling write. If the epoch moved, it cannot answer from that pull until a write succeeds. If the epoch did
+  not move, the old file still answers, possibly outdated, until its lease lapses, and then cannot answer until a write
+  succeeds;
+- after `product-pools` fails to render or install while the sibling installs: the sibling then carries the new epoch and
+  `product-pools` the old one, until a pull writes both.
 
-On each such change the tick re-homes the session, and may swap it by the gated auto-pool swap. The next measured read moves
-it back the same way. `SWAP_COOLDOWN` (900 s) bounds each move. `.productnote` keeps one reason, so each flip logs again.
-Nothing keeps the last measured word, by the ruling: the reader is unchanged.
+On each flip the next tick re-homes the session, and swaps it under the conditions above; the next measured read moves it
+back the same way. `SWAP_COOLDOWN` (900 s) spaces each swap. The re-home is not spaced, and it only re-seeds `.home`.
+`.productnote` keeps one reason, so each flip logs again. By the ruling nothing keeps the last measured word; the reader is
+unchanged. A rollback is a different mechanism, under Mixed versions below.
 
 ## Measurements
 
@@ -73,42 +82,60 @@ Nothing keeps the last measured word, by the ruling: the reader is unchanged.
 - Measured after f34f3060cf added them (the counts above predate them): reverting the epic step to `facts: [pl.fact]`, and
   separately the checkpoint step, turns its one case red (1 failed, 147 passed), and only that case.
 - Added in the review fix round:
-  - **A3:** the byte bound case below. Raising the 65536 bound in `ccd/ccd-pool-sync` turned it red.
+  - **A3:** a membership document of about 82.6 KB is refused. Only a large raise of the bound in `ccd/ccd-pool-sync` turned
+    it red; the boundary itself is pinned by the cases added in the last fix round (below).
   - **A6:** the supervisor tick case below. Folding `unmeasured` into `not-member` in `_product_pool_source` turned it red:
     the tick then swapped the session. The case's own control half, with a membership file naming the project without the
     repository, does swap.
   - **A2:** a project whose `repositories` is `[]`, as a `productArgvOf` table row (`workspace-create-plan.test.ts`) and as a
     dispatch case journalling `product-omitted:repository-not-in-product` (`dispatch-product-argv.test.ts`). Treating an
     empty list as a member turned both red.
+- Added in the last fix round (fcef1d5ebf), each mutant applied, run red, then restored:
+  - **F8, the writer's bound at the boundary** (`ccd-pool-sync.test.ts`): "(P) a membership document of exactly 65535 bytes
+    is written whole" and "(P) a membership document of exactly 65536 bytes leaves the file as it was (or absent)…", each
+    asserting its exact rendered size as a premise. The off-by-one `> 65536` turns the 65536 case red. `>= 65535` turns the
+    65535 case red.
+  - **F9, the reader's bound and last line** (`ccd-product-pool.test.ts`). Both mutants left the file green before these
+    cases:
+    - "(bound) a well-formed membership file of 65535 bytes is read whole…" and "…of 65536 bytes fills the read:
+      unmeasured". Reading with `-n 9999999` turns the 65536 case red; `-n 65537` and `-n 65535` are caught too.
+    - "a malformed file (an end line that is not the last line) is unmeasured": `end` followed by an on-grammar line, a
+      shape only the last-line check refuses. Replacing that check with `[[ 1 ]]` turns it red.
 - The seven conditions of Ruling 4 P, each held by:
   1. `product-pools` unchanged: `ccd-pool-sync.test.ts` "pins the exact bytes of the products file…". It was committed
      before the change (f8eeca784d) and not edited after; adding a line to `product-pools` turned it red.
   2. A project the file does not name is unmeasured: `ccd-product-pool.test.ts` "(2) a file that does not name the
-     project is unmeasured…", "(2) a project the file names with no repo line at all is not a member either", and "(2) an
-     unreadable repository tag stays undecidable…".
+     project is unmeasured…". The not-member branch beside it is held by "(2) a project the file names with no repo line at
+     all is not a member either" and "(2) an unreadable repository tag stays undecidable…".
   3. Another epoch is unmeasured: "(3) a file of another epoch than the products file is unmeasured". Dropping the epoch
      pairing turned it red.
   4. Convergence: `ccd-pool-sync.test.ts` "(4) with the epoch unchanged and the file absent, one pull writes it" and "(4)
      with the epoch unchanged and new repositories, one pull rewrites it". Skipping the write at an unchanged epoch turned
      them red.
   5. Unmeasured keeps the project's pool, never untagged, never refused:
-     - the reader cases "an absent file…", "an unreadable file…", "a file past its lease…" and the (2)/(3) cases above,
-       each answering the source's tag;
+     - the reader cases "an absent file…", "an unreadable file…", "a file past its lease…", "(2) a file that does not
+       name the project is unmeasured…" and "(3) a file of another epoch…", each answering the source's tag;
      - the tick case "(unmeasured) a tick leaves the session on its account…" (A6);
      - D-9888's prose in the plan states the argument and its exceptions.
   6. One note per session: "(6) two reads of an unmeasured session write one note; a different reason is logged once more".
      Logging on every read turned it red.
   7. Mirrors D-9812: the grep below names no census, doctor check, purge or manual line for either file, and the reader
-     has its `ccd/contexts.tsv` row.
-- `ccd-pool-sync` rewrites both files on every accepted answer; nothing compares the epoch. These cases leave a file as it was:
-  - an answer whose account document is not recognised writes neither file;
-  - an unrenderable products row leaves that file as it was;
-  - a repositories value that is absent or not a list of strings leaves the membership file as it was;
-  - a rendered document over 65535 bytes leaves that file as it was.
+     has its `ccd/contexts.tsv` row. The session-id collision of a dotless name that plan Step 3 asks
+     about is no different from `product-pools`'. A session's own files are `$REG/<id>.<field>`, so a session whose id is
+     `product-repos` would write beside the file, never to it. ccd reserves no root file name from session ids, for
+     `product-pools` or any other, so there was nothing to mirror.
+- `ccd-pool-sync` renders each file from the pull's answer and installs it whenever its own render succeeds; nothing
+  compares the epoch.
+  - **Neither file is written** on a curl failure or a non-200 answer, an account document it does not recognise or cannot
+    stage or install, an answer without `products`, and a products row that is not an object or has a bad id (both
+    renderers refuse it).
+  - **The membership file alone is left as it was** when a `repositories` value is absent or not a list of strings, or its
+    rendered document is 65536 bytes or more (the bound is on the rendered document, not the HTTP body).
 - One supervisor tick, a live session whose pool side moves to its repository's tag (read from `_auto_swap_check`,
   `_pool_ok` and `_swap_target`):
   - same pool or untagged: nothing;
-  - a pool its account does not serve: the gated auto-pool swap;
+  - its account fails the pool rule and an available account serves the pool: the gated auto-pool swap;
+  - no available account serves the pool: nothing on a quiet tick, a strand at a hard block (`_swap_target` 1);
   - an unreadable or malformed tag: a note only, on a quiet tick. At a limit, the hard-blocked path strands it (`_swap_target`
     rc 4, `_strand_mark`; see "Effect on a live fleet").
 - What touches `product-pools` (condition 7), from the worktree root:
@@ -117,7 +144,7 @@ Nothing keeps the last measured word, by the ruling: the reader is unchanged.
   reader got its context-map row in `ccd/contexts.tsv`. No edge row was added, because the edges file lists only
   cross-context edges.
 - Growth check, armed (`GROWTH_CHECK=1`): the count passed, and the +43 on `ccd/lib/pool-set.sh` reproduced (170 to 213 net code
-  lines; the program row +43; `ccd/ccd` +0; `ccd/ccd-pool-sync` +40, at its limit). The waiver's authority is the coordinator's
+  lines; the program row +43; `ccd/ccd` +0; `ccd/ccd-pool-sync` +40, a file no growth list or waiver covers). The waiver's authority is the coordinator's
   call 6122. Run alone without `GROWTH_CHECK=1`, `growth-check.test.ts` was green too, including its two armed-path rows.
 - Who writes a session's project (D-9888's argument): `--product` is built only by `productFlags` (`server/src/ccdargv.ts`),
   and passed with a project only by dispatch (through `productArgvOf`) and the console create (behind its 409); the overlord
@@ -127,15 +154,17 @@ Nothing keeps the last measured word, by the ruling: the reader is unchanged.
   - a top-level session's own `ccd ws-add --product` (only a child is refused `ws-add`).
 
   Neither the flag parse nor the write checks membership. Their sessions, and sessions minted before this build, keep the
-  project's pool under an unmeasured read.
+  project's pool under an unmeasured read, while `product-pools` is whole, in its lease and names the project with a source
+  repository (see "The flip back").
 
 ## Mixed versions
 
 Newer server, older ccd: the server withholds a non-member project; ccd places as P2 does. Older ccd reading newer files (a
 rollback): it never reads `product-repos`, and `product-pools` is unchanged, so the files themselves change nothing. But once
-the steady state above has run, the older ccd reads the project's source tag again for every session the newer build placed
-by its repository. The next tick moves each of them back to its project's pool by the gated auto-pool swap, and a
-roll-forward moves them once more (accepted, call 6165). Newer ccd before its first
+the steady state above has run, the older ccd reads the project's source tag directly, so a session with a `.product` whose
+project the membership file said does not hold its repository is placed by its project's pool again. The next tick re-homes
+it, and swaps it under the conditions above; a roll-forward moves it once more (accepted, calls 6165 and 6173). Other
+sessions are placed by the older build as by the newer one. Newer ccd before its first
 pull: membership unmeasured, the project's pool, one note per session. No new ccd verb or capability token.
 
 ## Slips
