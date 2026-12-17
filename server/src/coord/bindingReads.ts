@@ -132,6 +132,20 @@ export interface SessionBindings {
   claimants(incarnation?: Incarnation): string[];
 }
 
+/** `bindingsOver` for many sessions with their series read ONCE (`bindingRunsFor`, D-9884): each session's five answers are
+ *  the ones `bindingsOver(port, id)` gives it, the proven series answered from the one read and every other read the
+ *  port's own. The fleet assembly asks it for every row, where a series read per row scanned `runs` once each. */
+export function bindingsOverMany(
+  port: Pick<BindingReadPort, 'openRunsForSession' | 'bindingRunsOf' | 'bindingRunsFor'>, sessionIds: readonly string[],
+): Map<string, SessionBindings> {
+  const series = port.bindingRunsFor(sessionIds);
+  const batched: Pick<BindingReadPort, 'openRunsForSession' | 'bindingRunsOf'> = {
+    openRunsForSession: port.openRunsForSession.bind(port),
+    bindingRunsOf: (id, ids) => ((ids ?? 'proven') === 'proven' ? series.get(id) : undefined) ?? port.bindingRunsOf(id, ids),
+  };
+  return new Map(sessionIds.map((id) => [id, bindingsOver(batched, id)]));
+}
+
 /** `bindingsOf`'s body over a consumer-declared port, so a port (the archive door's, a test fake) answers through the
  *  same five reads as the store. Each read forwards the arguments the caller gave and no others. */
 export function bindingsOver(port: Pick<BindingReadPort, 'openRunsForSession' | 'bindingRunsOf'>, sessionId: string): SessionBindings {

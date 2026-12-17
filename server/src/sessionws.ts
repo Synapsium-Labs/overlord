@@ -639,7 +639,7 @@ export class SessionStream implements FeedSubscriber {
    * caller filtering `mailForRecipient`'s general-purpose, history-bounded
    * read AFTER its `LIMIT` — the earlier shape let an old unacked delivery
    * fall outside the newest-100-deliveries window and read as gone here
-   * while `GET /api/runs`' `unreadMail` (store.ts's own `unreadMailCounts`,
+   * while `GET /api/runs`' `unreadMail` (`runBatchStore.ts`'s `unreadMailCountsOf`,
    * no `LIMIT` at all) still counted it. "Outstanding = queued|delivered, or
    * a replay-ceiling park nobody ever acked" (fix, review finding 2 —
    * `OUTSTANDING_OR_ABANDONED_SQL`) is the store's rule now, in one place,

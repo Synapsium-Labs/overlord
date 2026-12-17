@@ -34,8 +34,8 @@ import type { WatcherCoordPort } from './coord/ports.js';
 // in L3 is what let the two halves disagree about what the hop is keyed on.
 import { boardPlacement, foldCoordPlacements, type StampLookup } from './coord/placement.js';
 import { foldLastRuns, releasedFrom, type ReleasedLookup } from './coord/released.js';
-import { incarnationOfMark, mintingRunsOf, sessionRunRead, type SessionRunRead } from './coord/runWire.js';
-import type { BindingReadPort } from './coord/bindingReads.js';
+import { incarnationOfMark, mintingRunsOf, type SessionRunRead } from './coord/runWire.js';
+import type { BindingReadPort, SessionBindings } from './coord/bindingReads.js';
 // F2(b): the `held` chip's ceiling, DERIVED from the lane's own two
 // windows. It lives in `askwindow.ts` because `watch.ts` (their first
 // reader) imports this module, so the constants could not stay there.
@@ -393,7 +393,7 @@ export function readDesignationOnce(coord: WatcherCoordPort | undefined): Design
  * this process cannot represent, or a throw from `node:sqlite`, is caught and warned once per row's read, never thrown out of
  * `assembleFleet`, and answers null for that row this tick (`SessionRun`'s contract: doubt leaves the row where it was).
  *
- * BATCHED (D-9884): every row's series (`bindingRunsFor`) and every child's minting run
+ * BATCHED (D-9884): every row's bindings (`bindingsFor`, one series read) and every child's minting run
  * (`mintingRunsOf`) are read ONCE for the whole assembly, like the placement and release reads beside it, and each row then
  * decides over its own part of those answers, which are the ones its own reads would have given. A batch read that throws
  * leaves every row to read alone, so each row fails and warns exactly as it did before the batch.
@@ -403,15 +403,16 @@ function readSessionRuns(
 ): (r: { id: string; child: SessionRecord['child'] }) => SessionRunRead {
   const none: SessionRunRead = { ok: true, run: null, openRun: null };
   if (!coord) return () => none;
-  let port: Pick<BindingReadPort, 'bindingRunsOf' | 'run'> = coord;
+  let bindingsOf = (id: string): SessionBindings => coord.bindingsOf(id);
+  let minting: Pick<BindingReadPort, 'run'> = coord;
   try {
-    const series = coord.bindingRunsFor(recs.map((r) => r.id));
-    const minting = mintingRunsOf(coord, recs);
-    port = { bindingRunsOf: (id) => series.get(id) ?? coord.bindingRunsOf(id), run: minting.run };
+    const bindings = coord.bindingsFor(recs.map((r) => r.id));
+    minting = mintingRunsOf(coord, recs);
+    bindingsOf = (id) => bindings.get(id) ?? coord.bindingsOf(id);
   } catch { /* each row reads alone below, and fails and warns alone */ }
   return (r) => {
     try {
-      const read = sessionRunRead(port, r.id, incarnationOfMark(port, r.id, r.child));
+      const read = bindingsOf(r.id).card(incarnationOfMark(minting, r.id, r.child));
       if (!read.ok) console.warn(`ccrc-server: session run refused for ${r.id} — ${read.detail} — run reads null this tick`);
       return read;
     } catch (err) {

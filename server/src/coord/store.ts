@@ -144,8 +144,9 @@ import type { CoordPlacementStamp } from './placement.js';
 import type { DelegationProjectionRun } from './delegation-projection.js';
 import type { LastRun } from './released.js';
 import type { BindingRun, Incarnation, StampedRun } from './runBinding.js';
-import { boundRows, openRows, type SeriesRow } from './bindingRows.js';
-import { bindingsOver, type SessionBindings } from './bindingReads.js';
+import { boundRows, openRows, seriesByIds, type SeriesRow } from './bindingRows.js';
+import { itemTalliesOf, unreadMailCountsOf } from './runBatchStore.js';
+import { bindingsOver, bindingsOverMany, type SessionBindings } from './bindingReads.js';
 // Stall watch wave 1: the stall lane's row shapes are declared by their CONSUMER,
 // the L1 `stall.ts` (the same port rule as `CoordPlacementStamp` above); the
 // reads below implement them.
@@ -1772,7 +1773,7 @@ const ABANDONED_PARK_SQL =
  *     session's mail strip would open on a kickoff briefing it to coordinate a
  *     program somebody else now holds. That is MINOR 9's own two-coordinator
  *     hazard, re-entered through the READ side after the write side closed it.
- *   `unreadMailCounts` (each run's worker) — unaffected, and not by luck: its
+ *   `unreadMailCountsOf` (each run's worker) — unaffected, and not by luck: its
  *     `WHERE m.runId IN (…)` cannot match a NULL `runId` at all, so no
  *     `RunSummary.unreadMail` ever counted the kickoff, before or after the
  *     cancellation.
@@ -2418,24 +2419,17 @@ export class CoordStore {
    *  `bindingRunsOf` gives it alone: its series is the rows that name it in either column, by id, and an id this process
    *  cannot represent fails that session's answer only, as it fails that session's read alone. */
   bindingRunsFor(sessionIds: readonly string[], ids: 'proven' | 'ordinal' = 'proven'): Map<string, BindingRunsResult> {
-    const asked = [...new Set(sessionIds)];
-    const series = new Map<string, (SeriesRow & { readonly closedAt: number | null })[]>(asked.map((s) => [s, []]));
-    for (const r of this.seriesRows('either', asked)) {
-      // The statement's OR, split by id: the row joins the series of each session it names, once.
-      for (const named of new Set([r.sessionId, r.claimedBy])) if (named !== null) series.get(named)?.push(r);
-    }
     const out = new Map<string, BindingRunsResult>();
-    for (const [sessionId, rows] of series) {
+    for (const [sessionId, rows] of seriesByIds(this.seriesRows('either', [...new Set(sessionIds)]), sessionIds)) {
       const runs: (BindingRun & Pick<StampedRun, 'closedAt'>)[] = [];
-      let failed: string | null = null;
       for (const [i, r] of rows.entries()) {
         const n = ids === 'ordinal' ? { ok: true as const, value: i + 1 } : persistedInt(r.idText, 'run id');
-        if (!n.ok) { failed = n.detail; break; }
+        if (!n.ok) { out.set(sessionId, { ok: false, kind: 'run-unreadable', detail: n.detail }); break; }
         runs.push({ id: n.value, sessionId: r.sessionId, claimedBy: r.claimedBy,
           state: isRunState(r.state) ? r.state : 'unknown', openedAt: r.openedAt,
           sessionBornAt: r.sessionBornAt, sessionBornFor: r.sessionBornFor, dispatchStartedAt: r.dispatchStartedAt, closedAt: r.closedAt });
       }
-      out.set(sessionId, failed === null ? { ok: true, runs } : { ok: false, kind: 'run-unreadable', detail: failed });
+      if (!out.has(sessionId)) out.set(sessionId, { ok: true, runs });
     }
     return out;
   }
@@ -2447,6 +2441,11 @@ export class CoordStore {
    */
   bindingsOf(sessionId: string): SessionBindings {
     return bindingsOver(this, sessionId);
+  }
+
+  /** `bindingsOf` for many sessions, their series read once (`bindingsOverMany`, D-9884): the fleet assembly's every row. */
+  bindingsFor(sessionIds: readonly string[]): Map<string, SessionBindings> {
+    return bindingsOverMany(this, sessionIds);
   }
 
   /**
@@ -2928,7 +2927,7 @@ export class CoordStore {
    *   `outstandingMailFor(<heir>)` — the point. Reached from `GET /api/mail?to=`
    *     and from `sessionws.ts`'s `checkMail`, so the heir's live socket shows
    *     it with no wire change.
-   *   `unreadMailCounts` — NOT reached, and not by luck:
+   *   `unreadMailCountsOf` — NOT reached, and not by luck:
    *     `hydrateMeasured` asks it with `row.sessionId`, the run's WORKER, never with
    *     `claimedBy`. A delivery to the heir CHAIR therefore leaves
    *     `RunSummary.unreadMail` — the badge the MailStrip renders — exactly
@@ -4699,7 +4698,7 @@ export class CoordStore {
 
   /** Measured rows -> `RunRow`s, in their order, with every per-run fact read for the WHOLE batch: health (`healthFor`, four
    *  statements), the review cap (`reviewCapStates`), the work-item tally (`itemTallies`) and the unread mail
-   *  (`unreadMailCounts`), one statement each. So hydration costs the same few statements for one row or five hundred
+   *  (`unreadMailCountsOf`), one statement each. So hydration costs the same few statements for one row or five hundred
    *  (D-9884: the tally and the unread count were two statements per row). */
   private hydrateMeasured(measured: readonly MeasuredRunRow[]): RunRow[] {
     if (measured.length === 0) return [];
@@ -4707,7 +4706,7 @@ export class CoordStore {
     const health = this.healthFor(measured);
     const caps = this.reviewCapStates(ids);
     const items = this.itemTallies(ids);
-    const unread = this.unreadMailCounts(measured.map((m) => ({ runId: m.nums.id, sessionId: m.row.sessionId })));
+    const unread = unreadMailCountsOf(this.db, measured.map((m) => ({ runId: m.nums.id, sessionId: m.row.sessionId })), OUTSTANDING_OR_ABANDONED_SQL);
     return measured.map((m) => this.hydrateRun(m, health.get(m.nums.id)!, caps, items.get(m.nums.id)!, unread.get(m.nums.id)!));
   }
 
@@ -6610,27 +6609,6 @@ export class CoordStore {
     };
   }
 
-  /** `RunSummary.unreadMail` for every run in `runs`, in ONE statement: the deliveries of the run's own mail addressed to the
-   *  run's worker (`sessionId`) that are outstanding or abandoned. A run with no worker reads 0 (no delivery is addressed to
-   *  nobody), and so does a run with none; every run asked gets an entry. */
-  private unreadMailCounts(runs: readonly { runId: number; sessionId: string | null }[]): Map<number, number> {
-    const out = new Map(runs.map((r) => [r.runId, 0]));
-    const bound = runs.filter((r): r is { runId: number; sessionId: string } => r.sessionId !== null);
-    if (bound.length === 0) return out;
-    const workerOf = new Map(bound.map((r) => [r.runId, r.sessionId]));
-    const runIds = [...workerOf.keys()];
-    const workers = [...new Set(workerOf.values())];
-    for (const row of this.db.prepare(
-      'SELECT m.runId AS runId, d.toId AS toId, count(*) AS c FROM mail_deliveries d JOIN mail m ON m.id = d.mailId ' +
-      'LEFT JOIN runs rr ON rr.id = m.runId ' +
-      `WHERE m.runId IN (${placeholders(runIds.length)}) AND d.toId IN (${placeholders(workers.length)}) ` +
-      `AND ${OUTSTANDING_OR_ABANDONED_SQL} GROUP BY m.runId, d.toId`,
-    ).all(...runIds, ...workers) as unknown as { runId: number; toId: string; c: number }[]) {
-      if (workerOf.get(Number(row.runId)) === row.toId) out.set(Number(row.runId), Number(row.c));
-    }
-    return out;
-  }
-
   /** `runHealth` for a batch of rows already read AND MEASURED — the shape
    *  `runs()`/`run()` hold. Keeps the id/coordinator extraction in one place so
    *  the two call sites cannot disagree about which sessions count as
@@ -7900,19 +7878,9 @@ export class CoordStore {
     return this.itemTallies([runId]).get(runId)!;
   }
 
-  /** `itemTally` for every run in `runIds`, in ONE statement (D-9884); a run with no items reads
-   *  `{done: 0, total: 0}`, and every run asked gets an entry. */
+  /** `itemTally` for every run in `runIds`, in ONE statement (`runBatchStore.ts`, D-9884). */
   itemTallies(runIds: readonly number[]): Map<number, RunItemTally> {
-    const out = new Map<number, RunItemTally>(runIds.map((id) => [id, { done: 0, total: 0 }]));
-    const asked = [...out.keys()];
-    if (asked.length === 0) return out;
-    for (const row of this.db.prepare(
-      "SELECT runId, count(*) AS total, SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done FROM work_items " +
-      `WHERE runId IN (${placeholders(asked.length)}) GROUP BY runId`,
-    ).all(...asked) as unknown as { runId: number; total: number; done: number }[]) {
-      out.set(Number(row.runId), { done: Number(row.done), total: Number(row.total) });
-    }
-    return out;
+    return itemTalliesOf(this.db, runIds);
   }
 
   // ── mail (rows only; ingress validation is routes.ts, delivery is watch.ts) ─
