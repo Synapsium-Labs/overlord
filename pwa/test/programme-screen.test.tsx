@@ -1012,6 +1012,25 @@ describe('the programme page: Runs', () => {
     expect(screen.getAllByRole('tab').map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '-1', '-1', '-1', '0']);
   });
 
+  it('brings the selected tab into view inside its row on the first paint and on every change, never moving the page', async () => {
+    // On a phone the five tabs scroll sideways inside their row (programmeWork.css, spec 2026-12-15 §5.5), so the selected one
+    // is scrolled to: the one the path names when the screen opens, and each one chosen after, by a tap or by the arrow keys.
+    const calls: { tab: string | null; opts: unknown }[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement, opts?: unknown) {
+      calls.push({ tab: this.getAttribute('data-tab'), opts });
+    });
+    const { readers } = readersOf([answerRow()]);
+    render(<ProgrammeScreen slug="prog-a" tab="history" store={heard()} readers={readers} history={async () => ({ ok: true, slug: 'prog-a', events: [], next: null })} />);
+    await screen.findByTestId('programme-facts');
+    const tabCalls = (): { tab: string | null; opts: unknown }[] => calls.filter((c) => c.tab !== null);
+    expect(tabCalls().map((c) => c.tab), 'the path\'s tab, on the first paint').toEqual(['history']);
+    toTab('Decisions');
+    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'Home' });
+    expect(tabCalls().map((c) => c.tab)).toEqual(['history', 'decisions', 'work']);
+    // `nearest` on both axes: the row scrolls only as far as the tab needs, and the page does not move while the row is in view.
+    for (const c of tabCalls()) expect(c.opts).toEqual({ block: 'nearest', inline: 'nearest' });
+  });
+
   describe('Resume sits once on the head (F25, A46, A55, A60)', () => {
     const gone = coord({ status: 'dead', lifecycle: 'orphan' });
     it('shows from coordinatorGone, once, and no row carries it', async () => {

@@ -4,7 +4,8 @@
 // Resume and the closed-waves fold at the tap floor. Since desktop polish wave 234 (spec 2026-12-03 §2) the page is a header
 // and its tabs (five since programme console C3 added Decisions and C4 History), so the columns of o8 are gone: the header's counters, Refresh and the tabs sit at the tap floor, the tabs
 // sit under the header, and the Runs section is the Runs & claims tab's panel, opened by its tab. This fixture's plan answers
-// no work; `programme-work-page.browser.test.ts` draws the Work map and measures it. Names are neutral.
+// no work; `programme-work-page.browser.test.ts` draws the Work map and measures it. Names are neutral. On a phone the tabs are one
+// line that scrolls inside its row (spec 2026-12-15 §5.5), and a path naming the last tab opens with that tab in view.
 //
 //   CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/programme-page.browser.test.ts
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -123,6 +124,10 @@ for (const width of WIDTHS) {
               });
               const heights = (sel: string): number[] => [...document.querySelectorAll<HTMLElement>(sel)].map((el) => el.getBoundingClientRect().height);
               const head = box('.ph-head'), tabs = box('[role="tablist"]'), panel = box('[role="tabpanel"]');
+              const list = document.querySelector<HTMLElement>('[role="tablist"]')!;
+              const tabTops = [...list.querySelectorAll<HTMLElement>('[role="tab"]')].map((el) => Math.round(el.getBoundingClientRect().top));
+              const row = { tops: tabTops, overflowX: getComputedStyle(list).overflowX, bar: list.offsetHeight - list.clientHeight
+                - parseFloat(getComputedStyle(list).borderTopWidth) - parseFloat(getComputedStyle(list).borderBottomWidth) };
               const wide = [...document.querySelectorAll<HTMLElement>('.ph-head, [role="tablist"], [role="tabpanel"]')]
                 .map((el) => el.getBoundingClientRect().right).filter((r) => r > innerWidth + 1);
               return {
@@ -130,7 +135,7 @@ for (const width of WIDTHS) {
                 resume: box('[data-testid="programme-facts"] .pv-resume').height, fold: box('[data-testid="programme-runs"] .prc-fold').height,
                 counters: heights('.ph-counter'), tabs: heights('[role="tab"]'), refresh: box('.ph-refresh').height,
                 order: { headB: head.bottom, tabsT: tabs.top, tabsB: tabs.bottom, panelT: panel.top }, wide,
-                rowCount: rows.length, seen,
+                rowCount: rows.length, seen, row,
               };
             });
             expect(m.page, 'no sideways page scroll').toBeLessThanOrEqual(0);
@@ -148,12 +153,51 @@ for (const width of WIDTHS) {
             // The header, then the tabs, then the one panel, each inside the window; every control at the tap floor.
             expect(m.counters, 'the four counters').toHaveLength(4);
             for (const h of [...m.counters, ...m.tabs, m.refresh]) expect(h, 'a header control or tab at the tap floor').toBeGreaterThanOrEqual(m.tap - 1);
-            // Five since programme console C3's Decisions and C4's History: the row wraps at phone widths (`.ph-tabs`' flex-wrap), so
-            // each tab keeps the tap floor and `wide` below proves none ends past the window.
+            // Five since programme console C3's Decisions and C4's History. On a phone they are one line that scrolls sideways inside
+            // the row (spec 2026-12-15 §5.5), each at the tap floor, and `wide` below proves the row itself ends inside the window; at a
+            // desk the row does not scroll. Neither draws a scroll bar under the tabs.
             expect(m.tabs, 'five tabs').toHaveLength(5);
+            if (width < 900) {
+              expect(new Set(m.row.tops).size, 'the tabs on one line').toBe(1);
+              expect(m.row.overflowX, 'the row scrolls inside itself').toBe('auto');
+            } else {
+              expect(m.row.overflowX, 'a desk row does not scroll').toBe('visible');
+            }
+            expect(m.row.bar, 'no scroll bar under the tabs').toBeLessThanOrEqual(0);
             expect(m.order.tabsT, 'the tabs sit under the header').toBeGreaterThanOrEqual(m.order.headB - 1);
             expect(m.order.panelT, 'the panel sits under the tabs').toBeGreaterThanOrEqual(m.order.tabsB - 1);
             expect(m.wide, 'nothing ends past the window').toEqual([]);
+            expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
+          } finally {
+            await ctx.close();
+          }
+        });
+
+        it('opened on its last tab, shows that tab inside the row without moving the page, and keeps it shown as the tab changes', async () => {
+          const { ctx, page, errors } = await openApp(browser!, { skin, theme, width }, FIXTURE);
+          try {
+            await page.clock.setFixedTime(NOW);
+            await page.goto(`${server!.origin}/programmes/prog-a/history`);
+            await expectStampedTheme(page, theme);
+            await page.locator('[role="tab"][aria-selected="true"][data-tab="history"]').waitFor({ timeout: 30_000 });
+            const shown = (tab: string): Promise<{ inside: boolean; scrollY: number; page: number; scrolled: number }> => page.evaluate((t) => {
+              const list = document.querySelector<HTMLElement>('[role="tablist"]')!;
+              const r = list.querySelector<HTMLElement>(`[role="tab"][data-tab="${t}"]`)!.getBoundingClientRect();
+              const l = list.getBoundingClientRect();
+              return { inside: r.left >= l.left - 1 && r.right <= l.right + 1, scrollY: scrollY,
+                page: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrolled: list.scrollLeft };
+            }, tab);
+            // The browser scrolls the row smoothly or at once; either way the tab ends wholly inside it.
+            await expect.poll(async () => (await shown('history')).inside, { timeout: 5_000 }).toBe(true);
+            const last = await shown('history');
+            expect(last.scrollY, 'the page did not move').toBe(0);
+            expect(last.page, 'no sideways page scroll').toBeLessThanOrEqual(0);
+            if (width >= 900) expect(last.scrolled, 'a desk row never scrolls').toBe(0);
+            // Home from the keyboard selects the first tab, and the row brings it back into view.
+            await page.locator('[role="tab"][data-tab="history"]').focus();
+            await page.keyboard.press('Home');
+            await page.locator('[role="tab"][aria-selected="true"][data-tab="work"]').waitFor({ timeout: 30_000 });
+            await expect.poll(async () => (await shown('work')).inside, { timeout: 5_000 }).toBe(true);
             expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
           } finally {
             await ctx.close();

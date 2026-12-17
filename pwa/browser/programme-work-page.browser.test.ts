@@ -203,9 +203,12 @@ const measure = (root: Element): Measured => {
       foldInEach: [...card.querySelectorAll('h3.wk-phase-head')].every((h) => h.querySelector('.pw-fold') !== null),
     },
     ellipsis: [...root.querySelectorAll('*')].filter((e) => getComputedStyle(e).textOverflow === 'ellipsis').map((e) => e.tagName.toLowerCase()),
-    // A screen-reader-only word (`.sr-only`, the definition of done's proved mark) is a 1px box by design: clipped on purpose.
+    // A screen-reader-only word (`.sr-only`, the definition of done's proved mark) is a 1px box by design: clipped on purpose. So is
+    // the tab row on a phone, one line that scrolls sideways inside itself (spec 2026-12-15 §5.5); only while it scrolls is it let
+    // be wider than its box, and `programme-page.browser.test.ts` holds that the selected tab is brought into it.
     clipped: [...root.querySelectorAll('*')]
       .filter((e) => !e.classList.contains('sr-only'))
+      .filter((e) => !(e.classList.contains('ph-tabs') && getComputedStyle(e).overflowX === 'auto'))
       .filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && getComputedStyle(e).display !== 'inline')
       .map((e) => e.tagName.toLowerCase() + '.' + (e.getAttribute('class') ?? '')),
     titles: [...card.querySelectorAll('.wk-phase-title, .wk-ticket-title, .pw-epic .pw-title, .wk-cp-title')].map((e) => ({
