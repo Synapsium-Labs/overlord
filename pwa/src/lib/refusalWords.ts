@@ -953,7 +953,7 @@ export const OVERLORD_PLACE_REFUSAL_TEXT: Readonly<Record<
   'not-found': 'No Overlord is designated, so there is nothing to act on.',
   // overlord-v1's guard (call 1887): Start and a Rebind that starts a body, while a lane the body needs is not live; and Restart,
   // while the anchor slot is not live (call 1941).
-  'overlord-lanes-unarmed': 'A lane The Overlord needs is not live, so it was not started. Set it live in Settings, on the Shadow lanes card.',
+  'overlord-lanes-unarmed': 'A lane The Overlord needs is not live, so it was not started. Set it live on the Shadow lanes card, in Settings › Debug.',
   // Start, Rebind and Restart, when ccd refused to make or wake the session (overlord-start-own-repo); its reason rides `detail`.
   fleetFailed: "The fleet box refused to start The Overlord's session, so it is not running.",
 };

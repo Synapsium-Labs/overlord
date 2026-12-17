@@ -187,6 +187,24 @@ export function decideLaneArmPost(i: {
   return { kind: 'write', lane: request.lane, choice: request.choice };
 }
 
+/** The words of every refusal of the POST's verdict that is neither a write nor a `confirm` (which carries a body of its own):
+ *  the refusal word and its detail, or `null` for a word the door sends alone (`sign-in-unarmed`). Spelled once, for the two
+ *  readers of the verdict, the door's reply (`laneArmAnswer.ts#sendLaneArmRefusal`) and the settings writer's check
+ *  (`coordSettingActs.ts`, settings plan 2026-12-13, wave S3), so a refusal says the same thing on both. */
+export interface LaneArmRefusalWords {
+  readonly word: 'lane-gated' | 'baseline-missing' | 'shadow-record-short' | 'sign-in-unarmed' | 'state-unreadable';
+  readonly detail: string | null;
+}
+export function laneArmRefusalOf(verdict: Exclude<LaneArmPostVerdict, { readonly kind: 'write' | 'confirm' }>): LaneArmRefusalWords {
+  switch (verdict.kind) {
+    case 'gated': return { word: 'lane-gated', detail: verdict.reason };
+    case 'baseline-missing': return { word: 'baseline-missing', detail: LANE_ARM_TEXT.baselineMissing };
+    case 'shadow-record-short': return { word: 'shadow-record-short', detail: verdict.detail ?? LANE_ARM_TEXT.recordShort(verdict.count, verdict.min) };
+    case 'sign-in-unarmed': return { word: 'sign-in-unarmed', detail: null };
+    case 'unreadable': return { word: 'state-unreadable', detail: verdict.detail };
+  }
+}
+
 /** The coordinator's Live on a W1a row (run 3212; `continuity/quizRoutes.ts`'s `POST /api/continuity/quiz-baseline/live`),
  *  decided after the door's token, attribution and ownership checks. The card's door takes Live from a signed-in operator
  *  only; this one is the programme coordinator's, and only for what the baseline gates: a W1a row (`W1A_ARM_ROWS`) only,

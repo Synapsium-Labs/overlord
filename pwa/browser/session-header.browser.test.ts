@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
-import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
+import { fleetFrame, openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
 import { fleetSession } from '../test/fleetFixture';
 
 const THEMES = [PHOSPHOR, 'light'];
@@ -91,8 +91,21 @@ afterAll(async () => {
   await server?.close();
 });
 
-async function openSession(view: AppView, id: string) {
-  const opened = await openApp(browser!, view, FIXTURE);
+/** 130 characters of the status-wrap case's words: a name no phone's title row holds. */
+const LONG_NAME = 'garden stone silver harbor morning cedars quiet river nimble copper lantern meadow willow granite amber falcon '
+  .repeat(2).slice(0, 130).trimEnd();
+
+/** Give `WS_DESK` the 130-character name through the fleet frame (never by editing the title's text node: the span and the
+ *  button are two elements, so an edited node is lost to a swap), and wait for the title to be the button that draws the name
+ *  whole (the rename types into the span; the swap to the button remounts the label, which draws it at once). */
+async function lengthenTitle({ page, send }: OpenedApp): Promise<void> {
+  send('/ws/fleet', fleetFrame([WS, MAIN, { ...WS_DESK, name: LONG_NAME }]));
+  await page.waitForFunction(
+    (n) => (document.querySelector('.chat-head button.chat-title-text')?.textContent ?? '').trim() === n, LONG_NAME, { timeout: 10_000 });
+}
+
+async function openSession(view: AppView, id: string, fixture: AppFixture = FIXTURE) {
+  const opened = await openApp(browser!, view, fixture);
   await opened.page.goto(`${server!.origin}/s/${id}`);
   // The status (from the fleet frame) and the doors: since wave D the header's one line, and the chips are the card's.
   await opened.page.waitForSelector('.chat-head .status-line', { timeout: 20_000 });
@@ -128,16 +141,26 @@ describe('no chip text is ellipsized, in the header or in the overview card; the
               '.chat-head .status-line, .chat-head .status-line-lead, .chat-head .status-line-name, '
               + '.chat-head .chat-crumb, #overview .metachip-text, #overview [data-section="session"] .chip',
             );
-            // The title's box is the header's one ellipsis: any other text in the header that clips with one is a fault.
+            // The header's ellipsis boxes are the title's, and in Instrument the crumb's too (review 4838 G6, D-9876): its crumb
+            // is inside the heading and gives way below the title's floor, so a long project name is cut with an ellipsis there.
+            // Refined's crumb is outside the heading and is never cut. The per-text loop below keeps `.chat-crumb` uncut for
+            // this fixture's short names (C6), and the heading itself never overflows (G10).
             const cuts = [...document.querySelectorAll<HTMLElement>('.chat-head *')]
               .filter((e) => getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX !== 'visible')
               .map((e) => e.className.toString().split(' ')[0]);
-            if (cuts.join(' ') !== 'chat-title-text') out.push(`the header's ellipses are [${cuts.join(', ')}], not the title's alone`);
+            const inHeading = document.querySelector('.chat-head .chat-title > .chat-crumb') !== null;
+            const allowed = inHeading ? 'chat-crumb chat-title-text' : 'chat-title-text';
+            if (cuts.join(' ') !== allowed) out.push(`the header's ellipses are [${cuts.join(', ')}], not [${allowed}]`);
+            const heading = document.querySelector<HTMLElement>('.chat-head .chat-title');
+            if (heading !== null && heading.scrollWidth > heading.clientWidth + 1) {
+              out.push(`the heading overflows: scrollWidth ${heading.scrollWidth} > clientWidth ${heading.clientWidth}`);
+            }
             for (const el of texts) {
               const name = `${el.className.toString().split(' ')[0]} "${(el.textContent ?? '').slice(0, 24)}"`;
               const cs = getComputedStyle(el);
               if (el.scrollWidth > el.clientWidth + 1) out.push(`${name}: scrollWidth ${el.scrollWidth} > clientWidth ${el.clientWidth}`);
-              if (cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible') out.push(`${name}: ellipsis with clipping`);
+              // The crumb may carry the ellipsis rule (above); its own scroll check keeps it uncut for these names (C6).
+              if (cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible' && !el.matches('.chat-crumb')) out.push(`${name}: ellipsis with clipping`);
               // The text stays inside the pill (or the status strip) that holds it.
               const box = el.matches('.metachip-text') ? el.closest<HTMLElement>('.metachip')
                 : el.matches('.status-line-name, .status-line-lead') ? el.closest<HTMLElement>('.status-line') : null;
@@ -236,8 +259,13 @@ describe('the doors carry words at the desk and stay glyphs on a phone', () => {
 describe("the title's hit area on a phone grows, not the header (carry G4)", () => {
   for (const view of views([390])) {
     it(`taller than the drawn title, the closed header no taller, the doors still reachable (${named(view)})`, async () => {
-      const { ctx, page, errors } = await openSession(view, WS_DESK.id);
+      const opened = await openSession(view, WS_DESK.id);
+      const { ctx, page, errors } = opened;
       try {
+        // The grown hit area is the button's alone (review 4838 G2): `WS_DESK`'s name is whole at 390, so its title is a plain
+        // span, which takes none. A name no phone holds makes it cut, and so the button, through the fleet frame.
+        await lengthenTitle(opened);
+        expect(await page.locator('.chat-head .chat-title-text').evaluate((el) => el.tagName), 'a cut title is the button').toBe('BUTTON');
         const m = await page.evaluate(() => {
           const head = document.querySelector<HTMLElement>('.chat-head')!;
           const title = head.querySelector<HTMLElement>('.chat-title-text')!;
@@ -281,33 +309,58 @@ describe("the title's hit area on a phone grows, not the header (carry G4)", () 
         await ctx.close();
       }
     });
+
+    // The reach and the pointer cursor belong to the button (review 4838 G2, C11): an uncut title is a span, a control no
+    // longer, so on a phone it takes no hit area (no padding, no negative margin) and shows no pointer.
+    it(`the uncut title takes no reach and no pointer cursor on a phone (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, WS_DESK.id);
+      try {
+        const m = await page.evaluate(() => {
+          const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          const cs = getComputedStyle(title);
+          return {
+            coarse: matchMedia('(pointer: coarse)').matches, tag: title.tagName, padding: cs.paddingBlockStart,
+            margin: cs.marginBlockStart, cursor: cs.cursor,
+          };
+        });
+        expect(m.coarse, 'CONTROL: a phone has a coarse pointer').toBe(true);
+        expect(m.tag, 'the fixture draws WS_DESK\'s title uncut: a span').toBe('SPAN');
+        expect(m.padding, 'no reach above').toBe('0px');
+        expect(m.margin, 'no negative margin').toBe('0px');
+        expect(m.cursor, 'no pointer cursor on text that does nothing').not.toBe('pointer');
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
   }
 });
 
 // CARRY F1 AND F2 OF REVIEW 4935 (desktop polish wave 232): where the title's row is too narrow for the title and the status,
 // the status wraps under the title (`.chat-title-wrap`), inside the reach of the title's grown hit area (the case above). The
 // status is not a control, but it is what is drawn there, so it takes its own taps: on a coarse pointer it paints above the
-// title's button (chat.css). Measured on a phone in both skins and palettes: the title's text is replaced in place by longer
-// names until the status sits on a row of its own, then every row of the status's top 8 px (the button's reach below the
+// title's button (chat.css). Measured on a phone in both skins and palettes: the session is given a name of 130 characters
+// through the fleet frame, so the title is cut (the button) and the status sits on a row of its own, then every row of the status's top 8 px (the button's reach below the
 // drawn line is 12 px, the row gap 4) is hit-tested where the status and the title button overlap. RED FIRST: without
 // the rule, some of those taps land on the title button in both skins, at both widths and in both palettes.
 describe('a status wrapped under the title takes its own taps on a phone (review 4935 F1, F2)', () => {
   for (const view of views([360, 390])) {
     it(`the status's top rows reach the status, not the title (${named(view)})`, async () => {
-      const { ctx, page, errors } = await openSession(view, WS_DESK.id);
+      const opened = await openSession(view, WS_DESK.id);
+      const { ctx, page, errors } = opened;
       try {
-        const m = await page.evaluate(() => {
+        // The title is cut by a name no phone's row holds, made through the fleet frame (the in-place length loop is gone: the
+        // span and the button are two elements, so a node edited in place is lost to the swap), and it is the button the
+        // status's wrap is measured against (G4's reach is the button's).
+        await lengthenTitle(opened);
+        expect(await page.locator('.chat-head .chat-title-text').evaluate((el) => el.tagName), 'a cut title is the button').toBe('BUTTON');
+        const m = await page.evaluate((len) => {
           const head = document.querySelector<HTMLElement>('.chat-head')!;
           const title = head.querySelector<HTMLElement>('.chat-title')!;
           const nameEl = title.querySelector<HTMLElement>('.chat-title-text')!;
           const status = head.querySelector<HTMLElement>('.chat-status');
-          // The name's first text node, wherever it sits (a renamed session's title is a typed label, a span inside the button).
-          const nameNode = document.createTreeWalker(nameEl, NodeFilter.SHOW_TEXT).nextNode() as Text | null;
-          if (status === null || nameNode === null) return { wrapped: false, len: -1, overlap: false, misses: [] as string[], probed: 0 };
-          const WORDS = 'garden stone silver harbor morning cedars quiet river nimble copper lantern meadow willow granite amber falcon ';
-          let len = 0;
+          if (status === null) return { wrapped: false, len: -1, overlap: false, misses: [] as string[], probed: 0 };
           const below = (): boolean => status.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 0.5;
-          while (!below() && len < 130) { len += 1; nameNode.data = WORDS.repeat(2).slice(0, len).trimEnd() || 'a'; }
           if (!below()) return { wrapped: false, len, overlap: false, misses: [] as string[], probed: 0 };
           const sr = status.getBoundingClientRect();
           const tr = nameEl.getBoundingClientRect();
@@ -324,11 +377,305 @@ describe('a status wrapped under the title takes its own taps on a phone (review
             if (at === null || !status.contains(at)) misses.push(`${dy}px: ${at === null ? 'nothing' : `${at.tagName}.${at.className}`}`);
           }
           return { wrapped: true, len, overlap, misses, probed };
-        });
+        }, LONG_NAME.length);
         expect(m.wrapped, `the status wraps under a name of ${m.len} characters`).toBe(true);
         expect(m.overlap, 'CONTROL: the sampled status overlaps the title button').toBe(true);
         expect(m.probed, 'the status\'s top rows are probed').toBeGreaterThanOrEqual(7);
         expect(m.misses, 'every probed row of the status is the status\'s').toEqual([]);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+});
+
+// A LONG PROJECT NAME LEAVES THE TITLE ITS FLOOR (review 4838 G6's F4 half and G10, desktop polish wave 264, D-9876).
+// Instrument's crumb sits inside the heading with the title; it was drawn whole at every width (wave 229), so a long project
+// name took the whole row and left the title 0 px. The crumb is capped against the title's row (`.chat-title-wrap`, a size
+// container): the row's width less 5rem, so the title keeps its floor, `floorOf()` (5rem less the separator and the heading's
+// two gaps), and the crumb gives way below it with an ellipsis. Refined's crumb is outside the heading and is untouched.
+/** The longest project name, in letters, whose crumb is whole at 390 (and at 900) beside `ws-c-a-branch-title` in Instrument
+ *  (phosphor), measured by `!textCut` (both checks) at the trigger and one past it, on this build, 2026-12-17: 43 at 390
+ *  (text 283.81 px in a 283.81 px box; 44 reads 290.41 in 290) and 44 at 900 (290.41 in 290.41; 45 reads 297 in 292.19), the
+ *  plan's own figures. */
+const TRIGGER_390 = 43;
+const TRIGGER_900 = 44;
+const LONG_PROJECT = 'project-a-with-a-very-long-project-name-that-fills-the-line';
+const LETTERS = `${LONG_PROJECT}-${LONG_PROJECT}-${LONG_PROJECT}`;
+const crumbSession = (project: string, workspace: string, name: string) => fleetSession({
+  ...WS, id: `${project}-${workspace}`, project, workdir: `/w/${project}/${workspace}`, workspace, name, branch: `ws/${name}`,
+  withCoordinator: null, pr: null,
+});
+const LONG_CRUMB = crumbSession(LONG_PROJECT, 'ws-c', 'ws-c-a-branch-title');
+const LONG_CRUMB_SHORT = crumbSession(LONG_PROJECT, 'ws-e', 'ws-e');
+const UNDER = crumbSession(LETTERS.slice(0, TRIGGER_390 - 2), 'ws-c', 'ws-c-a-branch-title');
+const OVER = crumbSession(LETTERS.slice(0, TRIGGER_390 + 3), 'ws-c', 'ws-c-a-branch-title');
+const OVER_SHORT = crumbSession(LETTERS.slice(0, TRIGGER_390 + 3), 'ws-e', 'ws-e');
+const FITS_SHORT = crumbSession(LETTERS.slice(0, TRIGGER_900 - 2), 'ws-e', 'ws-e');
+// A project name with no break opportunity (underscores, no hyphen), longer than the crumb's cap at 390.
+const UNBREAKABLE = crumbSession('project_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota', 'ws-e', 'ws-e');
+const CRUMB_SESSIONS = [LONG_CRUMB, LONG_CRUMB_SHORT, UNDER, OVER, OVER_SHORT, UNBREAKABLE, FITS_SHORT];
+const CRUMB_FIXTURE: AppFixture = {
+  api: {
+    ...FIXTURE.api,
+    '/api/projects': {
+      roots: ['/w'],
+      projects: [LONG_PROJECT, ...CRUMB_SESSIONS.map((s) => s.project)].filter((p, i, a) => a.indexOf(p) === i)
+        .map((name) => ({ name, workdir: `/w/${name}` })),
+    },
+  },
+  fleetFrames: [{ type: 'fleet', sessions: CRUMB_SESSIONS }],
+};
+
+/** The reads, defined once in the page (`window.__crumb`): `cut` is `textCut`'s two checks (the integer one and the Range
+ *  one within 0.01 px; it mirrors `pwa/src/lib/textCut.ts#textCut`, so change the tolerance in both), `floorOf` the
+ *  title's derived floor and `capOf` the row less 5rem. */
+async function installReads(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const q = (s: string): HTMLElement => document.querySelector<HTMLElement>(s)!;
+    const cut = (el: HTMLElement): boolean => {
+      if (el.scrollWidth > el.clientWidth) return true;
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.01;
+    };
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const floorOf = (): number => {
+      const crumb = q('.chat-head .chat-title > .chat-crumb').getBoundingClientRect();
+      const sep = q('.chat-head .chat-crumb-sep').getBoundingClientRect();
+      const title = q('.chat-head .chat-title-text').getBoundingClientRect();
+      return 5 * rem - sep.width - (sep.left - crumb.right) - (title.left - sep.right);
+    };
+    const capOf = (): number => q('.chat-head .chat-title-wrap').getBoundingClientRect().width - 5 * rem;
+    (window as unknown as { __crumb: object }).__crumb = { cut, floorOf, capOf };
+  });
+}
+type Reads = { cut: (el: HTMLElement) => boolean; floorOf: () => number; capOf: () => number };
+
+describe("a long project name leaves the session title its floor (review 4838 G6, G10)", () => {
+  for (const view of views([320, 390, 900, 1280])) {
+    const instrument = view.skin === INSTRUMENT;
+    it(`a long project name leaves the title its floor, and nothing overflows the heading (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, LONG_CRUMB.id, CRUMB_FIXTURE);
+      try {
+        await installReads(page);
+        const m = await page.evaluate(() => {
+          const { cut, floorOf, capOf } = (window as unknown as { __crumb: Reads }).__crumb;
+          const q = (s: string): HTMLElement => document.querySelector<HTMLElement>(s)!;
+          const heading = q('.chat-head .chat-title');
+          const title = q('.chat-head .chat-title-text');
+          const crumb = q('.chat-head .chat-crumb');
+          const inside = crumb.parentElement === heading;
+          return {
+            inside, floor: inside ? floorOf() : 60, cap: inside ? capOf() : 0, title: title.getBoundingClientRect().width,
+            headScroll: heading.scrollWidth, headClient: heading.clientWidth, titleCut: cut(title), tag: title.tagName,
+            crumbCut: cut(crumb), crumbScroll: crumb.scrollWidth, crumbClient: crumb.clientWidth,
+            crumbBox: crumb.getBoundingClientRect().width, crumbOverflow: getComputedStyle(crumb).textOverflow,
+            crumbText: crumb.textContent,
+          };
+        });
+        expect(m.inside, 'Instrument draws the crumb in the heading, Refined outside it').toBe(instrument);
+        expect(m.title, 'the title keeps its floor').toBeGreaterThanOrEqual(m.floor - 0.5);
+        expect(m.headScroll, 'nothing overflows the heading').toBeLessThanOrEqual(m.headClient + 1);
+        if (m.titleCut) {
+          // The title is cut, so it is the button: one Tab from the element before it lands on it, drawn at its floor.
+          await page.evaluate(() => {
+            const sel = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
+            const all = [...document.querySelectorAll<HTMLElement>(sel)].filter((e) => e.getClientRects().length > 0);
+            const t = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+            const before = all.filter((e) => e !== t && (e.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+            const prev = before[before.length - 1];
+            if (prev !== undefined) prev.focus(); else (document.activeElement as HTMLElement | null)?.blur();
+          });
+          await page.keyboard.press('Tab');
+          const f = await page.evaluate(() => {
+            const a = document.activeElement as HTMLElement | null;
+            return { tag: a?.tagName, cls: a?.className, visible: a?.matches(':focus-visible') === true, width: a?.getBoundingClientRect().width ?? 0 };
+          });
+          expect(f.tag, 'a cut title takes the focus as the button').toBe('BUTTON');
+          expect(String(f.cls)).toContain('chat-title-text');
+          expect(f.visible, 'matching :focus-visible').toBe(true);
+          expect(f.width, 'at least its floor wide').toBeGreaterThanOrEqual(m.floor - 0.5);
+          expect(m.tag).toBe('BUTTON');
+        } else if (m.inside && m.crumbCut) {
+          // Final review I-1: the title is whole but the heading's crumb is cut, so the title is the toggle that opens it.
+          expect(m.tag, 'a whole title beside a cut crumb is the toggle').toBe('BUTTON');
+        } else {
+          expect(m.tag, 'nothing in the heading is cut: a plain span').toBe('SPAN');
+        }
+        if (instrument && view.width !== 1280) {
+          expect(m.crumbCut, 'the crumb is cut at 320, 390 and 900').toBe(true);
+          expect(m.crumbScroll).toBeGreaterThan(m.crumbClient);
+          expect(m.crumbOverflow).toBe('ellipsis');
+          expect(Math.abs(m.crumbBox - m.cap), `the crumb's box is the row less 5rem (${m.crumbBox} vs ${m.cap})`).toBeLessThanOrEqual(1);
+        } else {
+          expect(m.crumbCut, 'the crumb is whole in Refined and at 1280').toBe(false);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  for (const view of views([900, 1280])) {
+    const instrument = view.skin === INSTRUMENT;
+    it(`a long project name beside a short title is cut at 900 and whole at 1280 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, LONG_CRUMB_SHORT.id, CRUMB_FIXTURE);
+      try {
+        await installReads(page);
+        const m = await page.evaluate(() => {
+          const { cut, capOf } = (window as unknown as { __crumb: Reads }).__crumb;
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          return {
+            crumbCut: cut(crumb), crumbBox: crumb.getBoundingClientRect().width, cap: capOf(), titleCut: cut(title),
+            titleText: title.textContent, crumbText: crumb.textContent, tag: title.tagName,
+            expanded: title.getAttribute('aria-expanded'),
+          };
+        });
+        expect(m.titleText).toBe('ws-e');
+        expect(m.titleCut, 'the title floor wins at 900: ws-e is whole').toBe(false);
+        expect(m.crumbText, 'the crumb is the project').toBe(LONG_PROJECT);
+        if (instrument && view.width === 900) {
+          expect(m.crumbCut, 'cut at 900').toBe(true);
+          expect(Math.abs(m.crumbBox - m.cap), `its box is the row less 5rem (${m.crumbBox} vs ${m.cap})`).toBeLessThanOrEqual(1);
+          // Final review I-1: the title is whole but the heading draws an ellipsis (the crumb's), so the title is the toggle
+          // that reads it: a plain click opens the heading and the crumb shows whole.
+          expect(m.tag, 'the heading is cut, so the title is the toggle').toBe('BUTTON');
+          expect(m.expanded).toBe('false');
+          await page.click('.chat-head .chat-title-text');
+          await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('aria-expanded') === 'true');
+          const open = await page.evaluate(() => {
+            const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
+            const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+            return { crumbCut: cut(crumb), scroll: crumb.scrollWidth, client: crumb.clientWidth, text: crumb.textContent };
+          });
+          expect(open.crumbCut, 'open: the crumb reads whole by both checks').toBe(false);
+          expect(open.scroll).toBeLessThanOrEqual(open.client);
+          expect(open.text, 'its text is the project').toBe(LONG_PROJECT);
+        } else {
+          expect(m.crumbCut, `whole at 1280, and in Refined (box ${m.crumbBox} px, row less 5rem ${m.cap} px)`).toBe(false);
+          expect(m.tag, 'nothing is cut here: the title is a plain span').toBe('SPAN');
+          expect(m.expanded).toBeNull();
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  for (const view of views([900]).filter((v) => v.skin === INSTRUMENT)) {
+    it(`a project name that fits the row less the floor stays whole beside a short title at 900 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, FITS_SHORT.id, CRUMB_FIXTURE);
+      try {
+        await installReads(page);
+        const m = await page.evaluate(() => {
+          const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          const r = document.createRange();
+          r.selectNodeContents(crumb);
+          return {
+            crumbCut: cut(crumb), crumbText: crumb.textContent, titleCut: cut(title), titleText: title.textContent,
+            box: crumb.getBoundingClientRect().width, text: r.getBoundingClientRect().width,
+          };
+        });
+        expect(m.crumbText).toBe(FITS_SHORT.project);
+        expect(m.crumbCut, `the crumb is whole (box ${m.box} px, text ${m.text} px)`).toBe(false);
+        expect(m.titleText).toBe('ws-e');
+        expect(m.titleCut, 'the title is whole').toBe(false);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  for (const view of views([390]).filter((v) => v.skin === INSTRUMENT)) {
+    it(`a project name just under the trigger stays whole at 390, and just over it gives way (${named(view)})`, async () => {
+      const read = async (id: string) => {
+        const { ctx, page, errors } = await openSession(view, id, CRUMB_FIXTURE);
+        try {
+          await installReads(page);
+          const m = await page.evaluate(() => {
+            const { cut, floorOf, capOf } = (window as unknown as { __crumb: Reads }).__crumb;
+            const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+            return {
+              crumbCut: cut(crumb), crumbBox: crumb.getBoundingClientRect().width, cap: capOf(), floor: floorOf(),
+              title: document.querySelector<HTMLElement>('.chat-head .chat-title-text')!.getBoundingClientRect().width,
+            };
+          });
+          expect(errors).toEqual([]);
+          return m;
+        } finally {
+          await ctx.close();
+        }
+      };
+      const under = await read(UNDER.id);
+      expect(under.crumbCut, 'just under the trigger the crumb is whole').toBe(false);
+      expect(under.title, 'and the title keeps its floor').toBeGreaterThanOrEqual(under.floor - 0.5);
+      const over = await read(OVER.id);
+      expect(over.crumbCut, 'just over it the crumb gives way').toBe(true);
+      expect(Math.abs(over.crumbBox - over.cap), `at the row less 5rem (${over.crumbBox} vs ${over.cap})`).toBeLessThanOrEqual(1);
+    });
+
+    // Final review I-1, at a phone: a project just over the trigger beside a short title cuts the crumb only, and the title is
+    // the toggle that opens it.
+    it(`a project name just over the trigger beside a short title: the title opens the cut crumb at 390 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, OVER_SHORT.id, CRUMB_FIXTURE);
+      try {
+        await installReads(page);
+        const closed = await page.evaluate(() => {
+          const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          return {
+            crumbCut: cut(crumb), titleCut: cut(title), tag: title.tagName, expanded: title.getAttribute('aria-expanded'),
+            text: title.textContent,
+          };
+        });
+        expect(closed.text).toBe('ws-e');
+        expect(closed.titleCut, 'the title is whole').toBe(false);
+        expect(closed.crumbCut, 'the crumb is cut').toBe(true);
+        expect(closed.tag, 'so the title is the toggle').toBe('BUTTON');
+        expect(closed.expanded).toBe('false');
+        await page.click('.chat-head .chat-title-text');
+        await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('aria-expanded') === 'true');
+        const open = await page.evaluate(() => {
+          const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          return { crumbCut: cut(crumb), text: crumb.textContent };
+        });
+        expect(open.crumbCut, 'open: the crumb reads whole').toBe(false);
+        expect(open.text).toBe(OVER_SHORT.project);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    // Final review O-1: an unbreakable project name (no hyphen to wrap at) is cut when closed, and the open heading wraps it
+    // anywhere, so opening reads it whole.
+    it(`an unbreakable project name reads whole when the title is opened at 390 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, UNBREAKABLE.id, CRUMB_FIXTURE);
+      try {
+        const closed = await page.evaluate(() => {
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          return { cut: crumb.scrollWidth > crumb.clientWidth, tag: document.querySelector('.chat-head .chat-title-text')!.tagName };
+        });
+        expect(closed.cut, 'closed, the crumb is cut').toBe(true);
+        expect(closed.tag).toBe('BUTTON');
+        await page.click('.chat-head .chat-title-text');
+        await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('aria-expanded') === 'true');
+        const open = await page.evaluate(() => {
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          return { scroll: crumb.scrollWidth, client: crumb.clientWidth, text: crumb.textContent };
+        });
+        expect(open.text).toBe(UNBREAKABLE.project);
+        expect(open.scroll, `open: the crumb reads whole (${open.scroll} vs ${open.client})`).toBeLessThanOrEqual(open.client + 1);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

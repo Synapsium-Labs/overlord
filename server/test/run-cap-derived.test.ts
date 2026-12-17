@@ -519,9 +519,11 @@ describe('one reader of the cap now', () => {
     // `caps()`: the one reader, the caps route (the stored number on the view, and the write's merge base), the pressure
     // beat's feed record (the stored number the automatic cap replaced: it words a record and decides no cap), and two
     // other facts under the same name: the admit step's thunk over a `CapsReading` already measured (`dispatchDecide.ts`)
-    // and the agent client's `caps()` (ccd's capability words).
+    // and the agent client's `caps()` (ccd's capability words). Settings S3 (Task 2): the door's merge base and its shape probe
+    // moved with the write into `coordSettingActs.ts#applyCaps` (and the workers cap writer's check beside it): the same reader,
+    // moved, deciding no cap.
     expect(callers('caps')).toEqual([
-      path.join('coord', 'dispatch.ts'), path.join('coord', 'dispatchDecide.ts'), path.join('coord', 'routes.ts'), 'pressureLane.ts',
+      path.join('coord', 'coordSettingActs.ts'), path.join('coord', 'dispatch.ts'), path.join('coord', 'dispatchDecide.ts'), path.join('coord', 'routes.ts'), 'pressureLane.ts',
       'refreshcaps.ts',
     ]);
     const deciders = sources(SRC).filter((f) => parsedFile(f).calls.some((c) => c.name === 'capNowOf')).map((f) => path.relative(SRC, f));

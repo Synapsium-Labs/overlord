@@ -255,9 +255,11 @@ const REGISTERED: Record<string, string> = {
     + 'lead, which yields so the off accounts after it never do; another is '
     + 'a session row\'s state word, the last thing on its line to yield. The '
     + 'session header\'s title (desktop polish wave 229) is one line at every '
-    + 'width and the one part of its heading that yields: the crumb, the '
+    + 'width and the one part of its heading that yields first: the '
     + 'separator and a coordinator\'s badge keep their width (`.chat-title > *`), '
-    + 'and its `flex` undoes that rule for the title alone; its `nowrap` is the '
+    + 'and the crumb gives way only below the title\'s floor (review 4838 G6, a cap '
+    + 'on the title\'s row, `.chat-title > .chat-crumb`); its `flex` undoes that '
+    + 'rule for the title alone; its `nowrap` is the '
     + 'heading\'s. The workbench tab title clips a long id on its own tab. Their '
     + 'shared part is the yield, and each sheet\'s yield order is its own.',
   'fleet.css .proj-card-last + shell.css .shell-accounts .account-gauge-label':

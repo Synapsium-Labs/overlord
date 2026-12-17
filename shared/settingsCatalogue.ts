@@ -134,7 +134,9 @@ const AT_RUNS = 'Runs (the workers cap)';
 const AT_OVERLORD = 'the Overlord card';
 const AT_DECISIONS = 'the Decision model card';
 const AT_AUTOMATION = 'Settings › Automation';
-const AT_SHADOW_LANES = 'Settings › Automation › Shadow lanes';
+// The Shadow lanes card renders on the Debug page (`pwa/src/screens/settings/DebugSection.tsx`), so Check and Apply send a
+// person there (settings S3, the coordinator's addition).
+const AT_SHADOW_LANES = 'Settings › Debug › Shadow lanes';
 const AT_TESTBOX = 'the Test box card';
 const AT_STOP = 'the Stop panel';
 const AT_FLEET_TERMINAL = "the fleet box's terminal";

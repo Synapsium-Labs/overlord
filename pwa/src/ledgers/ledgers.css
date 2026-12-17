@@ -709,7 +709,8 @@
    gives its ground, so the contrast gate measures it. */
 .pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); background: var(--bg-surface); color: var(--ink-primary); }
 .pt-tree .pt-project { border-bottom: 1px solid var(--edge-subtle); padding-bottom: var(--sp-2); }
-.pt-tree .pt-row { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-min); padding-right: var(--sp-2); }
+/* `tree-row`, never `pt-row` (D-9902): Tailwind reads `pt-row` in the source as padding-top: var(--row-h) and emits it. */
+.pt-tree .tree-row { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-min); padding-right: var(--sp-2); }
 .pt-tree .pt-chevron {
   min-width: var(--tap-min); min-height: var(--tap-min); display: inline-flex; align-items: center; justify-content: center;
   color: var(--ink-secondary);
@@ -732,7 +733,16 @@
 .pv-card .pp-card { border: 1px solid var(--edge-subtle); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
 .pv-card .pp-card[data-blocking] { border-color: var(--status-dead); }
 .pv-card .pp-card-title { font-weight: var(--weight-semibold); padding-inline: 0; }
-.pv-card .pp-card-goal { margin: var(--sp-1) 0 0; color: var(--ink-secondary); }
+.pv-card .pp-card-goal { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-secondary); }
+/* D-9902: a name in the tree or on the project page is a link that stands alone, so it wears GHOST_ANCHOR for its tap floor and
+   its lift, but it reads as a row's name, not a button: no hairline, its text at the start, and on the page only as wide as its
+   words (a centred title in a full-width box sat off-screen in a narrow column). The chevron is a tap square: BareRow's
+   `w-full` made it share the row with the name. */
+.pt-tree .pt-chevron { width: var(--tap-min); flex: none; }
+.pt-tree .pt-name, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
+.pv-card .pp-card-title, .pv-card .pp-session-name { width: fit-content; max-width: 100%; padding-inline: 0; }
+/* The side panel's chosen view reads at a glance, as the Work map's segments do. */
+.panel-view [aria-pressed='true'] { background: var(--accent-tint); border-color: var(--accent); color: var(--ink-primary); font-weight: var(--weight-medium); }
 .pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); color: var(--ink-secondary); }
 .pv-card .pp-sources { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: 0; }
 .pv-card .pp-sources dt { color: var(--ink-secondary); }

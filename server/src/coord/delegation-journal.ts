@@ -471,10 +471,11 @@ export function planDelegationJournalAppend(input: {
 /** The reasons a hold exists, derived from the model's one declaration so a new reason cannot be added in two places. */
 export type DelegationPruningHoldReason = DelegationPruningHold['reason'];
 
-/** D-7000: the journal's retention floor is 10 days (the operator's ruling of 2026-10-26; the spec proposed 30). It must exceed the lane's
+/** D-7000, D-9899: the journal's retention floor is 9 days (the operator's ruling of 2026-12-17, down from D-7000's 10 of 2026-10-26; the
+ *  spec proposed 30). It must exceed the lane's
  *  evidence horizon, `DELEGATION_INTERVAL_RETENTION_HOURS` plus `DELEGATION_EVIDENCE_MARGIN_MS`, which a row in
  *  `delegation-compaction.test.ts` pins: the evidence a cut removes is then evidence the lane no longer reads. */
-export const DELEGATION_RETENTION_FLOOR_MS = 10 * 24 * 60 * 60 * 1000;
+export const DELEGATION_RETENTION_FLOOR_MS = 9 * 24 * 60 * 60 * 1000;
 
 /** What a plan needs to know about the retained journal, collected in one pass without keeping the records. */
 export interface DelegationRetentionView {

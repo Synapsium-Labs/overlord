@@ -42,6 +42,13 @@ describe('the composition root adds writers only through registerSettingWriters'
     expect(calls).toContain('registerSettingWriters');
     expect(calls).toContain('rollIdleWriters');
   });
+  it('S3\'s writers reach the table through the one door: the coordination routes\', renewal\'s and the update intent\'s', () => {
+    const added = parseSource(symbolOf('server/src/server.ts', 'buildServer').text, 'census-source.ts').calls
+      .filter((c) => c.callee === 'registerSettingWriters').map((c) => (c.args[1]?.text ?? '').trim());
+    expect(added).toContain('coordRoutes.settingWriters');
+    expect(added.some((a) => a.startsWith('renewalSettingWriters('))).toBe(true);
+    expect(added.some((a) => a.startsWith('updateIntentWriters('))).toBe(true);
+  });
   it('Apply is handed the one map registerSettingWriters fills, never an inline or second map', () => {
     expect(writersTableFaults(symbolOf('server/src/server.ts', 'buildServer').text)).toEqual([]);
   });
