@@ -886,7 +886,7 @@ const SCREENS: AppFixture = {
 const LEDGER_ANCHORS: Readonly<Record<string, string>> = {
   ledgerPad: '.shell-detail .wl', ledgerBox: '.shell-detail .wl',
   itemPad: '.shell-detail .wi', itemBox: '.shell-detail .wi',
-  stripPad: '.shell-detail .wi-nav:not(.rd-strip)', stripBox: '.shell-detail .wi-nav:not(.rd-strip)',
+  stripPad: '.shell-detail .wi-nav', stripBox: '.shell-detail .wi-nav',
   digestPad: '.shell-detail .digest-screen', digestBox: '.shell-detail .digest-screen',
   wrapperPad: '.shell-detail .wl-route > .wl', wrapperBox: '.shell-detail .wl-route > .wl',
 };
@@ -971,7 +971,7 @@ describe("the phone: the item route's step strip is one line at 390 and two at 3
       it(`${skin}, ${width}x844: the strip's Back and its steps on ${lines === 1 ? 'one line' : 'two lines'}, its height that many tap-floor lines, every control the tap floor tall, nothing past the strip's inset`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
         try {
-          const strip = '.shell-detail .wi-nav:not(.rd-strip)';
+          const strip = '.shell-detail .wi-nav';
           const m = await at(page, '/waiting/1', strip, {
             stripPad: strip, stripBox: strip, back: `${strip} .wi-back`, steps: `${strip} .wi-steps-nav`,
             prev: `${strip} .wi-step`, next: `${strip} .wi-step:last-of-type`,
@@ -1020,7 +1020,38 @@ const controlPads = (page: Page, sel: string): Promise<{ own: number; pads: numb
     return { own, pads };
   }, sel);
 
-describe("the strip's controls take --sp-2 on the phone's item strip alone: the run pages' Back and the desk keep the button's own padding (fix round 3)", () => {
+/** One strip's computed figures: its display, ground (beside `--bg-page` resolved on a probe in the same document), Back's gap,
+ *  and the box it draws (sticky position, pad, margin, height, Back's left and height). `sharedClass` counts the run strips
+ *  still wearing the item strip's class. */
+interface StripFacts {
+  sharedClass: number; display: string; background: string; ground: string; backGap: number; position: string; top: number;
+  padTop: number; padBottom: number; padLeft: number; padRight: number; marginLeft: number; marginRight: number;
+  height: number; backLeft: number; backHeight: number;
+}
+const stripFacts = (page: Page, strip: string, groundToken: string): Promise<StripFacts> =>
+  page.evaluate(([s, token]) => {
+    const el = document.querySelector(s!) as HTMLElement;
+    const cs = getComputedStyle(el);
+    const back = el.querySelector('.wi-back') as HTMLElement;
+    const probe = document.createElement('span');
+    probe.style.background = `var(${token})`;
+    document.body.appendChild(probe);
+    const ground = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const r = el.getBoundingClientRect();
+    const br = back.getBoundingClientRect();
+    return {
+      sharedClass: document.querySelectorAll('.shell-detail .rd-strip.wi-nav').length,
+      display: cs.display, background: cs.backgroundColor, ground, backGap: parseFloat(getComputedStyle(back).columnGap),
+      position: cs.position, top: parseFloat(cs.top),
+      padTop: parseFloat(cs.paddingTop), padBottom: parseFloat(cs.paddingBottom),
+      padLeft: parseFloat(cs.paddingLeft), padRight: parseFloat(cs.paddingRight),
+      marginLeft: parseFloat(cs.marginLeft), marginRight: parseFloat(cs.marginRight),
+      height: r.height, backLeft: br.left, backHeight: br.height,
+    };
+  }, [strip, groundToken] as const);
+
+describe("the strip's controls take --sp-2 on the phone's item strip alone:the run pages' Back and the desk keep the button's own padding (fix round 3)", () => {
   for (const skin of [INSTRUMENT, REFINED]) {
     for (const width of [360, 390]) {
       it(`${skin}, ${width}x844: on a run and on Runs advanced the Back button keeps the button's own side padding, as on main (review 4044 F1)`, async () => {
@@ -1043,11 +1074,95 @@ describe("the strip's controls take --sp-2 on the phone's item strip alone: the 
         const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
         try {
           await page.setViewportSize({ width, height });
-          const strip = '.shell-detail .wi-nav:not(.rd-strip)';
+          const strip = '.shell-detail .wi-nav';
           await at(page, '/waiting/1', `${strip} .wi-step`, { step: `${strip} .wi-step` });
           const { own, pads } = await controlPads(page, `${strip} .wi-back, ${strip} .wi-step`);
           expect(pads.length, 'Back, Previous and Next are drawn').toBe(3);
           for (const [l, r] of pads) expect([l, r], `a strip control's side padding, against the button's own ${own}`).toEqual([own, own]);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+    }
+  }
+
+  // Task 4 (call 6043): the run pages' Back strip has its own class, `.rd-strip`, and no longer borrows the item strip's
+  // `.wi-nav`. Both strips draw from one shell selector list, so every figure below holds as it did on main; the class
+  // assertion is the one that moved.
+  const GROUND = '--bg-page';
+  const RUN_PATHS = ['/runs/100', '/runs/advanced'] as const;
+  const RUN_BACK = '.shell-detail .rd-strip .wi-back';
+  for (const skin of [INSTRUMENT, REFINED]) {
+    for (const width of [360, 390]) {
+      it(`${skin}, ${width}x844: the run pages' Back strip is its own class, a sticky flex row on the page's ground with Back on the body's text edge`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
+        try {
+          for (const path of RUN_PATHS) {
+            const m = await at(page, path, RUN_BACK, { ...ANCHORS, back: RUN_BACK });
+            const { sp1, sp2 } = m.tokens;
+            const f = await stripFacts(page, '.shell-detail .rd-strip', GROUND);
+            expect(f.sharedClass, `${path}: the strip no longer carries the item strip's class`).toBe(0);
+            expect(f.display, `${path}: the strip is a flex row`).toBe('flex');
+            expect(f.background, `${path}: the strip's ground is the page's`).toBe(f.ground);
+            expect(f.backGap, `${path}: Back's gap is --sp-1 ${sp1}`).toBeCloseTo(sp1, 0);
+            expect(f.position, `${path}: the strip is sticky on the phone`).toBe('sticky');
+            expect(f.top, `${path}: it sticks to the viewport's top`).toBeCloseTo(0, 0);
+            expect(f.padTop, `${path}: its pad above is --sp-2 ${sp2} (no safe inset here)`).toBeCloseTo(sp2, 0);
+            expect(f.padBottom, `${path}: its pad below is --sp-2 ${sp2}`).toBeCloseTo(sp2, 0);
+            expect([f.padLeft, f.padRight], `${path}: no side padding, the page body's own is the inset`).toEqual([0, 0]);
+            expect(f.height, `${path}: its height is Back's with --sp-2 above and below`).toBeCloseTo(2 * sp2 + f.backHeight, 0);
+            const edge = f.backLeft - need(m, 'scaffoldRowPad')[0];
+            expect(Math.abs(edge), `${path}: Back starts ${edge} from the body's text edge`).toBeLessThan(NEAR);
+          }
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+
+      it(`${skin}, ${width}x844: the phone item strip's Back, Previous and Next take --sp-2 of side padding and Back's gap is --sp-1 (review 4057's (c))`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
+        try {
+          const strip = '.shell-detail .wi-nav';
+          const m = await at(page, '/waiting/1', `${strip} .wi-step`, { back: `${strip} .wi-back` });
+          const { sp1, sp2 } = m.tokens;
+          const { pads } = await controlPads(page, `${strip} .wi-back, ${strip} .wi-step`);
+          expect(pads.length, 'Back, Previous and Next are drawn').toBe(3);
+          for (const [l, r] of pads) expect([l, r], `a strip control's side padding, against --sp-2 ${sp2}`).toEqual([sp2, sp2]);
+          const f = await stripFacts(page, strip, GROUND);
+          expect(f.display, 'the item strip is a flex row').toBe('flex');
+          expect(f.background, "the item strip's ground is the page's").toBe(f.ground);
+          expect(f.backGap, `Back's gap is --sp-1 ${sp1}`).toBeCloseTo(sp1, 0);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+    }
+    for (const [width, height] of DESKS) {
+      it(`${skin}, ${width}x${height}: at a desk the run pages' Back strip is its own class, with no top or side pad and no margin, Back on the head row's text edge`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
+        try {
+          await page.setViewportSize({ width, height });
+          for (const path of RUN_PATHS) {
+            const m = await at(page, path, RUN_BACK, { ...ANCHORS, back: RUN_BACK });
+            const { sp1 } = m.tokens;
+            const f = await stripFacts(page, '.shell-detail .rd-strip', GROUND);
+            expect(f.sharedClass, `${path}: the strip no longer carries the item strip's class`).toBe(0);
+            expect(f.display, `${path}: the strip is a flex row`).toBe('flex');
+            expect(f.background, `${path}: the strip's ground is the page's`).toBe(f.ground);
+            expect(f.backGap, `${path}: Back's gap is --sp-1 ${sp1}`).toBeCloseTo(sp1, 0);
+            expect(f.padTop, `${path}: nothing above Back but the scaffold's gap`).toBeCloseTo(0, 0);
+            expect([f.padLeft, f.padRight], `${path}: no side padding`).toEqual([0, 0]);
+            expect([f.marginLeft, f.marginRight], `${path}: no side margin (its width is the column's)`).toEqual([0, 0]);
+            const edge = f.backLeft - need(m, 'scaffoldRowPad')[0];
+            expect(Math.abs(edge), `${path}: Back starts ${edge} from the head row's text edge`).toBeLessThan(NEAR);
+          }
+          const strip = '.shell-detail .wi-nav';
+          const im = await at(page, '/waiting/1', `${strip} .wi-step`, { back: `${strip} .wi-back` });
+          const item = await stripFacts(page, strip, GROUND);
+          expect(item.backGap, `the item strip's Back gap is --sp-1 ${im.tokens.sp1}`).toBeCloseTo(im.tokens.sp1, 0);
           expect(errors).toEqual([]);
         } finally {
           await ctx.close();
