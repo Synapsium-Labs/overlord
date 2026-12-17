@@ -141,6 +141,8 @@ export const DOOR_REFUSAL_WORDS: Readonly<Record<KitDoorRefusal | GateWord, stri
   'role-layers-exist': 'Role layers are already stored, so the seed does not run over them. This console cannot remove a stored layer.',
   'no-homes-read': 'No account home could be read, so there is nothing to seed from.',
   'store-unmeasured': "The fleet box did not report its package store, so the seed cannot tell staged packages from unstaged ones. Update the fleet box.",
+  'version-not-concrete': "A package you chose has a version that is not a concrete version, so no staged copy can match it. Read again after the fleet box is updated.",
+  'kit-store': "A package you added is not in the fleet box's package store, and a live launch row would compose it. Stage it with an update on the fleet box, then try again.",
   'store-unavailable': 'This server has no coordination store for the kit.',
   'store-unreadable': 'The kit store could not be read.',
   'census-unreadable': 'The fleet box could not read the account homes.',

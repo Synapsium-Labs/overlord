@@ -28,6 +28,8 @@ import { registerKitRoutes, type KitProfileRoles, type KitRouteDeps } from '../s
 import { GatewayShadowRing } from '../src/kit/gatewayRoutes.js';
 import type { FlowLayerReads } from '../src/kit/flowLayerRead.js';
 import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows.js';
+import { KIT_ROLE_LANES } from '../../shared/lane-arm.js';
+import type { LaneArmRead } from '../src/coord/laneArm.js';
 import { answerMasked, buildServer, MASKED_GET_ROUTES } from '../src/server.js';
 import { FleetWatcher } from '../src/watch.js';
 import { testDeps } from './helpers.js';
@@ -84,6 +86,8 @@ interface Rig {
   ring: GatewayShadowRing;
   /** The flow readers the route is given (Kit wave 19); undefined is the port absent, which is every case but the flow ones. */
   flow: { reads: FlowLayerReads | undefined };
+  /** The Shadow lanes rows the rig reads (Kit W24): a lane named here reads this choice, every other lane reads `absent`. */
+  laneArm: { rows: Map<string, LaneArmRead> };
 }
 /** The box token the rig's server is given (`GET /api/kit/route`). */
 const BOX_TOKEN = 'b'.repeat(64);
@@ -105,7 +109,7 @@ async function rig(over: Partial<{ line: CensusLine; seeded: boolean }> = {}): P
     launch: { value: ran(JSON.stringify(launchLineOf([]))) }, launchRuns: 0,
     gate: { refuse: false, refuseStepUpOnly: false }, fleet: { sessions: [] }, roles: { value: null }, wall: { value: 5_000 },
     pins: { value: new Map() }, state: { value: { ccdVerbs: [KIT_HOMES_CAP] } }, dbWired: { value: true }, token: { value: BOX_TOKEN },
-    ring: new GatewayShadowRing(() => 4_000), flow: { reads: undefined },
+    ring: new GatewayShadowRing(() => 4_000), flow: { reads: undefined }, laneArm: { rows: new Map() },
   };
   const gate: AccountGate = (_req, reply, ask) => {
     r.asks.push(ask);
@@ -123,7 +127,7 @@ async function rig(over: Partial<{ line: CensusLine; seeded: boolean }> = {}): P
   const deps: KitRouteDeps = {
     gate, db: () => (r.dbWired.value ? db : undefined), runCcd, fleetState: () => r.state.value, fleet: () => r.fleet.sessions,
     kitPins: () => r.pins.value, profileRoles: () => r.roles.value, now: () => r.wall.value, gateway: () => r.ring.view(),
-    mailToken: () => r.token.value, flowReads: () => r.flow.reads,
+    mailToken: () => r.token.value, flowReads: () => r.flow.reads, laneArm: (lane) => r.laneArm.rows.get(lane) ?? { kind: 'absent' },
   };
   registerKitRoutes(r.app, deps);
   apps.push(r.app);
@@ -471,6 +475,93 @@ describe('PUT /api/kit/layers/:scope/:key', () => {
     for (const role of ['overlord', 'auditor', 'replay', 'worker', 'reviewer', 'coordinator', 'plain']) {
       expect((await put(r, 'role', role, { packages: [] })).status, role).toBe(200);
     }
+  });
+
+  describe('the package store (Kit W24, D-9905, D-9907)', () => {
+    const setRow = (r: Rig, role: keyof typeof KIT_ROLE_LANES, choice: 'live' | 'shadow'): void => {
+      r.laneArm.rows.set(KIT_ROLE_LANES[role], { kind: 'row', choice, updatedAt: 1, importedAt: null, imported: null });
+    };
+    const recordVersion = (r: Rig, name: string, version: string): void => { r.db.prepare('UPDATE kit_packages SET version = ? WHERE name = ?').run(version, name); };
+    const worker = (r: Rig) => layers(r).find((l) => l.scope === 'role' && l.key === 'worker');
+    const events = (r: Rig) => kitEvents(r.db, 10).length;
+
+    it('a package recorded at a version that is not concrete is refused version-not-concrete, 409, and nothing is stored or asked of ccd', async () => {
+      const r = await rig({ seeded: true });
+      recordVersion(r, 'pkg-b@market-a', 'unknown');
+      const before = events(r);
+      expect(await put(r, 'role', 'worker', { packages: ['pkg-a@market-a', 'pkg-b@market-a'] }))
+        .toMatchObject({ status: 409, body: { ok: false, error: 'version-not-concrete', packages: ['pkg-b@market-a'] } });
+      expect(worker(r)?.packages).toEqual(['pkg-a@market-a']);
+      expect(events(r)).toBe(before);
+      expect(r.runs).toBe(0);
+    });
+
+    it('a write that keeps a non-concrete package while narrowing the list is refused too: it carries it', async () => {
+      const r = await rig({ seeded: true });
+      recordVersion(r, 'pkg-a@market-a', 'unknown');
+      expect(await put(r, 'role', 'worker', { packages: ['pkg-a@market-a'] })).toMatchObject({ status: 409, body: { error: 'version-not-concrete', packages: ['pkg-a@market-a'] } });
+      expect((await put(r, 'role', 'worker', { packages: [] })).status).toBe(200);
+    });
+
+    it('with the worker row Live, adding a package the store does not stage is 409 kit-store with each gap, and nothing is stored', async () => {
+      const r = await rig({ seeded: true });
+      setRow(r, 'worker', 'live');
+      const before = events(r);
+      const res = await put(r, 'role', 'worker', { packages: ['pkg-a@market-a', 'pkg-b@market-a'] });
+      expect(res).toMatchObject({ status: 409, body: { ok: false, error: 'kit-store', detail: expect.stringContaining('pkg-b@market-a'),
+        gaps: [{ name: 'pkg-b@market-a', version: '2.0.0', reason: 'not-staged' }] } });
+      expect(worker(r)?.packages).toEqual(['pkg-a@market-a']);
+      expect(events(r)).toBe(before);
+      expect(r.runs).toBe(1);
+    });
+
+    it('the same write passes with the row in Shadow and reads no census', async () => {
+      const r = await rig({ seeded: true });
+      setRow(r, 'worker', 'shadow');
+      expect((await put(r, 'role', 'worker', { packages: ['pkg-a@market-a', 'pkg-b@market-a'] })).status).toBe(200);
+      expect(r.runs).toBe(0);
+    });
+
+    it('with the row Live, removing a name passes and reads no census; adding a staged one passes after one census read', async () => {
+      const r = await rig({ seeded: true });
+      setRow(r, 'worker', 'live');
+      expect((await put(r, 'role', 'worker', { packages: [] })).status).toBe(200);
+      expect(r.runs).toBe(0);
+      expect((await put(r, 'role', 'worker', { packages: ['pkg-h@market-a'] })).status).toBe(200);
+      expect(r.runs).toBe(1);
+    });
+
+    it("a Live row of another role does not ask for this role's layer, and a project layer is asked by any Live Kit row", async () => {
+      const r = await rig({ seeded: true });
+      setRow(r, 'plain', 'live');
+      expect((await put(r, 'role', 'worker', { packages: ['pkg-a@market-a', 'pkg-b@market-a'] })).status).toBe(200);
+      expect(r.runs).toBe(0);
+      expect(await put(r, 'project', 'project-a', { packages: ['pkg-b@market-a'] })).toMatchObject({ status: 409, body: { error: 'kit-store' } });
+      expect(storeOf(r.db).layers.find((l) => l.scope === 'project')).toBeUndefined();
+      expect(r.runs).toBe(1);
+    });
+
+    it('a check that cannot be made refuses with its own word: an old ccd, a census that cannot be read, a census with no store reading', async () => {
+      const r = await rig({ seeded: true });
+      setRow(r, 'worker', 'live');
+      const widen = { packages: ['pkg-a@market-a', 'pkg-b@market-a'] };
+      r.state.value = { ccdVerbs: [] };
+      expect(await put(r, 'role', 'worker', widen)).toMatchObject({ status: 409, body: { error: 'store-unmeasured' } });
+      r.state.value = { ccdVerbs: [KIT_HOMES_CAP] };
+      r.census.value = ran('', { ok: false, stderr: 'ccd: boom' });
+      expect(await put(r, 'role', 'worker', widen)).toMatchObject({ status: 503, body: { error: 'store-unreadable', detail: expect.stringContaining('census') } });
+      r.census.value = ran(JSON.stringify({ ...CENSUS, packageStore: undefined }));
+      expect(await put(r, 'role', 'worker', widen)).toMatchObject({ status: 409, body: { error: 'store-unmeasured' } });
+      r.census.value = ran(JSON.stringify({ ...CENSUS, packageStore: { state: 'unreadable', detail: 'denied' } }));
+      expect(await put(r, 'role', 'worker', widen)).toMatchObject({ status: 503, body: { error: 'store-unreadable', detail: expect.stringContaining('denied') } });
+      expect(worker(r)?.packages).toEqual(['pkg-a@market-a']);
+    });
+
+    it('the two new words have their one status each', () => {
+      expect(KIT_DOOR_REFUSALS['kit-store']).toBe(409);
+      expect(KIT_DOOR_REFUSALS['version-not-concrete']).toBe(409);
+      expect(REFUSAL_STATUS['kit-store']).toBe(409);
+    });
   });
 
   it('a stored layer row that does not parse answers store-unreadable and is never overwritten', async () => {

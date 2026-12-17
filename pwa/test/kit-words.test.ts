@@ -74,6 +74,16 @@ describe('every wire word has a sentence', () => {
     for (const word of Object.keys(KIT_DOOR_REFUSALS)) expect(Object.hasOwn(DOOR_REFUSAL_WORDS, word), word).toBe(true);
   });
 
+  // Kit W24: the two words a layer write adds read in plain sentences, with no wire word in them.
+  it('the layer write\'s two store words read in sentences, and doorWordText draws them', () => {
+    expect(DOOR_REFUSAL_WORDS['version-not-concrete']).toContain('not a concrete version');
+    expect(DOOR_REFUSAL_WORDS['kit-store']).toContain('package store');
+    for (const word of ['version-not-concrete', 'kit-store']) {
+      expect(doorWordText(word), word).toBe(DOOR_REFUSAL_WORDS[word as 'kit-store']);
+      expect(doorWordText(word), word).not.toContain(word);
+    }
+  });
+
   // M5: no raw wire word: a source's kind and a drift row's unmeasured role go through words.
   it('each source kind has a label that is not the wire word, and the unmeasured role reads in words', () => {
     expect(Object.keys(SOURCE_KIND_LABEL).sort()).toEqual([...KIT_SOURCE_KINDS].sort());

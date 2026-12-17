@@ -8,7 +8,7 @@ import { CoordStore } from '../src/coord/store.js';
 import type { CcdResult, RunCcd } from '../src/coord/ports.js';
 import { CCD_ARGV, KIT_HOMES_CAP, type CcdArgv } from '../src/ccdargv.js';
 import { laneArmRefusalOf, laneArmRowRefusal, laneArmRowViewOf, type LaneArmKitRead } from '../src/coord/laneArm.js';
-import { kitArmNamesOf, kitArmVerdictOf, kitArmWordsOf, type KitArmVerdict } from '../src/kit/kitArm.js';
+import { kitArmNamesOf, kitArmVerdictOf, kitArmWordsOf, layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, type KitArmVerdict } from '../src/kit/kitArm.js';
 import { kitArmReadFor, type KitArmReadDeps } from '../src/kit/kitArmRead.js';
 import type { KitStoreView } from '../src/kit/decideKit.js';
 import { applySeed, setLayer } from '../src/kit/kitStore.js';
@@ -106,6 +106,72 @@ describe('kitArmVerdictOf', () => {
     expect(words).toContain('pkg-a@src-a (version 1.0.0 is not staged)');
     expect(kitArmWordsOf({ kind: 'store-unmeasured', detail: 'because' })).toBe('because');
     expect(kitArmWordsOf({ kind: 'gaps', gaps: [{ name: 'pkg-a@src-a', version: '1.0.0', reason: 'not-staged' }], storeAbsent: true })).toContain('no kit package store');
+  });
+});
+
+describe('layerStoreRefusalOf (Kit W24, D-9907: what a layer write that adds a name asks of the store)', () => {
+  const store = storeOf([pkg('pkg-a@src-a', '1.0.0'), pkg('pkg-b@src-a', '2.0.0'), pkg('pkg-c@src-a', '3.0.0')]);
+  const STAGED_A = held(['pkg-a@src-a', ['1.0.0']]);
+  const ask = (before: KitLayer | null, after: KitLayer, liveRoles: readonly KitLaunchRole[], hold: PackageStoreState | { state: 'unmeasured' }) =>
+    layerStoreRefusalOf({ before, after, liveRoles, store, hold });
+  const NOT_STAGED_B: KitArmVerdict = { kind: 'gaps', storeAbsent: false, gaps: [{ name: 'pkg-b@src-a', version: '2.0.0', reason: 'not-staged' }] };
+
+  it('adding an unstaged package to the layer of a Live role is gaps naming only the added name', () => {
+    const before = layer('role', 'worker', ['pkg-a@src-a', 'pkg-c@src-a']);   // pkg-c is not staged either, and is kept: not asked
+    expect(ask(before, layer('role', 'worker', ['pkg-a@src-a', 'pkg-b@src-a', 'pkg-c@src-a']), ['worker'], STAGED_A)).toEqual(NOT_STAGED_B);
+    expect(ask(null, layer('role', 'worker', ['pkg-b@src-a']), ['worker'], STAGED_A)).toEqual(NOT_STAGED_B);
+  });
+
+  it('a staged addition passes', () => {
+    expect(ask(null, layer('role', 'worker', ['pkg-a@src-a']), ['worker'], STAGED_A)).toEqual({ kind: 'ok' });
+  });
+
+  it('no Live row composing the layer passes, with a store that was never measured', () => {
+    const after = layer('role', 'worker', ['pkg-b@src-a']);
+    expect(ask(null, after, [], { state: 'unmeasured' })).toEqual({ kind: 'ok' });
+    expect(ask(null, after, ['reviewer', 'plain', 'overlord'], { state: 'unmeasured' })).toEqual({ kind: 'ok' });
+    expect(ask(null, layer('role', 'coordinator', ['pkg-b@src-a']), ['worker'], { state: 'unmeasured' })).toEqual({ kind: 'ok' });
+  });
+
+  it('a write that adds no name (removes one, or keeps the list) passes', () => {
+    const before = layer('role', 'worker', ['pkg-a@src-a', 'pkg-b@src-a']);
+    expect(ask(before, layer('role', 'worker', ['pkg-a@src-a']), ['worker'], { state: 'unmeasured' })).toEqual({ kind: 'ok' });
+    expect(ask(before, before, ['worker'], { state: 'unmeasured' })).toEqual({ kind: 'ok' });
+    expect(ask(null, layer('role', 'worker', []), ['worker'], { state: 'unmeasured' })).toEqual({ kind: 'ok' });
+  });
+
+  it('a project layer is composed by every Kit row, so any Live row asks', () => {
+    const after = layer('project', 'project-a', ['pkg-b@src-a']);
+    expect(ask(null, after, ['plain'], STAGED_A)).toEqual(NOT_STAGED_B);
+    expect(ask(null, after, [], STAGED_A)).toEqual({ kind: 'ok' });
+  });
+
+  it('a store never measured or not listed is its own verdict, not a gap, for a write that adds a name', () => {
+    const after = layer('role', 'worker', ['pkg-b@src-a']);
+    expect(ask(null, after, ['worker'], { state: 'unmeasured' }).kind).toBe('store-unmeasured');
+    expect(ask(null, after, ['worker'], { state: 'unreadable', detail: 'denied' })).toEqual({ kind: 'store-unreadable', detail: expect.stringContaining('denied') });
+    expect(ask(null, after, ['worker'], { state: 'absent' })).toMatchObject({ kind: 'gaps', storeAbsent: true });
+  });
+
+  it('the built-in ccrc and a gateway service package are never asked of the store, and no ccrc word answers a layer write', () => {
+    expect(ask(null, layer('role', 'worker', ['ccrc', 'ccrc-linear']), ['worker'], held())).toEqual({ kind: 'ok' });
+  });
+
+  it('layerStoreCheckNeededOf is the question the door asks before it reads the census', () => {
+    const after = layer('role', 'worker', ['pkg-b@src-a']);
+    expect(layerStoreCheckNeededOf({ before: null, after, liveRoles: ['worker'] })).toBe(true);
+    expect(layerStoreCheckNeededOf({ before: null, after, liveRoles: ['reviewer'] })).toBe(false);
+    expect(layerStoreCheckNeededOf({ before: after, after, liveRoles: ['worker'] })).toBe(false);
+    expect(layerStoreCheckNeededOf({ before: null, after: layer('project', 'project-a', ['pkg-a@src-a']), liveRoles: ['overlord'] })).toBe(true);
+    expect(layerStoreCheckNeededOf({ before: null, after: layer('role', 'worker', ['ccrc']), liveRoles: ['worker'] })).toBe(false);
+  });
+
+  it('layerStoreWordOf: each non-ok verdict is the door word its own remedy needs', () => {
+    expect(layerStoreWordOf({ kind: 'store-unmeasured', detail: 'old' })).toEqual({ word: 'store-unmeasured', detail: 'old', gaps: [] });
+    expect(layerStoreWordOf({ kind: 'store-unreadable', detail: 'bad' })).toEqual({ word: 'store-unreadable', detail: 'bad', gaps: [] });
+    expect(layerStoreWordOf({ kind: 'ccrc-package-absent', detail: 'no ccrc' })).toEqual({ word: 'kit-store', detail: 'no ccrc', gaps: [] });
+    if (NOT_STAGED_B.kind !== 'gaps') throw new Error('fixture');
+    expect(layerStoreWordOf(NOT_STAGED_B)).toEqual({ word: 'kit-store', detail: kitArmWordsOf(NOT_STAGED_B), gaps: NOT_STAGED_B.gaps });
   });
 });
 

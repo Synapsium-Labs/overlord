@@ -1,4 +1,4 @@
-// L4 read composition, context C12 (Kit): what a Live request on a Kit launch row learns before it is decided (Kit W24, D-9906).
+// L4 delivery, context C12 (Kit): the read composition for what a Live request on a Kit launch row learns before it is decided (Kit W24, D-9906).
 // It awaits the reads and asks `kitArm.ts` (L1) for the verdict; it decides nothing itself. Every Live door awaits it BEFORE the
 // verdict and outside the coordination hold, because it runs ccd over the agent link: the decider that follows is synchronous.
 //
@@ -8,10 +8,10 @@
 // THE FAILURES KEEP THEIR WORDS (no overloaded null): a ccd too old for the census verb is `store-unmeasured`; a census that
 // could not be read, a catalogue that could not be read and a pinned flow that could not be read are each `store-unreadable` with
 // what the read said. None folds into "no gaps".
-import type { LaneArmLane } from '../../../shared/lane-arm.js';
-import { kitLaunchRoleOfLane } from '../../../shared/lane-arm.js';
-import { packageStoreOf } from '../../../shared/kit.js';
-import type { LaneArmKitRead } from '../coord/laneArm.js';
+import type { LaneArmLane, KitLaunchRole } from '../../../shared/lane-arm.js';
+import { KIT_ROLE_LANES, kitLaunchRoleOfLane } from '../../../shared/lane-arm.js';
+import { packageStoreOf, type CensusLine } from '../../../shared/kit.js';
+import { laneArmRowViewOf, type LaneArmKitRead, type LaneArmRead } from '../coord/laneArm.js';
 import type { RunCcd } from '../coord/ports.js';
 import type { CoordStore } from '../coord/store.js';
 import type { FleetState } from '../fleetstate.js';
@@ -31,15 +31,33 @@ export interface KitArmReadDeps {
 const NOT_ASKED: LaneArmKitRead = { kind: 'not-asked' };
 const read = (verdict: KitArmVerdict): LaneArmKitRead => ({ kind: 'read', verdict });
 
+/** One census read, or the verdict a census that could not be read is: the ONE reading both Live doors share (the Shadow lanes
+ *  row's, above, and the layer door's, `routes.ts`), so the two words never drift. */
+export type KitCensusRead =
+  | { readonly kind: 'read'; readonly line: CensusLine }
+  | { readonly kind: 'unread'; readonly verdict: Extract<KitArmVerdict, { kind: 'store-unmeasured' | 'store-unreadable' }> };
+
+export async function kitCensusFor(deps: Pick<KitArmReadDeps, 'runCcd' | 'fleetState'>): Promise<KitCensusRead> {
+  const census = await readHomeCensus(deps.runCcd, deps.fleetState());
+  if (census.kind === 'ccd-too-old') {
+    return { kind: 'unread', verdict: { kind: 'store-unmeasured', detail: "the fleet box's ccd has no kit-homes verb, so its package store cannot be measured" } };
+  }
+  if (census.kind === 'unreadable') return { kind: 'unread', verdict: { kind: 'store-unreadable', detail: `the census could not be read: ${census.detail}` } };
+  return { kind: 'read', line: census.line };
+}
+
+/** The Kit launch roles whose Shadow lanes row is Live, through the row's one reading (`laneArmRowViewOf`: live only on an exact
+ *  `live` while the row's gate is open; an absent or unreadable row is not Live). A layer write asks this to know which rows compose it. */
+export function liveKitRolesOf(laneArm: (lane: LaneArmLane) => LaneArmRead): KitLaunchRole[] {
+  return (Object.keys(KIT_ROLE_LANES) as KitLaunchRole[]).filter((role) => laneArmRowViewOf(KIT_ROLE_LANES[role], laneArm(KIT_ROLE_LANES[role])).live);
+}
+
 export async function kitArmReadFor(deps: KitArmReadDeps, lane: LaneArmLane, live: boolean): Promise<LaneArmKitRead> {
   const role = kitLaunchRoleOfLane(lane);
   if (!live || role === null) return NOT_ASKED;
 
-  const census = await readHomeCensus(deps.runCcd, deps.fleetState());
-  if (census.kind === 'ccd-too-old') {
-    return read({ kind: 'store-unmeasured', detail: "the fleet box's ccd has no kit-homes verb, so its package store cannot be measured" });
-  }
-  if (census.kind === 'unreadable') return read({ kind: 'store-unreadable', detail: `the census could not be read: ${census.detail}` });
+  const census = await kitCensusFor(deps);
+  if (census.kind === 'unread') return read(census.verdict);
 
   const catalogue = kitStoreRead(deps.coord.db);
   if (catalogue.kind === 'unreadable') return read({ kind: 'store-unreadable', detail: `the kit catalogue could not be read: ${catalogue.detail}` });

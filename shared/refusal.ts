@@ -640,6 +640,9 @@ export const KIT_DOOR_REFUSALS = {
   'census-changed': 409, 'already-seeded': 409, 'seed-first': 409, 'role-layers-exist': 409, 'no-homes-read': 409,
   // The census carried no package store reading (a ccd from before Kit W24), so the seed cannot tell staged from unstaged (D-9905).
   'store-unmeasured': 409,
+  // A layer write (Kit W24, D-9905, D-9907): names a package recorded at a version that is not concrete, or, with a Live Kit launch
+  // row composing the layer, adds a package the fleet box's package store does not stage (the body carries each gap).
+  'version-not-concrete': 409, 'kit-store': 409,
   // `GET /api/kit/route` (Kit W3 PR B): the store's state refuses the hand run's kit; the decider's own word rides `refusal`.
   'kit-refused': 409,
   'store-unavailable': 503, 'store-unreadable': 503, 'census-unreadable': 503, 'ccd-too-old': 503, 'fleet-unmeasured': 503,
@@ -757,7 +760,8 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   'claim-conflict': 409, 'claim-terminal': 409, 'claimant-changed': 409, 'no-record': 409, 'no-session': 409,
   'not-held': 409, 'not-waiting': 409, 'not-remote': 409, 'not-seeded': 409, 'pool-mismatch': 409, 'run-closed': 409,
   'sweep-stopped': 409, 'floor': 409, 'no-effort-rungs': 409, 'unrouteable-record': 409, 'marker-still-controls': 409, 'conflict': 409,
-  'incarnation-changed': 409, 'fable-operator-only': 409, 'lane-gated': 409, 'baseline-missing': 409, 'shadow-record-short': 409, 'kit-store': 409,
+  'incarnation-changed': 409, 'fable-operator-only': 409, 'lane-gated': 409, 'baseline-missing': 409, 'shadow-record-short': 409,
+  // `kit-store` (the lane-arm door's word as well as the layer door's) is declared once, in `KIT_DOOR_REFUSALS`.
   [SWAP_REFUSALS.sessionBusy]: 409, [SWAP_REFUSALS.statusUnknown]: 409, [SWAP_REFUSALS.hibernated]: 409,
   // 413, 415, 429
   'oversize': 413, 'too-large': 413,

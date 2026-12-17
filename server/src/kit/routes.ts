@@ -22,6 +22,11 @@
 // which no one can know before the stored row is read. No operator door consults the box token; the hand run's read is the one
 // door that does, and it asks no account gate (its caller has no session).
 //
+// THE PACKAGE STORE (Kit W24). A layer write is refused `version-not-concrete` for a package recorded at a version no staged tree
+// can match (`layerRefusalOf`), and, with a Live Kit launch row composing the layer, `kit-store` for an ADDED package the fleet box's
+// store does not stage (`layerStoreRefusalOf`; `kitArm.ts`). The census behind that is read only when the decider says the write
+// needs it (`layerStoreCheckNeededOf`), before any step-up and outside any hold; a check that cannot be made refuses.
+//
 // DECIDE IN L1, ACT HERE. The handlers read (the store, the census, the live fleet, the launch-profile lane's roles), ask the
 // deciders (`seededOf`, `roleLayersHeldOf`, `layerWidens`, `layerRefusalOf`, `layerSeedRefusalOf`, `seedOf`, `driftOf`, `decideKit`) and pass the verdict to the store's
 // writers, which are the only writers of a kit table (`kitStore.ts`). A store write that throws answers the table's
@@ -43,12 +48,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { FleetSession } from '../../../shared/api.js';
 import { FLEET_ROLES, isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
 import {
-  KIT_LAYER_SCOPES, type CensusHome, type GatewayRecordView, type KitDriftAnswer, type KitLayer, type KitLayerScope, type KitSeedAnswer,
+  KIT_LAYER_SCOPES, packageStoreOf, type CensusHome, type GatewayRecordView, type KitDriftAnswer, type KitLayer, type KitLayerScope, type KitSeedAnswer,
   type KitStoreAnswer, type LaunchCensusEntry,
 } from '../../../shared/kit.js';
 import { isWsProject } from '../../../shared/slug.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { KIT_HOMES_CAP } from '../ccdargv.js';
+import type { LaneArmLane } from '../../../shared/lane-arm.js';
+import type { LaneArmRead } from '../coord/laneArm.js';
 import type { RunCcd } from '../coord/ports.js';
 import { MAIL_TOKEN_HEADER, TOKEN_DETAIL, checkMailToken, type BoxTokenHolder } from '../coord/token.js';
 import type { FleetState } from '../fleetstate.js';
@@ -57,6 +64,8 @@ import { measuredWrapperOf, rowStanding, type RowStandingFacts } from '../sessio
 import { decideKit, layerRefusalOf, layerSeedRefusalOf, layerWidens, roleLayersHeldOf, seededOf, type KitStoreView } from './decideKit.js';
 import { driftHomesOf, driftOf, type DriftSession } from './driftOf.js';
 import { KIT_HAND_ROLE, kitHandRouteOf } from './handRoute.js';
+import { layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf } from './kitArm.js';
+import { kitCensusFor, liveKitRolesOf } from './kitArmRead.js';
 import { pinnedFlowLayersOf, sessionFlowView, type FlowLayerReads } from './flowLayerRead.js';
 import { readHomeCensus } from './homeCensus.js';
 import { readLaunchCensus } from './launchCensus.js';
@@ -97,6 +106,10 @@ export interface KitRouteDeps {
    *  beside the role and project layers. Failure contract: each read answers its own `unreadable` (`flowLayerRead.ts`), never an empty
    *  list. Absent, or answering undefined (no coordination store): no flow reading, no `flowLayers` and no row `flow`, as before. */
   readonly flowReads?: () => FlowLayerReads | undefined;
+  /** One Shadow lanes row as stored (`CoordStore.laneArmSetting`; Kit W24): which Kit launch rows are Live decides whether a layer
+   *  write is asked of the package store. Failure contract: the row's own `absent` and `unreadable` answers, which read as not Live
+   *  through `laneArmRowViewOf`, the one reading of a row. REQUIRED, so a composition that wires none does not compile. */
+  readonly laneArm: (lane: LaneArmLane) => LaneArmRead;
 }
 
 /** One sentence for each word the seed decider refuses with (the doors' `detail`). */
@@ -255,6 +268,17 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const refusal = layerRefusalOf(after, got.view);
     if (refusal !== null) return refuseRoute(reply, refusal.word, { packages: refusal.packages });
     const before = got.view.layers.find((l) => l.scope === after.scope && l.key === after.key) ?? null;
+    // Kit W24 (D-9907): a write that ADDS a name to a layer a Live Kit launch row composes is asked of the fleet box's package store,
+    // read here (ccd over the agent link, outside any hold) only when the decider says it matters. A check that cannot be made refuses.
+    const liveRoles = liveKitRolesOf(deps.laneArm);
+    if (layerStoreCheckNeededOf({ before, after, liveRoles })) {
+      const c = await kitCensusFor(deps);
+      const verdict = c.kind === 'unread' ? c.verdict : layerStoreRefusalOf({ before, after, liveRoles, store: got.view, hold: packageStoreOf(c.line) });
+      if (verdict.kind !== 'ok') {
+        const { word, detail, gaps } = layerStoreWordOf(verdict);
+        return refuseRoute(reply, word, word === 'kit-store' ? { detail, gaps } : { detail });
+      }
+    }
     const widens = layerWidens(before, after);
     const gate = widens ? deps.gate(req, reply, { cap: null, stepUp: true }) : first;
     if (!gate.pass) return reply;
