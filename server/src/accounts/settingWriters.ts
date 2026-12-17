@@ -37,7 +37,8 @@ import {
   ACCOUNT_COSTLIEST_ENTRY, ACCOUNT_ENABLED_ENTRY, costliestClassOf, decideAccountEnabledBody, decideAccountEnabledWrite, decideCostliestBody, decideCostliestWrite,
   decideRosterFactsSet, fableBillingOf, type AccountEnabledNow, type AccountWriteDecision,
 } from './rosterFactsDecide.js';
-import { routeOutcomeOf, type AccountRouteDeps, type RouteOutcome } from './routes.js';
+import { routeOutcomeOf, type RouteOutcome } from './opOutcome.js';
+import type { AccountRouteDeps } from './routes.js';
 
 // ── the acts ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
