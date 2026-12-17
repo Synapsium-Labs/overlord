@@ -7291,6 +7291,16 @@ export class CoordStore {
   noteStartScope(row: unattendedStore.StartScopeRow): boolean { return unattendedStore.noteStartScope(this.db, row); }
   startScopeOf(session: string, program: string, startKind: unattendedStore.StartScopeRow['startKind'], at: number): unattendedStore.StartScopeRow | null { return unattendedStore.startScopeOf(this.db, session, program, startKind, at); }
   newestCompactionScopeAt(session: string): number | null { return unattendedStore.newestCompactionScopeAt(this.db, session); }
+  /** The resumption record (plan A1-1): `unattendedStore.ts`'s writers and readers of `coord_unattended_resumption`. */
+  openResumption(row: unattendedStore.OpenResumption): boolean { return unattendedStore.openResumption(this.db, row); }
+  noteFirstMove(id: number, at: number): boolean { return unattendedStore.noteFirstMove(this.db, id, at); }
+  noteResumptionUnmeasured(id: number, why: string): boolean { return unattendedStore.noteResumptionUnmeasured(this.db, id, why); }
+  noteTurnEnd(row: unattendedStore.TurnEndRow): boolean { return unattendedStore.noteTurnEnd(this.db, row); }
+  turnScopeFallbackOf(session: string, program: string, at: number): unattendedStore.StartKey | null { return unattendedStore.turnScopeFallbackOf(this.db, session, program, at); }
+  resumptionOf(session: string, since: number): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionOf(this.db, session, since); }
+  openResumptionsOf(session: string): unattendedStore.ResumptionRow[] { return unattendedStore.openResumptionsOf(this.db, session); }
+  resumptionsToFill(session: string, program: string): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionsToFill(this.db, session, program); }
+  newestCompactionResumptionAt(session: string): number | null { return unattendedStore.newestCompactionResumptionAt(this.db, session); }
   /** One `queued` row per build that has none; answers the builds recorded. */
   noteClaudeBuildsSeen(seen: readonly string[], now: number): string[] { return builds.noteClaudeBuildsSeen(this.db, seen, now); }
   /** The queue tried a `queued` build: a job went out, or why none could. */

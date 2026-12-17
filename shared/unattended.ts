@@ -26,10 +26,11 @@ export type ProgressWord = (typeof PROGRESS_WORDS)[number];
 
 /** The end words that carry a qualifier, `<prefix>:<what>`, each prefix with the words it qualifies: `progress:<what>`,
  *  `held:<word>` and `not-ready:<class>` (the class Figure 1 gave the ticket). One table, so a prefix is spelled once. */
+export const NOT_READY_WORD = 'not-ready';
 export const END_QUALIFIERS = {
   progress: PROGRESS_WORDS,
   held: HELD_WORDS,
-  'not-ready': UNATTENDED_CLASSES,
+  [NOT_READY_WORD]: UNATTENDED_CLASSES,
 } as const;
 export type EndPrefix = keyof typeof END_QUALIFIERS;
 /** The prefixes, in the table's order. */
@@ -103,6 +104,31 @@ export const UNMEASURED_START_REASONS = [
   'no-current-phase', 'no-recent-pass', 'compaction-unread', STALL_WATCH_DISABLED_MARKER, 'stall-watch-unread', 'scope-unread',
 ] as const;
 export type UnmeasuredStartReason = (typeof UNMEASURED_START_REASONS)[number];
+/** The start's one extra word (ruling P4): a start whose stored scope is missing counts no move and carries this word, never a
+ *  count. Its own list, because `UNMEASURED_START_REASONS` is pinned exactly (`stall-unattended-lane-arm.test.ts`). */
+export const SCOPE_MISSING_REASONS = ['no-scope'] as const;
+const [NO_SCOPE] = SCOPE_MISSING_REASONS;
+const SCOPE_UNREAD = UNMEASURED_START_REASONS[5];
+
+/** The kinds of a row of `coord_unattended_resumption` (spec §13): a coordinator's start, and a turn end. */
+export const RESUMPTION_KINDS = ['start', 'turn-end'] as const;
+export type ResumptionKind = (typeof RESUMPTION_KINDS)[number];
+export function isResumptionKind(v: unknown): v is ResumptionKind {
+  return typeof v === 'string' && (RESUMPTION_KINDS as readonly string[]).includes(v);
+}
+
+/** What one turn end of a coordinator is (spec §13's R2, ruling P2): `counted` (a ready step stood at the turn's start and nothing
+ *  moved), `moved`, `not-ready`, and the words of a turn that cannot be judged: no `turnAt` on the line, `turnAt` after `stopAt`
+ *  (a restart line carrying an older `stopAt`), a provider failure (reported apart), no stored scope, and a scope whose ready
+ *  half was unread. `no-scope` and `scope-unread` are the start's words, taken from the lists that own them. The programme's own
+ *  unmeasured word (`UNMEASURED_REASONS`, a failed read's name, `no-current-phase`, `no-recent-pass`) is a ninth answer a caller
+ *  hands in and `turnEndCounts` returns as it stands, so it is not in this list. */
+export const TURN_END_VERDICTS = ['counted', 'moved', NOT_READY_WORD, 'no-turn-at', 'turn-inverted', 'provider-failure', NO_SCOPE, SCOPE_UNREAD] as const;
+export type TurnEndVerdict = (typeof TURN_END_VERDICTS)[number];
+
+/** How a start row reads (ruling P6, spec §13's R1): the one list of its verdicts. */
+export const RESUMPTION_VERDICTS = ['unmeasured', 'zero-count', 'resumed', 'no-move-before-next-start', 'censored', 'open'] as const;
+export type ResumptionVerdictWord = (typeof RESUMPTION_VERDICTS)[number];
 
 /** The rungs of the lane's ladder: r1 and r2 mail the coordinator, r3 tells the operator (spec §6.2). */
 export const UNATTENDED_RUNGS = [1, 2, 3] as const;

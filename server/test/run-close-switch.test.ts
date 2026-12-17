@@ -172,6 +172,7 @@ describe('the store: three states per group, default shadow', () => {
     // (its row goes with lane_arm_settings too), then 162.
     fresh.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     fresh.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
+    fresh.exec('DROP TABLE coord_unattended_resumption;'); // 189, the resumption record (its indexes go with it)
     fresh.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     fresh.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     fresh.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products

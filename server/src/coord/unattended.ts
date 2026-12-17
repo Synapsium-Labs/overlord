@@ -28,10 +28,11 @@ import {
 import { MAIL_DISABLED_MARKER } from '../../../shared/switches.js';
 import {
   COORD_SUSPENSIONS, END_PREFIXES, END_WORDS, HELD_WORDS, PROGRESS_WORDS, STEP_SUSPENSIONS, SUSPENSIONS, UNATTENDED_CLASSES,
-  UNATTENDED_MAIL_PREFIX, UNMEASURED_REASONS, endWordOf,
+  UNATTENDED_MAIL_PREFIX, UNMEASURED_REASONS, UNMEASURED_START_REASONS, RESUMPTION_VERDICTS, TURN_END_VERDICTS, endWordOf,
   type CoordSuspension, type EndPrefix, type HeldWord, type ProgressWord, type StepSuspension, type Suspension, type UnattendedClass,
   type UnattendedEnd, type UnattendedRung,
 } from '../../../shared/unattended.js';
+import type { MoveScope, StartKind } from './moveScope.js';
 import { turnSays, turnWordOf } from '../sessionReading.js';
 import { isAutoTicketKey } from './planPolicy.js';
 import { CARD_TEXT_PREFACE, UNTRUSTED_CAP_BYTES, untrustedBlock } from './untrusted.js';
@@ -654,4 +655,119 @@ export function unattendedDigestBody(d: DigestMail): string {
     ...(titles.length === 0 ? [] : ['', 'The tickets\' titles, as the plan holds them:', '',
       untrustedBlock(titles.join('\n'), UNTRUSTED_CAP_BYTES, 'in the plan', CARD_TEXT_PREFACE)]),
   ].join('\n');
+}
+
+// ── the resumption measure (spec §13, plan A1-1): three pure rules ─────────────────────────────────────────────────────────
+
+const [NO_CURRENT_PHASE, NO_RECENT_PASS] = UNMEASURED_START_REASONS;
+const [COUNTED, MOVED, TURN_NOT_READY, NO_TURN_AT, TURN_INVERTED, PROVIDER_FAILURE, NO_SCOPE, SCOPE_UNREAD] = TURN_END_VERDICTS;
+const [V_UNMEASURED, V_ZERO_COUNT, V_RESUMED, V_NO_MOVE, V_CENSORED, V_OPEN] = RESUMPTION_VERDICTS;
+/** The programme row's `lastReading` of a pass that read the programme unmeasured (`unattendedStore.ts#UnattendedReading`). */
+const UNMEASURED_READING = 'unmeasured';
+
+/** R1's censor: a start with no next start and no move this long after it is reported censored with its age, never as a pass
+ *  and never as resumed (spec §13). Its own constant: it is not `UNATTENDED_GAP_END_MS`, which ends an episode. */
+export const RESUMPTION_CENSOR_MS = 24 * 60 * 60_000;
+
+/** The programme row's three facts the start's word reads (`unattendedStore.ts#UnattendedProgrammeRow`, by shape: L1 imports no store). */
+export interface ProgrammeReadingFacts {
+  readonly lastReading: string | null; readonly lastUnmeasuredWhy: string | null; readonly lastJudgedAt: number | null;
+}
+/** The word a start carries when it cannot be measured, from the programme's stored row, or null (measured). The programme row's
+ *  own word when its last reading was unmeasured (§3.9: `in-place-run`, `no-judged-input`, `no-plan-store`, a failed read's name,
+ *  each reaching the row by word and never as a count of 0), `no-current-phase` for that reading, and `no-recent-pass` when there
+ *  is no row, no judged time, or the programme was not judged within `gapMs` (the stall pass's `STALL_CLOCK_GAP_MS`, handed over
+ *  as an argument: this file holds no clock constant of the stall pass). An unmeasured reading with no stored word falls through
+ *  to the staleness test, which is the only other thing the row can say. */
+export function resumptionUnmeasured(row: ProgrammeReadingFacts | null, gapMs: number, now: number): string | null {
+  if (row === null) return NO_RECENT_PASS;
+  if (row.lastReading === UNMEASURED_READING && row.lastUnmeasuredWhy !== null) return row.lastUnmeasuredWhy;
+  if (row.lastReading === NO_CURRENT_PHASE) return NO_CURRENT_PHASE;
+  if (row.lastJudgedAt === null || now - row.lastJudgedAt > gapMs) return NO_RECENT_PASS;
+  return null;
+}
+
+/** The shape `moveScope.ts#startKeyOf` answers; every key here comes from it, none is built by hand. */
+export interface StartKey { readonly startKind: StartKind; readonly at: number }
+
+/** One turn end as the lane read it off the coordinator's marker (spec §13's R2; ruling P2). `key` is `startKeyOf({ by: 'turn',
+ *  turnAt })`'s answer, or null when the line has no `turnAt` (an older hook's); `stopAt` is the ending line's; `providerFailure`
+ *  is true for a `failed` line whose error is a provider token (`stopFailure.ts#isProviderFailure`); `programmeWord` is the
+ *  programme's unmeasured word (`resumptionUnmeasured`), or null. */
+export interface TurnEndFacts {
+  readonly session: string; readonly program: string; readonly key: StartKey | null; readonly stopAt: number;
+  readonly providerFailure: boolean; readonly programmeWord: string | null;
+}
+/** The four readers `turnEndCounts` asks, injected by the lane and typed by shape, so this file imports no store. */
+export interface TurnEndReaders {
+  stepWordsAt(programs: readonly string[], at: number): readonly { readonly program: string; readonly ticketId: number; readonly stepWord: StepSuspension | null }[];
+  firstMoveSince(q: { session: string; program: string; from: number; until: number | null; scope: MoveScope }): { readonly at: number } | null;
+  startScopeOf(session: string, program: string, startKind: StartKind, at: number): { readonly scope: MoveScope; readonly readyRead: string | null } | null;
+  turnScopeFallbackOf(session: string, program: string, at: number): StartKey | null;
+}
+
+/** R2's rule (spec §13, ruling P2): one word for one turn end, a `TURN_END_VERDICTS` word or, when the caller hands one, the
+ *  programme's own unmeasured word, returned as it stands. Counted when a step of the turn's scope stood ready at the turn's
+ *  start (`openUnsuspendedCountOf` over `stepWordsAt([program], turnAt)` restricted to the scope's tickets), the scope's ready half
+ *  was read, the programme read no unmeasured word, and `firstMoveSince({ from: turnAt, until: stopAt, scope })` found no move.
+ *  The scope is the turn's own row, or, only when none stands (no pass read the `working` line), the fallback's: the newest `turn`
+ *  or mint row STRICTLY before the `turnAt`, so the turn's own row is never the fallback and a renewal's scope beats the turn
+ *  before it. A compaction row is never the fallback (the spec's choice: a compaction opens no turn, and its scope is the
+ *  start-side half of R1, so a turn after a manual compaction is judged on the older scope, an approximation named in §13). R2 is
+ *  an estimate on an approximate scope: turns are lost, never invented. */
+export function turnEndCounts(turn: TurnEndFacts, readers: TurnEndReaders): string {
+  const key = turn.key;
+  if (key === null) return NO_TURN_AT;
+  if (key.at > turn.stopAt) return TURN_INVERTED;
+  if (turn.providerFailure) return PROVIDER_FAILURE;
+  let stored = readers.startScopeOf(turn.session, turn.program, key.startKind, key.at);
+  if (stored === null) {
+    const fallback = readers.turnScopeFallbackOf(turn.session, turn.program, key.at);
+    stored = fallback === null ? null : readers.startScopeOf(turn.session, turn.program, fallback.startKind, fallback.at);
+  }
+  if (stored === null) return NO_SCOPE;
+  if (stored.readyRead !== null) return SCOPE_UNREAD;
+  if (turn.programmeWord !== null) return turn.programmeWord;
+  const tickets = new Set(stored.scope.tickets);
+  const ready = openUnsuspendedCountOf(readers.stepWordsAt([turn.program], key.at).filter((r) => tickets.has(r.ticketId)));
+  if (ready < 1) return TURN_NOT_READY;
+  return readers.firstMoveSince({ session: turn.session, program: turn.program, from: key.at, until: turn.stopAt, scope: stored.scope }) === null ? COUNTED : MOVED;
+}
+
+/** What a `turnEndCounts` word writes as a turn-end row (`unattendedStore.ts#noteTurnEnd`), or null for a word that writes none:
+ *  a line with no `turnAt` and a line whose `turnAt` is after its `stopAt` have no turn to key a row on. `counted` is true for
+ *  `counted` alone; `unmeasuredWhy` is the word where the turn could not be judged (no scope, an unread scope, a provider failure,
+ *  the programme's word), null for `moved` and `not-ready`, which are judgements. */
+export function turnEndRowOf(word: string): { readonly counted: boolean; readonly unmeasuredWhy: string | null } | null {
+  if (word === NO_TURN_AT || word === TURN_INVERTED) return null;
+  if (word === COUNTED) return { counted: true, unmeasuredWhy: null };
+  if (word === MOVED || word === TURN_NOT_READY) return { counted: false, unmeasuredWhy: null };
+  return { counted: false, unmeasuredWhy: word };
+}
+
+/** A start row's reading (spec §13's R1, ruling P6). */
+export type ResumptionVerdict =
+  | { readonly kind: typeof V_UNMEASURED; readonly why: string }
+  | { readonly kind: typeof V_ZERO_COUNT }
+  | { readonly kind: typeof V_RESUMED; readonly afterMs: number }
+  | { readonly kind: typeof V_NO_MOVE }
+  | { readonly kind: typeof V_CENSORED; readonly ageMs: number }
+  | { readonly kind: typeof V_OPEN };
+
+/** The facts of a start row the reading needs (`unattendedStore.ts#ResumptionRow`, by shape). */
+export interface ResumptionFacts {
+  readonly at: number; readonly untilAt: number | null; readonly readyCount: number | null;
+  readonly firstMoveAt: number | null; readonly unmeasuredWhy: string | null;
+}
+/** The one reading of a start row: `unmeasured` with the row's word first; `zero-count` for a count of 0; `resumed` with the time
+ *  to the first move; `no-move-before-next-start` when the next start is known and no move came (a failure, counted, never
+ *  dropped); `censored` with its age at `RESUMPTION_CENSOR_MS` with no next start and no move; else `open`. A bound-only row
+ *  (no count) always carries a word, so a row with neither is a store defect and throws: the reader's caller counts it. */
+export function resumptionVerdictOf(row: ResumptionFacts, now: number): ResumptionVerdict {
+  if (row.unmeasuredWhy !== null) return { kind: V_UNMEASURED, why: row.unmeasuredWhy };
+  if (row.readyCount === null) throw new Error(`coord_unattended_resumption: a start row at ${row.at} has no count and no word`);
+  if (row.readyCount === 0) return { kind: V_ZERO_COUNT };
+  if (row.firstMoveAt !== null) return { kind: V_RESUMED, afterMs: row.firstMoveAt - row.at };
+  if (row.untilAt !== null) return { kind: V_NO_MOVE };
+  return now - row.at >= RESUMPTION_CENSOR_MS ? { kind: V_CENSORED, ageMs: now - row.at } : { kind: V_OPEN };
 }
