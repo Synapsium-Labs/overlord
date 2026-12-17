@@ -73,7 +73,8 @@ its Linear team). CLAUDE.md's account-pools paragraph.
    byte-identical to main's; a sibling that is absent, unreadable, torn, stale, malformed, of another epoch than
    `product-pools`, or silent about the project, is membership UNMEASURED, which keeps today's P2 answer (the project's pool)
    with one note per session. **Q (accepted):** after an install, a live session whose project does not hold its repository
-   is moved by the normal gated auto-pool swap to its repository's pool, as it was placed before P2; no hold is built. The
+   is moved by the normal gated auto-pool swap to its repository's pool, as it was placed before P2 (as built: see the
+   steady state below); no hold is built. The
    seven conditions are Task 3's tests.
 
 Also ruled: characterize first in Tasks 2 and 3 too (green-before pins of today's `--product` argv and today's
@@ -87,7 +88,7 @@ measured growth.
 | newer server, older ccd | the server withholds `--product` for a repository the project does not hold; an older ccd places as P2 does |
 | older server (P2 or later), newer ccd | P2's epoch already carries `repositories`, so the newer writer writes `$REG/product-repos` and the reader tests membership |
 | server before P2 | no `products` key: neither file is written, every session placed by its repository, as before |
-| newer files, older ccd (a rollback) | the older reader never reads `$REG/product-repos`, and `$REG/product-pools` is byte for byte what it reads today, so the files themselves change nothing; but after Ruling 4 Q's steady state, the older reader reads the project's source tag directly, so a session with a `.product` whose project the membership file said does not hold its repository is placed by its project's pool again, under Review Focus 5's qualifier (while `product-pools` is whole, in its lease and names the project with a source repository); the existing tick may then move it (see the steady state below), and a roll-forward changes its pool once more; other sessions are placed alike by both builds (accepted, calls 6165, 6173 and 6185) |
+| newer files, older ccd (a rollback) | the older reader never reads `$REG/product-repos`, and `$REG/product-pools` is byte for byte what it reads today, so the files themselves change nothing; but after Ruling 4 Q's steady state, the older reader reads the project's source tag directly, so a session with a `.product` whose project the membership file said does not hold its repository is placed by its project's pool again, under Review Focus 5's qualifier (while `product-pools` is whole, in its lease and names the project with a source repository); the existing tick may then move it, an `auto-home` return included (see the steady state below), and a roll-forward changes its pool once more; other sessions, except D-9890's row, are placed alike by both builds (accepted, calls 6165, 6173 and 6185) |
 | older files, newer ccd (an upgrade before the first pull) | `product-pools` present, sibling absent: membership unmeasured, today's P2 answer (the project's pool), one note per session; the first pull writes the sibling |
 | a box with no `ccd-pool-sync` timer (role `both` or `server`), or a fleet box before its first pull | no `product-pools`: every project session places by its repository, as P2 does today ("has no products projection"); the sibling is never asked |
 
@@ -324,8 +325,9 @@ records these moves.
   gives `_product_pool_source` an empty repository. `_product_repos_member` then answers not-member for a membership file
   that names the project, because no `repo <id> <repository>` pair can match an empty repository. `_session_pool_side`
   falls to `_project_pool_state` of the empty name, which reads `untagged`, not unmeasured. Before this wave such a row
-  got its project's pool, so this one case loosens where tagging should only tighten. An unreadable `.project` does not
-  reach it: `_session_pool_side` answers `unreadable` first. It is reached only through a failed or purged `.project`
-  write or a hand-made row, because `cmd_ws_add` writes `.project` before `.product`. The fix (an empty repository read
+  got its project's pool, so this one case loosens where tagging should only tighten. No placement decision sees an
+  unreadable `.project` with an empty repository: each placement caller guards the `.project` read itself before it asks
+  `_session_pool_side`. It is reached only through a failed or purged `.project` write or a hand-made row: `cmd_ws_add`
+  writes `.project` before `.product` and does not check that write. The fix (an empty repository read
   as unmeasured in `_product_pool_source`, or the project arm skipped for an empty project) is a ccd change, and
   `ccd/lib/pool-set.sh` is at its growth waiver, so it is a follow-up wave.
