@@ -821,10 +821,11 @@ describe('the generations pass writes the resumption start rows (A1-1, task T5)'
     });
 
     it('pass-driven: two programmes bound to one coordinator write two rows, neither colliding with the other on its key', async () => {
-      // RAW SQL: `prog-b` (its planned run claimed by the coordinator already) is bound to the same coordinator, as a hand-edited or
-      // older binding can leave it: `startOwnedInTx` refuses a second programme, `activeBoundProgrammesOf` reads the column.
+      // RAW SQL: `prog-b` (its planned run claimed by the coordinator already) is bound to the same session name under an earlier
+      // incarnation's uuid, which the one-per-coordinator index allows (`startOwnedInTx` refuses a second programme for one uuid):
+      // `activeBoundProgrammesOf` filtered by the session name reads both.
       const r = await rig({ setup: (w) => {
-        w.coord.db.prepare('UPDATE programs SET coordinator = ?, coordinatorUuid = ? WHERE slug = ?').run(COORD, COORD_UUID, PB);
+        w.coord.db.prepare('UPDATE programs SET coordinator = ?, coordinatorUuid = ? WHERE slug = ?').run(COORD, 'b'.repeat(36), PB);
       } });
       const g = r.gen();
       expect(rows(r.s).map((x) => [x.program, x.startKind, x.at])).toEqual([[PROG, 'unmeasured', g.startReportedAt], [PB, 'unmeasured', g.startReportedAt]]);

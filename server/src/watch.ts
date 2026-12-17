@@ -6589,7 +6589,10 @@ export class FleetWatcher {
         { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), pause: names.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear' }, program, now);
       const pass = generationsPass({ coord, clock: this.deps.time.clock, entropy: this.deps.time.entropy, proc: this.generationsProc,
         log: (line) => console.warn(line), retried: this.generationsRetried, emptyTries: this.generationsEmptyTries,
-        renewalRefusals: this.generationsRenewalRefusals, readyListOf, latch: w1.latch,
+        renewalRefusals: this.generationsRenewalRefusals, readyListOf, gapMs: STALL_CLOCK_GAP_MS,
+        // A1-1: the resumption rows' gate; no listing reads `unread`, a marker or a level of Off chosen in Settings reads `disabled`.
+        stallDisabled: names === undefined ? 'unread' : this.stallResolveNow(coord, names, names.includes(MAIL_DISABLED_MARKER)).arming.disabled ? 'disabled' : 'enabled',
+        latch: w1.latch,
         holdsSettled: this.generationsHoldsSettled }, {
         registry: records.map((r) => ({ id: r.id, uuid: r.unmeasured.includes('uuid') ? null : r.uuid,
           lane: r.unmeasured.includes('wrapper') ? null : r.wrapper, child: r.child,

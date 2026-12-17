@@ -659,7 +659,7 @@ export function unattendedDigestBody(d: DigestMail): string {
 
 // ── the resumption measure (spec §13, plan A1-1): three pure rules ─────────────────────────────────────────────────────────
 
-const [NO_CURRENT_PHASE, NO_RECENT_PASS] = UNMEASURED_START_REASONS;
+const [NO_CURRENT_PHASE, NO_RECENT_PASS, COMPACTION_UNREAD_WORD, START_DISABLED, START_UNREAD] = UNMEASURED_START_REASONS;
 const [COUNTED, MOVED, TURN_NOT_READY, NO_TURN_AT, TURN_INVERTED, PROVIDER_FAILURE, NO_SCOPE, SCOPE_UNREAD] = TURN_END_VERDICTS;
 const [V_UNMEASURED, V_ZERO_COUNT, V_RESUMED, V_NO_MOVE, V_CENSORED, V_OPEN] = RESUMPTION_VERDICTS;
 /** The programme row's `lastReading` of a pass that read the programme unmeasured (`unattendedStore.ts#UnattendedReading`). */
@@ -685,6 +685,38 @@ export function resumptionUnmeasured(row: ProgrammeReadingFacts | null, gapMs: n
   if (row.lastReading === NO_CURRENT_PHASE) return NO_CURRENT_PHASE;
   if (row.lastJudgedAt === null || now - row.lastJudgedAt > gapMs) return NO_RECENT_PASS;
   return null;
+}
+
+/** The word a start's row takes when the journal that could hide a bounding end was read unmeasured (an unreadable file, or a line
+ *  whose time cannot be read): `compaction-unread`, taken from L0's list, handed to the generations pass to write by the row's
+ *  compare-and-set. */
+export const COMPACTION_UNREAD = COMPACTION_UNREAD_WORD;
+/** Is a session's compaction journal one that may hide an end bounding an open start? Its read is `unreadable`, or it read `lines`
+ *  with a line skipped (`compactions.ts#readCompactionsMeasured` counts a line whose time or shape it cannot read in `skipped`,
+ *  never as an end). By shape: this file imports nothing from the continuity context. The conservative side: a word on a row only
+ *  keeps it out of R1's sample. */
+export const compactionJournalUnread = (read: { readonly kind: string; readonly skipped?: number }): boolean =>
+  read.kind === 'unreadable' || (read.kind === 'lines' && (read.skipped ?? 0) > 0);
+
+/** What the stall watch's gate says to the generations pass (spec §13, review rounds 3 and 4; `watch.ts#sweepGenerations` binds it
+ *  from the one stall settings resolver): `disabled`, `enabled`, `unread` (no registry listing this pass), or absent (a caller that
+ *  binds none), which reads as unread, never as enabled. */
+export type StartGate = 'disabled' | 'enabled' | 'unread' | undefined;
+/** The two facts a start's row reads once the gate is open: the programme's own unmeasured word (`resumptionUnmeasured`), and the
+ *  scope M2 stored for this start (null: none stands). */
+export interface StartRowFacts { readonly programmeWord: string | null; readonly scope: { readonly readyRead: string | null } | null }
+/** What a coordinator's start writes for one bound programme (ruling P4, review rounds 3 and 4): `counted` says whether the row takes
+ *  a count, and `word` is its unmeasured word or null. A gate that is not open writes a BOUND-ONLY row (no count, the gate's word:
+ *  `stall-watch-disabled`, or `stall-watch-unread` for an unread or absent gate), so a row recorded later still finds its bound and
+ *  no count is taken from episode rows the lane stopped keeping; `facts` is not asked then. With the gate open the word is the FIRST
+ *  of: the programme's word, `no-scope` when no scope is stored, `scope-unread` when the stored scope's ready half read unmeasured. */
+export function startRowOf(gate: StartGate, facts: () => StartRowFacts): { readonly counted: boolean; readonly word: string | null } {
+  if (gate === 'disabled') return { counted: false, word: START_DISABLED };
+  if (gate !== 'enabled') return { counted: false, word: START_UNREAD };
+  const f = facts();
+  if (f.programmeWord !== null) return { counted: true, word: f.programmeWord };
+  if (f.scope === null) return { counted: true, word: NO_SCOPE };
+  return { counted: true, word: f.scope.readyRead === null ? null : SCOPE_UNREAD };
 }
 
 /** The shape `moveScope.ts#startKeyOf` answers; every key here comes from it, none is built by hand. */

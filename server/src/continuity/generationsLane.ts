@@ -120,7 +120,7 @@ import {
   renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
-import { openUnsuspendedCountOf, type ReadyList } from '../coord/unattended.js';
+import { COMPACTION_UNREAD, compactionJournalUnread, openUnsuspendedCountOf, resumptionUnmeasured, startRowOf, type ReadyList } from '../coord/unattended.js';
 import { moveScopeOf, startKeyOf, type StartSource } from '../coord/moveScope.js';
 import { currentFor } from '../coord/questions.js';
 import { idleNudgeDisabled, idleNudgeRowHold, type CompactionTail } from '../idlenudge.js';
@@ -156,7 +156,9 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   // Review 6023 F4: the wake's queued hold asks the store whether any delivery is queued; the state test is in its query
   | 'hasQueuedMailFor'
   // Own lists W3: the hold's expected surface reads the Overlord's own lists through `overlordExpectedSurface`
-  | 'claudeBuildOwnLists'>;
+  | 'claudeBuildOwnLists'
+  // Plan A1-1: the start rows of the resumption measure (`resumptionRowsOf`), their programme's word and the compaction cursor
+  | 'openResumption' | 'noteResumptionUnmeasured' | 'unattendedProgrammeOf' | 'openResumptionsOf' | 'newestCompactionResumptionAt'>;
 
 /** What the registry says of one row at the pass: its current conversation (null: unreadable), its account and its child
  *  mark. */
@@ -250,6 +252,13 @@ export interface GenerationsDeps {
    *  store; the watcher binds `unattendedWiring.ts#readyListFor`. Every store reader is called through `coord`, never
    *  through this. Absent: no wake is owed, and a scope row stores the episode half with `readyRead: 'no-ready-list'`. */
   readonly readyListOf?: (session: string, program: string, now: number) => ReadyList;
+  /** Plan A1-1: the stall watch's gate for the resumption start rows (`unattended.ts#startRowOf`), as `watch.ts#sweepGenerations`
+   *  binds it from the one stall settings resolver: `disabled` writes bound-only rows, `unread` (no registry listing this pass) too,
+   *  with its own word. Absent reads as unread, never as enabled. */
+  readonly stallDisabled?: 'disabled' | 'enabled' | 'unread';
+  /** Plan A1-1: the stall pass's clock gap (`STALL_CLOCK_GAP_MS`), handed over for `resumptionUnmeasured`'s `no-recent-pass`; absent
+   *  reads 0, so no programme row counts as judged recently. */
+  readonly gapMs?: number;
 }
 
 /** The empty-try memo: by generation id, then by round kind, the `emptyTryKey` of the newest try that had no question. */
@@ -837,6 +846,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // its stay in `active` or its newest manual compaction may owe (spec §10.4 and §11.4).
     if (g.role === 'coordinator') {
       compactionScopesOf(deps, g, r, now);
+      compactionResumptionsOf(deps, g, r, now);
       if (live && effectiveGeneration(g, live).state === 'active') {
         try {
           const wake = wakeActsOf(deps, g, r, input.names, now);
@@ -904,10 +914,40 @@ export function startScopesOf(deps: ScopeDeps, session: string, start: StartSour
 
 /** A mint's scope rows, keyed after the mint's transaction from the outcome stored on the generation it replaced (call 5273's
  *  rule: never `MintInput.outcome`, and a first mint, which replaced none, reads `unmeasured`). */
-function mintScopesOf(deps: ScopeDeps, identity: string, session: string, genId: number, startReportedAt: number, now: number): void {
+function mintScopesOf(deps: ScopeDeps & ResumptionDeps, identity: string, session: string, genId: number, startReportedAt: number, now: number): void {
   const before = deps.coord.outcomeBefore(identity, genId);
   if (!before.ok) { deps.log(`ccrc-server: generations: ${session}'s start scope was not stored: ${before.detail}`); return; }
-  startScopesOf(deps, session, { by: 'mint', outcome: before.outcome, startReportedAt }, now, now);
+  const start: StartSource = { by: 'mint', outcome: before.outcome, startReportedAt };
+  startScopesOf(deps, session, start, now, now);
+  // The resumption rows (plan A1-1): the SAME source, so the pair is the scope row's; the count is the history at the start's own time.
+  resumptionRowsOf(deps, session, start, startReportedAt, now);
+}
+
+type ResumptionDeps = Pick<GenerationsDeps, 'coord' | 'log' | 'stallDisabled' | 'gapMs'>;
+
+/** The resumption record's start rows (spec §13, plan A1-1): for each programme `activeBoundProgrammesOf` binds to `session` (never
+ *  the open-run claims, never `coordinatorProgrammes`), one row keyed by `startKeyOf`, the pair M2's scope row carries. What the row
+ *  says is decided in L1 (`startRowOf`: the gate first, then the programme's word, `no-scope`, `scope-unread`); this reads and
+ *  writes. A counted row's `readyCount` is `openUnsuspendedCountOf` over `stepWordsAt([program], countAt)`, the step-side history at
+ *  the start's own time (`countAt`), so a coordinator-side word never lowers it and a dispatch after the start does not either; a
+ *  bound-only row takes no count. Idempotent on the key. A write that throws is logged, never thrown, and the next programme goes on. */
+export function resumptionRowsOf(deps: ResumptionDeps, session: string, start: StartSource, countAt: number, now: number): void {
+  const { coord } = deps;
+  const key = startKeyOf(start);
+  const said = (b: string, e: unknown): void => deps.log(`ccrc-server: generations: ${session}'s resumption row for ${b} (${key.startKind} at ${key.at}) was not stored: ${errText(e)}`);
+  let bound: ReturnType<ResumptionDeps['coord']['activeBoundProgrammesOf']>;
+  try { bound = coord.activeBoundProgrammesOf(); } catch (e) { said('its programmes', e); return; }
+  for (const b of bound) {
+    if (b.coordinator !== session) continue;
+    try {
+      const row = startRowOf(deps.stallDisabled, () => ({
+        programmeWord: resumptionUnmeasured(coord.unattendedProgrammeOf(b.program), deps.gapMs ?? 0, now),
+        scope: coord.startScopeOf(session, b.program, key.startKind, key.at),
+      }));
+      const readyCount = row.counted ? openUnsuspendedCountOf(coord.stepWordsAt([b.program], countAt)) : null;
+      coord.openResumption({ session, program: b.program, key, readyCount, unmeasuredWhy: row.word });
+    } catch (e) { said(b.program, e); }
+  }
 }
 
 /** The ends in a generation's journal: `post` lines of the main thread, oldest first. */
@@ -921,6 +961,22 @@ const compactionEndsOf = (r: GenReadings | undefined): readonly { at: number; tr
 function compactionScopesOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined, now: number): void {
   const cursor = deps.coord.newestCompactionScopeAt(g.sessionId) ?? g.startReportedAt;
   for (const l of compactionEndsOf(r)) if (l.at > cursor) startScopesOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
+}
+
+/** The compaction ends' resumption rows (plan A1-1, ruling P3): the rows keep their OWN cursor, the newest compaction row of the
+ *  session in `coord_unattended_resumption` (or with none the generation's start), never M2's scope cursor, so a line recorded
+ *  there writes nothing here and a line whose write failed is tried again next pass (idempotent on its key). It runs after
+ *  `compactionScopesOf`, so each row finds the scope row of its own key; the count is the history at the line's time. Then, a journal
+ *  that read unmeasured (`compactionJournalUnread`) may hide an end that bounds a start: each open start row of the session takes the
+ *  word `compaction-unread` by its compare-and-set, which a row that already carries a word refuses. */
+function compactionResumptionsOf(deps: ResumptionDeps, g: GenRow, r: GenReadings | undefined, now: number): void {
+  const { coord } = deps;
+  const cursor = coord.newestCompactionResumptionAt(g.sessionId) ?? g.startReportedAt;
+  for (const l of compactionEndsOf(r)) if (l.at > cursor) resumptionRowsOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
+  if (r === undefined || !compactionJournalUnread(r.compactions)) return;
+  try { for (const row of coord.openResumptionsOf(g.sessionId)) coord.noteResumptionUnmeasured(row.id, COMPACTION_UNREAD); } catch (e) {
+    deps.log(`ccrc-server: generations: ${g.sessionId}'s open start rows were not marked ${COMPACTION_UNREAD}: ${errText(e)}`);
+  }
 }
 
 /** `wakeFactsOf`: the facts `wakeOwed` decides one trigger on, read through `coord` and the one ready-list field. It reads no
