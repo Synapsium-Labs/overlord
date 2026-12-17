@@ -145,15 +145,14 @@ here, so no tracked file names a number above the ledger's high-water.
 | Default census: binding-element arm (must close) | the `{ value }` binding arm off | killed: CONTROL (6018) red |
 | Default census: bracket arm (must close) | the `['value']` arm off | killed: CONTROL (6018) red |
 | Default census: bound name (must close) | `isDefault` drops names bound to a default | killed: CONTROL (S2) and CONTROL (6018) red |
-
 | C5 writers' moved check (review of `72d80036c7`) | stall watch and run close write without the guard asked after their listing | killed: the race cases answer `applied`, not `moved` |
-| C5 writers' compare-and-set | a conflict retried instead of answered | killed: the conflict case writes |
+| C5 writers' compare-and-set | a conflict retried instead of answered | killed: "a compare-and-set conflict answers moved at once and is never retried". Nothing is written under the mutant, because the mock always answers conflict. The case goes red on its `toHaveBeenCalledTimes(1)`, and on the expected `moved`: the retry throws, and `safeWrite` turns that into `unmeasured` (review 6231 F2.3) |
 | Run close's held refusals | narrowed to `unmeasured` | killed: the owner's word is asserted |
 | Update intent's check (review of `610d4bbbef`) | the node-list read left to reject | killed: the check rejects instead of `nodes-unreadable` |
 | Update intent's precondition | `setIntent` without the synchronous precondition | killed: the race answers `applied`, not `moved` |
 | Renewal and backstop store failures, an unknown stored channel | each mapped to a default | killed: each case asserts `unmeasured` |
 | Collect writer, `write-failed` (review of `cd3962cb0d`) | the mapping to `unmeasured` off | killed: answers `refused write-failed` |
-| Collect writer, the `marker` arm | the arm writes instead of refusing | killed |
+| Collect writer, the `marker` arm | the arm writes instead of refusing | killed: 2 of 30 red in `settings-automation-writers-launch`, "`off` while the legacy marker still controls … is refused marker-still-controls" and "the marker arm is the verdict's own: the store is never asked …" (measured in fix round 1) |
 | Collect writer's race | the row read before the listing, as the extracted code did | killed: answers `applied`, not `moved` |
 | Scope sweep's race | the guard always passes | killed: the verb runs and answers `applied` |
 | Scope sweep's one listing | a second listing put back | killed: three listings counted, not two |
@@ -161,6 +160,17 @@ here, so no tracked file names a number above the ledger's high-water.
 | Readers: the channel | a present row's null channel reads `null` | killed: same run |
 | Readers: every key of the wave has one | two readers back to "no reader" | killed: 7 of 45 red (readers and planner) |
 | The composition root registers S3's writers (`settings-writers-census.test.ts`) | `registerSettingWriters(settingWriters, coordRoutes.settingWriters)` removed from `buildServer` | killed: 1 of 10 red |
+| Workers cap: the hold (measured by review 6231) | `deps.serial` replaced by a pass-through | killed: 4 red (`coord-caps-route`'s third-actor case and its lock scan, `dispatch-mutex-gate`'s call-site census, the writer's hold case) |
+| Workers cap: the cap in force (review 6231) | read outside the hold, and used by the guard and the feed row | killed: 2 red ("holds the merge base under the lock …" and the writer's hold case) |
+| Workers cap: the merge base (review 6231) | `current` read outside the hold | survived, and equivalent while the cap has one dial: `current` only supplies the fields a change does not touch. It would matter if a second dial came back |
+| Update intent's decision (fix round 1, F1) | `decideUpdateIntentWrite`'s moved arm dropped | killed: 2 of 33 red in `settings-automation-writers-continuity` (the decision table and the writer's moved case) |
+| Update intent's decision (F1) | its `unchanged` arm dropped, so the live value again is written | killed: 2 of 33 red (the same two cases) |
+| Update intent's act (F1) | the second `updateIntentMoved`, before `setIntent`, never asked | killed: 1 of 33 red ("an auto the door wrote while the inventory sweep ran is moved") |
+| Update intent's stamp (F4) | the clock read before the inventory await | killed: 1 of 33 red ("the act stamps the write after the inventory sweep, never before it") |
+| Delegation adopt's guard (F3) | the guard never asked on the act's listing | killed: 2 of 38 red in `settings-automation-writers-coord` (the new race case, and the applied case's later `moved`) |
+| Delegation adopt's one listing (F3) | the writer lists once more before the act | killed: 1 of 38 red ("lists the registry once before the verb and once after it") |
+| The act deps' one builder (F8) | `routes.ts` binds `serial` to a pass-through | killed: 1 of 12 red in `dispatch-mutex-gate`. A second builder under another name shows in the new CONTROL case |
+| Pane scope stop's reader (F10) | the owner's mapping fed the opposite marker | killed: 2 of 17 red in `settings-automation-readers` |
 
 ## The held paths
 
