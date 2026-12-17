@@ -13075,7 +13075,7 @@ _check_kit-store() {
   m="$(_plat_mode "$d")"
   [ "$m" = 700 ] || { _dr_warn kit-store "the kit package store ~/.ccrc/kit has mode $m, not 700" "chmod 700 ~/.ccrc/kit"; return 2; }
   n=0; for v in "$d"/*/*/; do [ -d "${v%/}" ] && [ ! -L "${v%/}" ] && n=$((n + 1)); done   # a glob skips dot entries; no tool a contained PATH may lack
-  _dr_pass kit-store "~/.ccrc/kit holds $n package versions"
+  _dr_pass kit-store "the kit package store ~/.ccrc/kit holds $n package version(s)"
 }
 _fix_kit-store() {
   _kit_store_create || { echo "FIX kit-store: refused — ~/.ccrc/kit could not be made a directory of mode 0700"; return 1; }

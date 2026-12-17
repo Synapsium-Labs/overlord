@@ -157,7 +157,6 @@ From the per-task reviews, one line each. None blocks a merge.
 - The stale sweep reads an EPERM from `kill -0` as a dead pid, and runs only after the roster is read.
 - The crafted-record table has no row for a leading-dot name or a mid-string `..` version; one test pid comes from a
   finished `true`.
-- Doctor's PASS line reads "1 package versions".
 - An all-numeric version of 7 to 40 digits reads as concrete, and duplicate catalogue names are not refused.
 - A package whose versions are all outside the grammar is left out of the store listing (it was `versions: []` once).
 - The `store-unreadable` console word covers two causes on the seed doors; the door's detail tells them apart.

@@ -511,7 +511,7 @@ describe('doctor kit-store (Kit W24, Task 4)', () => {
     plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
     const c = doctor(r, '_check_kit-store >/dev/null; _fix_kit-store; _check_kit-store');
     expect(c.lines.some((l) => /^FIX kit-store: /.test(l)), c.lines.join('\n')).toBe(true);
-    expect(c.lines.at(-1)).toBe('PASS kit-store: ~/.ccrc/kit holds 1 package versions');
+    expect(c.lines.at(-1)).toBe('PASS kit-store: the kit package store ~/.ccrc/kit holds 1 package version(s)');
     expect(c.code).toBe(0);
     expect(mode(r.store)).toBe(0o700);
     expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'))).toBe(true);
@@ -522,7 +522,7 @@ describe('doctor kit-store (Kit W24, Task 4)', () => {
     fs.rmSync(path.join(r.home, '.ccrc', 'accounts.sh'));
     const c = doctor(r, '_fix_kit-store; _check_kit-store');
     expect(c.lines.some((l) => /WARN/.test(l))).toBe(true);
-    expect(c.lines.at(-1)).toBe('PASS kit-store: ~/.ccrc/kit holds 0 package versions');
+    expect(c.lines.at(-1)).toBe('PASS kit-store: the kit package store ~/.ccrc/kit holds 0 package version(s)');
   });
 
   it('a store of mode 0755 is a WARN naming the mode, with a remedy', () => {
@@ -542,7 +542,7 @@ describe('doctor kit-store (Kit W24, Task 4)', () => {
     expect(stage(r).code).toBe(0);
     fs.mkdirSync(path.join(r.store, '.work.1'));
     fs.mkdirSync(path.join(r.store, 'pkg-a@src-a', '.stage.1'));
-    expect(check(r)).toEqual({ lines: ['PASS kit-store: ~/.ccrc/kit holds 2 package versions'], code: 0 });
+    expect(check(r)).toEqual({ lines: ['PASS kit-store: the kit package store ~/.ccrc/kit holds 2 package version(s)'], code: 0 });
   });
 
   it('a server-role box is skipped, store or none', () => {
@@ -569,7 +569,7 @@ describe('doctor kit-store (Kit W24, Task 4)', () => {
     expect(before.stdout).toContain('FAIL kit-store: the kit package store ~/.ccrc/kit is absent');
     const fixed = runDoctor(home, ['doctor', '--fix']);
     expect(fixed.stdout).toMatch(/^FIX kit-store: /m);
-    expect(fixed.stdout).toMatch(/^PASS kit-store: ~\/\.ccrc\/kit holds 0 package versions$/m);
+    expect(fixed.stdout).toMatch(/^PASS kit-store: the kit package store ~\/\.ccrc\/kit holds 0 package version\(s\)$/m);
     // the measured FAIL stays on screen, then the cure's line, then the re-measure: the tally counts the last answer only
     const seen = fixed.stdout.split('\n').filter((l) => /^(FAIL|FIX|PASS) kit-store: /.test(l)).map((l) => l.split(':')[0]);
     expect(seen).toEqual(['FAIL kit-store', 'FIX kit-store', 'PASS kit-store']);
