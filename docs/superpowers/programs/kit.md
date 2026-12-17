@@ -367,7 +367,7 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
   main) and does not build it. Call 6202 (big) runs wave 24 next and keeps run 6271 planned for wave 20. Item 1301 asks
   the operator whether waves 20 and 21 stay in kit waiting on the seam (recommended) or leave it. Neither is in the
   definition of done.
-- 2026-12-17, wave 24 (run 6272, ticket `kit-w24-package-store`, D-9903 to D-9910) was dispatched with
+- 2026-12-17, wave 24 (run 6272, ticket `kit-w24-package-store`, an eight-number deviation block issued at dispatch and named once its plan lands) was dispatched with
   `kit-flow-budget-1` in its scope, routed one step up (Opus xhigh): it spans install, ccd, the seed, the arming door
   and the Flows doors.
 - The Overlord's session ruled items 1217, 842 and 1297 (a) on 2026-12-17 under the operator's delegation; each still
@@ -450,7 +450,7 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
 ## Next-wave brief
 
 Wave 24 (the package store). Ticket `kit-w24-package-store`, epic `open-install`. Opened 2026-12-17 as run 6272 and
-dispatched the same day, deviation block D-9903 to D-9910. Waves left after it: 6 to 8 (23, 25, 26 and 27; 20 and 21
+dispatched the same day, with an eight-number deviation block (named once its plan lands). Waves left after it: 6 to 8 (23, 25, 26 and 27; 20 and 21
 wait on the harness adapter seam).
 - **Plan first.** The worker reads this ledger's 2026-12-07 entries, the Kit design (the store, the pin, K10, K14) and
   the open-install spec §1, §3 and §9, writes a new dated plan and mails it for the coordinator's yes before any code.
