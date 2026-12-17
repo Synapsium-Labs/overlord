@@ -251,6 +251,10 @@ describe('FU1: an old link to Automation', () => {
     expect(link).toHaveAttribute('href', UNTRUSTED_BUILD_SETTINGS_PATH);
     const first = screen.getAllByRole('heading', { level: 3 })[0]!;
     expect(line!.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The pointer is the section's first rendered element after the page title: nothing, heading or not, sits above it.
+    const page = line!.closest('section.settings-page')!;
+    expect(page.children[0]!.className, 'the page title is first').toBe('settings-page-title');
+    expect(page.children[1], 'the pointer follows the title directly').toBe(line);
   });
 
   it('the pointer is an in-console link: an ordinary click lands on Debug, a modified one is left to the browser', async () => {
