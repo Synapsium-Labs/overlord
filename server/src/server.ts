@@ -30,6 +30,8 @@ import type { SessionPoolSide } from '../../shared/poolrule.js';
 import { ACCOUNT_ID_RE, POOL_NAME_RE, rosterKindOf } from '../../shared/roster.js';
 import { rosterFactsWireOf } from '../../shared/rosterFacts.js';
 import { workspaceId } from '../../shared/slug.js';
+import { accountPoolWarning, decideAccountPoolBody, decideProjectPoolBody, projectPoolWarning } from './poolSettingDecide.js';
+import { applyAccountPools, applyProjectPool } from './poolSettingWriters.js';
 import { withoutCcdRefusal } from '../../shared/ccd-refusal.js';
 import type { RouteRefusal } from '../../shared/refusal.js';
 import { isHelperId } from '../../shared/workflows.js';
@@ -4107,35 +4109,25 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
    * NOT in `auth/gate.ts`'s EXEMPT table — session-gated when armed, open dark,
    * like `/workspaces` and `/swap`. NO BOX TOKEN: this is fleet control, not a
    * coordination write.
+   *
+   * The body's decider is `poolSettingDecide.ts`, the act is `poolSettingWriters.ts#applyProjectPool`: this handler reads the
+   * request and answers, and the settings writer runs the same act.
    */
   app.post('/api/projects/:project/pool', async (req, reply) => {
     const { project } = req.params as { project: string };
-    const body = (req.body ?? {}) as { pool?: unknown };
-    if (body.pool !== null && typeof body.pool !== 'string') {
-      return reply.code(400).send({ ok: false, error: 'bad-request' });
-    }
-    if (body.pool !== null && !POOL_NAME_RE.test(body.pool)) {
-      return reply.code(400).send({ ok: false, error: 'bad-pool-name' });
-    }
-    const argv = body.pool === null
-      ? CCD_ARGV.projectPoolClear(project)
-      : CCD_ARGV.projectPoolSet(project, body.pool);
-    if (!ccdCan(deps.fleetState, body.pool === null ? 'projectPoolClear' : 'projectPoolSet')) {
-      return reply.code(501).send({ ok: false, error: 'unsupported' });
-    }
-    const res = await deps.runCcd(argv);
-    if (!res.ok) return reply.code(502).send({ ok: false, stderr: withoutCcdRefusal(res.stderr) });
-    const measured = poolFor(await readProjectPools(
-      deps.io,
-      deps.cfg,
-      (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal),
-      PROJECT_POOLS_REQUEST_BUDGET_MS,
-    ), project);
+    const body = decideProjectPoolBody(req.body);
+    if (!body.ok) return reply.code(400).send({ ok: false, error: body.word });
+    const applied = await applyProjectPool({
+      io: deps.io, cfg: deps.cfg, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
+      requestBudgetMs: PROJECT_POOLS_REQUEST_BUDGET_MS,
+    }, project, body.pool);
+    if (applied.kind === 'unsupported') return reply.code(501).send({ ok: false, error: 'unsupported' });
+    if (applied.kind === 'failed') return reply.code(502).send({ ok: false, stderr: applied.stderr });
     // A WARNING, never a refusal (O4): this box's `accounts.json` is one of two
     // hand-owned copies and can lag the fleet's, so "no account carries that
     // name" is a thing worth saying and not a thing worth blocking on.
-    const warn = body.pool !== null && !poolRostered(deps.cfg.roster, body.pool);
-    return { ok: true, pool: measured, ...(warn ? { warning: 'unknown-pool' as const } : {}) };
+    const warn = projectPoolWarning(deps.cfg.roster, body.pool);
+    return { ok: true, pool: applied.pool, ...(warn !== null ? { warning: warn } : {}) };
   });
 
   /**
@@ -4167,6 +4159,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
    * NO NUDGE. Convergence is owned by `ccd-pool-sync.timer`'s pull (ruling R2);
    * the fleet honours this within `OnUnitActiveSec=60s`, and the PWA shows
    * `epoch N / observed M` so the lag is visible rather than mysterious.
+   *
+   * The body's decider is `poolSettingDecide.ts` (NO length>1 pre-check there: the store's `multi-pool-not-supported` is the one
+   * place the one-pool rule is spelled), the act is `poolSettingWriters.ts#applyAccountPools`, which binds and discriminates the
+   * store's result: this handler reads the request and answers, and the settings writer runs the same act.
    */
   app.post('/api/pools/accounts/:id', async (req, reply) => {
     // `notConfigured` is a LOCAL const inside `coord/routes.ts:448`, not an
@@ -4175,46 +4171,16 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return reply.code(501).send({ ok: false, error: 'not-configured' });
     }
     const { id } = req.params as { id: string };
-    if (!ACCOUNT_ID_RE.test(id)) {
-      return reply.code(400).send({ ok: false, error: 'bad-account-id' });
-    }
-    const body = (req.body ?? {}) as { pools?: unknown };
-    if (!Array.isArray(body.pools) || body.pools.some((p) => typeof p !== 'string')) {
-      return reply.code(400).send({ ok: false, error: 'bad-request' });
-    }
-    const pools = body.pools as string[];
-    // POOL_NAME_RE imported from shared/roster.ts, never re-spelled here.
-    if (pools.some((p) => !POOL_NAME_RE.test(p))) {
-      return reply.code(400).send({ ok: false, error: 'bad-pool-name' });
-    }
-    // NO length>1 PRE-CHECK HERE (review round 1, Minor 7 — dropped): it used
-    // to re-spell the store's own one-pool-per-account rule under a SECOND
-    // error token (`one-pool-per-account`), a second vocabulary for one
-    // condition, and it made `setAccountPools`'s real refusal branch below
-    // unreachable through this route, so the "never a silent 200" test could
-    // only prove the PRE-CHECK worked, not the discrimination. The store
-    // (`multi-pool-not-supported`, `SET_ACCOUNT_POOLS_REFUSE_CODES`) is the
-    // one place wave 1's one-pool-per-account rule is now spelled.
-    const written = deps.coord.setAccountPools(
-      // `addedBy` is NULL on this path and that is a real answer, not a gap:
-      // there is no session-id accessor on an armed request here, and identity
-      // on this fleet is ATTRIBUTION, never authentication. A later wave that
-      // wants a name must add a reader, not guess one.
-      { accountId: id, pools, addedBy: null }, deps.poolEdgeLog);
-    // THE OBLIGATION THE TYPE SYSTEM WILL NOT ENFORCE (store.ts:138-143,
-    // :172-177): `written` MUST be bound and its `.ok` discriminated before any
-    // effect is drawn from it — discarding the call outright compiles clean and
-    // silent, and a refusal would then read as a success.
+    const body = decideAccountPoolBody(id, req.body);
+    if (!body.ok) return reply.code(400).send({ ok: false, error: body.word });
+    const written = applyAccountPools({ coord: deps.coord, poolEdgeLog: deps.poolEdgeLog }, id, body.pools);
     if (!written.ok) {
       return reply.code(400).send({ ok: false, error: written.error, pools: written.pools });
     }
-    const measured = deps.coord.poolEpoch();
-    // `roster.byId`, not `.accounts.some(...)` (review round 1, Minor 11): the
-    // index this Map exists for, rather than a linear scan that reimplements it.
-    const warn = !deps.cfg.roster.byId.has(id);
+    const warn = accountPoolWarning(deps.cfg.roster, id);
     return {
-      ok: true, epoch: measured.epoch,
-      ...(warn ? { warning: 'unknown-account' as const } : {}),
+      ok: true, epoch: written.epoch,
+      ...(warn !== null ? { warning: warn } : {}),
     };
   });
 
