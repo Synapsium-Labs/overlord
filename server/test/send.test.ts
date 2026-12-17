@@ -1110,7 +1110,7 @@ describe('sendPrompt: a paste chip or a ccrc-mail fence is a draft like any othe
     const { tmux, calls } = fakeTmux([BLANK_MARKER_WITH_CONTENT]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true },
+      { resumeIfOwn: true, ownStrandedClear: true },
     );
     expect(res).toMatchObject({ ok: false, error: 'draft-present' });
     // Not one keystroke — no C-u at the human's rows, nothing typed over them.
@@ -1231,22 +1231,13 @@ describe('sendPrompt ownStrandedClear', () => {
   });
 
   it('reports draft-clear-failed, not a false success, when the /clear will not clear', async () => {
-    const { tmux } = fakeTmux([CLEAR_BOX, CLEAR_BOX]);
-    const res = await sendPrompt(
-      { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE,
-      { resumeIfOwn: true, ownStrandedClear: true },
-    );
-    expect(res).toEqual({ ok: false, error: 'draft-clear-failed', draft: '/clear' });
-  });
-
-  // The two clear-arm failure cases the residue clear used to carry (desktop polish wave 266): the arm is this one's now.
-  it('reports draft-clear-failed with only C-u pressed, when the proven /clear will not clear', async () => {
     const { tmux, calls } = fakeTmux([CLEAR_BOX, CLEAR_BOX]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE,
       { resumeIfOwn: true, ownStrandedClear: true },
     );
     expect(res).toEqual({ ok: false, error: 'draft-clear-failed', draft: '/clear' });
+    // Only C-u was pressed (the clear arm's failure the residue clear used to carry, desktop polish wave 266).
     expect(new Set(sendKeysCalls(calls).map((c) => c.join(' ')))).toEqual(new Set(['tmux send-keys -t =cc-x: C-u']));
   });
 

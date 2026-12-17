@@ -601,8 +601,8 @@ describe('sweepMail: hard cases', () => {
     seedHookState(h.home, ID);
     seedLiveState(h.home);
     const { id } = queueTestDelivery(coord, ID, ENVELOPE);
-    // `prior` (watch.ts) = attempts>0 || deliveredAt!==null — model the
-    // corrupted worker's own history honestly instead of a first attempt.
+    // The attempts are set to show that a prior attempt no longer opens a
+    // clear (wave 266 removed that): the lane stashes the chip whatever the history.
     coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id);
 
     await w.sweepMail();
@@ -614,7 +614,7 @@ describe('sweepMail: hard cases', () => {
     expect(deliveryRow(coord, id).state).toBe('delivered');
   });
 
-  it('(c, continued) the SAME dirty box on a NEVER-attempted delivery is left untouched — it is stashed, never cleared, whatever the attempts', async () => {
+  it('(c, continued) the SAME dirty box on a NEVER-attempted delivery has its chip stashed (the stash fails on this scripted pane), never cleared', async () => {
     const dirtyBox = '❯ [Pasted text #1 +212 lines]\n';
     const h = harness({ panes: [dirtyBox] });
     const coord = store(h.home);
@@ -643,7 +643,7 @@ describe('sweepMail: hard cases', () => {
     seedHookState(h.home, ID);
     seedLiveState(h.home);
     const { id } = queueTestDelivery(coord, ID, ENVELOPE);
-    coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id); // prior = true
+    coord.db.prepare('UPDATE mail_deliveries SET attempts = 3 WHERE id = ?').run(id); // the attempts show that a prior attempt no longer opens a clear (wave 266)
 
     await w.sweepMail();
     // D-5912: the lane passes `onDraft: 'stash'`. This scripted pane never empties after `C-s`, so the one key is
