@@ -324,6 +324,13 @@ export type CcrcPackageState =
   | { state: 'absent' }
   | { state: 'unreadable' };
 
+/** The package store on the fleet box (Kit W24): each package name and the concrete versions staged under it, or why none is
+ *  read. `absent` (no store on disk) and `unreadable` (it could not be listed) are two answers, never one. */
+export type PackageStoreState =
+  | { state: 'read'; packages: readonly { name: string; versions: readonly string[] }[] }
+  | { state: 'absent' }
+  | { state: 'unreadable'; detail: string };
+
 export interface CensusLine {
   v: 1;
   verb: 'kit-homes';
@@ -331,6 +338,13 @@ export interface CensusLine {
   homes: readonly CensusHome[];
   /** Optional: a ccd from before Kit W2 sends none. */
   ccrcPackage?: CcrcPackageState;
+  /** Optional: a ccd from before Kit W24 sends none; read it through `packageStoreOf`, which answers `unmeasured` then. */
+  packageStore?: PackageStoreState;
+}
+
+/** The one reader of a census line's `packageStore`: an absent field is `unmeasured`, never an empty store. */
+export function packageStoreOf(line: CensusLine): PackageStoreState | { state: 'unmeasured' } {
+  return line.packageStore === undefined ? { state: 'unmeasured' } : line.packageStore;
 }
 
 /** The state of one launch's own settings file, as `ccd kit-launches --all` read it (Kit W3 PR B): a census part's words. */
@@ -376,6 +390,14 @@ export const KIT_ROUTE_MAX_BYTES = 1024;
  *  `.` or `..`: ccd builds a plugin directory `<store>/<name>/<version>` from them, and either would step out of it. */
 export const KIT_ROUTE_NAME_RE = /^(?!\.{1,2}$)[a-z0-9._@-]{1,96}$/;
 export const KIT_ROUTE_VERSION_RE = /^(?!\.{1,2}$)[A-Za-z0-9._+-]{1,64}$/;
+/** A concrete version (Kit W24): a number with an optional pre-release or build suffix, or a lowercase commit sha of 7 to 40
+ *  hex digits. Words such as `unknown`, `main` and `latest` name no staged tree. Use `isConcreteKitVersion`, which also holds
+ *  the route grammar. */
+export const KIT_CONCRETE_VERSION_RE = /^(?:[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$/;
+/** True when `v` is a concrete version and also fits the route value's version class (so a 65-character number is refused). */
+export function isConcreteKitVersion(v: string): boolean {
+  return KIT_CONCRETE_VERSION_RE.test(v) && KIT_ROUTE_VERSION_RE.test(v);
+}
 
 /** A kit's entry list as the route value, the pin and a hand run's launch record all carry it, `name=version,…`: its one reader
  *  (Kit W4 fix round 1, review 4650 A2), which `server/src/kit/kitRoute.ts#parseKitRoute` and `shared/gateway.ts`'s launch-record
