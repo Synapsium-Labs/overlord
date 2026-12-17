@@ -91,6 +91,30 @@ describe('the per-run reads the tick makes (characterization before batching)', 
     }
   });
 
+  it('a row whose integers cannot be represented fails its own reads only', () => {
+    const f = fixture();
+    const UNSAFE = String(BigInt(Number.MAX_SAFE_INTEGER) + 1n);
+    f.s.db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      const plant = f.s.db.prepare('INSERT INTO runs (id, program, wave, waveOf, project, sessionId, state, claimedBy, openedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      plant.run(BigInt(UNSAFE), 'programme-b', 1, null, 'project-a', 'torn-worker', 'planned', 'coord-b', 1);
+      plant.run(77, 'programme-b', BigInt(UNSAFE), null, 'project-a', 'wide-worker', 'planned', 'coord-b', 1);
+    } finally {
+      f.s.db.exec('PRAGMA foreign_keys = ON');
+    }
+    expect(f.s.run(Number(UNSAFE))).toEqual({ ok: false, kind: 'run-unreadable', detail: 'run id is not a positive safe integer' });
+    expect(f.s.run(77)).toEqual({ ok: false, kind: 'run-unreadable', detail: 'run wave is not a positive safe integer' });
+    expect(okRun(f.s.run(f.other))?.id).toBe(f.other);
+    expect(f.s.bindingRunsOf('torn-worker')).toEqual({ ok: false, kind: 'run-unreadable', detail: 'run id is not a positive safe integer' });
+    expect(f.s.bindingRunsOf('coord-b')).toEqual({ ok: false, kind: 'run-unreadable', detail: 'run id is not a positive safe integer' });
+    const ord = f.s.bindingRunsOf('coord-b', 'ordinal');
+    expect(ord.ok && ord.runs.map((r) => r.id)).toEqual([1, 2, 3]);
+    const wide = f.s.bindingRunsOf('wide-worker');
+    expect(wide.ok && wide.runs.map((r) => r.id)).toEqual([77]);
+    expect(f.s.bindingRunsOf('worker-0').ok).toBe(true);
+    expect(f.s.runs()).toMatchObject({ ok: false, kind: 'run-unreadable' });
+  });
+
   it('each session\'s binding series, proven and by ordinal', () => {
     const f = fixture();
     const ids = (sid: string): number[] => { const r = f.s.bindingRunsOf(sid); if (!r.ok) throw new Error(r.detail); return r.runs.map((x) => x.id); };
