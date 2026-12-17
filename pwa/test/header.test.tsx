@@ -34,12 +34,14 @@ const runPrDoor = (): void => {
 const titleCutRestores = new Set<() => void>();
 
 /** jsdom lays nothing out, so every title measures uncut. This makes a `.chat-title-text` measure cut (its `scrollWidth`
- *  400 over its `clientWidth` 100) or, with `false`, as jsdom does (the original getters). Returns the restore. */
-const stubTitleCut = (cut: boolean): (() => void) => {
+ *  400 over its `clientWidth` 100) or, with `false`, as jsdom does (the original getters). `box` names what is cut: the
+ *  title (the default) or, for the heading's own crumb (Instrument's, final review I-1), `.chat-crumb`. Returns the restore. */
+const stubTitleCut = (cut: boolean, box: 'title' | 'crumb' = 'title'): (() => void) => {
   const scroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth')!;
   const client = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
+  const cls = box === 'title' ? 'chat-title-text' : 'chat-crumb';
   const wide = (el: Element, own: PropertyDescriptor, cutWidth: number): number =>
-    cut && el.classList.contains('chat-title-text') ? cutWidth : (own.get as () => number).call(el) as number;
+    cut && el.classList.contains(cls) ? cutWidth : (own.get as () => number).call(el) as number;
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get(this: HTMLElement) { return wide(this, scroll, 400); } });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(this: HTMLElement) { return wide(this, client, 100); } });
   const restore = (): void => {
@@ -833,6 +835,32 @@ describe("the session header's crumb", () => {
       screen.getByRole('heading', { level: 1, name: (name) => { names.push(name); return true; } });
       expect(names).toHaveLength(1);
       expect(names[0]!.split('ws/quiet-basin').length - 1, names[0]).toBe(1);
+    });
+
+    // Final review I-1: the heading's own crumb (Instrument's) is cut with an ellipsis too, and only the title can open it, so
+    // a cut crumb beside an uncut title makes the title the button.
+    it('a cut crumb beside an uncut title makes the title the button, and closing reads the crumb again', () => {
+      captureResizeObservers();
+      stubTitleCut(true, 'crumb');
+      const { h1, box } = renderTitle();
+      expect(h1.querySelector('.chat-title > .chat-crumb'), 'the fixture draws the crumb in the heading').not.toBeNull();
+      expect(box().tagName, 'the title is whole, the crumb is cut').toBe('BUTTON');
+      expect(box()).toHaveAttribute('aria-expanded', 'false');
+      expect(box()).toHaveAttribute('title', 'ws/quiet-basin');
+      fireEvent.click(box());
+      expect(box()).toHaveAttribute('aria-expanded', 'true');
+      stubTitleCut(false, 'crumb');
+      fireEvent.click(box());
+      expect(box().tagName, 'closed and nothing cut: read at the close').toBe('SPAN');
+    });
+
+    it('a crumb that becomes cut when the row narrows turns the title into the button', () => {
+      const fire = captureResizeObservers();
+      const { box } = renderTitle();
+      expect(box().tagName).toBe('SPAN');
+      stubTitleCut(true, 'crumb');
+      fire();
+      expect(box().tagName).toBe('BUTTON');
     });
 
     it('an open title stays a button when it no longer measures cut, and closing reads it again', () => {

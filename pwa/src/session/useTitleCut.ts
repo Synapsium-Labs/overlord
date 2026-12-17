@@ -1,4 +1,4 @@
-// Whether the session title's box is cut (review 4838 G2), read from the laid-out page for `HeaderTitleText`, which draws the
+// Whether the session heading is cut: the title's box (review 4838 G2) or Instrument's in-heading crumb (D-9895), read from the laid-out page for `HeaderTitleText`, which draws the
 // title as a toggle button only while it is cut, open or focused (`titleToggle`). L4: it observes the DOM and holds state.
 //
 // Why not `useMeasured` (`lib/useMeasured.ts`): that observer hands a reader one element's width through a ref that never
@@ -8,10 +8,17 @@
 import { useLayoutEffect, useState } from 'react';
 import { textCut } from '../lib/textCut';
 
-/** `textCut(el)` for the title's own box: read in a layout effect when `el` changes (before paint) and on every callback of
- *  one `ResizeObserver` on `el`. One observer is enough: an uncut title's box is its text's width, so a longer text, or a
- *  narrower row, resizes the box at the moment it becomes cut, and a cut box resizes when the row widens or the text shortens
- *  below it. No heading observer and no `MutationObserver`.
+/** Instrument's crumb, the heading's own child before the title (absent in Refined, whose crumb sits outside the heading). */
+function headingCrumb(el: HTMLElement): HTMLElement | null {
+  return el.parentElement?.querySelector<HTMLElement>(':scope > .chat-crumb') ?? null;
+}
+
+/** Whether the heading draws an ellipsis: `textCut` for the title's own box, or for the in-heading crumb (D-9895). The crumb
+ *  counts because the title is the only control that can open the heading: a crumb cut beside a whole title would otherwise
+ *  have no way to be read. Read in a layout effect when `el` changes (before paint) and on every callback of one
+ *  `ResizeObserver` on each of the two boxes. An uncut box is its text's width, so a longer text, or a narrower row, resizes
+ *  the box at the moment it becomes cut, and a cut box resizes when the row widens or the text shortens below it. No heading
+ *  observer and no `MutationObserver`.
  *
  *  While `open` nothing is read and no observer stands: an open title wraps and reads uncut, and the last closed reading
  *  stays, so a close that does not focus the button (a tap in Safari) does not swap it for a span and back in the frame it
@@ -26,10 +33,13 @@ export function useTitleCut(el: HTMLElement | null, open: boolean): boolean {
       return undefined;
     }
     if (open) return undefined;
-    setCut(textCut(el));
+    const crumb = headingCrumb(el);
+    const read = (): boolean => textCut(el) || (crumb !== null && textCut(crumb));
+    setCut(read());
     if (typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(() => setCut(textCut(el)));
+    const ro = new ResizeObserver(() => setCut(read()));
     ro.observe(el);
+    if (crumb !== null) ro.observe(crumb);
     return () => ro.disconnect();
   }, [el, open]);
   return cut;

@@ -411,8 +411,9 @@ const LONG_CRUMB = crumbSession(LONG_PROJECT, 'ws-c', 'ws-c-a-branch-title');
 const LONG_CRUMB_SHORT = crumbSession(LONG_PROJECT, 'ws-e', 'ws-e');
 const UNDER = crumbSession(LETTERS.slice(0, TRIGGER_390 - 2), 'ws-c', 'ws-c-a-branch-title');
 const OVER = crumbSession(LETTERS.slice(0, TRIGGER_390 + 3), 'ws-c', 'ws-c-a-branch-title');
+const OVER_SHORT = crumbSession(LETTERS.slice(0, TRIGGER_390 + 3), 'ws-e', 'ws-e');
 const FITS_SHORT = crumbSession(LETTERS.slice(0, TRIGGER_900 - 2), 'ws-e', 'ws-e');
-const CRUMB_SESSIONS = [LONG_CRUMB, LONG_CRUMB_SHORT, UNDER, OVER, FITS_SHORT];
+const CRUMB_SESSIONS = [LONG_CRUMB, LONG_CRUMB_SHORT, UNDER, OVER, OVER_SHORT, FITS_SHORT];
 const CRUMB_FIXTURE: AppFixture = {
   api: {
     ...FIXTURE.api,
@@ -494,8 +495,11 @@ describe("a long project name leaves the session title its floor (review 4838 G6
           expect(f.visible, 'matching :focus-visible').toBe(true);
           expect(f.width, 'at least its floor wide').toBeGreaterThanOrEqual(m.floor - 0.5);
           expect(m.tag).toBe('BUTTON');
+        } else if (m.inside && m.crumbCut) {
+          // Final review I-1: the title is whole but the heading's crumb is cut, so the title is the toggle that opens it.
+          expect(m.tag, 'a whole title beside a cut crumb is the toggle').toBe('BUTTON');
         } else {
-          expect(m.tag, 'a title that is whole is a plain span').toBe('SPAN');
+          expect(m.tag, 'nothing in the heading is cut: a plain span').toBe('SPAN');
         }
         if (instrument && view.width !== 1280) {
           expect(m.crumbCut, 'the crumb is cut at 320, 390 and 900').toBe(true);
@@ -524,7 +528,8 @@ describe("a long project name leaves the session title its floor (review 4838 G6
           const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
           return {
             crumbCut: cut(crumb), crumbBox: crumb.getBoundingClientRect().width, cap: capOf(), titleCut: cut(title),
-            titleText: title.textContent, crumbText: crumb.textContent,
+            titleText: title.textContent, crumbText: crumb.textContent, tag: title.tagName,
+            expanded: title.getAttribute('aria-expanded'),
           };
         });
         expect(m.titleText).toBe('ws-e');
@@ -533,8 +538,24 @@ describe("a long project name leaves the session title its floor (review 4838 G6
         if (instrument && view.width === 900) {
           expect(m.crumbCut, 'cut at 900').toBe(true);
           expect(Math.abs(m.crumbBox - m.cap), `its box is the row less 5rem (${m.crumbBox} vs ${m.cap})`).toBeLessThanOrEqual(1);
+          // Final review I-1: the title is whole but the heading draws an ellipsis (the crumb's), so the title is the toggle
+          // that reads it: a plain click opens the heading and the crumb shows whole.
+          expect(m.tag, 'the heading is cut, so the title is the toggle').toBe('BUTTON');
+          expect(m.expanded).toBe('false');
+          await page.click('.chat-head .chat-title-text');
+          await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('aria-expanded') === 'true');
+          const open = await page.evaluate(() => {
+            const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
+            const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+            return { crumbCut: cut(crumb), scroll: crumb.scrollWidth, client: crumb.clientWidth, text: crumb.textContent };
+          });
+          expect(open.crumbCut, 'open: the crumb reads whole by both checks').toBe(false);
+          expect(open.scroll).toBeLessThanOrEqual(open.client);
+          expect(open.text, 'its text is the project').toBe(LONG_PROJECT);
         } else {
           expect(m.crumbCut, `whole at 1280, and in Refined (box ${m.crumbBox} px, row less 5rem ${m.cap} px)`).toBe(false);
+          expect(m.tag, 'nothing is cut here: the title is a plain span').toBe('SPAN');
+          expect(m.expanded).toBeNull();
         }
         expect(errors).toEqual([]);
       } finally {
@@ -596,6 +617,38 @@ describe("a long project name leaves the session title its floor (review 4838 G6
       const over = await read(OVER.id);
       expect(over.crumbCut, 'just over it the crumb gives way').toBe(true);
       expect(Math.abs(over.crumbBox - over.cap), `at the row less 5rem (${over.crumbBox} vs ${over.cap})`).toBeLessThanOrEqual(1);
+    });
+
+    // Final review I-1, at a phone: a project just over the trigger beside a short title cuts the crumb only, and the title is
+    // the toggle that opens it.
+    it(`a project name just over the trigger beside a short title: the title opens the cut crumb at 390 (${named(view)})`, async () => {
+      const { ctx, page, errors } = await openSession(view, OVER_SHORT.id, CRUMB_FIXTURE);
+      try {
+        await installReads(page);
+        const closed = await page.evaluate(() => {
+          const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          const title = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
+          return { crumbCut: cut(crumb), titleCut: cut(title), tag: title.tagName, expanded: title.getAttribute('aria-expanded'), text: title.textContent };
+        });
+        expect(closed.text).toBe('ws-e');
+        expect(closed.titleCut, 'the title is whole').toBe(false);
+        expect(closed.crumbCut, 'the crumb is cut').toBe(true);
+        expect(closed.tag, 'so the title is the toggle').toBe('BUTTON');
+        expect(closed.expanded).toBe('false');
+        await page.click('.chat-head .chat-title-text');
+        await page.waitForFunction(() => document.querySelector('.chat-head .chat-title-text')?.getAttribute('aria-expanded') === 'true');
+        const open = await page.evaluate(() => {
+          const { cut } = (window as unknown as { __crumb: Reads }).__crumb;
+          const crumb = document.querySelector<HTMLElement>('.chat-head .chat-crumb')!;
+          return { crumbCut: cut(crumb), text: crumb.textContent };
+        });
+        expect(open.crumbCut, 'open: the crumb reads whole').toBe(false);
+        expect(open.text).toBe(OVER_SHORT.project);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
     });
   }
 });
