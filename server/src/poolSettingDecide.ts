@@ -134,7 +134,7 @@ const segmentOf = (path: string, prefix: string, suffix: string): string | null 
 };
 
 /** `accounts.<id>.pool` as an instance: the account id between `accounts.` and the last `.pool`, or `null` for any other path. */
-export const accountIdOfPath = (path: string): string | null => segmentOf(path, 'accounts.', '.pool');
+export const accountOfPoolPath = (path: string): string | null => segmentOf(path, 'accounts.', '.pool');
 
 /** `projects.<name>.pool` as an instance: the project name between `projects.` and the last `.pool`, or `null`. */
 export const projectOfPoolPath = (path: string): string | null => segmentOf(path, 'projects.', '.pool');

@@ -25,7 +25,7 @@ import type { CoordStore } from './coord/store.js';
 import type { Deps } from './deps.js';
 import type { FleetState } from './fleetstate.js';
 import {
-  ACCOUNT_POOL_ENTRY, PROJECT_POOL_ENTRY, accountIdOfPath, accountPoolClearRefusal, accountPoolLineWarning, accountPoolLive, declaredPoolOf,
+  ACCOUNT_POOL_ENTRY, PROJECT_POOL_ENTRY, accountOfPoolPath, accountPoolClearRefusal, accountPoolLineWarning, accountPoolLive, declaredPoolOf,
   decideAccountId, decideAccountPoolBody,
   decideAccountPoolWrite, decideProjectPoolBody, decideProjectPoolWrite, poolProof, projectOfPoolPath, projectPoolLineWarning, projectPoolLive,
   type PoolWriteStop,
@@ -86,7 +86,7 @@ function accountPoolWriter(deps: AccountPoolWriterDeps): SettingWriter {
   return {
     check: (c) => checkWithWarning(async () => {
       if (deps.coord === undefined || deps.poolEdgeLog === undefined) return { refusal: NOT_CONFIGURED, warning: null };
-      const id = accountIdOfPath(c.path);
+      const id = accountOfPoolPath(c.path);
       if (id === null) return { refusal: notAnAccountPath, warning: null };
       const to = valueOf(c.to);
       const d = decideAccountPoolBody(id, { pools: typeof to === 'string' ? [to] : to === null ? [] : to });
@@ -100,7 +100,7 @@ function accountPoolWriter(deps: AccountPoolWriterDeps): SettingWriter {
       const coord = deps.coord;
       const log = deps.poolEdgeLog;
       if (coord === undefined || log === undefined) return { kind: 'refused', ...NOT_CONFIGURED };
-      const id = accountIdOfPath(c.path);
+      const id = accountOfPoolPath(c.path);
       if (id === null) return { kind: 'refused', ...notAnAccountPath };
       const idOk = decideAccountId(id);
       if (!idOk.ok) return { kind: 'refused', word: idOk.word, detail: idOk.detail };
