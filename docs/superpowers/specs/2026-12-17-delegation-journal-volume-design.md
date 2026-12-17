@@ -1,6 +1,6 @@
 # Delegation journal volume
 
-**Spec** · 2026-12-17 · Status: For the operator's ruling (design note, nothing built) · Owner: delegation broker · Related: [Delegation broker design](2026-10-04-delegation-broker-design.md) (§5.3 evidence capture, §5.7 retention and compaction)
+**Spec** · 2026-12-17 · Status: Ruled 2026-12-17 (C built; A, B and E folded into one direction for the next broker wave, §6) · Owner: delegation broker · Related: [Delegation broker design](2026-10-04-delegation-broker-design.md) (§5.3 evidence capture, §5.7 retention and compaction)
 
 ## In short
 
@@ -115,3 +115,29 @@ The existing file needs no operator act, and nothing on the box should be trunca
 - With A, B or C deployed, records written afterwards are smaller or fewer. The older records leave through the existing daily cut, so the file settles into its smaller band within ten days, or nine under C.
 
 The journal is authority. A file truncated by hand is a recovery failure, not a saving.
+
+## 6. The operator's ruling (2026-12-17)
+
+**Measured first.** #5178's recovery line now times boot recovery directly. At the server restart of 2026-12-17 08:30 it read
+817,763 records in 427 seconds, about 7 minutes. That is well under the 20 minutes §1 inferred from the gap between log lines. The
+server started 37 times between 2026-12-10 and 2026-12-17, mostly for update rollouts. Fleet sessions run through a restart; only the
+delegation lane waits, and the hook's spool keeps every event for it.
+
+**Built: C** (D-9899). The retention floor is 9 days (`DELEGATION_RETENTION_FLOOR_MS`), and §5.7 of the broker design says so. The
+existing file settles into its smaller band through the daily cut, with no act on the box.
+
+**Not built as separate patches: A, B and E.** At 7 minutes a restart, none of them pays for its review on its own. They are three
+parts of one better shape, which the next delegation broker wave designs as a whole:
+
+- **Structure from git, on demand.** Git already knows which worktrees exist and on which branch. The lane reads that when it needs it,
+  instead of the hook attaching a worktree listing to commands (A, taken further).
+- **Record only the moments git cannot answer.** What git cannot say is who created a worktree, so the hook still records the creating
+  call and its session, agent and directory. Ordinary shell calls stop being journalled one by one (B, taken further).
+- **Keep the derived graph.** The session, agent and worktree relationships the fold builds are saved with the checkpoint, so a
+  restart reads the graph and the journal's tail instead of replaying everything (E).
+
+That design has to answer what A, B and E each left open: whether the rung-4 overlap and loss vetoes survive without per-command
+listings; how pending calls age without per-call records; and how a graph saved by one build is read, or refused, by the next.
+
+**Revisit trigger.** If the recovery line passes about 15 minutes, the graph design moves ahead of the broker wave's other work.
+
