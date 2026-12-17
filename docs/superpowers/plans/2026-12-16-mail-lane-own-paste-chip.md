@@ -13,7 +13,7 @@
 - call 6048: the floor guard pins the crossing;
 - call 6051: go, with the amendment this revision folds.
 
-The original permission is robust-mail-delivery spec §2.2 (`docs/superpowers/specs/2026-08-14-fleet-robustness-design.md`). The stash it now falls to is D-5911/D-5912 (`docs/superpowers/specs/2026-10-20-mail-and-run-truth-draft-never-blocks-rejected-m-design.md`). The provider-retry row's refusal is D-9090.
+The original permission is robust-mail-delivery spec §2.2, the label the code carried; the grant is written in the build-8 plan's `isMailResidue` docstring (`docs/superpowers/plans/2026-08-15-fleet-robustness-build8.md`, Task 407). The stash it now falls to is D-5911/D-5912 (`docs/superpowers/specs/2026-10-20-mail-and-run-truth-draft-never-blocks-rejected-m-design.md`). The provider-retry row's refusal is D-9090.
 
 ## What was measured (base `8f31f8156b`, origin/main)
 
@@ -173,10 +173,10 @@ Call 6046 point 2 and call 6051 point 1: every case whose meaning changes is rew
 **Interfaces:**
 - Consumes:
   - from `../src/coord/envelope.js`: `FIXED_LINE_MAIL`, `type FixedLineMailRow` and `renderMailNudge`;
-  - from `../../shared/api.js`: `MAIL_ENVELOPE_FENCE` and `PROGRAM_SLUG_MAX_CHARS`.
+  - from `../../shared/api.js`: `PROGRAM_SLUG_MAX_CHARS`. (`MAIL_ENVELOPE_FENCE` was consumed at first; the review fix 36b3dd67d4 dropped it with the subsumed second fence assertion.)
 - The floor is read from `send.ts`'s source line, as `paste-pointer-send.test.ts` already reads it: `Number(/^const PASTE_COLLAPSE_FLOOR = (\d+);$/m.exec(src)?.[1])`, asserted to be 800. So `send.ts` gains no export.
 
-- [ ] **Step 1: Write** `describe('no line the mail lane types can collapse into a paste chip or open a fence (desktop polish wave 266)')`.
+- [ ] **Step 1: Write** `describe('no line the mail lane types can collapse into a paste chip or open a fence (desktop polish wave 266)')` (retitled in fix round 1, review 6226 F2: `'up to an 80-character id, no line the mail lane types can collapse into a paste chip, and none opens a fence (desktop polish wave 266)'`).
   - **The longest inputs, a total map.** `const LONGEST: Record<FixedLineMailRow['name'], { readonly subject: string; readonly body: string }>` gives each row the mail that makes its line longest:
     - pair: subject `pair: goal-conflict:<56 × p>:<56 × q>#${Number.MAX_SAFE_INTEGER}`;
     - timer: subject `timer: ${Number.MAX_SAFE_INTEGER} due`;

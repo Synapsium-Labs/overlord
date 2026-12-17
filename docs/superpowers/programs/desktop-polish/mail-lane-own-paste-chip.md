@@ -77,7 +77,16 @@ Base `8f31f8156b` (origin/main).
 - **The reader sweep (measured, a search of the tree after the removal).** Three lines name either symbol, all history
   comments saying wave 266 removed the arm: two in `server/test/send.test.ts` and one in
   `server/test/single-definition/vocabularies.test.ts`. Nothing in `pwa`, `agent`, `ccd`, `shared`, `deploy` or the
-  manual names either.
+  manual names either. Nine dated documents still name the symbols and stay unedited, as the plan says, because each
+  records the rule as it stood then:
+  - plans `2026-08-11-build4-conversation-and-controls.md`, `2026-08-15-fleet-robustness-build8.md`,
+    `2026-09-29-worker-stall-watch-w1.md`, `2026-10-15-paste-chip-send.md`,
+    `2026-10-20-mail-and-run-truth-draft-never-blocks-rejected-m.md` and `2026-12-16-tall-box-top-anchor.md`;
+  - specs `2026-08-14-fleet-robustness-design.md` and `2026-10-20-mail-and-run-truth-draft-never-blocks-rejected-m-design.md`;
+  - the task note `programs/desktop-polish/tall-draft-submit.md`.
+
+  Measured in fix round 1 by a search of `docs/`: those nine, this wave's plan and this note are the only documents
+  that name either symbol.
 
 ## Cases moved, deleted or flipped, and why
 
@@ -119,6 +128,14 @@ pins:
 
 Each was applied by an edit, run, reverted by an edit, and `git diff --quiet server/src shared` confirmed before the
 next. None was committed. Runs went through the test slice.
+
+The M1 and M2 figures just below were measured at `0e1ce34a49`, before `2ca290c1a9` folded the duplicate
+`draft-clear-failed` case. Measured again in fix round 1 at `c615df2729`, which carries that fold and the round's three
+new cases, all assertion failures and no timeouts:
+- M1, the same six files: 17 failed, 509 passed (526). The fourteen below, plus the round's three new cases (the two
+  proof cases and the 81-character case, under "Fix round 1").
+- M2, the same three files: 7 failed, 394 passed (401). The list below less the folded duplicate; one
+  `draft-clear-failed` case is left.
 
 - **M1, the shape clear restored.** The clear arm's condition gains
   `|| /^\[Pasted text #\d+/.test(draft) || draft.startsWith('```ccrc-mail')`, with no prior-attempt gate. Task 1's six
@@ -168,10 +185,52 @@ next. None was committed. Runs went through the test slice.
 
 ## Known limit and its consequence
 
-At an id of 81 or more characters the generic nudge can collapse into a chip the lane itself drew. In the call that
-typed it, the in-call chip proof (`ownPasteChip`) already submits it. A leftover one on a later attempt is now stashed
-and given back, never cleared, so the person sees the lane's old chip in their box, and Enter on it sends a duplicate
-nudge. That is harmless. Rewording the line for long ids is not this wave's work.
+At an id of 81 or more characters the generic nudge can collapse into a chip the lane itself drew. Registry ids may be
+81 to 128 characters (`ccd`'s creation bound), though a worker's id on the fleet is about 34, and a leftover chip also
+needs a lost Enter. In the call that typed it, the in-call chip proof (`ownPasteChip`) already submits it. A leftover
+one is a draft, never cleared (the coordinator's ruling on review 6226 F2):
+- After an `enter-ignored` park, the park probe first holds it, because the box is not the nudge and has not changed.
+  Once the box changes, the lane stashes it and Claude Code gives it back.
+- It is stashed and given back on every later delivery to that session, until someone sends or clears it. Before this
+  wave it was cleared on the first replay or retry after a failed attempt.
+- Every sender into that box that refuses a draft meets it as the person's unsent text. The console composer and the
+  next-step tap get `draft-present`, which opens the conflict sheet (Append anyway, Replace draft, Cancel). The
+  provider-retry row refuses it and holds for `MAIL_TURN_HOLD_MS`, counting no attempt.
+
+Nothing is lost, and nothing is sent without Enter (Enter on it sends a duplicate nudge). The person has one tap to
+dispose of a chip they never wrote. The stash and give-back is pinned by the lane rig's 81-character case (below), and
+the floor guard's describe says it holds up to an 80-character id. Rewording the line for long ids is not this wave's
+work.
+
+## Fix round 1 (review 6226, the coordinator's call 6109)
+
+Each new case was run red against the mutant or state named, then green on the real source at `c615df2729`. Each
+mutant was applied by an edit, run alone through the test slice, and reverted by an edit, with
+`git diff --quiet server/src` confirmed after.
+- **F1, `send.test.ts`, the `sendPrompt ownStrandedClear` describe**: "the proof never clears a paste chip" and "the
+  proof never clears a ccrc-mail fence". Each sets the stranded-clear proof over a person's chip or fence and expects
+  `draft-present` with nothing pressed. Written against the reviewer's mutant B: the clear arm also opens for a chip or
+  a fence when the proof is set. Red: 2 failed, 150 skipped (152), each `draft-clear-failed` where `draft-present` is
+  expected. Green: below.
+- **F2, `lane-draft-never-blocks.test.ts`**: "at an id of 81 or more characters, the lane's own leftover chip is
+  stashed and given back on every delivery". At an 81-character id (the nudge is over 800 characters, asserted), the box
+  holds `[Pasted text #1]`. The delivery and its replay each send `C-s`, the nudge and Enter, and the chip is back in the
+  box after each, never `C-u`. Written against mutant C: the clear arm opens for any paste chip, with no proof. Red:
+  1 failed, 16 skipped (17), `C-u` where `C-s` is expected. Green: below. The rig's `seedRecipient` and `mailRig` take
+  an optional id for it.
+- **Green.** `send`, `lane-draft-never-blocks`, `mail-sweep` and `mail-prompt-forms` at `c615df2729`: 4 files, 371
+  passed (371).
+- **Titles (F2, F4).** The floor guard's describe now reads "up to an 80-character id, no line the mail lane types can
+  collapse into a paste chip, and none opens a fence". `mail-sweep` case (c) now says "stashed around the nudge"; its
+  pane is scripted, so it cannot show a give-back, and the lane rig pins that. The `send` resume case now says "resumed
+  with Enter only, never retyped", which is what it asserts. No assertion changed.
+- **F5.** The mail pass's nudge comment in `server/src/watch.ts` now says the park probe holds a leftover chip first.
+  Comment only.
+- **F3, F4.** The plan's origin line now points at the build-8 plan's `isMailResidue` docstring. Its Task 3
+  Interfaces no longer list `MAIL_ENVELOPE_FENCE`, and its Step 1 records the new describe title.
+- **CI.** At `d49ec61465` the pull request's run 49949727981 passed every job, `typecheck (server)` and the
+  test-project typecheck in shard 10 among them. The run at this round's head is named in the wave-done, since this note
+  is part of that head.
 
 ## The deviation
 
