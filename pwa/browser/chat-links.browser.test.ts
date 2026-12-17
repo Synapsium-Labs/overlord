@@ -123,7 +123,9 @@ async function openChat(width: number): Promise<OpenedApp> {
     }));
   });
   await opened.page.goto(`${server!.origin}/s/${SESSION.id}`);
-  await opened.page.getByText('Waiting on', { exact: false }).first().waitFor({ timeout: 20_000 });
+  // The chat's own words: since wave 250 the fleet list also draws a programme's "1 waiting on you" badge, hidden on this
+  // phone's session view, which a bare "Waiting on" would match first.
+  await opened.page.getByText('Waiting on run', { exact: false }).first().waitFor({ timeout: 20_000 });
   return opened;
 }
 

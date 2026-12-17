@@ -270,6 +270,12 @@ import { seventeenLanes } from './seventeenLanes';
 import { itemView, waitingView } from './ledgersFixture';
 import { labelInName, labelWords, namesWithoutTheirLabel, shownText } from './labelInName';
 
+/** A thin run for the shell's counts. The fleet list's programme read (`openCards`) names each open run's programme, so a
+ *  run with no `program` throws on its title; every case here counts runs and none is about a programme, so they all
+ *  belong to the one programme this names. */
+const thinRun = (r: Record<string, unknown>): RunSummary =>
+  ({ program: 'programme-a', programTitle: 'Programme A', wave: 1, waveOf: null, ...r }) as unknown as RunSummary;
+
 // The bell renders only where the browser can push; this one can, so the doors' census counts it (T2e).
 vi.mock('../src/lib/push', () => ({
   pushSupported: () => true,
@@ -417,9 +423,9 @@ describe('the desk doors, characterized', () => {
    *  Inbox and Runs all count. */
   function countedFleet(): FleetSession[] {
     const runs = [
-      { id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null },
-      { id: 2, state: 'working', closedAt: null, sessionId: 'ask-1', claimedBy: null },
-    ] as unknown as RunSummary[];
+      thinRun({ id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null }),
+      thinRun({ id: 2, state: 'working', closedAt: null, sessionId: 'ask-1', claimedBy: null }),
+    ];
     act(() => useFleetStore.setState({ runs, runsFrameSeen: true, fleetFrameSeen: true, waiting: waitingView({ items: [itemView({ id: 1 })] }) }));
     return withRunBinding([
       S,
@@ -657,8 +663,8 @@ describe('the desk top bar (desk-nav Task A)', () => {
   it('label in name at 1280, and in the icon form at 900 and 1279', () => {
     stubAt(1280);
     const runs = [
-      { id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null },
-    ] as unknown as RunSummary[];
+      thinRun({ id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null }),
+    ];
     act(() => useFleetStore.setState({ runs, runsFrameSeen: true, fleetFrameSeen: true, waiting: waitingView({ items: [itemView({ id: 1 })] }) }));
     /** The Machinery menu's rows, opened (programme console C6): the counted doors since the bar's own carry no count (call 6). */
     const rows = (): HTMLElement[] => {
@@ -952,7 +958,7 @@ describe('the status bar', () => {
   });
 
   it('runs are counted only after a runs frame has arrived', () => {
-    const runs = [{ state: 'working' }] as unknown as RunSummary[];
+    const runs = [thinRun({ state: 'working' })];
     act(() => useFleetStore.setState({ runs, runsFrameSeen: false }));
     mount('/fleet');
     const summary = (): string => footer().querySelector('.ins-status-summary')!.textContent ?? '';
@@ -1244,9 +1250,9 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
   it("the menu's Runs row says 'needs you' with the count the phone bar's sheet and Refined's menu show", () => {
     stubAt(1280);
     const runs = [
-      { id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null },
-      { id: 2, state: 'working', closedAt: null, sessionId: 'held-child', claimedBy: null },
-    ] as unknown as RunSummary[];
+      thinRun({ id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null }),
+      thinRun({ id: 2, state: 'working', closedAt: null, sessionId: 'held-child', claimedBy: null }),
+    ];
     const sessions = withRunBinding(waitingFleet(1), runs);
     act(() => useFleetStore.setState({ runs, runsFrameSeen: true }));
     try {

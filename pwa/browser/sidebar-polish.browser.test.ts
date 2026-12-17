@@ -30,6 +30,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
+import { openQuietGroup } from './quietGroupOpen';
 import type { SessionBucket, SessionStatus } from '../../shared/api';
 import { fleetSession } from '../test/fleetFixture';
 import { servedSocket } from '../test/wirePairing';
@@ -360,6 +361,9 @@ afterAll(async () => {
  *  (the console's home is Projects since programme console C1, so a phone reaches the fleet list by its own path). */
 async function openSidebar(view: AppView, fixture: AppFixture = FIXTURE): Promise<OpenedApp> {
   const opened = await openApp(browser!, view, fixture);
+  // The busy fixture's open runs lead the list with programmes, so the stalled stress session, in no programme, sits in the
+  // quiet group (wave 250); a fleet with no open run leads by project and reads no fold key.
+  await openQuietGroup(opened.ctx);
   await opened.ctx.routeWebSocket(/\/ws\/session\//, (ws) => {
     servedSocket(ws);
     for (const frame of [backlog(), { type: 'status', status: 'busy', statusUpdatedAt: null }]) ws.send(JSON.stringify(frame));

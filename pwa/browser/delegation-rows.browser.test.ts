@@ -21,6 +21,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type DistServer } from './app';
+import { openQuietGroup } from './quietGroupOpen';
 import { GROUP_MODE_KEY } from '../src/skins/instrument/FleetTable';
 import { withRunBinding } from '../test/runBindingFixture';
 import { activity, frame, lease, unowned } from '../test/delegationFixture';
@@ -121,6 +122,8 @@ async function open(skin: string, theme: string, width: number) {
   await opened.ctx.addInitScript(([key]) => {
     try { localStorage.setItem(key, 'project'); } catch { /* the default mode is then measured */ }
   }, [GROUP_MODE_KEY] as const);
+  // The fixture's open run leads the list with programmes, so its session in no programme sits in the quiet group (wave 250).
+  await openQuietGroup(opened.ctx);
   await opened.page.goto(server!.origin + '/fleet');
   await opened.page.waitForSelector('.proj-card', { timeout: 20_000 });
   await opened.page.evaluate(async () => { await document.fonts.ready; });
