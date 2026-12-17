@@ -24,7 +24,9 @@ import type { DelegationAdoptRequest, DelegationAdoptView } from '../../../share
 import type { RotateAnswer } from '../../../shared/box-token';
 import type { RosterFactsChange } from '../../../shared/rosterFacts';
 import type { DecisionHostKind, DecisionRowId, DecisionRowSide } from '../../../shared/decisionModel';
-import { reviveFlowNeedsView, type FlowNeedsView, type KitLayerScope, type SeedExpectation } from '../../../shared/kit';
+import {
+  reviveFlowDefaultNeedsView, reviveFlowNeedsView, type FlowDefaultNeedsView, type FlowNeedsView, type KitLayerScope, type SeedExpectation,
+} from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
@@ -162,13 +164,13 @@ async function closeAnswerOf(res: Response): Promise<CloseAnswer> {
   };
 }
 
-/** A Flows answer's `needs` and `defaultNeeds` (Kit wave 19) read through the one shared reviver, never a cast: a value that does
- *  not revive (an unknown word of a newer server, a shape that is none of the two) is dropped, so the page renders as it did against
- *  an older server and no sentence is guessed from a word it cannot read. Every other field is as it came. */
-function withRevivedNeeds<T extends { needs?: FlowNeedsView; defaultNeeds?: FlowNeedsView }>(answer: T): T {
+/** A Flows answer's `needs` and `defaultNeeds` (Kit wave 19) read through their one shared reviver each, never a cast: a value
+ *  that does not revive (an unknown word of a newer server, a shape that is none of the known ones) is dropped, so the page renders
+ *  as it did against an older server and no sentence is guessed from a word it cannot read. Every other field is as it came. */
+function withRevivedNeeds<T extends { needs?: FlowNeedsView; defaultNeeds?: FlowDefaultNeedsView }>(answer: T): T {
   const { needs, defaultNeeds, ...rest } = answer;
   const n = needs === undefined ? null : reviveFlowNeedsView(needs);
-  const d = defaultNeeds === undefined ? null : reviveFlowNeedsView(defaultNeeds);
+  const d = defaultNeeds === undefined ? null : reviveFlowDefaultNeedsView(defaultNeeds);
   return { ...rest, ...(n !== null ? { needs: n } : {}), ...(d !== null ? { defaultNeeds: d } : {}) } as T;
 }
 

@@ -33,7 +33,7 @@ import {
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
   FLOW_OPEN_KIT, FLOW_PLUGINS_FROM_STEPS, FLOW_PLUGINS_LISTED, FLOW_PLUGINS_NONE_LISTED, FLOW_PLUGINS_NONE_STEPS, FLOW_PLUGINS_PURPOSE,
-  FLOW_PLUGIN_ALREADY_LISTED, flowDefaultNeedsLine, flowNeedWords, flowNeedsRefusedWhy, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
+  FLOW_PLUGIN_ALREADY_LISTED, flowDefaultNeedsLine, flowDefaultNeedsOpensKit, flowNeedWords, flowNeedsRefusedWhy, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
   flowRequirementWords, flowTemplatePackageWords,
 } from './flowWords';
 import './flows.css';
@@ -298,6 +298,8 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   /** What the kit store said when a Publish, "Use for new programmes" or move was refused for it (Kit wave 19): shown beside the
    *  control that was refused, until the next act, edit or save, or a later success. Never outlives one. */
   const [refusedNeeds, setRefusedNeeds] = useState<NeedsRefusal | null>(null);
+  /** Clears the refusal only while `owner` holds it, so a row clearing its own never wipes another act's (review 6213 F4, F5). */
+  const clearNeedsOf = (owner: string): void => setRefusedNeeds((cur) => (cur !== null && cur.at === owner ? null : cur));
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   /** The document on screen at the last render, for an answer that lands later (a superseded publish's re-read). */
@@ -512,7 +514,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} stale={programmes.stale} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} refusal={refusedNeeds} onNeeds={setRefusedNeeds} onMoved={() => setRefusedNeeds(null)} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} stale={programmes.stale} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} refusal={refusedNeeds} onNeeds={setRefusedNeeds} onClearNeeds={clearNeedsOf} onMoved={() => setRefusedNeeds(null)} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
@@ -531,7 +533,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
             {answer.isDefault === true && defaultNeedsLine !== '' && (
               <div className={STACK}>
                 <p className={NEEDS_HEADLINE}>{defaultNeedsLine}</p>
-                <OpenKit />
+                {answer.defaultNeeds !== undefined && flowDefaultNeedsOpensKit(answer.defaultNeeds) && <OpenKit />}
               </div>
             )}
             {defaultRefusal !== null && <NeedsBlock view={defaultRefusal.view} version={defaultRefusal.version} />}
@@ -703,12 +705,14 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, releaseNote, onStepSubject, refusal, onNeeds, onMoved }: {
+function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, releaseNote, onStepSubject, refusal, onNeeds, onClearNeeds, onMoved }: {
   readonly id: number; readonly rows: FlowProgrammesRows; readonly stale: string | null; readonly reload: () => void; readonly newest: number | null; readonly stepUp: StepUp;
   readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
   readonly onStepSubject: (subject: string) => void;
-  /** The editor's one refusal, drawn under the row it belongs to (`move:<slug>`), headed with the version the move was to. */
-  readonly refusal: NeedsRefusal | null; readonly onNeeds: (r: NeedsRefusal | null) => void; readonly onMoved: () => void;
+  /** The editor's one refusal, drawn under the row it belongs to (`move:<slug>`), headed with the version the move was to. A row
+   *  sets it, and clears it only while it holds it (`onClearNeeds`). */
+  readonly refusal: NeedsRefusal | null; readonly onNeeds: (r: NeedsRefusal) => void; readonly onClearNeeds: (owner: string) => void;
+  readonly onMoved: () => void;
 }): ReactNode {
   return (
     <Section title="Programmes on this flow" scope={Array.isArray(rows) ? `${rows.length}` : undefined}
@@ -741,7 +745,7 @@ function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, 
                 : pos.blockTitle ?? pos.blockId}`}</span>
               {(r.moves ?? []).map((m, i) => <span key={i} className={`${SECTION_PURPOSE} basis-full`}>{flowMoveHistoryWords(m)}</span>)}
               {newest !== null && r.version < newest && (
-                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onNeeds={onNeeds} onMoved={() => { onMoved(); reload(); }} />
+                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onNeeds={onNeeds} onClearNeeds={onClearNeeds} onMoved={() => { onMoved(); reload(); }} />
               )}
               {refusal !== null && refusal.at === `move:${r.slug}` && <div className="basis-full"><NeedsBlock view={refusal.view} version={refusal.version} /></div>}
             </div>
@@ -760,9 +764,10 @@ type MoveView = 'idle' | 'loading' | { preview: FlowMovePreview } | { refused: s
 function ProgrammeMove(p: {
   readonly flowId: number; readonly row: FlowProgrammeRow; readonly newest: number; readonly stepUp: StepUp;
   readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
-  readonly onStepSubject: (subject: string) => void; readonly onNeeds: (r: NeedsRefusal | null) => void; readonly onMoved: () => void;
+  readonly onStepSubject: (subject: string) => void; readonly onNeeds: (r: NeedsRefusal) => void;
+  readonly onClearNeeds: (owner: string) => void; readonly onMoved: () => void;
 }): ReactNode {
-  /** This row's hold on the editor's page note. `needStep` below is only the row's own echo line, not who owns the note. */
+  /** This row's hold on the editor's page note and on its needs block. `needStep` below is only the row's own echo line. */
   const owner = `move:${p.row.slug}`;
   const [view, setView] = useState<MoveView>('idle');
   const [needStep, setNeedStep] = useState(false);
@@ -770,21 +775,26 @@ function ProgrammeMove(p: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
   /** A move the kit store cannot serve is refused at the PREVIEW (`decideMove` checks the needs before the preview and apply
-   *  split), so the preview's refusal is read for needs here exactly as `confirm` reads the apply's (review 6206 F1). */
-  const refusedText = (e: unknown): string => {
+   *  split), so the preview's refusal is read for needs here exactly as `confirm` reads the apply's (review 6206 F1). The block is
+   *  headed with the version the act asked for: the preview's `to`, never the newest at reply time (review 6213 F3). */
+  const refusedText = (e: unknown, version: number): string => {
     const refused = flowRefusalNeeds(e);
-    if (refused !== null) p.onNeeds({ view: refused, version: p.newest, at: owner });
+    if (refused !== null) p.onNeeds({ view: refused, version, at: owner });
     return refused !== null ? flowNeedsRefusedWhy(refused) : failWord(e, FLOW_MOVE_GATE_TEXT);
   };
+  /** Back to the offer: Close and Cancel take this row's needs block with them, and no other act's (review 6213 F4). */
+  const closeRow = (): void => { p.onClearNeeds(owner); setView('idle'); };
+  // `open` clears no needs block: every way from this row's own refusal back to the offer is Close or Cancel, which clear it, and
+  // another act's block is not this row's to clear (review 6213 F5).
   const open = (): void => {
     setView('loading'); setPicked(''); setFailed(''); setNeedStep(false);
-    p.onNeeds(null);
-    api.previewFlowMove(p.flowId, p.row.slug, { from: p.row.version, to: p.newest }).then(
-      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(refusedText(e)) }));
+    const to = p.newest;
+    api.previewFlowMove(p.flowId, p.row.slug, { from: p.row.version, to }).then(
+      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(refusedText(e, to)) }));
   };
   const confirm = async (preview: FlowMovePreview): Promise<void> => {
     setBusy(true); setFailed(''); setNeedStep(false);
-    p.onNeeds(null);
+    p.onClearNeeds(owner);
     try {
       const body = { from: preview.from, to: preview.to, ...flowMoveSeenOf(preview), block: preview.mapping.kind === 'pick' ? picked : null };
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
@@ -794,7 +804,7 @@ function ProgrammeMove(p: {
       p.releaseNote(owner);
       // A move the kit store stops serving between the preview and the apply (Kit wave 19): the row's needs block says what,
       // and this row says it was not moved.
-      setFailed(flowMoveNotMoved(refusedText(e)));
+      setFailed(flowMoveNotMoved(refusedText(e, preview.to)));
     }
     setBusy(false);
   };
@@ -804,7 +814,7 @@ function ProgrammeMove(p: {
     return (
       <div className={`${STACK} basis-full`}>
         <p role="alert">{view.refused}</p>
-        <Button variant="ghost" size="fit" aria-label={flowMoveCloseName(p.row.title)} onClick={() => setView('idle')}>{FLOW_MOVE_CLOSE}</Button>
+        <Button variant="ghost" size="fit" aria-label={flowMoveCloseName(p.row.title)} onClick={closeRow}>{FLOW_MOVE_CLOSE}</Button>
       </div>
     );
   }
@@ -839,7 +849,7 @@ function ProgrammeMove(p: {
           holds it (`releaseNote`); a note another act set in between is left alone. */}
       <div className={ACTIONS}>
         <Button size="fit" disabled={busy || (preview.mapping.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
-        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => { p.releaseNote(owner); setView('idle'); }}>{FLOW_MOVE_CANCEL}</Button>
+        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => { p.releaseNote(owner); closeRow(); }}>{FLOW_MOVE_CANCEL}</Button>
       </div>
     </div>
   );

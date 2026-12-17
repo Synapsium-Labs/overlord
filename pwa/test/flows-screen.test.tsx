@@ -1560,6 +1560,99 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     expect(screen.getByRole('button', { name: 'Publish v4' })).toBeEnabled();
   });
 
+  const movePreview = { from: 1, to: 3, current: null, mapping: { kind: 'run' as const, position: { blockId: null, why: 'before the first wave' } }, changedPrompts: [], removedBlocks: [] };
+  const pinned = (versions: number[]) => {
+    const base = withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, versions);
+    return { body: { ...base, flow: { ...base.flow, pinnedBy: 1 } } };
+  };
+
+  // Review 6213 F3: red when a refused apply is headed with the flow's newest version, not the one its preview showed.
+  it('a move refused at its apply after a newer version was published says the needs of the version it was moving to', async () => {
+    let published = false;
+    stubServer((c) => {
+      if (c.url === MOVE_URL) return (c.body as { apply?: boolean }).apply === true ? needsRefusal : { body: { ok: true, preview: movePreview } };
+      if (c.url.endsWith('/programmes')) return moveRows;
+      if (c.method === 'POST' && c.url === '/api/flows/4/publish') { published = true; return { body: { ok: true, version: 4 } }; }
+      return pinned(published ? [1, 3, 4] : [1, 3]);
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    await screen.findByRole('button', { name: /^Confirm the move/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish v4' }));
+    await screen.findByRole('button', { name: 'Publish v5' });
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText('v3 needs 2 plugins.')).toBeInTheDocument();
+    expect(screen.queryByText('v4 needs 2 plugins.')).toBeNull();
+  });
+
+  // Review 6213 F6 (and F4's Close): red when Close leaves the refused preview's needs under the row.
+  it('a refused preview\'s needs leave with Close, so a second preview that is answered draws none', async () => {
+    let asked = 0;
+    stubServer((c) => {
+      if (c.url === MOVE_URL) { asked += 1; return asked === 1 ? needsRefusal : { body: { ok: true, preview: movePreview } }; }
+      if (c.url.endsWith('/programmes')) return moveRows;
+      return pinned([1, 3]);
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    await screen.findByText('v3 needs 2 plugins.');
+    fireEvent.click(screen.getByRole('button', { name: /^Close the preview/ }));
+    expect(screen.queryByText('v3 needs 2 plugins.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Move to v3/ }));
+    await screen.findByRole('button', { name: /^Confirm the move/ });
+    expect(screen.queryByText('v3 needs 2 plugins.')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open Kit' })).toBeNull();
+  });
+
+  // Review 6213 F4: red when Cancel leaves a refused apply's needs under the row's idle offer.
+  it('a refused apply\'s needs leave with Cancel', async () => {
+    stubServer((c) => {
+      if (c.url === MOVE_URL) return (c.body as { apply?: boolean }).apply === true ? needsRefusal : { body: { ok: true, preview: movePreview } };
+      if (c.url.endsWith('/programmes')) return moveRows;
+      return pinned([1, 3]);
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    await screen.findByText('v3 needs 2 plugins.');
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    expect(screen.queryByText('v3 needs 2 plugins.')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Move to v3/ })).toBeInTheDocument();
+  });
+
+  // Review 6213 F5: red when opening a row's move wipes another act's refusal (here Publish's), and red when the row's own Cancel
+  // clears a block it does not hold.
+  it('opening a row\'s move, and cancelling it, keep a refused Publish\'s needs', async () => {
+    stubServer((c) => {
+      if (c.method === 'POST' && c.url === '/api/flows/4/publish') return needsRefusal;
+      if (c.url === MOVE_URL) return { body: { ok: true, preview: movePreview } };
+      if (c.url.endsWith('/programmes')) return moveRows;
+      return pinned([1, 3]);
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await screen.findByRole('button', { name: /^Move to v3/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish v4' }));
+    await screen.findByText('v4 needs 2 plugins.');
+    fireEvent.click(screen.getByRole('button', { name: /^Move to v3/ }));
+    await screen.findByRole('button', { name: /^Confirm the move/ });
+    expect(screen.getByText('v4 needs 2 plugins.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    expect(screen.getByRole('button', { name: /^Move to v3/ })).toBeInTheDocument();
+    expect(screen.getByText('v4 needs 2 plugins.')).toBeInTheDocument();
+  });
+
+  // Review 6213 F1: red when a store that was never seeded is said as a package missing for good. The remedy is the seed.
+  it('a Publish refused because the kit store was never seeded says to apply the seed, with Open Kit', async () => {
+    const unseeded = { status: 409, body: { error: 'needs-packages', detail: 'needs 1 plugin', needs: [need({ package: 'superpowers', why: 'not-seeded' })] } };
+    stubServer((c) => (c.method === 'POST' ? unseeded : { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }) }));
+    render(<FlowsScreen openId={4} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText('superpowers is not in the kit store, which is not seeded yet: apply the seed on the Kit page.')).toBeInTheDocument();
+    expect(screen.getByText('v1 needs 1 plugin.')).toBeInTheDocument();
+    expect(screen.queryByText(/Installing a package/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
+  });
+
   // Red when the default's needs lose their place: the flow's newest version is no longer served and the page says nothing.
   it('the default flow\'s newest version that the store no longer serves says so under the default line, with Open Kit', async () => {
     const needs: FlowNeedsView = { state: 'read', needs: [need(), need({ package: 'package-b', why: 'untrusted-source', source: 'source-b' })] };
@@ -1571,11 +1664,20 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     expect(screen.getByRole('button', { name: 'Publish v3' })).toBeEnabled();
   });
 
+  // Review 6213 F2: red when a version that cannot be had is said as the kit store's failure, with Open Kit.
   it('the default whose newest version could not be read says why; no needs and an older server say nothing', async () => {
-    stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), undefined, [1]), isDefault: true, defaultNeeds: { state: 'unreadable', detail: 'flow 4 version 1 cannot be read: torn' } } }));
+    stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), undefined, [1]), isDefault: true, defaultNeeds: { state: 'version-unreadable', detail: 'flow 4 version 1 cannot be read: torn' } } }));
     const first = render(<FlowsScreen openId={4} />);
-    expect(await screen.findByText('The kit store could not be read: flow 4 version 1 cannot be read: torn')).toBeInTheDocument();
+    expect(await screen.findByText('What v1 needs is not known: flow 4 version 1 cannot be read: torn')).toBeInTheDocument();
+    expect(screen.queryByText(/The kit store could not be read/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open Kit' })).toBeNull();
     first.unmount();
+    // The kit store's own failure keeps its words and Open Kit.
+    stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), undefined, [1]), isDefault: true, defaultNeeds: { state: 'unreadable', detail: 'disk gone' } } }));
+    const storeGone = render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('The kit store could not be read: disk gone')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
+    storeGone.unmount();
     stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), undefined, [1]), isDefault: true, defaultNeeds: { state: 'read', needs: [] } } }));
     const second = render(<FlowsScreen openId={4} />);
     await screen.findByText("New programmes pin this flow's newest version.");

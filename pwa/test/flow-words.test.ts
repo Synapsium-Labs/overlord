@@ -11,7 +11,7 @@ import {
   FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowDraggingWords, flowHandleName,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
-  FLOW_OPEN_KIT, flowDefaultNeedsLine, flowNeedWords, flowNeedsLine, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
+  FLOW_OPEN_KIT, flowDefaultNeedsLine, flowDefaultNeedsOpensKit, flowNeedWords, flowNeedsLine, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
   flowTemplatePackageWords, flowNeedsRefusedWhy, flowRequirementWords,
 } from '../src/flows/flowWords';
 import type { FlowNeed } from '../../shared/kit';
@@ -311,6 +311,22 @@ describe('what a flow needs (Kit wave 19)', () => {
     expect(flowDefaultNeedsLine({ state: 'read', needs: [] }, 4)).toBe('');
     expect(flowDefaultNeedsLine({ state: 'unreadable', detail: 'disk gone' }, 4)).toBe('The kit store could not be read: disk gone');
     expect(flowDefaultNeedsLine(undefined, 4)).toBe('');
+  });
+  // Review 6213 F2: a version that cannot be had is the flow's failure, not the kit store's, so it has no Open Kit either.
+  it('says a default whose newest version cannot be had as that, with its reason, and offers Open Kit for the store only', () => {
+    expect(flowDefaultNeedsLine({ state: 'version-unreadable', detail: 'flow 4 has no version 4' }, 4)).toBe('What v4 needs is not known: flow 4 has no version 4');
+    expect(flowDefaultNeedsOpensKit({ state: 'version-unreadable', detail: 'x' })).toBe(false);
+    expect(flowDefaultNeedsOpensKit({ state: 'unreadable', detail: 'x' })).toBe(true);
+    expect(flowDefaultNeedsOpensKit({ state: 'read', needs: [need({})] })).toBe(true);
+  });
+  // Review 6213 F1: a store never seeded holds nothing, and its remedy is the seed, not an install.
+  it('says a need of a store that was never seeded with the seed as its remedy, in both places', () => {
+    expect(flowNeedWords(need({ why: 'not-seeded', package: 'superpowers', source: null, from: 'skill' })))
+      .toBe('superpowers is not in the kit store, which is not seeded yet: apply the seed on the Kit page.');
+    expect(flowNeedWords(need({ why: 'not-seeded', package: 'superpowers', source: null, from: 'skill' }), 'kit'))
+      .toBe('superpowers is not in the kit store, which is not seeded yet.');
+    const n = need({ why: 'not-seeded' });
+    expect(flowRefusalNeeds(new ApiError(409, { error: 'needs-packages', detail: 'needs 1 plugin', needs: [n] }))).toEqual({ state: 'read', needs: [n] });
   });
   it('says why a write was refused, after "Not published:" and the like', () => {
     expect(flowNeedsRefusedWhy({ state: 'read', needs: [need({})] })).toBe('the kit store cannot serve this flow');
