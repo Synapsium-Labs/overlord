@@ -200,8 +200,8 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     programme: string | null): Refused | null => {
     for (const [project, text, issueTeam] of texts) {
       if (text === undefined || text === '') continue;
-      // no project to read a linking mode from (round 5 A5): the mode is `unknown`, which design §6.1 treats as public; the
-      // issue's own team key stands for the project's
+      // With no project to read a linking mode from (round 5 A5): the mode is `unknown`, which design §6.1 treats as public; the
+      // issue's own team key stands for the project's; with a project, the issue's differing team is judged too (D-9886)
       // Projects P2 (D-9814): judged by the team the programme's project keeps, the repository's own mode.
       // D-9886: every team key that speaks for the issue is asked (the project's and the issue's own).
       const v = textVerdictOf([text], textFactsOfTeam(project === null ? null : coord.linkingFor(project, programme), issueTeam ?? null), opts.privateTrackerKeys ?? []);

@@ -274,7 +274,7 @@ moves it by the normal gated auto-pool swap, which the swap log records.
   (the repository's visibility, D-9814), not as `unknown`. The mode describes where the text lands, the repository's
   visibility; the issue's key is only a pattern to detect in it. So judging that key under the owner's mode is not a
   widening: a private repository's text stays unrefused, as today, and a public one's is now refused for a tracker id of
-  either team. With no owner the issue's team stays `unknown`, as before.
+  either team. With no owner the issue's team stays `unknown`, as before. The plan sync's ticket, review-note, epic and checkpoint steps judge their text with the binding's own team key too, as the drift restore's `textFactsOf` does; an initiative has no team.
 - **D-9887** — dispatch's `--product` is decided by `productArgvOf` (L1, `workspaceCreate.ts`, beside `planCreateProduct`)
   from `productOfProgramme` and the new `productRepositoriesOf`; a withheld project journals
   `product-omitted:repository-not-in-product` beside `product-omitted:no-product-argv-cap`, membership first.

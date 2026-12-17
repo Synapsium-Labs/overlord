@@ -269,9 +269,12 @@ export interface SyncDecision { steps: SyncStep[]; failedInputs: FailedInputs[];
  *  to be sent: never a `failed` or a `pending` one. */
 export interface PlannedOwned { bindingId: number; kind: DriftKind; local: Local; owned: OwnedFields; current: boolean }
 
-/** The public-text check of one write's texts (§6.1), the ONE place a sync step's text is judged: the class that refused it, or null.
- *  Every project fact that speaks for the object is asked, a `public` or `unknown` one with its team key. The sync's steps and the
- *  drift restore's comment (review 2457 F3) both come here. */
+/** One project fact the public-text check reads: a team key and the linking mode that judges a text against it. */
+export type TextFact = { teamKey: string | null; mode: LinkingMode };
+
+/** The public-text check of one write's texts (§6.1), the ONE place a sync step's text is judged: the first refusing verdict in
+ *  fact order, or `{ ok: true }`. Every project fact that speaks for the object is asked, a `public` or `unknown` one with its
+ *  team key. The sync's steps and the drift restore's comment (review 2457 F3) both come here. */
 export function textVerdictOf(texts: readonly string[], facts: readonly TextFact[], privateKeys: readonly string[]): ReturnType<typeof publicTextVerdict> {
   const text = texts.join('\n');
   for (const f of facts) {
@@ -281,14 +284,11 @@ export function textVerdictOf(texts: readonly string[], facts: readonly TextFact
   return { ok: true };
 }
 
-/** The class that refused it, or null: `textVerdictOf`'s answer, the one rule. */
+/** The class that refused the texts, or null: `textVerdictOf`'s answer, the one rule. */
 export function textRefusalOf(texts: readonly string[], facts: readonly TextFact[], privateKeys: readonly string[]): string | null {
   const v = textVerdictOf(texts, facts, privateKeys);
   return v.ok ? null : v.class;
 }
-
-/** One project fact the public-text check reads: a team key and the linking mode that judges a text against it. */
-export type TextFact = { teamKey: string | null; mode: LinkingMode };
 
 /** Review 2834 F1, the ONE writer of "a team no project claims is judged as `unknown`, public" (design §6.1): the project fact
  *  `textRefusalOf` reads for one issue's text. `owner` is the owning project's linking reading (its team key and mode), or null
@@ -544,7 +544,7 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
     decide({
       phase: 1, kind: 'epic', id: e.id, workspaceId: wsId, teamKey: pl.teamKey, op: { create: 'projectCreate', update: 'projectUpdate' },
       // D-8708: the gate judges the fitted name and description and their unfitted forms (the title and the body) both.
-      b: eb, ready: true, statusMissing: pStatus === null, texts: [planned.name, egress(e.title), planned.description, pBody], facts: [pl.fact], planned, teamKeys: plannedTeamKeys,
+      b: eb, ready: true, statusMissing: pStatus === null, texts: [planned.name, egress(e.title), planned.description, pBody], facts: textFactsOfTeam(pl.fact, eb?.teamKey ?? null), planned, teamKeys: plannedTeamKeys,
       // A project not yet linked to a failed initiative is current unlinked: no link is made to it until it binds again.
       fp: withLinkMark(fpBase, keptMark), isCurrent: projectIsCurrent,
       create: () => ({ input: { name: planned.name, description: planned.description, statusId: pStatus, teamIds: planned.teamIds }, fields: ['name', 'description', 'status', 'teams'] }),
@@ -590,7 +590,7 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
       const dateField = mp.targetDate === null ? [] : ['targetDate'];
       decide({
         phase: 2, kind: 'checkpoint', id: c.id, workspaceId: wsId, teamKey: pl.teamKey, op: { create: 'projectMilestoneCreate', update: 'projectMilestoneUpdate' },
-        b: cb, ready: true, statusMissing: false, texts: [mp.name, mp.description, milestoneBody(c)], facts: [pl.fact], planned: mp, fp: plannedFingerprint(mp),
+        b: cb, ready: true, statusMissing: false, texts: [mp.name, mp.description, milestoneBody(c)], facts: textFactsOfTeam(pl.fact, cb?.teamKey ?? null), planned: mp, fp: plannedFingerprint(mp),
         isCurrent: (st) => st === plannedFingerprint(mp),
         create: () => ({
           input: { projectId, name: mp.name, description: mp.description, sortOrder: mp.sortOrder, ...dated },

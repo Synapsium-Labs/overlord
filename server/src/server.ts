@@ -3997,6 +3997,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const product = productPlan.kind === 'product' ? productPlan.product : null;
     if (product !== null && (deps.coord === undefined || !productsStoreOver(deps.coord.db).exists(product))) return refuseRoute(reply, 'unknown-product');
     // D-9887: a project is named only for one of its own repositories; `productArgvOf` decides, before any ccd run.
+    // The literal `true`: `planCreateProduct` already refused a box without `product-argv-v1` (501), so only membership is asked here.
     if (product !== null && deps.coord !== undefined
       && productArgvOf({ product, repositories: deps.coord.productRepositoriesOf(product) }, project, true).omitted === 'repository-not-in-product') {
       return refuseRoute(reply, 'repository-not-in-product');

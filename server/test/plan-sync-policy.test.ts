@@ -893,6 +893,18 @@ describe('planSyncSteps judges a bound issue against the team the binding holds 
     expect(ops(steps)).toContain('update:issueUpdate');
     expect(ops(steps)).not.toContain('note:issueComment');
   });
+
+  it('an epic held in another team whose text names that team\'s id is skipped text-public', () => {
+    const s = snap({ mode: 'public', epic: { summary: 'tracks BBB-1' }, bindings: [bind({ localKind: 'epic', localId: 1, teamKey: 'BBB' })] });
+    const skip = planSyncSteps(s).steps.find((x) => x.kind === 'skip' && x.local.kind === 'epic');
+    expect(skip).toMatchObject({ why: 'text-public' });
+  });
+
+  it('a checkpoint held in another team whose text names that team\'s id is skipped text-public', () => {
+    const s = snapBound({ mode: 'public', cps: [cp({ title: 'proves BBB-1' })] }, [bind({ localKind: 'checkpoint', localId: 1, teamKey: 'BBB' })]);
+    const skip = planSyncSteps(s).steps.find((x) => x.kind === 'skip' && x.local.kind === 'checkpoint');
+    expect(skip).toMatchObject({ why: 'text-public' });
+  });
 });
 
 describe('wave 3 F3/F5, carried to wave 7 (D-8186): a bound ticket put back keeps its held team on its project', () => {
