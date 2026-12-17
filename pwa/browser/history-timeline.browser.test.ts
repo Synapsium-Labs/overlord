@@ -621,8 +621,9 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           // The timeline's own line (a row's `::before` no longer draws, and reads `auto`).
           const htl = el.closest('.htl')!;
           const line = getComputedStyle(htl, '::before');
-          // The mark's ring: the box-shadow's colour and its spread, the last length it names.
-          const ring = /^(rgba?\([^)]*\))\s.*?(-?[\d.]+)px$/.exec(s.boxShadow);
+          // The mark's ring: the last box-shadow layer's colour and its spread, the last length it names (the layer before it
+          // is the disc's inset fill, wave 269).
+          const ring = /^.*(rgba?\([^)]*\))\s.*?(-?[\d.]+)px$/.exec(s.boxShadow);
           const markLeft = head.getBoundingClientRect().left + parseFloat(s.left) - (ring === null ? 0 : parseFloat(ring[2]!));
           const lineRight = htl.getBoundingClientRect().left + parseFloat(line.left) + parseFloat(line.borderLeftWidth);
           return {

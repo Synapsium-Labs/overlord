@@ -169,7 +169,9 @@
   background: var(--bg-sheet);
 }
 /* A disagreement at rest: a small disc in the attention tone on the dot's top right corner, drawn by the row's control
-   (the dot sits at its start, centred), filled in `currentColor`. A ring in its row's own ground (`--htl-ring`, the
+   (the dot sits at its start, centred), filled in `currentColor` by an inset shadow layer over a border-less box (no
+   background, so the contrast audit measures its ink on the row's ground; a 3.5px border would leave a one pixel hole
+   that the inset layer does not close). A ring in its row's own ground (`--htl-ring`, the
    sheet's at rest, the hover's and the press's under the pointer) keeps it apart from its dot by its edge as well as its
    tone, so it reads as a disc of its own on every dot, a refused dot of its own tone included; with its ring it stays
    off the line, which ends 6px in. The word is said to a
@@ -183,16 +185,15 @@
   box-sizing: border-box;
   width: 7px;
   height: 7px;
-  border: 3.5px solid currentColor;
+  border: 0 solid currentColor;
   border-radius: 50%;
-  background: currentColor;
-  box-shadow: 0 0 0 1.5px var(--htl-ring);
+  box-shadow: inset 0 0 0 4px currentColor, 0 0 0 1.5px var(--htl-ring);
   color: var(--status-attention-text);
 }
-/* In forced colours the ring's box-shadow is dropped, so an outline in Canvas keeps the mark apart from its dot, and the
-   disc is drawn in CanvasText; the timeline's edge is plain there, with no fade. */
+/* In forced colours the box-shadow is dropped, so a 4px border closes the disc (an 8px one, there only) in the forced ink
+   and an outline in Canvas keeps the mark apart from its dot; the timeline's edge is plain there, with no fade. */
 @media (forced-colors: active) {
-  .htl .htl-event[data-corr='disagrees'] .htl-head::after { outline: 1.5px solid Canvas; background: CanvasText; }
+  .htl .htl-event[data-corr='disagrees'] .htl-head::after { border-width: 4px; outline: 1.5px solid Canvas; }
   .htl-scroll[data-scrolled='true'] { mask-image: none; }
 }
 
