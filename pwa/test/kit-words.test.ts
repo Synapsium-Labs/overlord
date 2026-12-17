@@ -370,7 +370,7 @@ describe('the answers are read whole or not at all', () => {
       [pkg({ name: 'pkg-b@market-a', source: 'market-a' })]);
     expect(lines).toEqual([
       'pkg-a@market-a: its version is not a concrete version.',
-      "pkg-b@market-a: it is not in the fleet box's package store yet: run ccrc update on the fleet box.",
+      "pkg-b@market-a: it is not in the fleet box's package store yet: run overlord update on the fleet box.",
     ]);
     for (const l of lines) expect(l).not.toMatch(/version-not-concrete|not-staged/);
   });

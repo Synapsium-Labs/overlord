@@ -453,10 +453,11 @@ export function hookWarningOf(p: KitPackage): string | null {
 const LEFT_OUT_REASON: Readonly<Record<SeedPlan['leftOut'][number]['reason'], string>> = {
   'untrusted-source': 'its source is not trusted yet',
   'version-not-concrete': 'its version is not a concrete version',
-  'not-staged': "it is not in the fleet box's package store yet: run ccrc update on the fleet box",
+  'not-staged': "it is not in the fleet box's package store yet: run overlord update on the fleet box",
 };
 
-/** One line per package the majority rule would have layered but whose source is untrusted. */
+/** One line per package the majority rule would have layered but did not: its source is untrusted, its version is not
+ *  concrete, or the fleet box's package store does not hold it yet. */
 export function seedLeftOutLines(leftOut: SeedPlan['leftOut'], packages: SeedPlan['packages']): string[] {
   // The preview's own word: a package whose `source` is empty names no marketplace (the seed decided that; this console does not parse a key).
   const namesNone = (name: string): boolean => packages.find((p) => p.name === name)?.source === '';
