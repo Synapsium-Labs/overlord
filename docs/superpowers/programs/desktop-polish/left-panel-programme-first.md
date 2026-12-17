@@ -234,6 +234,20 @@ with the index pending and moving it to its state, each counting the read at one
 placement is right; M35, the old placement, turns the repositories case red. F4 and F7 are comments in the list file, F2,
 F5 and F6 are in this note, and F8 is the PR description.
 
+### The merge queue's browser red (call 6271)
+
+The queue removed the PR at `cea8308fc0`: 31 cases in five browser suites this wave never touched (row-fit 4,
+delegation-rows 6, refined-phone 12, sidebar-polish 2, chat-links 7). The pull request's own runs skip the browser steps,
+so these ran for the first time in the queue. All 31 are red on the branch alone, without main, so they are this wave's,
+not the merge's. The cause is the list's designed default, not a defect: with an open programme the list leads with
+programmes and folds "Not in a programme" (the spec's quiet group, closed by default), and four suites wait for or measure
+project cards and rows in no programme, which now sit in that closed group; and chat-links' `getByText('Waiting on')`
+first matched a programme box's "1 waiting on you" badge, hidden on the phone's session view. Ask (answered: fix the five
+suites, test setup only): one helper, `pwa/browser/quietGroupOpen.ts` (18 lines), stores the group open before the first
+paint, its key imported from `foldState.ts`, and four suites' openers call it; chat-links waits for the chat's own
+"Waiting on run". 17 lines added and 1 changed across the five suites, no product change. The 31 ran red before and
+green after (57 cases in the filtered run), and the five suites and this wave's two browser files ran whole, 389 passed.
+
 ## 5. Pictures
 
 Refined at 390 and 1280 and Instrument's Status view at 390 and 1280, from the browser file's fixture (`project-a` to

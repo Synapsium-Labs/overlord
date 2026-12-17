@@ -33,6 +33,7 @@ import { resolveChrome } from './harness';
 import { GROUP_MODE_KEY } from '../src/skins/instrument/FleetTable';
 import { withRunBinding } from '../test/runBindingFixture';
 import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
+import { openQuietGroup } from './quietGroupOpen';
 
 const SKINS = [REFINED, INSTRUMENT] as const;
 /** The two Phosphor palettes, one per mode. */
@@ -514,6 +515,8 @@ const fitViews = (widths: readonly number[]): { view: AppView; mode: string }[] 
 
 async function bootFit(view: AppView, mode: string, route: string): Promise<{ page: Page; errors: string[]; close: () => Promise<void> }> {
   const { ctx, page, errors } = await openApp(browser!, view, FIT_FIXTURE);
+  // The fixture's two open runs lead the list with programmes, so its rows in no programme sit in the quiet group (wave 250).
+  await openQuietGroup(ctx);
   if (mode === 'project') {
     await ctx.addInitScript((key) => {
       try { localStorage.setItem(key, 'project'); } catch { /* no storage: Instrument opens on status */ }

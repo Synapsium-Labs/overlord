@@ -39,6 +39,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
 import { openApp, seedStripExpanded, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
+import { openQuietGroup } from './quietGroupOpen';
 import { fleetSession } from '../test/fleetFixture';
 import { seventeenLanes, type LaneCase } from '../test/seventeenLanes';
 
@@ -138,6 +139,8 @@ describe("Refined's phone header is one row of finger-sized doors, and `+ New` c
     it(named(view), async () => {
       const { ctx, page, errors } = await openApp(browser!, view, FIXTURE);
       try {
+        // The fixture's open run leads the list with programmes; the cards measured here are the quiet group's (wave 250).
+        await openQuietGroup(ctx);
         await insetHomeIndicator(ctx, page);
         await page.goto(server!.origin + '/fleet');
         // The Inbox and Runs counts are rows of the bar's More sheet since programme console C6, so the bar draws none here.
@@ -242,6 +245,7 @@ describe("Refined's phone header is one row of finger-sized doors, and `+ New` c
     it(`no + New at a desk: ${named(view)}`, async () => {
       const { ctx, page, errors } = await openApp(browser!, view, FIXTURE);
       try {
+        await openQuietGroup(ctx); // the cards waited for are the quiet group's (wave 250)
         await page.goto(server!.origin + '/fleet');
         await page.waitForFunction(() => document.querySelector('.ref-bar') !== null && document.querySelectorAll('.proj-card').length > 0, undefined, { timeout: 20_000 });
         const seen = await page.evaluate(() => ({
