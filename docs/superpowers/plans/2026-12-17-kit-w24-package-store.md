@@ -444,4 +444,4 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
 - **D-9909** — A growth waiver for the new `ccd/lib/ccrc-kit-store.sh` (Task 3, Decision 6): the staging rules live in the
   library, which is all new code (+179 net code lines after Task 4 grew it; the waiver's `maxDelta` is 179), so that
   ccd/ccrc stays under its limit.
-- D-9910 is spare.
+- The block's eighth number was not used: it is left undefined, and this plan does not write it.
