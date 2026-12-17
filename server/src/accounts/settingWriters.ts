@@ -23,6 +23,7 @@ import { ACCOUNT_CAPS, type AccountSub } from '../../../shared/api.js';
 import type { ProviderId } from '../../../shared/providers.js';
 import { ACCOUNT_ID_RE } from '../../../shared/roster.js';
 import { factsChangeWidens } from '../../../shared/rosterFacts.js';
+import { isAccountGateOperator } from '../auth/attributionIdentity.js';
 import type { RecordedActor } from '../auth/callerIdentity.js';
 import { capSupported } from '../ccdargv.js';
 import type { CcrcConfig } from '../config.js';
@@ -148,7 +149,9 @@ export function accountIdOfPath(path: string): string | null {
  *  (`callerIdentity.operator`): its subject is `String(accountActor)`, `<label> <8 hex>`, so the label is everything before the
  *  LAST space and the hash the 8 hex after it. `null` for an actor that is not an operator or whose subject is not that shape. */
 export function accountActorOf(actor: RecordedActor): AccountActor | null {
-  if (actor.kind !== 'operator') return null;
+  // The gate's mint only: the console's sign-in mint is an `operator` too (issuer `session-cookie`, subject `device:<label>`),
+  // and a device labelled `phone 1a2b3c4d` would otherwise be read back as label `device:phone`.
+  if (!isAccountGateOperator(actor)) return null;
   const at = actor.subject.lastIndexOf(' ');
   const hash = actor.subject.slice(at + 1);
   if (at <= 0 || !/^[0-9a-f]{8}$/.test(hash)) return null;

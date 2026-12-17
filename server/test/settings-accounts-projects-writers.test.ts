@@ -14,7 +14,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { ACCOUNT_CAPS } from '../../shared/api.js';
 import { parseRoster } from '../../shared/roster.js';
 import type { SettingsChanges, SettingsPlan } from '../../shared/settingsDoc.js';
-import type { AccountActor } from '../src/accounts/audit.js';
+import { gateActorOf, type AccountActor } from '../src/accounts/audit.js';
+import { attributionIdentity } from '../src/auth/attributionIdentity.js';
 import type { AccountGate } from '../src/accounts/gate.js';
 import type { AccountOpResult } from '../src/accounts/ops.js';
 import { accountSettingWriters } from '../src/accounts/settingWriters.js';
@@ -36,6 +37,8 @@ import { registerSettingWriters, type SettingWriter } from '../src/settings/port
 import { gatherReadings } from '../src/settings/readings.js';
 import { SettingsSnapshots, registerSettingsRoutes } from '../src/settings/routes.js';
 import { seedRoster } from './helpers.js';
+
+const IDENTITY = attributionIdentity({ attribute: async () => ({ ok: true }), incarnation: async () => ({ kind: 'unmeasured', reason: 'absent' }) });
 import { mkTmp } from './tmpHelpers.js';
 
 const ENABLED = 'accounts.lane-a.enabled';
@@ -166,7 +169,7 @@ const rig = async (o: RigOpts = {}) => {
   registerSettingsRoutes(app, { authEnabled: true, sessionAuth, mailToken: () => null, snapshots, read });
   registerSettingsApplyRoutes(app, {
     read, snapshots, writers, gate,
-    operator: () => ({ kind: 'operator', subject: 'device-a 0123abcd' }) as unknown as RecordedActor,
+    operator: (): RecordedActor => IDENTITY.operator(gateActorOf('device-a', '0123abcd')),
     serial: (fn) => fn(), authority: () => authorityFold([]), decisionRows: () => null, masker: { maskDeep: (v) => v },
   });
   return t;

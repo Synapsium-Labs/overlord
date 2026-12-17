@@ -8,7 +8,8 @@ import { ACCOUNT_CAPS } from '../../shared/api.js';
 import type { ResolvedChange } from '../../shared/settingsDoc.js';
 import type { FableBilling } from '../../shared/rosterFacts.js';
 import type { RecordedActor } from '../src/auth/callerIdentity.js';
-import type { AccountEventInput } from '../src/accounts/audit.js';
+import { gateActorOf, type AccountEventInput } from '../src/accounts/audit.js';
+import { attributionIdentity } from '../src/auth/attributionIdentity.js';
 import type { AccountOpFields, AccountOpResult } from '../src/accounts/ops.js';
 import {
   costliestClassOf, decideAccountEnabledWrite, decideCostliestWrite, decideRosterFactsSet, fableBillingOf,
@@ -19,7 +20,16 @@ import { disabledLanesOf } from '../src/limits.js';
 
 const ENABLED = 'accounts.lane-a.enabled';
 const COSTLIEST = 'accounts.lane-a.costliestClassIncluded';
-const ACTOR = { kind: 'operator', subject: 'device-a 0123abcd' } as unknown as RecordedActor;
+const IDENTITY = attributionIdentity({ attribute: async () => ({ ok: true }), incarnation: async () => ({ kind: 'unmeasured', reason: 'absent' }) });
+/** The account gate's operator, as the identity adapter mints it (a literal is not one). */
+const gateOperator = (label: string, hash: string): RecordedActor => IDENTITY.operator(gateActorOf(label, hash));
+const ACTOR = gateOperator('device-a', '0123abcd');
+/** The console sign-in's operator: an `operator` too, but its issuer is `session-cookie` and its subject `device:<label>`. */
+const consoleOperator = (label: string): RecordedActor => {
+  const c = IDENTITY.console(true, label);
+  if (c.kind !== 'signed-in') throw new Error('not signed in');
+  return c.actor;
+};
 const ok = (stdout = '{"ok":true}'): AccountOpResult => ({ kind: 'exited', code: 0, stdout });
 const refusal = (error: string, extra: Record<string, unknown> = {}): AccountOpResult =>
   ({ kind: 'exited', code: 1, stdout: JSON.stringify({ ok: false, error, ...extra }) });
@@ -152,8 +162,20 @@ describe('the paths and the actor the writers read', () => {
   it('the recorded actor maps back to the gate\'s `<label> <8 hex>`, split at the LAST space', () => {
     const a = accountActorOf(ACTOR);
     expect(a === null ? null : String(a)).toBe('device-a 0123abcd');
-    const spaced = accountActorOf({ kind: 'operator', subject: 'My Phone 1 deadbeef' } as unknown as RecordedActor);
+    const spaced = accountActorOf(gateOperator('My Phone 1', 'deadbeef'));
     expect(spaced).toMatchObject({ label: 'My Phone 1', idHash8: 'deadbeef' });
+  });
+
+  it('the console sign-in\'s operator is not the gate\'s: a device labelled `phone 1a2b3c4d` is refused, nothing runs and no audit row is written', async () => {
+    const cookie = consoleOperator('phone 1a2b3c4d');
+    expect(cookie.kind).toBe('operator');
+    expect(cookie.subject).toBe('device:phone 1a2b3c4d');
+    expect(accountActorOf(cookie)).toBeNull();
+    const t = rig();
+    const r = await writerOf(t.writers, ENABLED).write(change(ENABLED, null, false), cookie);
+    expect(r.kind).toBe('unmeasured');
+    expect(t.calls).toEqual([]);
+    expect(t.rows).toEqual([]);
   });
 
   it('a non-operator actor, and a subject that is not `<label> <8 hex>`, map to nothing', () => {
