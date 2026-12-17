@@ -10,8 +10,8 @@
 // RE-MEASURES, and answers `applied` only for a pool it read back, `unmeasured` with what it read otherwise; it never throws.
 // - The account's pool is the central edge in `coord.db`; the live value is the RESOLVED pool (`resolvedAccountPool`: central,
 //   then declared, what Export shows). Every step is synchronous, so the moved check and the write have no `await` between them.
-//   Clearing removes the central edge only, so an account whose roster entry declares a pool reads that pool after a clear: the
-//   check says so as a warning and the write answers `unmeasured`, naming what it reads.
+//   Clearing removes the central edge only, so an account whose roster entry declares a pool reads that pool after a clear: such a
+//   clear is REFUSED (`declared-pool`) in the check and again in the write, which acts on nothing.
 // - The project's pool is a file on the fleet box, written by a verb: the writer runs the door's act, whose optional `guard`
 //   (the moved check) is asked on the act's OWN read of the tag, immediately before the verb, so no separate earlier read can
 //   go stale (the scope sweep's act, `applyScopeSweep`, is the model).
@@ -25,7 +25,8 @@ import type { CoordStore } from './coord/store.js';
 import type { Deps } from './deps.js';
 import type { FleetState } from './fleetstate.js';
 import {
-  ACCOUNT_POOL_ENTRY, PROJECT_POOL_ENTRY, accountIdOfPath, accountPoolLineWarning, accountPoolLive, decideAccountId, decideAccountPoolBody,
+  ACCOUNT_POOL_ENTRY, PROJECT_POOL_ENTRY, accountIdOfPath, accountPoolClearRefusal, accountPoolLineWarning, accountPoolLive, declaredPoolOf,
+  decideAccountId, decideAccountPoolBody,
   decideAccountPoolWrite, decideProjectPoolBody, decideProjectPoolWrite, poolProof, projectOfPoolPath, projectPoolLineWarning, projectPoolLive,
   type PoolWriteStop,
 } from './poolSettingDecide.js';
@@ -90,7 +91,9 @@ function accountPoolWriter(deps: AccountPoolWriterDeps): SettingWriter {
       const to = valueOf(c.to);
       const d = decideAccountPoolBody(id, { pools: typeof to === 'string' ? [to] : to === null ? [] : to });
       if (!d.ok) return { refusal: { word: d.word, detail: d.detail }, warning: null };
-      return { refusal: null, warning: accountPoolLineWarning(deps.cfg.roster, id, to as string | null) };
+      const clear = accountPoolClearRefusal(to, declaredPoolOf(deps.cfg.roster, id));
+      if (clear !== null) return { refusal: clear, warning: null };
+      return { refusal: null, warning: accountPoolLineWarning(deps.cfg.roster, id) };
     }),
     stepUp: () => false,
     write: (c) => safeWrite(async () => {
@@ -103,7 +106,7 @@ function accountPoolWriter(deps: AccountPoolWriterDeps): SettingWriter {
       if (!idOk.ok) return { kind: 'refused', word: idOk.word, detail: idOk.detail };
       const to = valueOf(c.to);
       // The live pool, the decision and the write stand on one synchronous run: no `await` between the moved check and the store.
-      const d = decideAccountPoolWrite(c.from, to, liveOf(coord, id));
+      const d = decideAccountPoolWrite(c.from, to, liveOf(coord, id), declaredPoolOf(deps.cfg.roster, id));
       if (d.kind !== 'write') return d;
       const w = applyAccountPools({ coord, poolEdgeLog: log }, id, d.pools);
       if (!w.ok) return { kind: 'refused', word: w.error, detail: w.error };

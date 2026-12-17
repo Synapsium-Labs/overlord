@@ -102,23 +102,22 @@ export const POOL_WARNING_DETAIL: Readonly<Record<AccountPoolWarning | ProjectPo
 /** The pool the accounts file DECLARES for an account, `null` for none or for an id the roster does not have. */
 export const declaredPoolOf = (roster: Pick<Roster, 'byId'>, id: string): string | null => roster.byId.get(id)?.pool ?? null;
 
-/** The account writer's warning for a CLEAR of an account whose roster entry declares a pool: clearing removes the central edge
- *  only, and the declared pool then answers (central beats declared beats untagged), so the line cannot end untagged. */
-export function accountPoolClearWarning(roster: Pick<Roster, 'byId'>, id: string, to: string | null): string | null {
-  const declared = declaredPoolOf(roster, id);
+/** The account writer's REFUSAL of a CLEAR over an account whose accounts file declares a pool: clearing removes the central edge
+ *  only, and the resolved pool (central, then declared, then untagged) falls back to the declared one, so a clear can never reach
+ *  none, and with a central edge to another pool it would move the account to the declared one, which is neither `from` nor `to`.
+ *  Writing the declared pool's own name stays allowed: it sets the central edge. `null` when the change is not such a clear. */
+export function accountPoolClearRefusal(to: unknown, declared: string | null): { readonly word: 'declared-pool'; readonly detail: string } | null {
   return to === null && declared !== null
-    ? `clearing the central pool leaves the pool the accounts file declares (${declared}) answering, so the account stays tagged`
+    ? { word: 'declared-pool', detail: `the accounts file declares ${declared} for this account, so a clear cannot reach none; change it in the accounts file` }
     : null;
 }
 
 const warningLine = (word: AccountPoolWarning | ProjectPoolWarning): string => `${word}: ${POOL_WARNING_DETAIL[word]}`;
 
-/** The account writer's `warning` for one line: `unknown-account` as the door says it, and the declared pool a clear leaves
- *  answering. `null` when neither holds. */
-export function accountPoolLineWarning(roster: Pick<Roster, 'byId'>, id: string, to: string | null): string | null {
+/** The account writer's `warning` for one line: `unknown-account` as the door says it. `null` when it does not hold. */
+export function accountPoolLineWarning(roster: Pick<Roster, 'byId'>, id: string): string | null {
   const unknown = accountPoolWarning(roster, id);
-  const parts = [unknown === null ? null : warningLine(unknown), accountPoolClearWarning(roster, id, to)].filter((p): p is string => p !== null);
-  return parts.length === 0 ? null : parts.join('; ');
+  return unknown === null ? null : warningLine(unknown);
 }
 
 /** The project writer's `warning` for one line: `unknown-pool` as the door says it. */
@@ -198,9 +197,11 @@ function decideAgainstLive(entry: SettingEntry, from: unknown, to: string | null
 
 /** The account writer's decision. `to` is a pool name or `null` (none), the document's one value; it is sent as the door's list
  *  of one or none. The caller has checked the id (`decideAccountId`). */
-export function decideAccountPoolWrite(from: unknown, to: unknown, live: PoolLive): AccountPoolWriteDecision {
+export function decideAccountPoolWrite(from: unknown, to: unknown, live: PoolLive, declared: string | null): AccountPoolWriteDecision {
   const body = decideAccountPools({ pools: typeof to === 'string' ? [to] : to === null ? [] : to });
   if (!body.ok) return { kind: 'refused', word: body.word, detail: body.detail };
+  const clear = accountPoolClearRefusal(to, declared);
+  if (clear !== null) return { kind: 'refused', ...clear };
   const stop = decideAgainstLive(ACCOUNT_POOL_ENTRY, from, body.pools[0] ?? null, live);
   return stop ?? { kind: 'write', pools: body.pools };
 }

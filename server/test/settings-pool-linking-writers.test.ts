@@ -5,7 +5,7 @@
 // Per writer: the check (refusal, warning), the write (applied only for a state re-measured, unchanged, moved, unmeasured,
 // refused), and each guard with its race. Neutral names only: this repository is public.
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ProjectLinkingWire } from '../../shared/api.js';
 import type { ResolvedChange } from '../../shared/settingsDoc.js';
@@ -140,15 +140,23 @@ const tag = (r: Rig, project: string, name: string): void => {
 describe('the pool write deciders', () => {
   const at = (pool: string | null): PoolLive => ({ kind: 'measured', pool });
   it('answers the account body refusal, unmeasured, moved, unchanged, then the write, in that order', () => {
-    expect(decideAccountPoolWrite(null, 'Bad Name', at(null))).toMatchObject({ kind: 'refused', word: 'bad-pool-name' });
-    expect(decideAccountPoolWrite(null, 7, at(null))).toMatchObject({ kind: 'refused', word: 'bad-request' });
-    expect(decideAccountPoolWrite(null, 'pool-a', { kind: 'unmeasured', why: 'x' })).toEqual({ kind: 'unmeasured', why: 'x' });
-    expect(decideAccountPoolWrite(null, 'pool-a', at('pool-b'))).toMatchObject({ kind: 'moved' });
-    expect(decideAccountPoolWrite('pool-b', 'pool-b', at('pool-b'))).toEqual({ kind: 'unchanged' });
-    expect(decideAccountPoolWrite(null, 'pool-a', at(null))).toEqual({ kind: 'write', pools: ['pool-a'] });
-    expect(decideAccountPoolWrite('pool-a', null, at('pool-a'))).toEqual({ kind: 'write', pools: [] });
+    expect(decideAccountPoolWrite(null, 'Bad Name', at(null), null)).toMatchObject({ kind: 'refused', word: 'bad-pool-name' });
+    expect(decideAccountPoolWrite(null, 7, at(null), null)).toMatchObject({ kind: 'refused', word: 'bad-request' });
+    expect(decideAccountPoolWrite(null, 'pool-a', { kind: 'unmeasured', why: 'x' }, null)).toEqual({ kind: 'unmeasured', why: 'x' });
+    expect(decideAccountPoolWrite(null, 'pool-a', at('pool-b'), null)).toMatchObject({ kind: 'moved' });
+    expect(decideAccountPoolWrite('pool-b', 'pool-b', at('pool-b'), null)).toEqual({ kind: 'unchanged' });
+    expect(decideAccountPoolWrite(null, 'pool-a', at(null), null)).toEqual({ kind: 'write', pools: ['pool-a'] });
+    expect(decideAccountPoolWrite('pool-a', null, at('pool-a'), null)).toEqual({ kind: 'write', pools: [] });
     // `from` is read by `documentValue`: an absent `from` is the default, none.
-    expect(decideAccountPoolWrite(undefined, 'pool-a', at(null))).toEqual({ kind: 'write', pools: ['pool-a'] });
+    expect(decideAccountPoolWrite(undefined, 'pool-a', at(null), null)).toEqual({ kind: 'write', pools: ['pool-a'] });
+  });
+  it('refuses a clear over a declared pool, whatever the live pool, but writes the declared pool\'s own name', () => {
+    const declared = at('pool-a');
+    expect(decideAccountPoolWrite('pool-a', null, declared, 'pool-a')).toMatchObject({ kind: 'refused', word: 'declared-pool' });
+    expect(decideAccountPoolWrite('pool-b', null, at('pool-b'), 'pool-a')).toMatchObject({ kind: 'refused', word: 'declared-pool' });
+    expect(decideAccountPoolWrite(null, null, at('pool-a'), 'pool-a')).toMatchObject({ kind: 'refused', word: 'declared-pool' });
+    expect(decideAccountPoolWrite('pool-b', 'pool-a', at('pool-b'), 'pool-a')).toEqual({ kind: 'write', pools: ['pool-a'] });
+    expect(decideAccountPoolWrite('pool-a', null, at('pool-a'), null)).toEqual({ kind: 'write', pools: [] });
   });
   it('answers the project body refusal, unmeasured, moved, unchanged, then the write', () => {
     expect(decideProjectPoolWrite(null, undefined, at(null))).toMatchObject({ kind: 'refused', word: 'bad-request' });
@@ -192,19 +200,33 @@ describe('accounts.<id>.pool', () => {
     expect(r.coord.accountPoolEdges().get('acct-b')).toEqual(['pool-a']);
   });
 
-  it('null over an account that declares a pool warns in check and answers unmeasured after the write, naming what it reads', async () => {
+  it('null over an account that declares a pool is refused declared-pool in check and in write, with no edge, journal line or epoch change (central pool-a over declared pool-d)', async () => {
     const { rig: r, poolDeps } = rig();
     const w = writerOf(poolDeps, ACCOUNT);
     await w.write(change('accounts.acct-b.pool', 'pool-d', 'pool-a'), ACTOR);
     const c = change('accounts.acct-b.pool', 'pool-a', null);
+    const epoch = r.coord.poolEpoch().epoch;
+    const journal = readFileSync(path.join(r.home, '.ccrc', 'pool-edges.log'), 'utf8');
     const checked = await w.check(c);
-    expect(checked.refusal).toBeNull();
-    expect(checked.warning).toContain('pool-d');
-    const done = await w.write(c, ACTOR);
-    expect(done).toMatchObject({ kind: 'unmeasured' });
-    expect((done as { why: string }).why).toContain('pool-d');
-    // The central edge WAS cleared; the declared pool answers.
+    expect(checked.refusal).toMatchObject({ word: 'declared-pool' });
+    expect(checked.refusal!.detail).toContain('pool-d');
+    expect(checked.refusal!.detail).toContain('accounts file');
+    expect(await w.write(c, ACTOR)).toMatchObject({ kind: 'refused', word: 'declared-pool' });
+    expect(r.coord.accountPoolEdges().get('acct-b')).toEqual(['pool-a']);
+    expect(r.coord.poolEpoch().epoch).toBe(epoch);
+    expect(readFileSync(path.join(r.home, '.ccrc', 'pool-edges.log'), 'utf8')).toBe(journal);
+  });
+
+  it('null over a declared pool with no central edge is refused the same way, and nothing is written', async () => {
+    const { rig: r, poolDeps } = rig();
+    const w = writerOf(poolDeps, ACCOUNT);
+    const c = change('accounts.acct-b.pool', 'pool-d', null);
+    const epoch = r.coord.poolEpoch().epoch;
+    expect((await w.check(c)).refusal).toMatchObject({ word: 'declared-pool' });
+    expect(await w.write(c, ACTOR)).toMatchObject({ kind: 'refused', word: 'declared-pool' });
     expect(r.coord.accountPoolEdges().has('acct-b')).toBe(false);
+    expect(r.coord.poolEpoch().epoch).toBe(epoch);
+    expect(existsSync(path.join(r.home, '.ccrc', 'pool-edges.log'))).toBe(false);
   });
 
   it('an unrostered account warns unknown-account, never a refusal, and still writes', async () => {

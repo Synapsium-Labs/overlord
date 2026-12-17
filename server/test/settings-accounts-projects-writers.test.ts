@@ -283,7 +283,7 @@ describe('accounts.<id>.costliestClassIncluded', () => {
 });
 
 describe('accounts.<id>.pool', () => {
-  // The account door warns only of an unknown account or a declared pool a clear leaves answering; the `unknown-pool` warning is
+  // The account door warns only of an unknown account (a clear over a declared pool is refused); the `unknown-pool` warning is
   // the PROJECT door's (below). So a pool name no roster account carries is no warning here, and never a refusal.
   it('a pool no roster account carries plans `applies` with no warning and no refusal; Apply sets the central edge', async () => {
     const t = await rig();
