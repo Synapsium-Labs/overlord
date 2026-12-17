@@ -12,7 +12,7 @@ import type { RecordedActor } from '../src/auth/callerIdentity.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { registerContinuityRoutes } from '../src/continuity/routes.js';
 import type { FleetWatcher } from '../src/watch.js';
-import { CoordStore, type NodeMeasurement } from '../src/coord/store.js';
+import { CoordStore, type NodeMeasurement, type UpdateIntentRow } from '../src/coord/store.js';
 import { UpdateIntentLog, defaultUpdateIntentLogPath } from '../src/coord/updateintentlog.js';
 import { BACKSTOP_ENTRY, BACKSTOP_PATH, decideBackstopWrite } from '../src/continuity/renewalBackstopDecide.js';
 import { RENEWAL_MODE_PATH, decideRenewalModeWrite } from '../src/continuity/renewalModeDecide.js';
@@ -22,7 +22,8 @@ import { noticeSink } from '../src/notice.js';
 import { registerSettingWriters } from '../src/settings/ports.js';
 import { FLEET_LABEL } from '../src/update/inventory.js';
 import { UPDATE_GATE_CAP } from '../src/update/resolve.js';
-import { updateIntentWriters } from '../src/update/updateIntentSetting.js';
+import { decideUpdateIntentWrite, updateIntentMoved } from '../src/update/intentBody.js';
+import { applyUpdateIntent, updateIntentWriters } from '../src/update/updateIntentSetting.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -310,7 +311,7 @@ describe('the update intent writers', () => {
     const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
     const base = testDeps(home);
     const updateIntentLog = o.log ?? new UpdateIntentLog(defaultUpdateIntentLogPath(base.cfg.ccrcDir));
-    return { coord, updateIntentLog, intent: updateIntentWriters({ coord, updateIntentLog, cfg: base.cfg, watcher: o.watcher }) };
+    return { coord, updateIntentLog, cfg: base.cfg, intent: updateIntentWriters({ coord, updateIntentLog, cfg: base.cfg, watcher: o.watcher }) };
   };
   const plantBadChannel = (coord: CoordStore): void => {
     coord.db.exec(`INSERT OR REPLACE INTO update_intent (scope, channel, pinnedTag, auto, notify, setAt, setBy) VALUES ('*', 'nightly', NULL, 'off', 'channel', 1, 'x')`);
@@ -386,8 +387,51 @@ describe('the update intent writers', () => {
     expect(t.coord.updateEpoch().epoch).toBe(1);
   });
 
+  it('the act stamps the write after the inventory sweep, never before it (review 6231 F4)', async () => {
+    let clock = 100;
+    let t!: Awaited<ReturnType<typeof rigWith>>;
+    const watcher = {
+      inventoryNow: async () => { await Promise.resolve(); clock = 200; return []; },
+      triggerDispatch: () => undefined,
+    };
+    t = await rigWith({ watcher });
+    plant(t.coord, ['verify', 'node-id', 'floor', UPDATE_GATE_CAP]);
+    const done = await applyUpdateIntent({ coord: t.coord, updateIntentLog: t.updateIntentLog, cfg: t.cfg, watcher },
+      { scope: '*', patch: { auto: 'stable' } }, () => clock);
+    expect(done).toMatchObject({ ok: true, row: { auto: 'stable', setAt: 200 } });
+    expect(t.coord.intentFor('*')).toMatchObject({ setAt: 200 });
+  });
+
   it('asks no step-up of its own, as the door asks none', async () => {
     const t = await rig();
     for (const [p, w] of t.intent) expect(w.stepUp(change(p, null, 'dev')), p).toBe(false);
+  });
+});
+
+describe('the update intent\'s write decision (review 6231 F1)', () => {
+  const row = (o: Partial<UpdateIntentRow> = {}): UpdateIntentRow =>
+    ({ scope: '*', channel: 'stable', pinnedTag: null, auto: 'off', notify: 'channel', setAt: 1, setBy: 'x', ...o });
+  it('refuses the door\'s body words, and answers unmeasured, moved, unchanged or the write', () => {
+    expect(decideUpdateIntentWrite('channel', null, 'nightly', undefined)).toEqual({ kind: 'refused', word: 'bad-request', detail: 'field channel' });
+    expect(decideUpdateIntentWrite('pinnedTag', null, 'v0.0', undefined)).toEqual({ kind: 'refused', word: 'bad-tag', detail: 'field pinnedTag' });
+    // A clear is refused by the body: the fleet row has no "unset".
+    expect(decideUpdateIntentWrite('notify', null, undefined, undefined)).toEqual({ kind: 'refused', word: 'bad-request', detail: 'field notify' });
+    // A stored channel this build cannot name is unmeasured for the channel only.
+    expect(decideUpdateIntentWrite('channel', null, 'dev', row({ channel: null })))
+      .toEqual({ kind: 'unmeasured', why: 'the stored channel is not one this build can name' });
+    expect(decideUpdateIntentWrite('notify', null, 'stable', row({ channel: null }))).toMatchObject({ kind: 'write' });
+    expect(decideUpdateIntentWrite('channel', 'dev', 'stable', row())).toEqual({ kind: 'moved', detail: 'the setting is stable now' });
+    expect(decideUpdateIntentWrite('auto', 'stable', 'off', row({ auto: 'channel' }))).toEqual({ kind: 'moved', detail: 'the setting is channel now' });
+    // A missing row and a null `from` both read as the entry's default.
+    expect(decideUpdateIntentWrite('channel', null, 'stable', undefined)).toEqual({ kind: 'unchanged' });
+    expect(decideUpdateIntentWrite('pinnedTag', 'v0.0.10', 'v0.0.10', row({ pinnedTag: 'v0.0.10' }))).toEqual({ kind: 'unchanged' });
+    expect(decideUpdateIntentWrite('channel', null, 'dev', undefined)).toEqual({ kind: 'write', scope: '*', patch: { channel: 'dev' } });
+    expect(decideUpdateIntentWrite('pinnedTag', 'v0.0.10', null, row({ pinnedTag: 'v0.0.10' })))
+      .toEqual({ kind: 'write', scope: '*', patch: { pinnedTag: null } });
+  });
+  it('the moved check the act asks again answers null while from is live, else the detail', () => {
+    expect(updateIntentMoved('auto', null, undefined)).toBeNull();
+    expect(updateIntentMoved('auto', 'off', row({ auto: 'off' }))).toBeNull();
+    expect(updateIntentMoved('auto', 'off', row({ auto: 'stable' }))).toBe('the setting is stable now');
   });
 });

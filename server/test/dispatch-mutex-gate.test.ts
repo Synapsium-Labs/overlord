@@ -235,10 +235,12 @@ describe('D-46: dispatchRun/closeRun are never invoked outside CoordMutex', () =
 
   it('settings S3: the act\'s `deps.serial` guard is only as good as its one binding, which is coordMutex.run', () => {
     // The guard spelling is honoured in one file, and only because every `serial:` the server binds for it is the lock itself.
-    // The act's deps are built in ONE place, `routes.ts`'s `settingActDeps`; no other file builds `CoordSettingActDeps`.
-    const builders = tsFilesUnder(srcRoot).sort()
-      .filter((f) => /\bconst settingActDeps\b/.test(blankCommentsAndStrings(readFileSync(f, 'utf8')))).map((f) => path.relative(srcRoot, f));
-    expect(builders, 'the act\'s deps are built somewhere else').toEqual([path.join('coord', 'routes.ts')]);
+    // The act's deps are found by their TYPE, whatever the builder is called (review 6231 F8): every value built as
+    // `CoordSettingActDeps` in server/src, and the `serial:` each binds. There is one, `routes.ts`'s, and it binds the lock.
+    const found = tsFilesUnder(srcRoot).sort()
+      .flatMap((f) => actDepsBuilders(blankCommentsAndStrings(readFileSync(f, 'utf8'))).map((serial) => [path.relative(srcRoot, f), serial]));
+    expect(found, 'the act\'s deps are built somewhere else, or bind another serialiser')
+      .toEqual([[path.join('coord', 'routes.ts'), '(fn) => coordMutex.run(fn)']]);
     // Keyed on the symbol (ARCH-06's counting rule), never on a slice of the file's text.
     const built = blankCommentsAndStrings(sourceOfSymbol('server/src/coord/routes.ts', 'registerCoordRoutes.settingActDeps'));
     expect(built,'the act\'s serialiser is no longer bound to coordMutex.run').toMatch(/\bserial:\s*\(fn\)\s*=>\s*coordMutex\.run\(fn\)/);
@@ -252,7 +254,61 @@ describe('D-46: dispatchRun/closeRun are never invoked outside CoordMutex', () =
     const viaSerialHere = scanMutexCallSites("export const f = () => deps.serial(async () => coord.setCaps(c, 1));\n", SERIAL_GUARD_FILE);
     expect(viaSerialHere.map((s) => s.guarded)).toEqual([true]);
   });
+
+  it('CONTROL (review 6231 F8): a second builder of the act\'s deps, under any name, shows with the serialiser it binds', () => {
+    const one = 'const settingActDeps = (coord: C): CoordSettingActDeps => ({ coord, serial: (fn) => coordMutex.run(fn), now: () => 1 });';
+    expect(actDepsBuilders(one)).toEqual(['(fn) => coordMutex.run(fn)']);
+    const second = `${one}\nconst quick = (): CoordSettingActDeps => ({ ...base, serial: (fn) => fn() });`;
+    expect(actDepsBuilders(second)).toEqual(['(fn) => coordMutex.run(fn)', '(fn) => fn()']);
+    expect(actDepsBuilders('const d = { ...base, serial: async (fn) => fn() } satisfies CoordSettingActDeps;')).toEqual(['async (fn) => fn()']);
+    expect(actDepsBuilders('const d = { ...base } as CoordSettingActDeps;')).toEqual(['(none)']);
+    // A narrowed view of the type is not a builder of it.
+    expect(actDepsBuilders("export type X = Pick<CoordSettingActDeps, 'io'>; import { type CoordSettingActDeps } from './a.js';")).toEqual([]);
+  });
 });
+
+/** Every value built as `CoordSettingActDeps` in one comment- and string-blanked source: a function annotated to return it, a
+ *  binding annotated with it, or an object `satisfies` or `as` it. Each answers the text of the `serial:` it binds in its
+ *  object literal (to the property's end), or `(none)`. A `Pick<…>`, an import or an `interface … extends` names the type
+ *  without building it. */
+function actDepsBuilders(src: string): string[] {
+  const out: string[] = [];
+  const serialIn = (literal: string): string => {
+    const m = /\bserial:\s*/.exec(literal);
+    if (m === null) return '(none)';
+    let depth = 0;
+    let i = m.index + m[0].length;
+    const start = i;
+    for (; i < literal.length; i++) {
+      const ch = literal[i];
+      if (ch === '(' || ch === '{' || ch === '[') depth++;
+      else if (ch === ')' || ch === '}' || ch === ']') { if (depth === 0) break; depth--; }
+      else if (ch === ',' && depth === 0) break;
+    }
+    return literal.slice(start, i).trim();
+  };
+  // `(…): CoordSettingActDeps => ({ … })` and `const x: CoordSettingActDeps = { … }`: the literal that follows.
+  for (const m of src.matchAll(/:\s*CoordSettingActDeps\s*(?:=>\s*\(?|=\s*)\{/g)) {
+    const open = m.index + m[0].length - 1;
+    out.push(serialIn(src.slice(open + 1, closeOf(src, open))));
+  }
+  // `{ … } satisfies CoordSettingActDeps` and `{ … } as CoordSettingActDeps`: the literal that precedes.
+  for (const m of src.matchAll(/\}\s*(?:satisfies|as)\s+CoordSettingActDeps\b/g)) {
+    const close = m.index;
+    out.push(serialIn(src.slice(openOf(src, close) + 1, close)));
+  }
+  return out;
+}
+const closeOf = (s: string, open: number): number => {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) { if (s[i] === '{') depth++; else if (s[i] === '}' && --depth === 0) return i; }
+  return s.length;
+};
+const openOf = (s: string, close: number): number => {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) { if (s[i] === '}') depth++; else if (s[i] === '{' && --depth === 0) return i; }
+  return 0;
+};
 
 // D-8182 (§5.6): the opposite rule for the dispatch's ticket wait. `PlanSync#dispatchSlug` waits up to 12 s on Linear, so it
 // must run BEFORE `coordMutex.run(...)` takes the lock: inside it, one slow Linear would hold close, reclaim, settle and

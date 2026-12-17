@@ -1469,6 +1469,17 @@ writes its file, and the pinned list moves with it.
   - `server/src/collectLaneSettingDecide.ts` (L1, C4): the collect lane entry and its write decision, kept out of
     `collectLane.ts`, which is growth-capped; `collectLaneSignInRefusal` stays in `collectLane.ts` beside the door's body
     decider, which the door calls. It takes a file row under C4 in the architecture spec.
+  - Since S3's fix round 1 (review 6231 F1), `intentBody.ts` also holds the update intent writers' write decision,
+    `decideUpdateIntentWrite`, with its moved check `updateIntentMoved`, which the act asks again right before
+    `setIntent`.
+  - S3 also edits four files the plan's claim list leaves out (review 6231 F9), for the same reason: the door and the
+    writer share one decider.
+    - `server/src/coord/laneArm.ts`: `laneArmRefusalOf`, the Shadow lanes refusal's words.
+    - `server/src/coord/laneArmAnswer.ts`: `laneArmVerdictOf`, `LANE_ARM_DEGRADED`, and `sendLaneArmRefusal`, rewritten
+      over `laneArmRefusalOf`.
+    - `server/src/collectLane.ts`: `collectLaneSignInRefusal`, and the two helpers it now exports, `collectBoundedWords`
+      and `COLLECT_LANE_WORD_MAX`.
+    - `server/src/coord/routes.ts`: the Shadow lanes door, which now asks `laneArmVerdictOf` for its verdict.
 
 ## Where things stand
 

@@ -23,6 +23,7 @@ import type { CoordCapNow } from '../../../shared/runCap.js';
 import { ceilingOf } from '../coord/caps.js';
 import { measureCollectLaneRow } from '../collectLane.js';
 import { LANE_ARM_UNREADABLE_DETAIL, laneArmRowViewOf } from '../coord/laneArm.js';
+import { paneScopeStopStateOf } from '../coord/paneScopeStopDecide.js';
 import { rollTargetsOf } from '../coord/rollTarget.js';
 import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
 import { plainAutoMemoryOf } from '../continuity/profileFor.js';
@@ -298,7 +299,8 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     else at(path, state === 'unmeasurable' ? bad('the fleet box\'s registry could not be listed') : val(spell(state === 'set')));
   };
   markerRow('retiring.automation.scopeSweep', (set) => set);
-  markerRow('retiring.automation.paneScopeStop', (set) => (set ? 'live' : 'shadow'));
+  // The mapping's one owner is the door's decider (review 6231 F10).
+  markerRow('retiring.automation.paneScopeStop', (set) => paneScopeStopStateOf(set ? 'set' : 'clear'));
   markerRow('retiring.automation.delegationAdopt', (set) => set);
   const files = await readCcrcFileSwitches(d.io, d.cfg.ccrcDir).catch(() => null) as Record<string, string> | null;
   for (const e of SETTINGS_CATALOGUE) {

@@ -358,6 +358,20 @@ describe('the delegation adopt writer', () => {
     expect(existsSync(t.marker)).toBe(false);
   });
 
+  it('a marker the door raises while the act lists is moved: the verb never runs over it (review 6231 F3)', async () => {
+    const t = await rig({ verbs: BOTH, authEnabled: true });
+    t.hooks.onList = (n) => { if (n === 1) writeFileSync(t.marker, ''); };
+    expect(await writerOf(t.writers, ADOPT).write(change(ADOPT, null, true), ACTOR)).toEqual({ kind: 'moved', detail: 'the setting is true now' });
+    expect(t.argvs).toEqual([]);
+    expect(feed(t.coord)).toEqual([]);
+  });
+
+  it('lists the registry once before the verb and once after it, so the view it decides on is the view the verb runs over', async () => {
+    const t = await rig({ verbs: BOTH, authEnabled: true });
+    expect(await writerOf(t.writers, ADOPT).write(change(ADOPT, null, true), ACTOR)).toEqual({ kind: 'applied' });
+    expect(t.hooks.listings).toBe(2);
+  });
+
   it('a verb that ran but did not move the marker answers unmeasured, never applied', async () => {
     const t = await rig({ verbs: BOTH, authEnabled: true, runner: async () => ({ ran: true, code: 0, stdout: '', stderr: '' }) });
     const r = await writerOf(t.writers, ADOPT).write(change(ADOPT, null, true), ACTOR);

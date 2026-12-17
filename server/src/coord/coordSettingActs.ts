@@ -44,7 +44,7 @@ import {
 import { dispatchAbandonViewOf } from './deadDispatch.js';
 import {
   DELEGATION_ADOPT_ENTRY, decideDelegationAdopt, decideDelegationAdoptCaps, decideDelegationAdoptSignIn, decideDelegationAdoptWrite,
-  delegationAdoptFeedLine,
+  delegationAdoptFeedLine, type DelegationAdoptWriteDecision,
 } from './delegationAdoptDecide.js';
 import { delegationAdoptViewOf } from './delegation-adopt-switch.js';
 import {
@@ -121,7 +121,8 @@ export type StallApplyGuarded = StallApply | { readonly kind: 'guarded'; readonl
  *  confirmed when the effect asks it and `decided.confirm` is not its key, written over the row measured, and recorded as a
  *  record-only feed row naming the actor on a change. A row that cannot be read throws (nothing written): the door's 500.
  *  The settings writer passes a `guard` (its moved check): it runs on the row read after the listing, immediately before the
- *  write, and a conflict then answers `stopped` `moved` at once, so the writer never writes over a row it did not decide on. */
+ *  write, and a conflict then answers `guarded` with the stop `moved` at once, so the writer never writes over a row it did not
+ *  decide on. */
 export function applyStallSettings(deps: CoordSettingActDeps, decided: { readonly patch: StallSettingsPatch; readonly confirm: string | null },
   actor: string): Promise<StallApply>;
 export function applyStallSettings(deps: CoordSettingActDeps, decided: { readonly patch: StallSettingsPatch; readonly confirm: string | null },
@@ -243,15 +244,34 @@ export type DelegationAdoptApply =
   | ActRefusal
   | { readonly kind: 'applied'; readonly before: DelegationAdoptView; readonly after: DelegationAdoptView };
 
+/** What the writer's guard found on the view the verb was about to be run over: `unmeasured`, `moved`, `unchanged` or a refusal. */
+export type DelegationAdoptStop = Exclude<DelegationAdoptWriteDecision, { readonly kind: 'write' }>;
+
+/** The writer's guard, asked on the act's own `before` view, with no `await` between it and the verb: a stop, or `null` to go on.
+ *  The act lists once for it, so a marker the door flips between two listings is never written over (review 6231 F3). */
+export type DelegationAdoptGuard = (before: DelegationAdoptView) => DelegationAdoptStop | null;
+
+export type DelegationAdoptApplyGuarded = DelegationAdoptApply | { readonly kind: 'guarded'; readonly stop: DelegationAdoptStop };
+
 /** `POST /api/coord/delegation-adopt`'s act, in the door's order: the sign-in refusal before any I/O; the rule's refusal over the
  *  view measured; the exec path's verb gate; `ccd delegation-adopt --state on|off` through the agent's whitelist (a verb that never
- *  ran answers its own reason, one that failed its stderr); the view read after it, and a record-only feed row on a change. */
-export async function applyDelegationAdopt(
+ *  ran answers its own reason, one that failed its stderr); the view read after it, and a record-only feed row on a change. The
+ *  settings writer passes a `guard` (its moved check), asked on that `before` view, before the rule, as the writer decided first. */
+export function applyDelegationAdopt(
   deps: DelegationAdoptActDeps, request: DelegationAdoptRequest, signedIn: boolean, actor: string,
-): Promise<DelegationAdoptApply> {
+): Promise<DelegationAdoptApply>;
+export function applyDelegationAdopt(
+  deps: DelegationAdoptActDeps, request: DelegationAdoptRequest, signedIn: boolean, actor: string, guard: DelegationAdoptGuard,
+): Promise<DelegationAdoptApplyGuarded>;
+export async function applyDelegationAdopt(
+  deps: DelegationAdoptActDeps, request: DelegationAdoptRequest, signedIn: boolean, actor: string, guard?: DelegationAdoptGuard,
+): Promise<DelegationAdoptApplyGuarded> {
   const unsigned = decideDelegationAdoptSignIn(request.on, signedIn);
   if (unsigned !== null) return { kind: 'refused', word: unsigned.word, detail: unsigned.detail };
   const before = await delegationAdoptNow(deps, signedIn);
+  // No await from the guard to the verb: the rule, the verb gate and the guard read this one listing.
+  const stop = guard === undefined ? null : guard(before);
+  if (stop !== null) return { kind: 'guarded', stop };
   const refusal = decideDelegationAdoptCaps(before, request.on);
   if (refusal !== null) return { kind: 'refused', word: refusal.word, detail: refusal.detail };
   // The exec path's verb gate (`verb-gate.test.ts` pins one at every `CCD_ARGV` call site; review 1659 F4). It reads the same
@@ -438,12 +458,17 @@ function delegationAdoptWriter(deps: CoordSettingActDeps): SettingWriter {
     }),
     stepUp: () => false,
     write: (c, actor) => safeWrite(async () => {
-      const signedIn = deps.signedIn();
-      const d = decideDelegationAdoptWrite(c.from, valueOf(c.to), (await delegationAdoptNow(deps, signedIn)).state);
-      if (d.kind !== 'write') return d;
-      const r = await applyDelegationAdopt(deps, { on: d.on }, signedIn, actor.subject);
+      const to = valueOf(c.to);
+      // The body's shape is refused before any I/O; the act lists once and asks the guard on that listing (review 6231 F3).
+      const body = decideDelegationAdopt({ on: to });
+      if (!body.ok) return { kind: 'refused', word: body.word, detail: body.detail };
+      const r = await applyDelegationAdopt(deps, body.request, deps.signedIn(), actor.subject, (before) => {
+        const d = decideDelegationAdoptWrite(c.from, to, before.state);
+        return d.kind === 'write' ? null : d;
+      });
+      if (r.kind === 'guarded') return r.stop;
       if (r.kind === 'refused') return refusedOf(r);
-      const requested = d.on ? 'set' : 'clear';
+      const requested = body.request.on ? 'set' : 'clear';
       return r.after.state === requested ? { kind: 'applied' }
         : { kind: 'unmeasured', why: `the keep marker reads ${r.after.state} after the verb ran, not ${requested}` };
     }),

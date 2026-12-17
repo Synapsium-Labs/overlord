@@ -1255,9 +1255,17 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
       ['server/src/coord/scopeSweepDecide.ts', 'decideScopeSweepWrite'], ['server/src/coord/paneScopeStopDecide.ts', 'decidePaneScopeStopWrite'],
       ['server/src/collectLaneSettingDecide.ts', 'decideCollectLaneSettingWrite'],
       ['server/src/continuity/renewalModeDecide.ts', 'decideRenewalModeWrite'], ['server/src/continuity/renewalBackstopDecide.ts', 'decideBackstopWrite'],
-      ['server/src/update/updateIntentSetting.ts', 'updateIntentWriters'],
+      // The update intent's decision reads `from` through its pure moved check, which the act asks again before `setIntent`.
+      ['server/src/update/intentBody.ts', 'updateIntentMoved'], ['server/src/update/intentBody.ts', 'updateIntentLiveOf'],
     ];
     for (const [f, sym] of callers) expect(callsIn(symbolOf(f, sym)).map((c) => c.name), `${f}#${sym}`).toContain('documentValue');
+  });
+  it('the update intent\'s writers decide in L1: the decider asks the moved check, and the act file reads no default itself (review 6231 F1)', () => {
+    const decider = callsIn(symbolOf('server/src/update/intentBody.ts', 'decideUpdateIntentWrite')).map((c) => c.name);
+    expect(decider).toEqual(expect.arrayContaining(['parseIntentBody', 'updateIntentMoved', 'updateIntentLiveOf']));
+    const writers = callsIn(symbolOf('server/src/update/updateIntentSetting.ts', 'updateIntentWriters')).map((c) => c.name);
+    expect(writers).toEqual(expect.arrayContaining(['decideUpdateIntentWrite', 'updateIntentMoved']));
+    expect(writers).not.toContain('documentValue');
   });
   it('the roll idle row\'s catalogue entry takes its default from its switch row, and reads it as that row\'s default', () => {
     const entry = SETTINGS_CATALOGUE.find((e) => e.path === 'retiring.automation.rollIdle')!;

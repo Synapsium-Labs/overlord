@@ -776,8 +776,10 @@ describe('the caps door is the ONE caller of setCaps', () => {
       .filter((f) => /\bsetCaps\s*\(/.test(blankCommentsAndStrings(readFileSync(f, 'utf8'))))
       .map((f) => path.relative(srcRoot, f));
     expect(callers).toEqual([path.join('coord', 'coordSettingActs.ts')]);
-    const route = blankCommentsAndStrings(readFileSync(path.join(srcRoot, 'coord', 'routes.ts'), 'utf8'));
-    expect(/\bapplyCaps\s*\(/.test(route), 'the route no longer reaches the one setCaps call through the act').toBe(true);
+    // The call sits inside the act itself (keyed on the parsed symbol); that the caps POST calls the act is pinned on the
+    // handler's own slice in the lock case above (review 6231 F8 b: a whole-file test of routes.ts proved less).
+    const act = blankCommentsAndStrings(sourceOfSymbol(path.join(srcRoot, 'coord', 'coordSettingActs.ts'), 'applyCaps'));
+    expect([...act.matchAll(/\bsetCaps\s*\(/g)].length, 'the one setCaps call is not inside the caps act').toBe(1);
   });
 
   it('…and the scanner can actually see a call site — it is not matching nothing', () => {

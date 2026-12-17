@@ -1,16 +1,18 @@
 // The update intent at fleet scope, its act and settings writers (settings plan 2026-12-13, wave S3, Task 2 and the writer half of
 // Task 3; design 2026-09-20 §12). L4, context C7 (`update/**`): the act is what `POST /api/updates/intent` did after parsing its
-// body, moved here unchanged so the door and the writers run one act: the auto gate over the measured nodes, `setIntent` with its
-// refusals, the re-projection and the dispatch trigger. It decides nothing the resolver does not: the decider is
-// `parseIntentBody` (`intentBody.ts`), the auto gate's predicate `autoGateBlockers`, and what is refused is `setIntent`'s.
-// `ensureInventory` and `reproject`, which other update doors share, live here as functions of explicit deps.
+// body, moved here so the door and the writers run one act: the auto gate over the measured nodes, `setIntent` with its
+// refusals, the re-projection and the dispatch trigger. Its clock is read right before `setIntent`, after any inventory await, as
+// the door read `Date.now()` there before the move (fix round 1, review 6231 F4). It decides nothing the resolver does not: the
+// deciders are `parseIntentBody` and `decideUpdateIntentWrite` (`intentBody.ts`), the auto gate's predicate `autoGateBlockers`,
+// and what is refused is `setIntent`'s. `ensureInventory` and `reproject`, which other update doors share, live here as
+// functions of explicit deps.
 //
 // THE WRITERS (the settings writer contract, `settings/ports.ts`): one per fleet field (`channel`, `auto`, `notify`, `pinnedTag`).
 // `check` runs `parseIntentBody` over `{ scope: '*', <field>: value }`, and for `auto` other than `off` the auto gate over the
-// STORED nodes (no inventory sweep; the act runs the gate again, after a sweep, as the door does). `write` re-reads the fleet row:
-// a live field that is not the change's `from` is `moved` (a missing row is the entry's default, read by `documentValue`), the
-// live value again `unchanged`, else the act, which runs the moved check once more, synchronously, right before `setIntent` (the
-// act may await an inventory sweep first). The door asks no step-up and takes no hold, so neither does a writer. The act's
+// STORED nodes (no inventory sweep; the act runs the gate again, after a sweep, as the door does). `write` re-reads the fleet row
+// and asks `decideUpdateIntentWrite` (moved, unchanged, unmeasured or write); on `write` it runs the act, which asks the same
+// pure `updateIntentMoved` once more, synchronously, right before `setIntent` (the act may await an inventory sweep first).
+// The door asks no step-up and takes no hold, so neither does a writer. The act's
 // refusals keep the door's own words, except the two journal arms, which are I/O failures and answer `unmeasured` with the
 // door's fixed sentence; a store throw is `unmeasured`; `check` never rejects (a node list it cannot read is the refusal
 // `nodes-unreadable`).
@@ -18,11 +20,9 @@ import type { Deps } from '../server.js';
 import type { FleetWatcher } from '../watch.js';
 import type { CoordStore, UpdateIntentPatch, UpdateIntentRow, SetIntentResult } from '../coord/store.js';
 import type { UpdateIntentLog } from '../coord/updateintentlog.js';
-import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
-import { documentValue } from '../../../shared/settingsDoc.js';
 import type { UpdateRouteRefusal } from '../../../shared/api.js';
 import type { SettingWriter } from '../settings/ports.js';
-import { parseIntentBody } from './intentBody.js';
+import { decideUpdateIntentWrite, parseIntentBody, updateIntentMoved, UPDATE_INTENT_FIELDS } from './intentBody.js';
 import { resolveAndProject } from './project.js';
 import { SERVER_LABEL } from './inventory.js';
 import { autoGateBlockers } from './resolve.js';
@@ -150,13 +150,15 @@ export type UpdateIntentPrecondition = () => string | null;
 export type UpdateIntentMoved = { readonly ok: false; readonly moved: string };
 
 export async function applyUpdateIntent(
-  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: number,
+  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: () => number,
 ): Promise<UpdateIntentAct>;
 export async function applyUpdateIntent(
-  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: number, precondition: UpdateIntentPrecondition,
+  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: () => number,
+  precondition: UpdateIntentPrecondition,
 ): Promise<UpdateIntentAct | UpdateIntentMoved>;
 export async function applyUpdateIntent(
-  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: number, precondition?: UpdateIntentPrecondition,
+  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: () => number,
+  precondition?: UpdateIntentPrecondition,
 ): Promise<UpdateIntentAct | UpdateIntentMoved> {
   if (parsed.patch.auto !== undefined && parsed.patch.auto !== 'off') {
     // EXCEPTION to `reproject`'s "a write route must not wait out a whole
@@ -170,10 +172,11 @@ export async function applyUpdateIntent(
     const blockers = autoGateBlockers(parsed.scope, deps.coord.nodes().map((n) => ({ nodeId: n.nodeId, caps: n.caps })));
     if (blockers.length > 0) return { ok: false, refusal: { error: 'auto-needs-rollback-gate', nodes: blockers } };
   }
-  // No await from here to the write: the precondition and `setIntent` run in one synchronous stretch.
+  // No await from here to the write: the precondition, the clock and `setIntent` run in one synchronous stretch, so the stamp
+  // is taken after any sweep above, never before it (review 6231 F4).
   const stale = precondition?.() ?? null;
   if (stale !== null) return { ok: false, moved: stale };
-  const written = deps.coord.setIntent(parsed.scope, parsed.patch, deps.updateIntentLog, now);
+  const written = deps.coord.setIntent(parsed.scope, parsed.patch, deps.updateIntentLog, now());
   if (!written.ok) {
     // The raw fs error (which may embed the server's own ~/.ccrc path) is
     // logged here, server-side only — `intentRefusal` never sees it (fix
@@ -198,14 +201,6 @@ export async function applyUpdateIntent(
 
 // ── the writers ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The four fleet-scope fields: each catalogue path, spelled once, with the body field and row column it names. */
-const FIELDS = [
-  { path: 'fleet.update.channel', field: 'channel' },
-  { path: 'fleet.update.auto', field: 'auto' },
-  { path: 'fleet.update.notify', field: 'notify' },
-  { path: 'fleet.update.pinnedTag', field: 'pinnedTag' },
-] as const;
-
 const valueOf = (to: { value: unknown } | { clear: true }): unknown => ('value' in to ? to.value : undefined);
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -217,16 +212,14 @@ export interface UpdateIntentWriterDeps extends UpdateInventoryDeps {
 /** The four fleet-scope writers, by their catalogue paths. */
 export function updateIntentWriters(deps: UpdateIntentWriterDeps): ReadonlyMap<string, SettingWriter> {
   const writers = new Map<string, SettingWriter>();
-  for (const { path, field } of FIELDS) {
-    const entry: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.path === path)!;
+  for (const field of UPDATE_INTENT_FIELDS) {
+    const path = `fleet.update.${field}`;
     const bodyOf = (value: unknown): unknown => ({ scope: '*', [field]: value });
     const gateOf = (patch: UpdateIntentPatch): readonly string[] =>
       patch.auto !== undefined && patch.auto !== 'off'
         ? autoGateBlockers('*', deps.coord.nodes().map((n) => ({ nodeId: n.nodeId, caps: n.caps })))
         : [];
     const fleetRow = (): UpdateIntentRow | undefined => deps.coord.intents().find((i) => i.scope === '*');
-    const liveOf = (row: UpdateIntentRow | undefined): unknown => documentValue(entry, row === undefined ? null : row[field]);
-    const movedFrom = (from: unknown, live: unknown): boolean => documentValue(entry, from) !== live;
     writers.set(path, {
       check: async (c) => {
         const p = parseIntentBody(bodyOf(valueOf(c.to)));
@@ -243,22 +236,11 @@ export function updateIntentWriters(deps: UpdateIntentWriterDeps): ReadonlyMap<s
       stepUp: () => false,
       write: async (c) => {
         try {
-          const to = valueOf(c.to);
-          const p = parseIntentBody(bodyOf(to));
-          if (!p.ok) return { kind: 'refused', word: p.error, detail: `field ${p.field}` };
-          const row = fleetRow();
-          if (field === 'channel' && row !== undefined && row.channel === null) {
-            return { kind: 'unmeasured', why: 'the stored channel is not one this build can name' };
-          }
-          const live = liveOf(row);
-          if (movedFrom(c.from, live)) return { kind: 'moved', detail: `the setting is ${String(live)} now` };
-          if (to === live) return { kind: 'unchanged' };
+          const d = decideUpdateIntentWrite(field, c.from, valueOf(c.to), fleetRow());
+          if (d.kind !== 'write') return d;
           // The moved check runs again, synchronously, right before `setIntent`: the act may `await` an inventory sweep first,
           // and a door's write landing in that await must not be overwritten.
-          const r = await applyUpdateIntent(deps, p, Date.now(), () => {
-            const now = liveOf(fleetRow());
-            return movedFrom(c.from, now) ? `the setting is ${String(now)} now` : null;
-          });
+          const r = await applyUpdateIntent(deps, d, Date.now, () => updateIntentMoved(field, c.from, fleetRow()));
           if ('moved' in r) return { kind: 'moved', detail: r.moved };
           if (r.ok) return { kind: 'applied' };
           const refusal = r.refusal;

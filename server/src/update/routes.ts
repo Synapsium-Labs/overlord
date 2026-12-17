@@ -544,7 +544,7 @@ export function registerUpdateRoutes(
     if (!parsed.ok) return refuse(reply, { error: parsed.error, field: parsed.field });
     // The auto gate, the write, its refusals, the re-projection and the dispatch trigger are `applyUpdateIntent`'s, which the
     // settings writers run too; the epoch in the answer is re-measured there, after the write.
-    const done = await applyUpdateIntent({ ...inventory, coord: deps.coord, updateIntentLog: deps.updateIntentLog }, parsed, Date.now());
+    const done = await applyUpdateIntent({ ...inventory, coord: deps.coord, updateIntentLog: deps.updateIntentLog }, parsed, Date.now);
     if (!done.ok) return refuse(reply, done.refusal);
     const answer: IntentWriteAnswer = { ok: true, intent: toIntentWire(done.row), epoch: done.epoch };
     return answer;

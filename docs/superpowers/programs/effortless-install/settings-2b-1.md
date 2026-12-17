@@ -1,7 +1,8 @@
 # Settings S3 (`settings-2b`): the Automation rows, the workers cap, the update intent and the renewal backstop
 
 Programme effortless-install, wave 20, run 6186. Plan: `docs/superpowers/plans/2026-12-13-effortless-install-settings-file.md`,
-section S3. Base `ca8db85ffc`. This note is what the programme ledger should learn from the wave.
+section S3. Built on `ca8db85ffc`, then merged with `origin/main` at `ae9bd7ca2e`, whose second parent is #5157's merge
+`6387a5005e`. This note is what the programme ledger should learn from the wave.
 
 ## What landed
 
@@ -12,10 +13,10 @@ section S3. Base `ca8db85ffc`. This note is what the programme ledger should lea
 | 1. Characterize | `server/test/settings-automation-characterization.test.ts` (63 cases through HTTP) | Done; green on `main` (`ca8db85ffc`, 63 of 63, measured in a scratch tree holding only the test) and unchanged by every later commit |
 | 2. Extract (C5) | `coord/dispatchAbandonDecide.ts`, `runCloseDecide.ts`, `delegationAdoptDecide.ts`, `coordSettingWriteDecide.ts` (L1); `coord/coordSettingActs.ts` (L4); `laneArm.ts`, `laneArmAnswer.ts`; the doors in `coord/routes.ts` | Done |
 | 2. Extract (C3, C4, C2) | `coord/plainAutoMemoryDecide.ts`, `coordinatorAdvisorDecide.ts`, `scopeSweepDecide.ts`, `paneScopeStopDecide.ts`, `collectLaneSettingDecide.ts` (L1); `coord/launchSettingActs.ts`, `workspaceSettingActs.ts`, `paneScopeStopAct.ts` (L4); `collectLane.ts`; the doors in `coord/routes.ts` | Done |
-| 2. Extract (C3, C7) | `continuity/renewalModeDecide.ts`, `renewalBackstopDecide.ts` (L1), `continuity/renewalSettings.ts` (L4); `update/intentBody.ts` (L1, `parseIntentBody` moved verbatim), `update/updateIntentSetting.ts` (L4); `continuity/routes.ts`, `update/routes.ts` | Done |
+| 2. Extract (C3, C7) | `continuity/renewalModeDecide.ts`, `renewalBackstopDecide.ts` (L1), `continuity/renewalSettings.ts` (L4); `update/intentBody.ts` (L1: `parseIntentBody` moved verbatim, and since fix round 1 `decideUpdateIntentWrite`), `update/updateIntentSetting.ts` (L4); `continuity/routes.ts`, `update/routes.ts` | Done |
 | 3. Register, planner cases | `server/test/settings-automation-planner.test.ts`; `registerCoordRoutes` returns `settingWriters`; `server.ts`'s registration line | Done; the `server.ts` line was a held path (below), pinned in `settings-writers-census.test.ts` |
 | 4. Readers | `server/src/settings/readings.ts`, `server/test/settings-automation-readers.test.ts`, `server/test/settings-route.test.ts` (one expectation) | Done |
-| The default census | `late-census.test.ts`: every S3 decider and act file in the list, and each S3 write decider pinned as a caller of `documentValue` | Done |
+| The default census | `late-census.test.ts`: every S3 decider and act file in the list, and each S3 write decider pinned as a caller of `documentValue`. For the update intent, the callers are its moved check `updateIntentMoved` and `updateIntentLiveOf`. A case of its own pins that `decideUpdateIntentWrite` asks them and that the act file reads no default itself (fix round 1) | Done |
 | Place word (the coordinator's addition, mail 65213) | `shared/settingsCatalogue.ts` (`AT_SHADOW_LANES` reads `Settings › Debug › Shadow lanes`), the lane writer case, the door's comment | Done |
 
 ## Each door: decider, act, planner case
@@ -29,13 +30,13 @@ section S3. Base `ca8db85ffc`. This note is what the programme ledger should lea
 | Run close (`…runClose.*`, three groups) | `decideRunClose`, `decideRunCloseHeld`, `decideRunCloseWrite` | `applyRunClose` | applied, each group |
 | Collect lane (`…collectLane`) | `decideCollectLaneBody`/`Post` (reused), `collectLaneSignInRefusal`, `decideCollectLaneSettingWrite` | `applyCollectLane` | `off` to `live` dark: refused `sign-in-unarmed`, the door's words |
 | Scope sweep (`…scopeSweep`) | `decideScopeSweep(Write)` | `applyScopeSweep` (verb-backed) | applied on a re-measured marker |
-| Delegation adopt (`…delegationAdopt`) | `decideDelegationAdopt`, `…SignIn`, `…Caps`, `…Write` | `applyDelegationAdopt` (verb-backed) | applied on a re-measured marker |
+| Delegation adopt (`…delegationAdopt`) | `decideDelegationAdopt`, `…SignIn`, `…Caps`, `…Write` | `applyDelegationAdopt` (verb-backed; the writer's guard asked on the act's own listing) | applied on a re-measured marker |
 | Shadow lanes rows (`retiring.lanes.<row>`) | `decideLaneArmBody`/`Post` (reused, through `laneArmVerdictOf`), `decideLaneArmWrite` | `writeLaneArm` (existing) | a row to `shadow`: applied |
 | Pane scope stop (`…paneScopeStop`) | `decidePaneScopeStop(Write)`, `paneScopeStopStateOf` | `applyPaneScopeStop` (verb-backed) | `live`: unmeasured while the marker is not raised, applied once it is |
 | Workers cap (`fleet.workersCap`) | `decideCaps` (reused), `decideCapsWrite` | `applyCaps`, its read-modify-write inside the caps door's own hold | up: `confirm`, class `spend`, yours alone, step-up asked; applied with it |
 | Renewal mode (`retiring.continuity.renewalMode`) | `decideRenewalMode(Write)` | `applyRenewalMode` | applied |
 | Renewal backstop (`…renewalBackstop`) | `decideBackstop(Write)` | `applyBackstop` (`{hour, zone}` in one call) | `{23, UTC}` applied; no `zone` refused (the document check's `bad-value` first; the writer's own `bad-request` through `planSettings`); `null` resolves to `BACKSTOP_DEFAULT` and writes hour 4, UTC |
-| Update intent (`fleet.update.channel`, `.auto`, `.notify`, `.pinnedTag`) | `parseIntentBody` (reused, moved to `update/intentBody.ts`) | `applyUpdateIntent` | channel to `dev`: 403 `step-up-required` without the step-up, applied with it; the other three applied |
+| Update intent (`fleet.update.channel`, `.auto`, `.notify`, `.pinnedTag`) | `parseIntentBody` (reused, moved to `update/intentBody.ts`), `decideUpdateIntentWrite` and its moved check `updateIntentMoved` | `applyUpdateIntent` (its clock read right before `setIntent`) | channel to `dev`: 403 `step-up-required` without the step-up, applied with it; the other three applied |
 
 ## Readings, not deviations
 
@@ -46,8 +47,13 @@ section S3. Base `ca8db85ffc`. This note is what the programme ledger should lea
 - **Sign-in.** A writer reads the sign-in fact as `cfg.authEnabled`: Apply sits behind the account gate, so a line it
   writes is always signed in when sign-in is armed.
 - **The moved check sits right before the write.** Where an act awaits a listing between the writer's read and its
-  write (stall watch, run close, scope sweep, the collect lane, the update intent), the act takes an optional guard asked
-  on its own re-read, immediately before the write; a change in that window answers `moved`, never `applied`.
+  write (stall watch, run close, scope sweep, delegation adopt, the collect lane, the update intent), the act takes an
+  optional guard asked on its own re-read, immediately before the write; a change in that window answers `moved`, never
+  `applied`. Delegation adopt joined in fix round 1 (review 6231 F3). Pane scope stop needs no guard: its writer reads
+  the marker, decides and calls the act with no `await` between, and the act lists nothing itself.
+- **The update intent's stamp is taken after the sweep.** The door took `Date.now()` at `setIntent`, after its inventory
+  await. The first move passed the stamp in before that await, a behaviour change. Since fix round 1 (review 6231 F4)
+  the act takes a clock and reads it right before `setIntent`, so the old timing holds again.
 - **Kept as is:** `update/intentBody.ts` (L1) imports the `UpdateIntentPatch` type from `coord/store.ts`; moving the
   type would edit the store, which this wave does not touch.
 
@@ -87,6 +93,17 @@ rounds:
   `coordSettingActs.ts` 4. The stall door's textual check that its handler sends the act's refusal is dropped, because
   M26's 409 already proves it through HTTP.
 
+Fix round 1 (review 6231 F8) tightened two of those pins and kept a third as it was:
+
+- **`dispatch-mutex-gate` finds the act's deps by their type.** It now finds every value built as `CoordSettingActDeps`
+  under `server/src`, whatever it is named, and the `serial:` each one binds. It expects exactly one, in `routes.ts`,
+  bound to `coordMutex.run`. A CONTROL case shows a second builder, under any name, with the serialiser it binds.
+- **`coord-caps-route` drops a whole-file test of `routes.ts`.** That test only checked that `applyCaps(` appears
+  somewhere in the file, which proved less than the pin on the handler's own slice above it. In its place, the one
+  `setCaps` call is pinned inside the act's own symbol.
+- **`stall-settings-route` keeps its `> 300` floor** (it was `> 400`). The handler is shorter now that the act holds
+  the write, and the floor is only a CONTROL that the slice is the handler.
+
 ## Known limits (the Tasks 3 and 4 review)
 
 - **`fleet.update.auto` and `.notify` cannot read unreadable.** The store folds a word this build does not know to
@@ -115,7 +132,10 @@ here, so no tracked file names a number above the ledger's high-water.
 
 - **D-9851:** three L1 files S3's file table does not name, `coord/coordSettingWriteDecide.ts` (C5),
   `update/intentBody.ts` (C7) and `collectLaneSettingDecide.ts` (C4), each so that an act and its door share one decider
-  without importing each other. Defined in the plan.
+  without importing each other. Defined in the plan. In fix round 1 its text was extended (review 6231 F9) to name
+  `decideUpdateIntentWrite` in `intentBody.ts`, and the four files S3 edits that the plan's claim list leaves out:
+  `coord/laneArm.ts`, `coord/laneArmAnswer.ts`, `collectLane.ts` and the Shadow lanes door in `coord/routes.ts`.
+  No new number was taken.
 
 ## Mutation table
 
@@ -149,13 +169,15 @@ the architecture spec by desktop polish wave 250 (#5121). Every other edit was d
 settled the order (mails 65339, 65344, 65348): apply both now, one commit each, under the holders' claims, since the
 edits are additive and in regions the holders' wave intents do not name.
 
-- **`server.ts`:** #5157 lands first and S3 after it. The edit is the registration in `buildServer`'s
+- **`server.ts`:** #5157 landed first, and this branch absorbed it in merge `ae9bd7ca2e`, keeping S3's lines after
+  roll idle's as the coordinator ordered (mail 65382). The edit is the registration in `buildServer`'s
   `deps.coord` block, after roll idle's line: `coordRoutes.settingWriters`, `renewalSettingWriters`, and
   `updateIntentWriters` where the update intent's journal exists, plus their two imports.
-- **The spec:** #5121 is parked, so S3 may land first and wave 250 absorbs the conflict; its change in the file is the C1
+- **The spec:** #5121 is still an open draft and parked, so S3 may land first and wave 250 absorbs the conflict; its change in the file is the C1
   row, above S3's rows. The edit is the file rows in the server column: C2 `coord/paneScopeStopDecide.ts`,
   `coord/paneScopeStopAct.ts`; C3 `coord/plainAutoMemoryDecide.ts`, `coord/coordinatorAdvisorDecide.ts`,
   `coord/launchSettingActs.ts`; C4 `collectLaneSettingDecide.ts`, `coord/scopeSweepDecide.ts`,
   `coord/workspaceSettingActs.ts`. Without the C4 row for `collectLaneSettingDecide.ts`, `rings/totality` is red.
 
-When measured before the push, neither holder had landed, so nothing from either was merged into this branch.
+When the first push was measured, neither holder had landed. #5157 merged after that, as `6387a5005e`, and this branch
+absorbed it in merge `ae9bd7ca2e` with no conflict. Nothing from #5121 is merged into this branch.
