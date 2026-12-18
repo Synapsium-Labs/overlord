@@ -367,7 +367,10 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['a named file that is an array', manifest({ hooks: './h.json' }), { 'h.json': '[]' }],
       ['a named file whose hooks is not an object', manifest({ hooks: './h.json' }), { 'h.json': json({ hooks: 5 }) }],
       ['a named file with no hooks key', manifest({ hooks: './h.json' }), { 'h.json': '{}' }],
-      ['a named servers file that holds no mcpServers', manifest({ mcpServers: './m.json' }), { 'm.json': json({ servers: {} }) }],
+      ['a flat servers file with a server that is not an object', manifest({ mcpServers: './m.json' }), { 'm.json': json({ 'srv-a': {}, 'srv-b': 'x' }) }],
+      ['a servers file whose mcpServers wrapper is not an object', manifest({ mcpServers: './m.json' }), { 'm.json': json({ mcpServers: 5 }) }],
+      ['a hooks wrapper with an event beside it', manifest({ hooks: { hooks: { Stop: [] }, Notification: [] } }), {}],
+      ['a hooks wrapper whose hooks is not an object', manifest({ hooks: { hooks: [] } }), {}],
       ['a path in a list that climbs out', manifest({ hooks: ['./ok.json', '../h.json'] }), { 'ok.json': hooksFile, 'h.json': hooksFile }],
       ['a list holding a non-path', manifest({ hooks: ['./ok.json', { Stop: [] }] }), { 'ok.json': hooksFile }],
       ['a number for hooks', manifest({ hooks: 5 }), {}],
@@ -384,6 +387,18 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(plugin({ 'hooks/hooks.json': json({ hooks: { Stop: 'x' } }) }));
       unreadable(plugin({ 'hooks/hooks.json': json({ hooks: 5 }) }));
       unreadable(plugin({ '.mcp.json': json({ mcpServers: { 'srv-a': 1 } }) }));
+    });
+    // G: the two forms that were over-refused
+    it('reads a flat .mcp.json (server names at the top level), and a flat file a manifest names', () => {
+      const flat = json({ 'srv-b': { command: 'x' }, 'srv-a': {} });
+      expect(parts(plugin({ '.mcp.json': flat })).mcpServers).toEqual(['srv-a', 'srv-b']);
+      expect(parts(plugin({ 'cfg/m.json': flat }, manifest({ mcpServers: './cfg/m.json' }))).mcpServers).toEqual(['srv-a', 'srv-b']);
+      expect(parts(plugin({ '.mcp.json': json({ mcpServers: { 'srv-w': {} } }) })).mcpServers).toEqual(['srv-w']);
+    });
+    it('unwraps a manifest hooks that holds the hooks file wrapper', () => {
+      expect(parts(plugin({}, manifest({ hooks: { hooks: { Stop: [], SessionEnd: [] } } }))).hookEvents).toEqual(['SessionEnd', 'Stop']);
+      expect(parts(plugin({}, manifest({ hooks: { description: 'x', hooks: { Stop: [] } } }))).hookEvents).toEqual(['Stop']);
+      expect(parts(plugin({}, manifest({ hooks: { Stop: [] } }))).hookEvents).toEqual(['Stop']);
     });
     it('manifest-unreadable: a default hooks file that is a link', () => {
       unreadable(plugin({ 'hooks/hooks.json': { link: '../other.json', text: json({ hooks: { Stop: [] } }) } }));
@@ -469,11 +484,56 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(tree({ 'SKILL.md': skillWith(fm) }), { ...REPO, path: null });
     });
     // (c)
-    it('manifest-unreadable: a frontmatter that never closes and mentions hooks; ignored when it does not', () => {
+    it('manifest-unreadable: a frontmatter that never closes, whether or not the text mentions hooks', () => {
       unreadable(plugin({ 'skills/skill-a/SKILL.md': '---\nname: skill-a\ndescription: runs the hooks\n' }));
-      unreadable(plugin({ 'agents/helper.md': '---\nname: helper\nHOOKS-free: no\nhooks_extra: 1\n' }));
-      const quiet = parts(plugin({ 'skills/skill-a/SKILL.md': '---\nname: skill-a\ndescription: a long one\n', 'agents/helper.md': '---\nname: helper\n' }));
-      expect(quiet.hookEvents).toEqual([]);
+      unreadable(plugin({ 'agents/helper.md': '---\nname: helper\ndescription: a long one\n' }));
+      // padding past the carried 4 KiB must not hide a hook
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': `---\nname: skill-a\ndescription: ${'x'.repeat(4000)}` }));
+      // a text with no frontmatter at all is fine
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': '# no frontmatter', 'agents/helper.md': 'plain' })).hookEvents).toEqual([]);
+    });
+    // C: the whitelist
+    it.each([
+      ['an escaped quoted key', '"h\\u006foks":\n  Stop: []'],
+      ['a doubled-quote key', "'ho''oks':\n  Stop: []"],
+      ['a quoted key with a backslash', '"a\\"b": 1'],
+      ['a list item at column 0', '- hooks\n- Stop'],
+      ['a plain key with a space in it', 'allowed tools: Bash'],
+      ['a plain scalar continued at column 0', 'description: one\ntwo three'],
+      ['a document marker inside', 'name: skill-a\n--- x'],
+    ])('manifest-unreadable: frontmatter with %s (not a key the whitelist reads)', (_n, fm) => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) }));
+      unreadable(plugin({ 'commands/run.md': skillWith(fm) }));
+    });
+    it('manifest-unreadable: a uniformly indented mapping, which would hide hooks:', () => {
+      const indented = '---\n  name: skill-a\n  hooks:\n    Stop:\n      - x: 1\n---\n';
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': indented }));
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': '---\n# a comment\n\n  name: skill-a\n---\n' }));
+      unreadable(plugin({ 'agents/helper.md': '---\n\ttabbed: 1\n---\n' }));
+    });
+    it('reads clean: a description that mentions hooks, comments, blank lines and quoted benign keys', () => {
+      const fm = '# a comment\n\ndescription: writes git hooks\n"allowed-tools": Bash\n\'argument-hint\': "[hooks]"\nmetadata.v1: x\nlong: >\n  hooks: not a key here\n    deeper: 1';
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm), 'agents/helper.md': skillWith(fm), 'commands/run.md': skillWith(fm) })).hookEvents).toEqual([]);
+    });
+    // D: every carrier
+    it.each([
+      ['a nested skill', 'skills/cat/skill-b/SKILL.md'],
+      ['a skill at the top of skills/', 'skills/SKILL.md'],
+      ['a command', 'commands/run.md'],
+      ['a nested command', 'commands/team/run.md'],
+      ['a nested agent', 'agents/team/lead.md'],
+    ])('reads the frontmatter hooks of %s', (_n, path) => {
+      expect(parts(plugin({ [path]: skillWith('hooks:\n  PostToolUse:\n    - x: 1') })).hookEvents).toEqual(['PostToolUse']);
+    });
+    it('manifest-unreadable: a nested carrier with no text carried, and a nested one with an unread form', () => {
+      for (const path of ['skills/cat/skill-b/SKILL.md', 'commands/team/run.md', 'agents/team/lead.md']) {
+        unreadable(plugin({ [path]: { bytes: 5 } }));
+        unreadable(plugin({ [path]: skillWith('hooks: {Stop: []}') }));
+      }
+    });
+    it('reads a SKILL.md nested inside a wrapped skill folder', () => {
+      const t = tree({ 'skills/skill-a/SKILL.md': '# s', 'skills/skill-a/sub/SKILL.md': skillWith('hooks:\n  Stop:\n    - x: 1') });
+      expect(parts(t, { ...REPO, path: 'skills/skill-a' }).hookEvents).toEqual(['Stop']);
     });
     it('manifest-unreadable: a SKILL.md, an agent or a plugin.json that is a link, even with text carried', () => {
       unreadable(plugin({ 'skills/skill-a/SKILL.md': { link: '../../README.md', text: '# s' } }));
@@ -502,6 +562,22 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       const t = plugin({ 'a/b/l': { link: '../c' }, 'm/l2': { link: '../a/b/./x' } });
       expect(accepted(checkKitTree(REPO, COMMIT, t)).packages).toHaveLength(1);
     });
+    // E: containment is lexical, so a target may not pass through another link
+    const withUp = (extra: Record<string, F>): KitTree => plugin({ 'd/up': { link: '..' }, 'd/file': 'f', ...extra });
+    it.each([
+      ['a target that climbs back out through a link', 'l', 'd/up/..', 'd/up'],
+      ['a target that descends through a link', 'l', 'd/up/d/file', 'd/up'],
+      ['a target through a link, from a nested link', 'a/b/l', '../../d/up/x', 'd/up'],
+      ['a target through a link, then out and back', 'l', 'd/up/./d/../d/file', 'd/up'],
+    ])('unholdable: a link with %s names the link it passes through', (_n, path, target, through) => {
+      const r = refused(checkKitTree(REPO, COMMIT, withUp({ [path]: { link: target } })));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toContain(path);
+      expect(r.detail).toContain(through);
+    });
+    it('accepts a link whose target is itself a link, and a link past a directory of the same prefix', () => {
+      expect(accepted(checkKitTree(REPO, COMMIT, withUp({ l: { link: 'd/up' }, 'd/upper/x': 'x', m: { link: 'd/upper/x' } }))).packages).toHaveLength(1);
+    });
     it('unholdable: a link in a subtree package that points at the rest of the repository', () => {
       const t = tree({ 'pkgs/pkg-b/.claude-plugin/plugin.json': json({ name: 'pkg-b' }), 'pkgs/pkg-b/l': { link: '../../README.md' }, 'README.md': 'r' });
       const r = refused(checkKitTree({ ...REPO, path: 'pkgs/pkg-b' }, COMMIT, t));
@@ -524,6 +600,13 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       const odd = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/bad name.json': '{}', 'flows/ok.json': '{}' })));
       expect(odd.packages[0]!.templates.map((x) => x.path)).toEqual(['flows/ok.json']);
       expect(odd.detail).not.toBeNull();
+    });
+    it('names a link at a template path in the detail, with or without text, and leaves it out', () => {
+      for (const f of [{ link: '../README.md' }, { link: '../README.md', text: '{}' }]) {
+        const r = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/x.json': f, 'flows/ok.json': '{}', 'README.md': 'r' })));
+        expect(r.packages[0]!.templates.map((t) => t.path)).toEqual(['flows/ok.json']);
+        expect(r.detail).toMatch(/templates of pkg-a@owner-a-repo-a are not shown/);
+      }
     });
     it('has no detail when every template is shown', () => {
       expect(accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/ok.json': '{}' }))).detail).toBeNull();

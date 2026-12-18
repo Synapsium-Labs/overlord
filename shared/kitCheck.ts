@@ -22,9 +22,10 @@ export const KIT_TEMPLATE_MAX_BYTES = KIT_CHECK_LIMITS.templateBytes;
 /** One entry of the fetched tree. `path` is repository-relative and `/`-separated, with no leading `./`. A `link` carries its
  *  `target` and never counts toward bytes; `bytes` is a regular file's size. */
 export interface KitTreeEntry { path: string; kind: 'file' | 'link' | 'dir' | 'other'; bytes: number; exec: boolean; target: string | null }
-/** The tree and the text of the files the check asks for: every `.claude-plugin/*.json`, `hooks/hooks.json`, `.mcp.json`, every
- *  `SKILL.md`'s first 4 KiB and `flows/*.json`, by repository-relative path. A file the rule needs that `texts` does not carry is
- *  `manifest-unreadable` for a manifest and otherwise ignored. */
+/** The tree and the text of the files the check asks for, by repository-relative path. The contract the box meets: the text of
+ *  every `.json` file of at most 64 KiB, and the first 4 KiB of every `.md` file. A text the check needs that is missing (a
+ *  manifest, a hooks or servers file, a `SKILL.md`, an agent or command, whatever a manifest names by path) is
+ *  `manifest-unreadable`: a hook is never left unshown. A template with no text is left out and named in the result's detail. */
 export interface KitTree { entries: KitTreeEntry[]; texts: ReadonlyMap<string, string> }
 
 export type KitCheckResult =
@@ -97,7 +98,18 @@ function namesInFile(tree: KitTree, s: Scope, rel: string, kind: PartKind): stri
   if (text === undefined) throw unreadable(`${path} could not be read`);
   const v = parseJson(text);
   if (!isObj(v)) throw unreadable(`${path} is not a JSON object`);
+  // A servers file may be flat: server names at the top level, each an object, with no `mcpServers` wrapper.
+  if (kind === 'mcpServers' && !Object.prototype.hasOwnProperty.call(v, 'mcpServers')) return mapNames(v, kind, `${path} (flat)`);
   return mapNames(v[kind], kind, `${path} ${kind}`);
+}
+
+/** A manifest's inline `hooks` object: events as keys, or the hooks file's wrapper `{ "hooks": { … } }` (with at most a
+ *  `description` beside it, which names no event), which is unwrapped. Anything beside the wrapper's `hooks` is refused. */
+function inlineHookNames(v: Record<string, unknown>): string[] {
+  if (!Object.prototype.hasOwnProperty.call(v, 'hooks')) return mapNames(v, 'hooks', `the manifest's hooks`);
+  const stray = Object.keys(v).filter((k) => k !== 'hooks' && k !== 'description');
+  if (stray.length > 0) throw unreadable(`the manifest's hooks holds "${stray[0]!}" beside a hooks wrapper`);
+  return mapNames(v['hooks'], 'hooks', `the manifest's hooks wrapper`);
 }
 
 /** A path a manifest names, relative to the package root: `./` allowed, `.` and empty segments dropped, never climbing out. */
@@ -124,7 +136,7 @@ function declaredNames(tree: KitTree, s: Scope, kind: PartKind, defaultRel: stri
   for (const d of declarers) {
     const v = d[kind];
     if (v === undefined) continue;
-    if (isObj(v)) { out.push(...mapNames(v, kind, `the manifest's ${kind}`)); continue; }
+    if (isObj(v)) { out.push(...(kind === 'hooks' ? inlineHookNames(v) : mapNames(v, kind, `the manifest's ${kind}`))); continue; }
     const paths = typeof v === 'string' ? [v] : Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null;
     if (paths === null) throw unreadable(`the manifest's ${kind} is in a form this check does not read`);
     for (const p of paths) out.push(...namesInFile(tree, s, resolveRel(p, kind), kind));
@@ -132,9 +144,10 @@ function declaredNames(tree: KitTree, s: Scope, kind: PartKind, defaultRel: stri
   return sortedUnique(out);
 }
 
-/** The hook events a skill's or agent's frontmatter declares: the keys one level under a top-level `hooks:`. The tree carries the
- *  first 4 KiB of the file; a file whose text is absent, whose frontmatter does not close within it, or whose `hooks:` has no child
- *  name this reads is refused. */
+/** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
+ *  every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
+ *  first 4 KiB of the file; a file whose text is absent, whose frontmatter opens and does not close within it, whose YAML
+ *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
   const out: string[] = [];
   for (const [rel, e] of s.files) {
@@ -146,11 +159,8 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
     if (lines[0]?.trimEnd() !== '---') continue;
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
-    if (end < 0) {
-      // Never closed within the carried text: nothing can be said of its hooks, so a text that mentions them is refused.
-      if (text.includes('hooks')) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
-      continue;
-    }
+    // Never closed within the carried text: nothing can be said of its hooks (padding past the cut must not hide one).
+    if (end < 0) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
     const fm = lines.slice(1, end);
     refuseUnreadYaml(fm, path);
     fm.forEach((line, at) => {
@@ -178,21 +188,26 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
 /** The top-level key `hooks`, plain or quoted, with optional spaces before the colon. */
 const HOOKS_KEY = /^(?:hooks|"hooks"|'hooks')[ \t]*:/;
 
+/** A top-level key this check reads: plain (`[A-Za-z0-9_.-]+`) or single- or double-quoted with no backslash and no doubled quote
+ *  inside, then optional spaces and the colon. */
+const TOP_KEY = /^(?:[A-Za-z0-9_.-]+|'[^'\\]*'|"[^"\\]*")[ \t]*:/;
+
 /** Fail closed on YAML this check does not parse (`shared/` imports no YAML reader), so a hook never hides from the confirm
- *  screen behind another spelling of its key: an explicit key (`?`), a merge key (`<<`), a tag (`!`), an anchor, an alias or a
- *  flow collection at column 0, and a top-level key that holds the word `hooks` in any form but the three read. A line that merely
- *  mentions the word in its value is clean. */
+ *  screen behind another spelling of its key. A positive whitelist: every column-0 line that is not blank or a comment must be a
+ *  key `TOP_KEY` reads (so no escaped or doubled-quote key, anchor, alias, tag, flow collection, list item or explicit key), the
+ *  first content line must not be indented (a uniformly indented mapping would hide `hooks:`), and no line, indented or not,
+ *  starts with `?`, `<<` or `!`. A line that merely mentions the word hooks in its value is clean. */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
   const refuse = (line: string): Refuse => unreadable(`the frontmatter of ${path} holds "${line.trim().slice(0, 40)}", a form this check does not read`);
+  let first = true;
   for (const l of fm) {
     const t = l.trimStart();
     if (t === '' || t.startsWith('#')) continue;
     const col0 = t.length === l.length;
+    if (first && !col0) throw refuse(l);
+    first = false;
     if (t.startsWith('?') || t.startsWith('<<') || t.startsWith('!')) throw refuse(l);
-    if (col0 && /^[&*{[]/.test(t)) throw refuse(l);
-    if (!col0) continue;
-    const key = /^([^:]*?)[ \t]*:(?:[ \t]|$)/.exec(l);
-    if (key !== null && key[1]!.replace(/["']/g, ' ').split(/\s+/).includes('hooks') && !HOOKS_KEY.test(l)) throw refuse(l);
+    if (col0 && !TOP_KEY.test(l)) throw refuse(l);
   }
 }
 
@@ -208,6 +223,9 @@ function checkLinks(s: Scope): void {
     const stack = rel.split('/').slice(0, -1);
     for (const seg of t.split('/')) {
       if (seg === '' || seg === '.') continue;
+      // Containment is lexical, so a target may not pass through another link (a chain of links could lead out of the package).
+      const here = stack.join('/');
+      if (here !== '' && s.files.get(here)?.kind === 'link') throw new Refuse('unholdable', `the link ${path} passes through the link ${fullPath(s, here)}`);
       if (seg !== '..') { stack.push(seg); continue; }
       if (stack.length === 0) throw new Refuse('unholdable', `the link ${path} points outside the package`);
       stack.pop();
@@ -262,18 +280,19 @@ function buildPlugin(tree: KitTree, s: Scope, plugin: string, sourceName: string
   checkLinks(s);
   const hookEvents = sortedUnique([
     ...declaredNames(tree, s, 'hooks', 'hooks/hooks.json', declarers),
-    ...frontmatterEvents(tree, s, (rel) => /^skills\/[^/]+\/SKILL\.md$/.test(rel) || /^agents\/[^/]+\.md$/.test(rel)),
+    ...frontmatterEvents(tree, s, (rel) => /^skills\/(?:[^/]+\/)*SKILL\.md$/.test(rel) || /^(?:agents|commands)\/(?:[^/]+\/)*[^/]+\.md$/.test(rel)),
   ]);
   const mcpServers = declaredNames(tree, s, 'mcpServers', '.mcp.json', declarers);
   const templates: { path: string; text: string }[] = [];
   let truncated = false;
   const candidates = [...s.files.entries()]
-    .filter(([rel, e]) => e.kind === 'file' && /^flows\/[^/]+\.json$/.test(rel))
+    .filter(([rel, e]) => (e.kind === 'file' || e.kind === 'link') && /^flows\/[^/]+\.json$/.test(rel))
     .map(([rel]) => rel)
     .sort(byString);
   for (const rel of candidates) {
     const text = tree.texts.get(fullPath(s, rel));
-    if (text === undefined || !KIT_TEMPLATE_PATH_RE.test(rel) || templates.length >= KIT_TEMPLATE_MAX || utf8Bytes(text) > KIT_TEMPLATE_MAX_BYTES) {
+    // A link at a template path is not a template: it is left out and named in the detail like any other skipped one.
+    if (s.files.get(rel)!.kind === 'link' || text === undefined || !KIT_TEMPLATE_PATH_RE.test(rel) || templates.length >= KIT_TEMPLATE_MAX || utf8Bytes(text) > KIT_TEMPLATE_MAX_BYTES) {
       truncated = true;
       continue;
     }
@@ -301,7 +320,7 @@ function buildPlugin(tree: KitTree, s: Scope, plugin: string, sourceName: string
 function buildWrapped(tree: KitTree, s: Scope, skill: string, sourceName: string, version: string): Built {
   const name = holdableName(skill, sourceName, version);
   checkLinks(s);
-  const hookEvents = sortedUnique(frontmatterEvents(tree, s, (rel) => rel === 'SKILL.md'));
+  const hookEvents = sortedUnique(frontmatterEvents(tree, s, (rel) => /^(?:[^/]+\/)*SKILL\.md$/.test(rel)));
   const { bytes, files } = totals(s);
   return {
     truncated: false,
