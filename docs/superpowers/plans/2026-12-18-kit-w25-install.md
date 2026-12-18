@@ -454,7 +454,9 @@ The form has three choices ("A repository", "A plugin in a marketplace", "A whol
 owner/repo, path or plugin, and an optional branch, tag or commit. While an install is `fetching` or `placing`, the part
 polls `GET /api/kit/installs` every 2 s (`usePoll`). A `checked` install shows, per package: name, the pinned commit (12
 hex), size, and the lists of skills, agents, commands, hooks, MCP servers and scripts. Each package with a hook gets the
-line "This package has a hook. A hook runs in every session that has the package." A wrapped skill gets "This skill
+line "This package has a hook. A hook runs in every session that has the package." Each package whose
+`parts.unreadKeys` is not empty gets the line "This package declares parts the check does not read: <keys>. They may
+run code in every session that has the package." beside it, styled as the hook line is. A wrapped skill gets "This skill
 folder was packed as a package with one skill." When the source is not trusted, the K15 notice reads "This source is not
 trusted yet. You can trust it now; you will not be asked again for it." It sits beside a checkbox, "Trust <source>",
 which makes Confirm take the step-up. When `layered` names a package, the screen says "This is an update. Sessions
@@ -463,7 +465,8 @@ and Not now. After `stored`, the screen says "Stored. Add
 it to a role or project layer to give it to sessions." Nothing here edits a layer. Every refusal word draws its own
 sentence from `KIT_FETCH_REFUSAL_SENTENCE`.
 
-- [ ] **Step 1: Failing tests:** the hook line appears exactly for packages with hooks; the trust checkbox appears only
+- [ ] **Step 1: Failing tests:** the hook line appears exactly for packages with hooks, and the unread-parts line exactly for packages with
+  `unreadKeys` (measured red with its condition inverted); the trust checkbox appears only
   for an untrusted source; Not now calls decline and never confirm; Install with the box checked runs the step-up path, and so does Install on an install whose `layered` is not empty, with
   the update line shown;
   each refusal word draws its sentence (derived from the map); polling stops at a final state.
