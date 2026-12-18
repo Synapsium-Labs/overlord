@@ -724,6 +724,31 @@ describe.skipIf(!PY)('inbound: the named cases (codex-bridge plan Task 2)', () =
     expect(l.request.image_count).toBe(1);
   });
 
+  it('asks for one concise handoff only in the final Claude Code summary prompt and counts the added text', async () => {
+    const prompt = `${MARKER}\nSummarize the conversation in <summary> tags. Keep the release constraints.`;
+    const cli = { headers: { 'anthropic-beta': 'claude-code-20250219', [SESSION]: 'fixture' } };
+    const req = (content: unknown) => body({
+      reasoning: { effort: 'high' },
+      messages: [{ role: 'user', content: 'prior work' }, { role: 'assistant', content: 'checked' }, { role: 'user', content }],
+    });
+    const [plain, compact, blocks, quoted, ordinary, older] = await run([
+      op(req(prompt)), op(req(prompt), cli), op(req([{ type: 'text', text: prompt }]), cli),
+      op(req(`Explain this prompt: ${prompt}`), cli), op(req(MARKER), cli),
+      op(body({ messages: [{ role: 'user', content: prompt }, { role: 'assistant', content: 'answer' }] }), cli),
+    ]);
+    const note = compact.request.items.at(-1).content.at(-1).text;
+    expect(note).toContain('28,000 characters');
+    expect(note).toContain('unresolved');
+    expect(compact.request.items).toEqual([userText('prior work'), asst('checked'), user(inText(prompt), inText(note))]);
+    expect(blocks.request).toEqual(compact.request);
+    expect(compact.request.effort).toBe('high');
+    expect(compact.request.countable_bytes - plain.request.countable_bytes).toBe(Buffer.byteLength(',' + JSON.stringify(inText(note))));
+    expect(plain.request.items.at(-1)).toEqual(userText(prompt));
+    expect(quoted.request.items.at(-1)).toEqual(userText(`Explain this prompt: ${prompt}`));
+    expect(ordinary.request.items.at(-1)).toEqual(userText(MARKER));
+    expect(older.request.items).toEqual([userText(prompt), asst('answer')]);
+  });
+
   it('the compaction request is recognised by its marker', async () => {
     const [last, earlier, plain] = await run([
       op(body({ messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }, { role: 'user', content: [{ type: 'text', text: `${MARKER}\n\nSummarise.` }] }] })),

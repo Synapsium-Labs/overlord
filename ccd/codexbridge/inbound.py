@@ -39,6 +39,16 @@ from . import NameSink, errors
 
 BILLING_PREFIX = "x-anthropic-billing-header:"
 COMPACTION_MARKER = "CRITICAL: Respond with TEXT ONLY"
+# A soft target, never an output cap. Long sessions can otherwise accumulate
+# copies of earlier handoffs until writing the next one takes the whole stream.
+HANDOFF_GUIDANCE = (
+    "\n\nFor this compaction, aim for at most 28,000 characters across the entire response. "
+    "Keep the requested format and honor specific handoff requirements. Consolidate earlier summaries "
+    "into one current account. Preserve user goals and constraints, decisions, exact identifiers, "
+    "changes, verification results, failed attempts, unresolved blockers and next steps. "
+    "Distinguish verified facts from assumptions. Cite paths and symbols instead of copying large "
+    "snippets or logs unless exact text is needed. Omit repeated history and superseded status."
+)
 IMAGE_TOKENS = 1600
 
 NAME_MAX = 64
@@ -681,6 +691,19 @@ def _compaction(messages: List[object]) -> bool:
     return False
 
 
+def _guide_handoff(items: List[dict]) -> None:
+    """Only extend the final translated user prompt. Leave history, tool results and developer text intact."""
+    if not items or items[-1].get("role") != "user":
+        return
+    parts = items[-1]["content"]
+    if not parts or parts[-1].get("type") != "input_text":
+        return
+    text = parts[-1]["text"].lstrip()
+    if (text.startswith(COMPACTION_MARKER + ". Do NOT call any tools.")
+            and "<summary>" in text and "conversation" in text.lower()):
+        parts.append({"type": "input_text", "text": HANDOFF_GUIDANCE})
+
+
 def _counted(value: object) -> object:
     """A copy of what is sent with every `input_image`'s `image_url` emptied."""
     if isinstance(value, list):
@@ -743,6 +766,9 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
 
     walk = _Translation(names, lookup, session_id)
     walk.walk(messages)
+    compaction = _compaction(messages)
+    if compaction and from_claude_code(headers) and messages[-1].get("role") == "user":
+        _guide_handoff(walk.items)
     tools, tools_required = _fold_tool_changes(tools, name_map, walk.tool_changes, names)
     items = ([_developer_item(developer)] if developer is not None else []) + walk.items
 
@@ -761,7 +787,7 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
         cache_key=cache_key(session_id, agent_id),
         session_id=session_id,
         stream=body.get("stream") is True,
-        compaction=_compaction(messages),
+        compaction=compaction,
         countable_bytes=len(counted.encode("utf-8", "surrogatepass")),
         image_count=_images(walk.items),
         tools_required=tools_required,

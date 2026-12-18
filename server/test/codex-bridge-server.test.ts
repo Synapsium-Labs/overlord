@@ -818,10 +818,33 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     await withBridge([{ status: 200, sse: created() + failed('server_is_overloaded') }, { status: 200, sse: textReply('summary') }], async ({ bridge, lane }) => {
       const a = await call(bridge, '/v1/messages', { body: messages({ text: compact }) });
       expect(a.status).toBe(529);
-      expect((await statsWhen(lane, (d) => d.outcomes['5xx'] === 1)).outcomes.compactionRequests).toBeUndefined();
+      const failedStats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 1);
+      expect(failedStats.outcomes.compactionRequests).toBeUndefined();
+      expect(failedStats.outcomes['compact-failure:before-output']).toBe(1);
       const b = await call(bridge, '/v1/messages', { body: messages({ text: compact }) });
       expect(b.status, b.text).toBe(200);
       expect((await statsWhen(lane, (d) => d.outcomes['2xx'] === 1)).outcomes.compactionRequests).toBe(1);
+    });
+  });
+
+  it('distinguishes a lost partial summary from a failed start and preserves the summary on retry', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Summarize the conversation in <summary> tags.';
+    const partial = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'partial');
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    await withBridge([{ status: 200, sse: partial }, { status: 200, sse: textReply('complete') }], async ({ bridge, lane, up }) => {
+      const first = await call(bridge, '/v1/messages', { body: messages({ text }), headers });
+      expect(events(first).at(-1)).toBe('error');
+      expect(events(first)).not.toContain('message_stop');
+      const retry = await call(bridge, '/v1/messages', { body: messages({ text, stream: false }), headers });
+      expect(retry.status).toBe(200);
+      expect(retry.text).toContain('complete');
+      expect(up.requests).toHaveLength(2);
+      for (const request of up.requests) {
+        expect(JSON.stringify(request.body).split('28,000 characters')).toHaveLength(2);
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes.compactionRequests === 1);
+      expect(stats.outcomes).toMatchObject({ '5xx': 1, 'compact-failure:after-output': 1, compactionRequests: 1 });
+      expect(stats.outcomes['compact-failure:before-output']).toBeUndefined();
     });
   });
 

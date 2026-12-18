@@ -1051,7 +1051,13 @@ class _Request:
                 if result.kind == "overflow":
                     result = overflow_answer(result, req, st.stats, cfg.config_dir, self._guarded())
                 out.error(result)
-                self.settle(_count_failure(st.stats, out, result))
+                outcome = _count_failure(st.stats, out, result)
+                if req.compaction and outcome == "5xx":
+                    # A ping commits the stream without generating any summary.
+                    # Observe actual upstream output, including a prior continuation.
+                    started = continued > 0 or (self.pending is not None and self.pending.first_ms is not None)
+                    st.stats.outcome("compact-failure:after-output" if started else "compact-failure:before-output")
+                self.settle(outcome)
                 return
             red, term, reading = result
             store.remember(st.store, red, req.session_id)
