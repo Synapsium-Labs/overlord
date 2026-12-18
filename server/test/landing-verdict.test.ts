@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  landingAsk, landingVerdict, renderDequeueBrief, renderMergedBrief,
+  landingAsk, landingMailedOf, landingVerdict, renderDequeueBrief, renderMergedBrief,
   type LandingAsk, type LandingFacts, type LandingLine, type LandingStep,
 } from '../src/coord/landing.js';
 import { dequeuedSubject, mergedSubject } from '../src/coord/rundefs.js';
@@ -90,11 +90,16 @@ describe('landingVerdict — a dequeue', () => {
   });
 
   it('open run + coordinator, not yet told: a status mail from the operator AND the feed record', () => {
-    const v = step(ask(), { runs: { ok: true, run: { id: 7 } }, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false, head: null });
-    expect(v).toEqual({
-      step: 'deliver',
+    const f: LandingFacts = { runs: { ok: true, run: { id: 7 } }, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false, head: null };
+    // The mail is its own step, bound to the run's claimant (change 7): the record follows once the answer is known.
+    expect(step(ask(), f)).toEqual({
+      step: 'mail',
       mail: { fromId: 'operator', toId: COORD, runId: 7, kind: 'status',
         subject: dequeuedSubject(42, T1), body: renderDequeueBrief(ID, 42) },
+      bind: { notice: 'landing-dequeued', runId: 7, want: { recipient: { column: 'claimedBy', id: COORD } }, mode: 'hold' },
+    });
+    expect(step(ask(), { ...f, mailed: { word: 'sent' } })).toEqual({
+      step: 'deliver',
       record: { title: '⤺ dequeued › quiet-basin', runId: 7, tag: `queue-${ID}#42:dequeued@${T1}`,
         recordAlways: true, dedupeKey: `${ID}#42:dequeued@${T1}`,
         body: `PR #42 left the merge queue without landing (removed ${T1}); GitHub does not re-enqueue it. Mailed coordinator ${COORD}.` },
@@ -109,15 +114,15 @@ describe('landingVerdict — a dequeue', () => {
     // D-5860: the feed proof reads the removal's key first; the body matches only a row archived before the key.
     expect(step(a, { runs })).toEqual({ step: 'toldFeed', key: a.key, body });
     const v = step(a, { runs, told: false });
-    expect(v).toMatchObject({ step: 'deliver', mail: null,
-      record: { body, runId: null, recordAlways: true, dedupeKey: a.key } });
+    expect(v).toMatchObject({ step: 'deliver', record: { body, runId: null, recordAlways: true, dedupeKey: a.key } });
+    expect(v).not.toHaveProperty('mail');
   });
 
   it('an open run whose coordinator does not resolve is the feed-only path too — never a guess', () => {
     const v = step(ask(), { runs: { ok: true, run: { id: 7 } }, coordinator: null });
     expect(v).toMatchObject({ step: 'toldFeed' });
     expect(step(ask(), { runs: { ok: true, run: { id: 7 } }, coordinator: null, told: false }))
-      .toMatchObject({ step: 'deliver', mail: null, record: { runId: 7 } });
+      .toMatchObject({ step: 'deliver', record: { runId: 7 } });
   });
 
   it('a coordinator read that FAILED is not "no coordinator": it defers, never the feed-only "nobody to tell" record', () => {
@@ -133,8 +138,9 @@ describe('landingVerdict — a dequeue', () => {
   it('a removal without a time falls back to the subject per PR, and says so in the record', () => {
     const a = ask({ queue: { state: 'dequeued', at: null } });
     const v = step(a, { runs: { ok: true, run: { id: 7 } }, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false, head: null });
-    expect(v).toMatchObject({ mail: { subject: dequeuedSubject(42, null) },
-      record: { body: `PR #42 left the merge queue without landing; GitHub does not re-enqueue it. Mailed coordinator ${COORD}.` } });
+    expect(v).toMatchObject({ step: 'mail', mail: { subject: dequeuedSubject(42, null) } });
+    expect(step(a, { runs: { ok: true, run: { id: 7 } }, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false, head: null, mailed: { word: 'sent' } }))
+      .toMatchObject({ record: { body: `PR #42 left the merge queue without landing; GitHub does not re-enqueue it. Mailed coordinator ${COORD}.` } });
   });
 });
 
@@ -165,11 +171,12 @@ describe('landingVerdict — a merge', () => {
     expect(step(merged(), f)).toEqual({ step: 'toldMail', runId: 7, toId: COORD, subject: mergedSubject(42) });
     expect(step(merged(), { ...f, told: false })).toEqual({ step: 'head', runId: 7 });
     expect(step(merged(), { ...f, told: false, head: null })).toEqual({
-      step: 'deliver',
+      step: 'mail',
       mail: { fromId: 'operator', toId: COORD, runId: 7, kind: 'status',
         subject: mergedSubject(42), body: renderMergedBrief(ID, 42) },
-      record: null,
+      bind: { notice: 'landing-merged', runId: 7, want: { recipient: { column: 'claimedBy', id: COORD } }, mode: 'hold' },
     });
+    expect(step(merged(), { ...f, told: false, head: null, mailed: { word: 'sent' } })).toEqual({ step: 'deliver', record: null });
   });
 
   it('not at merging — any other state, or a run row that is gone — asks for nothing: latch', () => {
@@ -199,8 +206,8 @@ describe('landingVerdict — a named dequeue reads the run state before the head
     // The step after runState is the delivery itself: `head` is never requested, and none is in the facts.
     expect(f.head).toBeUndefined();
     const v = step(ask(), f);
-    expect(v).toMatchObject({ step: 'deliver', mail: { toId: COORD, runId: 7, body: renderDequeueBrief(ID, 42) } });
-    expect(v.step === 'deliver' ? v.mail?.body : '').not.toContain('recorded head');
+    expect(v).toMatchObject({ step: 'mail', mail: { toId: COORD, runId: 7, body: renderDequeueBrief(ID, 42) } });
+    expect(v.step === 'mail' ? v.mail.body : '').not.toContain('recorded head');
     // A head that a stale episode left in the facts is not printed either.
     expect(step(ask(), { ...f, head: HEAD })).toMatchObject({ mail: { body: renderDequeueBrief(ID, 42) } });
   });
@@ -208,7 +215,7 @@ describe('landingVerdict — a named dequeue reads the run state before the head
   it('every state but merging delivers headless, and a run row that is gone does too', () => {
     for (const state of ['working', 'awaiting-review', 'planned', null]) {
       const v = step(ask(), { ...named, runState: { ok: true, state } });
-      expect(v, String(state)).toMatchObject({ step: 'deliver', mail: { body: renderDequeueBrief(ID, 42) } });
+      expect(v, String(state)).toMatchObject({ step: 'mail', mail: { body: renderDequeueBrief(ID, 42) } });
     }
   });
 
@@ -216,8 +223,8 @@ describe('landingVerdict — a named dequeue reads the run state before the head
     const f: LandingFacts = { ...named, runState: { ok: true, state: 'merging' } };
     expect(step(ask(), f)).toEqual({ step: 'head', runId: 7 });
     const v = step(ask(), { ...f, head: HEAD });
-    expect(v).toMatchObject({ step: 'deliver', mail: { body: renderDequeueBrief(ID, 42, HEAD) } });
-    expect(v.step === 'deliver' ? v.mail?.body : '').toContain(`recorded head (its verified handoffCommit) is \`${HEAD}\``);
+    expect(v).toMatchObject({ step: 'mail', mail: { body: renderDequeueBrief(ID, 42, HEAD) } });
+    expect(v.step === 'mail' ? v.mail.body : '').toContain(`recorded head (its verified handoffCommit) is \`${HEAD}\``);
   });
 
   it('an unreadable run row defers with its detail — never headless delivery, never a latch', () => {
@@ -226,8 +233,8 @@ describe('landingVerdict — a named dequeue reads the run state before the head
 
   it('a dequeue with no coordinator named reads no run state: the feed-only path is unchanged', () => {
     expect(step(ask(), { runs, coordinator: null })).toMatchObject({ step: 'toldFeed' });
-    expect(step(ask(), { runs, coordinator: null, told: false })).toMatchObject({ step: 'deliver', mail: null });
-    expect(step(ask(), { runs: { ok: true, run: null }, told: false })).toMatchObject({ step: 'deliver', mail: null });
+    expect(step(ask(), { runs, coordinator: null, told: false })).toMatchObject({ step: 'deliver' });
+    expect(step(ask(), { runs: { ok: true, run: null }, told: false })).toMatchObject({ step: 'deliver' });
   });
 
   it('a notice already told is latched before the run state is read', () => {
@@ -242,12 +249,12 @@ describe('landingVerdict — the episode head (landing order wave 4, D-7102)', (
   it('a dequeue that names a coordinator reads the episode head once, after "not told" and before the mail', () => {
     const f: LandingFacts = { runs, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false };
     expect(step(ask(), f)).toEqual({ step: 'head', runId: 7 });
-    expect(step(ask(), { ...f, head: HEAD })).toMatchObject({ step: 'deliver', mail: { body: renderDequeueBrief(ID, 42, HEAD) } });
+    expect(step(ask(), { ...f, head: HEAD })).toMatchObject({ step: 'mail', mail: { body: renderDequeueBrief(ID, 42, HEAD) } });
   });
 
   it('a dequeue with nobody to mail reads no head: the record alone is delivered', () => {
-    expect(step(ask(), { runs: { ok: true, run: null }, told: false })).toMatchObject({ step: 'deliver', mail: null });
-    expect(step(ask(), { runs, coordinator: null, told: false })).toMatchObject({ step: 'deliver', mail: null });
+    expect(step(ask(), { runs: { ok: true, run: null }, told: false })).toMatchObject({ step: 'deliver' });
+    expect(step(ask(), { runs, coordinator: null, told: false })).toMatchObject({ step: 'deliver' });
   });
 
   it('a notice that ends without a mail reads no head: told already, or not at merging', () => {
@@ -259,8 +266,8 @@ describe('landingVerdict — the episode head (landing order wave 4, D-7102)', (
     const d = step(ask(), { runs, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false, head: HEAD });
     const m = step(merged(), { runs, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false, head: HEAD });
     for (const v of [d, m]) {
-      expect(v.step).toBe('deliver');
-      const body = v.step === 'deliver' ? v.mail?.body ?? '' : '';
+      expect(v.step).toBe('mail');
+      const body = v.step === 'mail' ? v.mail.body : '';
       expect(body).toContain(`recorded head (its verified handoffCommit) is \`${HEAD}\``);
     }
     expect(m).toMatchObject({ mail: { body: renderMergedBrief(ID, 42, HEAD) } });
@@ -273,6 +280,37 @@ describe('landingVerdict — the episode head (landing order wave 4, D-7102)', (
     expect(renderMergedBrief(ID, 42, 'C'.repeat(40))).toBe(renderMergedBrief(ID, 42));
     expect(renderDequeueBrief(ID, 42)).not.toContain('recorded head');
     expect(renderMergedBrief(ID, 42)).not.toContain('recorded head');
+  });
+});
+
+describe('landingVerdict — the mail answer (change 7)', () => {
+  const runs: LandingFacts['runs'] = { ok: true, run: { id: 7 } };
+  const f: LandingFacts = { runs, coordinator: COORD, runState: { ok: true, state: 'merging' }, told: false, head: null };
+
+  it('a sent or duplicate answer delivers: the dequeue its record, the merge none', () => {
+    for (const word of ['sent', 'duplicate'] as const) {
+      expect(step(ask(), { ...f, mailed: { word } }), word).toMatchObject({ step: 'deliver', record: { runId: 7, recordAlways: true } });
+      expect(step(merged(), { ...f, mailed: { word } }), word).toEqual({ step: 'deliver', record: null });
+    }
+  });
+
+  it('a held answer holds with the step\'s reason, for a dequeue and a merge alike, and delivers nothing', () => {
+    for (const a of [ask(), merged()]) {
+      expect(step(a, { ...f, mailed: { word: 'held', held: 'recipient-changed' } })).toEqual({ step: 'hold', held: 'recipient-changed' });
+      expect(step(a, { ...f, mailed: { word: 'held', held: 'run-gone' } })).toEqual({ step: 'hold', held: 'run-gone' });
+    }
+  });
+
+  it('an unnamed dequeue goes straight to deliver, as before', () => {
+    expect(step(ask(), { runs, coordinator: null, told: false })).toMatchObject({ step: 'deliver', record: { runId: 7 } });
+  });
+});
+
+describe('landingMailedOf — the mail answer as a fact', () => {
+  it('queued is sent, a held key is held with its reason, anything else is a duplicate', () => {
+    expect(landingMailedOf({ queued: true })).toEqual({ word: 'sent' });
+    expect(landingMailedOf({ queued: false, held: 'recipient-changed' })).toEqual({ word: 'held', held: 'recipient-changed' });
+    expect(landingMailedOf({ queued: false })).toEqual({ word: 'duplicate' });
   });
 });
 

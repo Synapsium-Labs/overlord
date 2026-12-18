@@ -20,7 +20,7 @@ import {
   survivorOf,
   type HoldReasonVerdict,
 } from './rundefs.js';
-import { queueSystemMail } from './rundefsTx.js';
+import { queueSystemMail, warnUnboundNotice } from './rundefsTx.js';
 import { WAVE_BRIEF_SUBJECT } from './briefwatch.js';
 import { FLOW_BRIEF_FAILED, flowBriefShadow, type FlowBriefShadowInput } from '../flows/briefShadow.js';
 import type { FlowParse } from '../../../shared/flows.js';
@@ -1106,8 +1106,12 @@ export async function dispatchRun(
     // three has at most ONE instance in flight per run by construction, which
     // is the standing claim in that function's own dedupe comment, so there is
     // nothing here for the answer to change.
-    queueSystemMail(coord, run, { fromId: 'coordinator', toId: sessionId, runId: id,
-      kind: 'status', subject: WAVE_BRIEF_SUBJECT, body });
+    // Run notice provenance: the brief is bound to the run's newest transition. `send-unbound`: a run that moved on or
+    // changed hands still gets its brief, unbound, with one log line (the brief is the worker's whole assignment).
+    const sent = queueSystemMail(coord, run,
+      { fromId: 'coordinator', toId: sessionId, runId: id, kind: 'status', subject: WAVE_BRIEF_SUBJECT, body },
+      { notice: WAVE_BRIEF_SUBJECT, runId: id, want: { recipient: { column: 'sessionId', id: sessionId } }, mode: 'send-unbound', handle: coord });
+    warnUnboundNotice(WAVE_BRIEF_SUBJECT, id, sent);
   }
 
   return { ok: true, id, sessionId, resumed, clearedAt, briefQueued, clearError,

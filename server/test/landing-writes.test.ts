@@ -576,11 +576,11 @@ describe('decideLandingMutation: withdraw (wave 5j-b, section 4.4)', () => {
 describe('decideLandingMutation: the withdrawal recipients (wave 5j-b, D-9050)', () => {
   it('a run-bound entry tells its run claimant, never the creation claimant', () => {
     const f = facts({ entries: line(), claimedBy: { 101: 'coord-a' }, creations: [{ id: 101, seq: 1, setBy: 'creator-a' }] });
-    expect(withdrawn(withdraw(1, 1001), f).recipient).toEqual({ kind: 'session', toId: 'coord-a' });
+    expect(withdrawn(withdraw(1, 1001), f).recipient).toEqual({ kind: 'session', toId: 'coord-a', runId: 11 });
   });
   it('a run-less entry tells its recorded creation claimant', () => {
     const f = facts({ entries: [e(1)], creations: [{ id: 101, seq: 1, setBy: 'creator-a' }] });
-    expect(withdrawn(withdraw(1, 1001), f).recipient).toEqual({ kind: 'session', toId: 'creator-a' });
+    expect(withdrawn(withdraw(1, 1001), f).recipient).toEqual({ kind: 'session', toId: 'creator-a', runId: null });
   });
   it('nobody to tell: a run with no claimant is unclaimed, a run-less entry with no recorded creation is unrecorded', () => {
     expect(withdrawn(withdraw(1, 1001), facts({ entries: line(), claimedBy: { 101: null } })).recipient).toEqual({ kind: 'none', reason: 'unclaimed' });
@@ -593,9 +593,9 @@ describe('decideLandingMutation: the withdrawal recipients (wave 5j-b, D-9050)',
       creations: [{ id: 105, seq: 2, setBy: 'creator-e' }] });
     const m = withdrawn(withdraw(1, 1001), f);
     expect(m.dependants.map((d) => [d.entry.id, d.recipient])).toEqual([
-      [102, { kind: 'session', toId: 'coord-b' }],
+      [102, { kind: 'session', toId: 'coord-b', runId: 12 }],
       [104, { kind: 'none', reason: 'unclaimed' }],
-      [105, { kind: 'session', toId: 'creator-e' }],
+      [105, { kind: 'session', toId: 'creator-e', runId: null }],
     ]);
   });
   it('a dependant whose association does not read keeps the facts word: the withdrawal is still decided', () => {
@@ -664,6 +664,11 @@ describe('landingWithdrawNoticesOf (wave 5j-b, D-9050)', () => {
   it('one notice to the entry coordinator and one per direct dependant, none for a none recipient', () => {
     expect(notices.map((n) => [n.word, n.toId, n.pr])).toEqual([
       ['landing-withdrawn', 'coord-a', 1], ['landing-held', 'coord-b', 2], ['landing-held', 'creator-d', 4]]);
+  });
+  it('runId is the entry\'s run for a recipient read from the run, and null for a creation-record recipient', () => {
+    expect(notices.map((n) => [n.word, n.runId])).toEqual([['landing-withdrawn', 11], ['landing-held', 12], ['landing-held', null]]);
+    const g = facts({ entries: [e(1)], creations: [{ id: 101, seq: 1, setBy: 'creator-a' }] });
+    expect(landingWithdrawNoticesOf({ project: 'project-a', mutation: withdrawn(withdraw(1, 1001), g), seq: 2, at: 0 }).map((n) => n.runId)).toEqual([null]);
   });
   it('the identity tuples', () => {
     expect(notices[0]!.identity).toBe(JSON.stringify(['landing-withdrawn', 1, 'project-a', 101, 1, 9, 'coord-a']));
