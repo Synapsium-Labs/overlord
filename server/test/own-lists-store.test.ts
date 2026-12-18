@@ -296,6 +296,15 @@ describe('claude_build_own_lists: which rows are read', () => {
       c.markOwnListsAttempt('2.1.104', D1, 'overlord', 5, 'sent', VER); // an attempt-only row
       expect(c.claudeBuildOwnLists(D1, VER)).toEqual({});
     });
+    // Review 6176 F5: a stored row the lane's writer could not have produced, a check named once not clean and once clean,
+    // beside every other check clean. The store reads it whole; the one rule (`everyOwnListsCheckClean`) leaves it out.
+    it('a stored row whose evidence names a check twice, once not clean and once clean, is left out', () => {
+      const c = store();
+      c.recordOwnLists(served('2.1.100'), 10);
+      setRaw(c, 'evidence', JSON.stringify([{ ...CLEAN[0]!, clean: false, detail: 'a file' }, ...CLEAN]), '2.1.100');
+      expect(c.claudeBuildOwnListRows()[0]!.evidence).toHaveLength(CLEAN.length + 1);
+      expect(c.claudeBuildOwnLists(D1, VER)).toEqual({});
+    });
     it('an unreadable table throws (the caller fails closed)', () => {
       const c = store();
       c.db.exec('DROP TABLE claude_build_own_lists');

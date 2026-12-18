@@ -167,9 +167,13 @@ function readEvidence(v: unknown): OwnListsEvidence[] | null {
   return out;
 }
 
-/** THE ONE rule "every check of {@link OWN_LISTS_CHECKS} is named and clean": each check has an entry that read clean. */
+/** THE ONE rule "every check of {@link OWN_LISTS_CHECKS} is named once and clean": every entry read clean, and each check is
+ *  named by exactly one entry, so no check is missing or named twice (an entry of another check is refused by both readers
+ *  before it gets here: the result reader's `readEvidence` and the store's `evidenceList`). The result reader already
+ *  refuses a check named twice (`readEvidence`); a stored row is re-checked by this rule alone (`ownListsServedOf`, M3), so the
+ *  rule holds the whole of it (review 6176 F5: "some clean entry per check" served a check named once unclean, once clean). */
 export function everyOwnListsCheckClean(evidence: readonly OwnListsEvidence[]): boolean {
-  return OWN_LISTS_CHECKS.every((c) => evidence.some((e) => e.check === c && e.clean));
+  return evidence.every((e) => e.clean) && OWN_LISTS_CHECKS.every((c) => evidence.filter((e) => e.check === c).length === 1);
 }
 
 const RESULT_KEYS = ['recipe', 'version', 'build', 'role', 'digest', 'word', 'skills', 'agents', 'builtInTypes', 'evidence', 'detail'];
