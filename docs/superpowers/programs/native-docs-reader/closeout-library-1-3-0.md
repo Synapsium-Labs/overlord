@@ -18,6 +18,10 @@ against the 1.2.0 package's manifest, fetched beside it:
   1 623 to 1 670 (classic 1 623, editorial 1 634, guided 1 637, review 1 662, default 1 670): each 556 bytes under the
   changelog's figure. The budgets below are re-pinned to the measured bytes, which are inside the changelog's numbers.
 
+The pin's provenance step and the registry signature audit read the lock (the provenance script takes the version and integrity
+from it, and the pipeline runs the audit after the console's install), so CI measures them on every run whose console leg is not
+skipped, this branch's included; they are not recorded by hand here (fix round 1, review 6398 F6).
+
 ## Step 0: what the library's opening does alone, and what the console's jump at ready adds
 
 Measured on the built console (1.3.0 pinned), in the box's Chrome, by a probe of 27 rows that asserts nothing and was removed
@@ -68,7 +72,8 @@ true now (comments only; the file was claimed for them).
 
 A held Back (D-9951): the library marks the opening place while the document opens, and the held Back then moves the reader away.
 D-9533 kept the place being left unmarked by sending the Back instead of the console's flash; the console sends no flash now, and
-the library offers no option to withhold its opening mark (the frame's seed takes a closed set of keys).
+the library offers no option to withhold its opening mark (the frame's seed takes a closed set of keys). Reasoned, not measured:
+a held-Back row in a later Step 0 is ticketed, `close-fu-mark-held-back-and-reader-mode-rows` (see "Known limits").
 
 **Removed cases, and what pins the behaviour now.** From `pwa/test/docs-fragment-mark.test.ts`, the describe "the reader frame's
 arrival (plan §3, option A, D-9348)", ten cases, with `frameArrival`: "a comment anchor under a heading opens AND flashes the
@@ -99,8 +104,8 @@ command, and on both arms of a swap that does not mount). What pins each behavio
 anchor and heading cases) and, for the console, the frame file's first case; M6, reversed by 1.3.0, the browser file's lone-anchor
 case; M20, M22, M23, M25, M34 and M35, the frame file's "no `goto` at `ready`" cases, with the held-Back pair; M7, M8, M9 and
 M33, nothing in the console, which reads no html and hands no grammar now: the library's own opening decides (its tests), and the
-browser file's CONTROL `#no-such-place` pins that nothing is marked. Changed and still
-meaningful: M21, M24, M26, M27, M28. Two new mutants of the bridge, each measured on the frame file and restored from git: a
+browser file's CONTROL `#no-such-place` pins that nothing is marked. M21, M24, M26, M27 and M28 are re-measured at the new tip in
+"Fix round 1" below (M28's case shows less than its row said). Two new mutants of the bridge, each measured on the frame file and restored from git: a
 `goto` of the opening's hash sent at `ready` with nothing held, red, 7 failed of 12; the first frame opened at the heading's id
 for an anchor (`goal-two` for `g-2`), red, 3 failed of 12. Against the old bridge and fragment mark the new frame file fails 9 of
 12, and the browser file fails 1 of 21, the 650 px bar case; the lone-anchor, link-to-anchor and reduced-motion cases pass on the
@@ -130,10 +135,11 @@ is still its length. The coordinator's six conditions (call 6472), as built:
 
 1. The Docs scans' library-homes row for the frame entry (`pwa/test/docs-scans.test.ts`, `LIBRARY_HOMES`) admits that one file by
    exact path. A planted frame import in `load.ts`, a sibling file, `exportMockup.ts` or `MockupView.tsx` is red (`library:/frame`).
-2. In that file the frame entry gives the one value name, `mermaidPageModule`: a new rule, `library:frame-names`, refuses a second
-   name, another name, a namespace, a default, a type import, an alias, a re-export, a star re-export, a dynamic import and a
-   second import of the same name (eleven planted forms, each one hit; the file as it stands is clean). Measured red: with the
-   rule off, 1 of the 3 new cases fails (`a second name: expected [] to deeply equal [ Array(1) ]`); with the home row removed, all 3.
+2. In that file the frame entry gives the one value name, `mermaidPageModule`: a new rule, `library:frame-names`, refuses every
+   other form of import from it. As built first, its eleven planted forms were added after the real import, so the rule's
+   "second use" check answered for all of them and its per-form checks went unmeasured (review 6398 F1); fix round 1 rebuilt the
+   case, below, where the measured table is. The first measurement stands for what it says: with the rule off, 1 of the 3 then
+   new cases failed; with the home row removed, all 3.
 3. `pwa/test/mockup-load.test.ts`'s case that pinned the console's text verbatim now pins that the constant equals the library's
    function for the key, that the length constant is derived, and that the text is plain ASCII with no `<`; with the old text put
    back it fails, 1 of 127. The case that pinned the old text is removed with that text; the library's own tests hold its text.
@@ -173,6 +179,14 @@ policy and the guard do not change). The console's growth budget over it (`MAX_S
 not move, and each layout's BASE stays derived. The ten srcdoc budget rows pass. No other budget or cap reads the library's
 assets.
 
+## Known limits
+
+- A held Back (D-9951): the place just jumped to is marked from landing until the held Back moves the reader away; the tail shows
+  only if that place is still on screen after the Back. Reasoned from the code, not measured.
+- Reader mode (D-9950): the host stays hidden until `ready` and two more animation frames, and the library starts its mark at
+  landing, so an arrival in reader mode can lose the start of the fade. Reasoned from the order of the bootstrap, not measured.
+- Both are to be measured as rows of a later Step 0, ticketed `close-fu-mark-held-back-and-reader-mode-rows`.
+
 ## For the ledger
 
 - The library's changelog for 1.3.0 states the enhance bundles' growth as 2 179 to 2 226 bytes; the published files grow by
@@ -200,9 +214,81 @@ assets.
     can stay.
   - `pwa/browser/reader-attempts.ts` and `pwa/test/reader-attempts.test.ts` describe "pinax-lib 1.2.0"'s font wait. That is
     history, and its text was not re-checked at 1.3.0, whose bootstrap and enhance bundles moved.
+  - `pwa/browser/reader-frame.browser.test.ts`: the comment over its font-wait case names "pinax-lib 1.2.0"; the same as the
+    line above, not re-checked at 1.3.0.
+  - `docs/superpowers/programs/native-docs-reader/lib1-libraries.md`, "Mermaid": the front module it describes (an `initialize`
+    at import with `layout` and `state.layout` set to `dagre`, `dagre` added to a later `initialize` where the page named no
+    layout, and `init` and `mermaidAPI.initialize` meeting the ELK error) is gone. The library's `mermaidPageModule` sets the
+    site configuration instead, so a mindmap and a swimlane-beta keep their own layouts and the page's options still win (D-9952).
+  - `docs/superpowers/programs/native-docs-reader/closeout-programme-documents-and-place.md`, "The held Back" (D-9533): it
+    describes the held Back sent instead of the console's flash, so the place being left is not marked. Since D-9951 the
+    library marks the opening place while the document opens, then the Back moves the reader away. Read it beside the spec's
+    dated paragraph of 2026-12-18.
 - The package declares the frame entry's appearance module as having side effects, and the bundler still leaves it out of a chunk
   that imports only `mermaidPageModule`; the narrower entry the coordinator filed for the library would remove the
   question.
+
+## Fix round 1 (review 6398)
+
+The review read `377601d0d5` ("can land: yes", 1 Important, 6 Minor); the coordinator sent back F1, F3 to F7 and accepted F2 as
+D-9951 records it.
+
+- **F1, the planted forms (point 6, condition 2).** In `pwa/test/docs-scans.test.ts` each planted form now REPLACES the modules
+  file's one frame import line (the line is asserted to occur once), so each is the file's first use of the frame entry and the
+  rule's own checks decide it; each form is its own case. Eighteen forms, the first the real line growing a second name
+  (`import { mermaidPageModule, parseAppearance } …`); the others: a second name first, another name alone, an empty list, a
+  side-effect import, a namespace, a default alone, a default and the name, a type import of another name, a type import of the
+  one name, the one name as a type element, the name aliased, another name aliased to the one name, an import-equals, a re-export,
+  a star re-export, a type re-export and a dynamic import. The unaliased duplicate (the real line, then the same line again) is a
+  case of its own, and the file as it stands, copied, is clean in a third. Measured on the first shape of the rule, five checks
+  no form reached: `!use.value` and `use.dynamic` (each only repeated a later check: an `import type` is the clause's type-only
+  flag, and `export type` and `import()` are not import declarations), `clause.isTypeOnly` behind `!use.value`, `bindings ===
+  undefined` behind the default-name check, and `el === undefined` behind the length check. The first two are deleted with their
+  comment; the default-name check now follows the bindings check; the length check and its index read are one destructure,
+  `[el, ...more]`. The rule answers the same for every input, the home row is not widened, and no check is loosened. Each check
+  then deleted alone, on the 22 cases of the point 6 group (each mutant restored, the file confirmed unchanged by git after):
+
+  | Check in `frameNamesHit` | Mutant | Red of 22 | The case red |
+  |---|---|---|---|
+  | `!firstUse` | never true | 1 | the duplicate after the real import |
+  | `!ts.isImportDeclaration(n)` | the node cast instead | 0 | none: an equivalent mutant (a node of another kind has no import clause, so the next check answers the same); kept to narrow the type for the checker, and its comment says so |
+  | `clause === undefined` | deleted | 1 | a side-effect import (the scan throws) |
+  | `clause.isTypeOnly` | deleted | 1 | a type import of the one name |
+  | `bindings === undefined` | deleted | 1 | a default alone (the scan throws) |
+  | `!ts.isNamedImports(bindings)` | deleted | 1 | a namespace (the scan throws) |
+  | `clause.name !== undefined` | deleted | 1 | a default and the name |
+  | `el === undefined` | deleted | 1 | an empty list (the scan throws) |
+  | `more.length > 0` | deleted | 1 | the real import growing a second name |
+  | `el.isTypeOnly` | deleted | 1 | the one name as a type element |
+  | `el.propertyName !== undefined` | deleted | 1 | another name aliased to the one name |
+  | `el.name.text !== …` | deleted | 1 | another name alone |
+
+  Where the scan throws, the case is red by the throw rather than by a wrong answer. The whole file: 225 of 225.
+- **F3, reader mode.** D-9950's entry in the plan now says what a person sees in reader mode, reasoned and not measured; one line
+  under "Known limits" here names the ticket.
+- **F4, three ledger lines.** Added under "For the ledger": the libraries note's Mermaid sentences, the reader-frame browser file's
+  1.2.0 font-wait comment, and the programme-documents note's held Back. No merged note is edited.
+- **F5, the rows that stayed.** Re-measured on the frame file's 12 cases at the new tip, each mutant restored:
+
+  | Row | Mutant at the new tip | Red of 12 |
+  |---|---|---|
+  | M24, a frame replaced before its `ready` hands its hash on | the replacement opens with no hash (`asked ?? NO_OPENING`) | 1 |
+  | M26, the opening is spent at `ready` | not spent (`unreached = null` deleted) | 1 |
+  | M21, the first frame opens at the input's hash | the old mutant (the document mounted as it came) is now the shipped code; the mutant now is the first frame opened at no hash | 5 |
+  | M27, a same-page reopening opens at the anchor as handed | the old mutant is now the shipped code; the mutant now is the reopening opened at no hash | 1 |
+  | M28, a mount with no `onPlace` sends no `goto` | the `onPlace` check in `send` deleted | 0 |
+
+  M28's case can show now only that a mount with no `onPlace` opens at the hash as handed and is sent no `goto` at `ready`, which
+  is true of every mount; it never calls `goto`. The `onPlace` check in `send` is pinned by `pwa/test/reader-bridge.test.ts`
+  instead: with that mutant, 2 of 105 red. The case is unchanged. The plan's §9 says the same.
+- **F6, provenance.** One line under "The contract": CI measures the provenance step and the signature audit from the lock.
+- **F7, `deliver`.** It returns nothing now, and the comment that excused the boolean is gone. No behaviour changed; the frame
+  file's 12 cases, `reader-bridge`'s 105 and `reader-frame`'s 99 pass.
+- **F2** stands as D-9951 says; its row and F3's are ticketed for a later Step 0, `close-fu-mark-held-back-and-reader-mode-rows`.
+- **The red browser shard** of the first push (the Runs and claims tab's two long-task cases, 224 and 302 ms against 200): the
+  review found no path from this change to that screen, and the coordinator read the same 390 px case red on `main`'s merge queue
+  on 2026-12-10 without it. The case and its budget are untouched; this round's push runs the full suite again, and the wave-done
+  says what it measured.
 
 ## What ran
 

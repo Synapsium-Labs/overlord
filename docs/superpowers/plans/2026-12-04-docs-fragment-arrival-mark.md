@@ -276,10 +276,16 @@ task note is `docs/superpowers/programs/native-docs-reader/closeout-library-1-3-
 - **A held Back (D-9951).** The library's opening mark is drawn whatever the console holds for `ready`, so D-9533's "the held command
   replaces the arrival's flash" no longer describes what a person sees: see D-9951.
 - **§6's rows.** Retired with the code they guarded: M4 to M9 (the pure arrival cases, deleted with `frameArrival`), M20, M22, M23,
-  M25, M34 and M35 (the console's flash at `ready`), and M33 (the grammar handed to the arrival). Changed and still meaningful: M21
-  (the first frame opens at the input's hash as handed), M24 (a frame replaced before its `ready` hands its hash on), M26 (the
-  opening is spent at `ready`), M27 (a same-page reopening opens at the id as handed) and M28 (no `onPlace`, no `goto`). The note
-  lists what pins each now and the two new mutants measured red. M1 to M3, M10 to M19 and M29 to M32 (the plain view's rows, its leaf rows M15 to M19 among them, and the reduced-motion pin M29) stand.
+  M25, M34 and M35 (the console's flash at `ready`), and M33 (the grammar handed to the arrival). Re-measured at the new tip on
+  the frame file's 12 cases (fix round 1, review 6398 F5): M24 (a frame replaced before its `ready` hands its hash on; the
+  replacement opening with none) red, 1 of 12; M26 (the opening is spent at `ready`; not spent) red, 1 of 12. M21 and M27's old
+  mutants (the input's document mounted as it came; a reopening at the id) are now the shipped code, so each row now reads:
+  M21, the first frame opens at the input's hash, its mutant the first frame opened at no hash, red, 5 of 12; M27, a same-page
+  reopening opens at the anchor as handed, its mutant the reopening opened at no hash, red, 1 of 12. M28's case (a mount with no
+  `onPlace`) can show now only that such a mount opens at the hash as handed and is sent no `goto` at `ready`, which every mount
+  is; it never calls `goto`, so deleting the `onPlace` check in the bridge's `send` leaves the frame file green (0 of 12), and
+  that check is pinned by `reader-bridge.test.ts` (2 of 105 red). The note lists what pins each retired row now and the two new
+  mutants measured red. M1 to M3, M10 to M19 and M29 to M32 (the plain view's rows, its leaf rows M15 to M19 among them, and the reduced-motion pin M29) stand.
 
 ## Deviations found
 
@@ -302,7 +308,11 @@ task note is `docs/superpowers/programs/native-docs-reader/closeout-library-1-3-
   except the frame's bar at 650 px, which the console's jump showed at about 0.15 s and held past a scroll at 0.4 s, and the
   library's opening leaves alone.
   `frameArrival` and its cases are deleted; the browser file pins the arrival, and a 650 px case pins the bar left alone (red
-  against the old bridge).
+  against the old bridge). In reader mode a person can see less of the mark than before: the host stays hidden until the frame's
+  `ready` and two more animation frames, and the library starts its mark at landing, before `ready`, where the console's flash
+  started at `ready`, so an arrival in reader mode can lose the start of the fade (usually tens of milliseconds, at worst about
+  the font wait). This is reasoned from the order of the bootstrap, not measured: no Step 0 row and no browser case covers a
+  reader-mode arrival (fix round 1, review 6398 F3).
 - **D-9951** (2026-12-18; native Docs reader wave 130, run 6364; departs from D-9533). A frame opened at a place with a Back held
   for its `ready` now shows the library's mark on the opening place while the document opens, and then the held Back moves the
   reader away. D-9533 ruled that the place being left is not flashed, which the console kept by sending the held Back instead of
