@@ -157,6 +157,15 @@ Survivors and weak kills, left and named:
 - One census entry, made after the fix wave: `mail-routes.test.ts` admits `no-ready-list`, which the lane's helper move
   carried into a file that census scans.
 
+## The PR's first run: red, one case this wave had missed
+
+- `mail-sweep.test.ts`'s boot-trace case ("the first read that applies a choice says so once") failed. The generations
+  lane's resumption gate read the stall-watch resolution through `stallResolveNow`, which also writes the boot trace, the
+  warn latch and the settings view's fallback record. So the gate spent the one-time trace before the mail sweep's read.
+- Fix: `watch.ts#stallDisabledOf` asks the same L1 resolver with none of those notes, and falls back to the box files
+  on a throw, as `stallResolveNow` does. The CI red was the red first. The mutant "the gate reads the box files only"
+  reds the resumption suite's "a level of Off chosen in Settings" case.
+
 ## Departures, by slug
 
 The first four carry this run's issued deviation numbers. The numbers are left out of this note because the tree's floor
