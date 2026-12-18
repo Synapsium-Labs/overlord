@@ -29921,7 +29921,152 @@ _set_reads() {
   _ccrc_knob CCRC_ADMIN_MERGE auto file; _set_got CCRC_ADMIN_MERGE $?
 }
 
+# ── ccrc settings set — the one writer of a ccrc setting's line in ccrc.env (settings plan S5, D-9651, D-9652) ──
+# `ccrc settings set <KEY> <VALUE> [--expect <old>] [--from console]` writes `<KEY>=<VALUE>` into ~/.ccrc/ccrc.env, and
+# `ccrc settings set <KEY> --unset [--expect <old>] [--from console]` removes the key's line, so the layer below it (sized.env,
+# or the built-in default) answers again. THE CLOSED LIST is `_settings_settable`: BOX_SETTINGS_TABLE's `value` rows less family
+# `testbox`, read from the table, never a second list (an `origin`, `is-set` or `omit` row, and every test box key, D-9654, is
+# refused by name, `not-settable`). A value is judged by the check the table already names (`_set_check`) and refused in
+# `_set_says`'s words, never echoing the value (`bad-value`); an empty value is a usage refusal (`--unset` is that act). A value
+# that passes its check is also held to the view's own envelope (`_set_fits`): one the box's view could not record it would
+# never read back, and the envelope keeps the line one line (no blank, quote, backslash or control byte reaches the file).
+# THE GUARDS run first. The plain form is `_ccrc_operator_only`'s; `--from console` (the console's `settings-write` agent op,
+# settings plan S6) keeps both session refusals (`_ccrc_session_refuse`), skips only the terminal test, and is refused without
+# `--expect` (D-9652). `--from` takes `console` alone, and only after `set`: the bare form's `--from timer` is cmd_settings' own.
+# SPEED BUMPS, NOT WALLS, as every operator-only check (`_ccrc_operator_only`'s header): the classifier, the hook and the child
+# deny file refuse `settings set` and `settings apply` to every session as well.
+# THE WRITE is one act under ~/.ccrc/update.lock (`_ver_lock_try`, held to the end: `busy` when another run holds it): the
+# file is read by `_ccrc_knob`'s own scan first (a ccrc.env that cannot be read, or a line naming the key that the reader does
+# not take, refuses `unmeasured`; a symlink refuses too, since a rename would replace the link), then `--expect`, when given,
+# is compared with the value the box's own view (`ccrc settings --json`, this same function's bare form) shows for the key now:
+# anything else refuses `moved` and writes nothing (D-9651: a compare-and-set, the value Check read). Then one awk pass in
+# bytes replaces the first `<KEY>=` line in place (after leading blanks, as the reader reads it) and drops any later one, so
+# one line answers, every other line copied as read, a comment always kept; with no such line it appends one. `--unset` drops
+# every `<KEY>=` line. A result equal to the file writes nothing (`unchanged`); else a temp file (`_tmp_guard`), the mode
+# kept (0600 for a new file) and a rename.
+# THE ANSWER, for the op that drops stderr: one line on stdout, `<word>: <sentence>`. rc 0 with `written`, `removed` or
+# `unchanged`; rc 1 with `moved`, `not-settable`, `bad-value`, `unmeasured` or `busy`. A guard's or a usage refusal is a
+# sentence on stderr alone (rc 1 or 2), so the op reads an empty stdout as refused before the verb looked at anything.
+_settings_settable() {   # <KEY> -> rc 0 iff `settings set` writes it (sets SET_CLASS, SET_FAMILY, SET_APPLIES)
+  _set_spec "${1:-}" && [ "$SET_CLASS" = value ] && [ "$SET_FAMILY" != testbox ]
+}
+_settings_answer() {   # <word> <sentence>: the one stdout line, then the verb's end: exit 0 for an outcome, 1 for a refusal
+  printf '%s: %s\n' "$1" "$(_set_text "$2")"
+  case "$1" in written|removed|unchanged) exit 0 ;; esac
+  exit 1
+}
+_settings_usage() { echo "$PROG: settings set: $1. Usage: $NAME_CCRC settings set <KEY> <VALUE> [--expect <old>] [--from console], or $NAME_CCRC settings set <KEY> --unset [--expect <old>] [--from console]" >&2; exit 2; }
+# `_settings_now <KEY>` — the value the box's own view shows for the key now (SETTINGS_NOW), read through the bare form in a
+# subshell; rc 1 when the view did not answer, or shows the key refused or unmeasured (no value to compare).
+_settings_now() {
+  local doc re
+  SETTINGS_NOW=""
+  doc="$(cmd_settings --json 2>/dev/null)" || return 1
+  re="\\{\"key\":\"$1\",\"state\":\"ok\",\"value\":\"([^\"\\\\]*)\""
+  [[ "$doc" =~ $re ]] || return 1
+  SETTINGS_NOW="${BASH_REMATCH[1]}"
+}
+_settings_set() {
+  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0 f="$BOX_ENV_FILE" tmp mode lrc=0 what word
+  _ccrc_ask_names
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --unset) unset=1 ;;
+      --expect) [ $# -ge 2 ] || _settings_usage "--expect needs the value the box's view shows now"; expect="$2"; have_expect=1; shift ;;
+      --from) [ "${2:-}" = console ] || _settings_usage "--from takes console alone here"; console=1; shift ;;
+      -*) _settings_usage "unknown flag $(_set_text "$1" 40)" ;;
+      *)
+        if [ "$have_key" = 0 ]; then key="$1"; have_key=1
+        elif [ "$have_val" = 0 ]; then val="$1"; have_val=1
+        else _settings_usage "one key and one value"; fi ;;
+    esac
+    shift
+  done
+  [ "$have_key" = 1 ] || _settings_usage "no key"
+  [ "$have_val" = 1 ] || [ "$unset" = 1 ] || _settings_usage "give a value, or --unset"
+  [ "$have_val" = 0 ] || [ "$unset" = 0 ] || _settings_usage "a value and --unset together"
+  [ "$have_val" = 0 ] || [ -n "$val" ] || _settings_usage "an empty value; to return the key to the layer below, use --unset"
+  # The guards, before anything is read.
+  if [ "$console" = 1 ]; then
+    [ "$have_expect" = 1 ] || _ccrc_die "'$NAME_CCRC settings set --from console' needs --expect <the value the box's view shows now> (D-9652): the console writes only over the value it read. Nothing was changed."
+    _ccrc_session_refuse "settings set"
+  else
+    _ccrc_operator_only "settings set"
+  fi
+  # The closed list.
+  if ! _settings_settable "$key"; then
+    if ! _set_spec "$key"; then _settings_answer not-settable "$(_set_text "$key" 64) is not one of ccrc's settings; nothing was written"
+    elif [ "$SET_FAMILY" = testbox ]; then _settings_answer not-settable "$key is a test box setting, which its own card sets, never this verb; nothing was written"
+    else _settings_answer not-settable "$key is an $SET_CLASS setting, and this verb writes the value settings only; edit ccrc.env by hand for it; nothing was written"; fi
+  fi
+  # The value, by the table's own check.
+  if [ "$unset" = 0 ]; then
+    _set_libs
+    _set_check "$key" "$val"
+    case $? in
+      0) ;;
+      1) _settings_answer bad-value "$key: $(_set_says "$key"); nothing was written" ;;
+      *) _settings_answer unmeasured "$key: ${SET_CHECK_WHY:-its check could not run}; nothing was written" ;;
+    esac
+    _set_fits "$key" value "$val" \
+      || _settings_answer bad-value "$key: the value passes its check but is wider than the box's settings view records (at most 32 digits and one unit, or one of its words), so the console could not read it back; nothing was written"
+  fi
+  # The write, under the lock.
+  _ver_lock_try || lrc=$?
+  case "$lrc" in
+    0) _exit_add '_upd_unlock' ;;
+    1) _settings_answer busy "another ccrc run holds ~/.ccrc/update.lock; wait for it to finish, then re-run; nothing was written" ;;
+    *) _settings_answer unmeasured "~/.ccrc/update.lock could not be taken or measured; nothing was written" ;;
+  esac
+  [ ! -L "$f" ] || _settings_answer unmeasured "~/.ccrc/ccrc.env is a symlink, and a rename would replace the link with a file; set the key by hand; nothing was written"
+  _ccrc_knob "$key" '' file || _settings_answer unmeasured "${KNOB_WHY:-$key cannot be measured}; nothing was written"
+  if [ "$have_expect" = 1 ]; then
+    _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings view shows no value for it now (refused or unmeasured), so --expect cannot be compared; nothing was written"
+    [ "$SETTINGS_NOW" = "$expect" ] || _settings_answer moved "$key: the box's settings view no longer shows the value --expect names; nothing was written"
+  fi
+  if [ ! -e "$f" ]; then
+    [ "$unset" = 0 ] || _settings_answer unchanged "$key: ~/.ccrc/ccrc.env does not exist, so no line names it"
+  fi
+  { [ -d "${f%/*}" ] || mkdir -p "${f%/*}"; } 2>/dev/null || _settings_answer unmeasured "~/.ccrc could not be made; nothing was written"
+  tmp="$f.tmp.$$"
+  _tmp_guard "$tmp"
+  what=set; [ "$unset" = 0 ] || what=unset
+  if ! { ( umask 077
+           if [ -e "$f" ]; then
+             LC_ALL=C awk -v k="$key" -v v="$val" -v m="$what" '
+               { t = $0; sub(/^[ \t\r]+/, "", t) }
+               index(t, k "=") == 1 { if (m == "set" && !d) { print k "=" v; d = 1 }; next }
+               { print }
+               END { if (m == "set" && !d) print k "=" v }' "$f"
+           else
+             printf '%s=%s\n' "$key" "$val"
+           fi > "$tmp" ); } 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unmeasured "~/.ccrc/ccrc.env could not be read and rewritten; nothing was written"
+  fi
+  if [ -e "$f" ] && cmp -s -- "$f" "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unchanged "$key: ~/.ccrc/ccrc.env already says so"
+  fi
+  mode=600
+  if [ -e "$f" ]; then mode="$(_plat_mode "$f" 2>/dev/null)" || mode=600; [[ "$mode" =~ ^[0-7]{1,4}$ ]] || mode=600; fi
+  if ! { chmod "$mode" "$tmp" && mv -f -- "$tmp" "$f"; } 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unmeasured "~/.ccrc/ccrc.env could not be replaced; the last good file is unchanged"
+  fi
+  word=written; [ "$unset" = 0 ] || word=removed
+  local when="read the next time its act runs"; [ "$SET_APPLIES" != update ] || when="takes effect at the next ccrc update"
+  if [ "$unset" = 0 ]; then _settings_answer "$word" "$key=$val in ~/.ccrc/ccrc.env ($when)"
+  else _settings_answer "$word" "$key from ~/.ccrc/ccrc.env: the layer below it answers again ($when)"; fi
+}
+
 cmd_settings() {
+  # The sub-words (settings plan S5), before the bare form's flag loop, each in a function of its own: the body below is the bare
+  # form's alone (box-settings-read.test.ts reads its words). `export` and `apply` come with settings plan S6.
+  case "${1:-}" in
+    set) shift; _settings_set "$@"; return ;;
+    export|apply) _ccrc_ask_names; _ccrc_die "'$NAME_CCRC settings $1' is not in this build of ccrc yet. Nothing was changed." ;;
+  esac
   local json=0 write=0 k rc val st from why now sj="" tx="" sep="" dl_plain dl_min dl_max o fw cls ap slot
   local s_ok=ok s_refused=refused s_unmeasured=unmeasured f_env=environment f_file=file f_sized=sized f_empty=empty f_default=default
   local r_timer=timer r_shell=shell reader
