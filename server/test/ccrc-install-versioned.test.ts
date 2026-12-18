@@ -139,6 +139,9 @@ describe('ccrc install: the order is stated in one place', () => {
       // `~/.cc-sessions/<x>-skill` trees and `_inst_graphify_skill` the assembled graphify one, and this step builds the
       // `ccrc` package from them. It writes into no account home.
       '_inst_kit_ccrc',
+      // Kit W24 (Task 3). Right after the `ccrc` package: the store reads the rostered lanes' plugin caches, which no earlier step
+      // writes, and creates `~/.ccrc/kit`. It writes into no account home and nothing after it reads what it stages.
+      '_inst_kit_store',
       // D-1160. Immediately before the exclude writer, because the two are the
       // sweep's two preconditions and they read best together: this one keeps
       // ccrc's OWN artifacts (`.remember/`, `.superpowers/`, `.claude/`,

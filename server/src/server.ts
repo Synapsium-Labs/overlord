@@ -105,6 +105,7 @@ import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
 import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
+import { kitArmReadFor } from './kit/kitArmRead.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
 import { promptTargetVerdict, type PromptTargetVerdict } from './operatorModel/messages.js';
@@ -3389,6 +3390,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerKitRoutes(app, { gate: accountGate, db: () => deps.coord?.db, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
     // Kit wave 19: the flow layer's reads, for `GET /api/kit`'s `flowLayers` and the drift's flow line.
     flowReads: () => deps.coord,
+    // Kit W24: which Kit launch rows are Live decides whether a layer write is asked of the fleet box's package store.
+    laneArm: (lane) => deps.coord?.laneArmSetting(lane) ?? { kind: 'unreadable', detail: 'no coordination store' },
     fleet: () => watcher?.currentFleetListing()?.sessions ?? null, kitPins: () => watcher?.currentKitPins() ?? null,
     profileRoles: () => watcher?.lastProfileRoles() ?? null, now: () => deps.time.clock.wall(), gateway: () => gateway.ring.view(),
     // The passthrough record, with each service's last failed catalog fetch beside it from the composition that owns that fact
@@ -3429,6 +3432,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     // Overlord wave 311: a switch item's act records the Shadow lanes change in the feed, as the lane-arm door does.
     notice, build: deps.build?.version ?? null,
+    // Kit W24: a switch item's Live on a Kit launch row asks the fleet box's package store, as the Shadow lanes door does.
+    ...(deps.coord === undefined ? {} : {
+      kitArm: (lane, live) => kitArmReadFor({ coord: deps.coord!, runCcd: deps.runCcd, fleetState: () => deps.fleetState }, lane, live),
+    }),
     registerSecret: (laneId, value, o) => deps.masker?.ingestSecret(laneId, value, o) ?? 'unregistered',
     retireSecret: (laneId) => { deps.masker?.retireSecret(laneId); },
     ...(deps.plan === undefined ? {} : { plan: deps.plan }),

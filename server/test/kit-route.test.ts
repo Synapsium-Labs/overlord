@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { KitEntry, KitLayer, KitPackage, KitPin, KitPinCheck, KitPinView, KitRouteValue, KitSource } from '../../shared/kit.js';
 import { KIT_ROUTE_MAX_BYTES } from '../../shared/kit.js';
 import { kitDigestOf, type KitStoreView } from '../src/kit/decideKit.js';
-import { encodeKitRoute, kitFlowNeedsWordOf, kitPinCheckOf, kitPinComposeOf, kitRouteFieldOf, kitRouteFor, parseKitPinLine, parseKitRoute, type FlowLayerRead, type KitRouteInputs } from '../src/kit/kitRoute.js';
+import { encodeKitRoute, flowLayerBudgetOf, kitFlowNeedsWordOf, kitPinCheckOf, kitPinComposeOf, kitRouteFieldOf, kitRouteFor, parseKitPinLine, parseKitRoute, type FlowLayerRead, type KitRouteInputs } from '../src/kit/kitRoute.js';
 import { KIT_ROLE_LANES } from '../../shared/lane-arm.js';
 
 const CCRC: KitEntry = { name: 'ccrc', version: 'builtin', builtin: true };
@@ -376,6 +376,47 @@ describe('kitRouteFor, the flow layer (Kit wave 19)', () => {
     expect(kitRouteFor(i)).toEqual({ kind: 'none' });
     expect(kitRouteFor({ ...inputs({ store: null }), readFlowLayer: i.readFlowLayer })).toEqual({ kind: 'refused', refusal: 'store-unreadable' });
     expect(asked).toBe(0);
+  });
+});
+
+// Kit W24, follow-up kit-flow-budget-1: what a flow's packages alone make of the route value, measured without the cap.
+describe('flowLayerBudgetOf', () => {
+  /** The route's fixed part for the longest role: `v1:shadow:<role>:<64 zeros>:ccrc=builtin`. */
+  const longestRole = Object.keys(KIT_ROLE_LANES).reduce((a, b) => (b.length > a.length ? b : a));
+  const FIXED = `v1:shadow:${longestRole}:${'0'.repeat(64)}:ccrc=builtin`.length;
+  /** A store of ten packages whose route entries make the whole route exactly `total` bytes (each entry is `,<name>=1.0.0`). */
+  const sized = (total: number) => {
+    const names: string[] = [];
+    const lens = [...Array(9).fill(90) as number[]];
+    lens.push(total - FIXED - 9 * (90 + 7) - 7);
+    lens.forEach((len, i) => names.push(`p${i}`.padEnd(len - '@market-a'.length, 'x') + '@market-a'));
+    return { names, store: store(names.map((n) => pkg(n, '1.0.0'))) };
+  };
+  const entriesOf = (names: string[]): KitEntry[] => [CCRC, ...names.map((name) => ({ name, version: '1.0.0', builtin: false }))];
+  const asRoute = (names: string[]) => ({ mode: 'shadow' as const, role: longestRole as KitRouteValue['role'], digest: '0'.repeat(64), entries: entriesOf(names) });
+
+  it('is the length of the route grammar, for the longest role, 64 zeros and the entries `ccrc=builtin` plus the packages', () => {
+    const { names, store: s } = sized(1000);
+    const full = `v1:shadow:${longestRole}:${'0'.repeat(64)}:ccrc=builtin${names.map((n) => `,${n}=1.0.0`).join('')}`;
+    expect(full.length).toBe(1000);
+    expect(flowLayerBudgetOf([...names].reverse(), s)).toEqual({ fits: true });
+    expect(flowLayerBudgetOf(names, store([]))).toEqual({ fits: true }); // a package the store lacks adds nothing
+  });
+
+  it('fits at exactly KIT_ROUTE_MAX_BYTES and does not at one more, as the encoder says it too', () => {
+    const at = sized(KIT_ROUTE_MAX_BYTES);
+    expect(flowLayerBudgetOf(at.names, at.store)).toEqual({ fits: true });
+    expect(encodeKitRoute(asRoute(at.names))).not.toBeNull();
+    const over = sized(KIT_ROUTE_MAX_BYTES + 1);
+    expect(flowLayerBudgetOf(over.names, over.store)).toEqual({ fits: false, bytes: KIT_ROUTE_MAX_BYTES + 1, max: KIT_ROUTE_MAX_BYTES });
+    expect(encodeKitRoute(asRoute(over.names))).toBeNull();
+  });
+
+  it('measures a route far past the cap by its true length, and no package at all fits', () => {
+    const s = sized(KIT_ROUTE_MAX_BYTES + 1);
+    expect(flowLayerBudgetOf([...s.names, ...s.names.map((n) => n.replace('p', 'q'))], store([...s.store.packages.values(), ...[...s.store.packages.values()].map((p) => pkg(p.name.replace('p', 'q'), '1.0.0'))])))
+      .toMatchObject({ fits: false, bytes: 2 * (KIT_ROUTE_MAX_BYTES + 1 - FIXED) + FIXED, max: KIT_ROUTE_MAX_BYTES });
+    expect(flowLayerBudgetOf([], s.store)).toEqual({ fits: true });
   });
 });
 

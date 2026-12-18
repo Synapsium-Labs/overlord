@@ -72,12 +72,14 @@ describe('the overlord-research row (C95)', () => {
     const { coord } = await setup();
     const row = laneArmRowViewOf(LANE, coord.laneArmSetting(LANE));
     const recorded = coord.flowShadowSends();
-    expect(decideLaneArmPost({ request: { lane: LANE, choice: 'live' }, row, signedIn: false, baseline: NO_BASELINE, recorded, gate: null }))
+    // The research row is no Kit launch row, so the package store is never asked of it (Kit W24).
+    const kit = { kind: 'not-asked' } as const;
+    expect(decideLaneArmPost({ request: { lane: LANE, choice: 'live' }, row, signedIn: false, baseline: NO_BASELINE, recorded, kit, gate: null }))
       .toEqual({ kind: 'sign-in-unarmed' });
-    expect(decideLaneArmPost({ request: { lane: LANE, choice: 'live' }, row, signedIn: true, baseline: NO_BASELINE, recorded, gate: null }))
+    expect(decideLaneArmPost({ request: { lane: LANE, choice: 'live' }, row, signedIn: true, baseline: NO_BASELINE, recorded, kit, gate: null }))
       .toMatchObject({ kind: 'confirm' });
     // And with the gate standing the gate answers first, whoever asks.
-    expect(decideLaneArmPost({ request: { lane: LANE, choice: 'live' }, row, signedIn: false, baseline: NO_BASELINE, recorded }))
+    expect(decideLaneArmPost({ request: { lane: LANE, choice: 'live' }, row, signedIn: false, baseline: NO_BASELINE, recorded, kit }))
       .toEqual({ kind: 'gated', reason: laneArmGate(LANE) });
   });
 

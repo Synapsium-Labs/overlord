@@ -367,6 +367,8 @@ export const TREE_FILES = [
   // the script is the job `_inst_graphify_bg` starts from the placed tree.
   'ccd/lib/ccrc-graphify-engine.sh',
   'ccd/graphify-engine-build.sh',
+  // Kit W24: the package store's library, sourced by ccd/ccrc; `_inst_kit_store` runs from the placed tree.
+  'ccd/lib/ccrc-kit-store.sh',
 ];
 
 /** The three BUILD ARTIFACTS `_inst_tree` refuses to place a tree without.

@@ -12,7 +12,7 @@ import type { DriftFlowView, FlowNeedsView, KitFlowLayerRow } from '../../../sha
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { seededOf, type KitStoreSeedView, type KitStoreView } from './decideKit.js';
 import { flowLayerOf, flowLayerSeededOf } from './flowLayer.js';
-import type { FlowLayerRead } from './kitRoute.js';
+import { flowLayerBudgetOf, type FlowLayerRead } from './kitRoute.js';
 
 export type { FlowLayerRead };
 
@@ -59,7 +59,11 @@ export function flowNeedsOf(doc: FlowDoc, readStore: () => KitStoreSeedView | { 
   let store: KitStoreSeedView | { unreadable: string };
   try { store = readStore(); } catch (err) { return { state: 'unreadable', detail: whyOf(err) }; }
   if ('unreadable' in store) return { state: 'unreadable', detail: store.unreadable };
-  return { state: 'read', needs: flowLayerSeededOf(flowLayerOf(doc, store), seededOf(store)).needs };
+  const layer = flowLayerOf(doc, store);
+  const needs = flowLayerSeededOf(layer, seededOf(store)).needs;
+  // kit-flow-budget-1: only what the store holds is measured (an unmet package is a need, which the doors refuse first).
+  const budget = flowLayerBudgetOf(layer.packages, store);
+  return budget.fits ? { state: 'read', needs } : { state: 'read', needs, overBudget: { bytes: budget.bytes, max: budget.max } };
 }
 
 /** One row per (flow, version) that a programme which has not ended pins now, its programmes sorted, rows in flow then version order.

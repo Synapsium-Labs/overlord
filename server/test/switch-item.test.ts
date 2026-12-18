@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import {
   SWITCH_ITEM_ACTORS, decideSwitchItemAct, isSwitchItemActor, laneArmReadsTarget, switchItemDoneNote, switchItemRaiseRefusal, switchItemTickDetail,
 } from '../src/coord/switchItem.js';
-import { decideLaneArmPost, laneArmRowViewOf, type LaneArmBaseline, type LaneArmRead } from '../src/coord/laneArm.js';
+import { decideLaneArmPost, laneArmRowViewOf, type LaneArmBaseline, type LaneArmKitRead, type LaneArmRead } from '../src/coord/laneArm.js';
 import { LANE_ARM_TEXT, type LaneArmChoice, type LaneArmLane } from '../../shared/lane-arm.js';
 import type { ActorWire } from '../../shared/overlord-identity.js';
 
@@ -21,11 +21,14 @@ const MISSING: LaneArmBaseline = { ok: true, exists: false };
 
 const row = (lane: LaneArmLane, choice: string, updatedAt = 0) => laneArmRowViewOf(lane, { kind: 'row', choice, updatedAt, importedAt: null, imported: null });
 const unreadable = (lane: LaneArmLane) => laneArmRowViewOf(lane, { kind: 'unreadable', detail: 'no table' } satisfies LaneArmRead);
-const act = (o: { actor?: ActorWire; lane?: LaneArmLane; target?: LaneArmChoice; stored?: string; baseline?: LaneArmBaseline; confirm?: string | null; gate?: string | null }) => {
+/** The package store's measurement for a Kit row (Kit W24): what the act's door awaited before it asked. */
+const KIT_OK: LaneArmKitRead = { kind: 'read', verdict: { kind: 'ok' } };
+const KIT_GAPS: LaneArmKitRead = { kind: 'read', verdict: { kind: 'gaps', storeAbsent: false, gaps: [{ name: 'pkg-a@src-a', version: '1.0.0', reason: 'not-staged' }] } };
+const act = (o: { actor?: ActorWire; lane?: LaneArmLane; target?: LaneArmChoice; stored?: string; baseline?: LaneArmBaseline; confirm?: string | null; gate?: string | null; kit?: LaneArmKitRead }) => {
   const lane = o.lane ?? 'kit-launch';
   return decideSwitchItemAct({
     actor: o.actor ?? OPERATOR, action: { lane, target: o.target ?? 'live' }, row: row(lane, o.stored ?? 'shadow'),
-    baseline: o.baseline ?? EXISTS, recorded: { ok: true, value: 0 }, confirm: o.confirm ?? null, ...(o.gate === undefined ? {} : { gate: o.gate }),
+    baseline: o.baseline ?? EXISTS, recorded: { ok: true, value: 0 }, kit: o.kit ?? KIT_OK, confirm: o.confirm ?? null, ...(o.gate === undefined ? {} : { gate: o.gate }),
   });
 };
 
@@ -62,6 +65,8 @@ describe('the act on a switch item', () => {
       { o: { lane: 'kit-launch' }, lane: 'kit-launch', baseline: EXISTS },                                        // confirm
       { o: { lane: 'kit-launch', confirm: 'kit-launch:shadow:0' }, lane: 'kit-launch', baseline: EXISTS },       // write live
       { o: { lane: 'kit-launch', target: 'shadow', stored: 'live' }, lane: 'kit-launch', baseline: EXISTS },     // write shadow
+      { o: { lane: 'kit-launch', kit: KIT_GAPS, confirm: 'kit-launch:shadow:0' }, lane: 'kit-launch', baseline: EXISTS },   // kit-store, even with the key
+      { o: { lane: 'kit-launch-worker', kit: { kind: 'not-asked' } }, lane: 'kit-launch-worker', baseline: EXISTS },        // not measured
     ];
     const kinds = new Set<string>();
     for (const c of cases) {
@@ -69,17 +74,28 @@ describe('the act on a switch item', () => {
       const target = c.o.target ?? 'live';
       const want = decideLaneArmPost({
         request: { lane: c.lane, choice: target, ...(c.o.confirm === undefined || c.o.confirm === null ? {} : { confirm: c.o.confirm }) },
-        row: row(c.lane, c.o.stored ?? 'shadow'), signedIn: true, baseline: c.baseline, recorded: { ok: true, value: 0 },
+        row: row(c.lane, c.o.stored ?? 'shadow'), signedIn: true, baseline: c.baseline, recorded: { ok: true, value: 0 }, kit: c.o.kit ?? KIT_OK,
         ...(c.o.gate === undefined ? {} : { gate: c.o.gate }),
       });
       expect(got).toEqual(want);
       kinds.add(got.kind);
     }
-    expect([...kinds].sort()).toEqual(['baseline-missing', 'confirm', 'gated', 'unreadable', 'write']);
+    expect([...kinds].sort()).toEqual(['baseline-missing', 'confirm', 'gated', 'kit-store', 'unreadable', 'write']);
+  });
+
+  it('Kit W24: the act on a Kit launch row refuses kit-store while the package store lacks a package, as the card\'s door does', () => {
+    const refused = act({ lane: 'kit-launch-worker', kit: KIT_GAPS, confirm: 'kit-launch-worker:shadow:0' });
+    expect(refused).toEqual({ kind: 'kit-store', detail: expect.stringContaining('pkg-a@src-a'), gaps: [{ name: 'pkg-a@src-a', version: '1.0.0', reason: 'not-staged' }] });
+    // A door that did not measure it refuses a Kit row's Live as unreadable; an ok measurement goes on to the key and the write.
+    expect(act({ lane: 'kit-launch-worker', kit: { kind: 'not-asked' }, confirm: 'kit-launch-worker:shadow:0' })).toMatchObject({ kind: 'unreadable' });
+    expect(act({ lane: 'kit-launch-worker', confirm: 'kit-launch-worker:shadow:0' })).toEqual({ kind: 'write', lane: 'kit-launch-worker', choice: 'live' });
+    // Shadow never asks, and a row that is no Kit launch row never does.
+    expect(act({ lane: 'kit-launch-worker', target: 'shadow', stored: 'live', kit: { kind: 'not-asked' } })).toEqual({ kind: 'write', lane: 'kit-launch-worker', choice: 'shadow' });
+    expect(act({ lane: 'roster-card', kit: { kind: 'not-asked' }, confirm: 'roster-card:shadow:0' })).toEqual({ kind: 'write', lane: 'roster-card', choice: 'live' });
   });
 
   it('an unreadable row never reads a target, so it goes to the decision, which refuses it', () => {
-    const v = decideSwitchItemAct({ actor: OPERATOR, action: { lane: 'kit-launch', target: 'shadow' }, row: unreadable('kit-launch'), baseline: EXISTS, recorded: { ok: true, value: 0 }, confirm: null });
+    const v = decideSwitchItemAct({ actor: OPERATOR, action: { lane: 'kit-launch', target: 'shadow' }, row: unreadable('kit-launch'), baseline: EXISTS, recorded: { ok: true, value: 0 }, kit: KIT_OK, confirm: null });
     expect(v).toEqual({ kind: 'unreadable', detail: 'no table' });
   });
 });

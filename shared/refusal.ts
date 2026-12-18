@@ -500,6 +500,9 @@ export const FLOW_DOOR_REFUSALS = {
   // Kit wave 19: a publish whose requirements the store cannot meet (a package it does not hold, holds from several sources or
   // from an untrusted one). CHOSEN, not measured, as `flow-pinned`'s: 409, a state that exists and is not this caller's to change.
   'needs-packages': 409,
+  // Kit W24 (kit-flow-budget-1): a version whose packages alone make a kit route over the launch limit. CHOSEN, not measured, as
+  // `needs-packages`': 409, a state of the store that is not this caller's to change.
+  'flow-too-large': 409,
 } as const;
 export type FlowDoorRefusal = keyof typeof FLOW_DOOR_REFUSALS;
 
@@ -618,8 +621,9 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   | PlanRefusal
   // The Shadow lanes card's own words, `lane-arm.ts#LANE_ARM_REFUSALS`: Live refused while a row's gate stands (review 2003
   // F3), Live on a W1a row before the replay quiz's baseline is recorded (Overlord W1a, W0-28), and Live on a floored row
-  // whose shadow record is short of its floor (Kit wave 15, `LANE_ARM_RECORD_MIN`).
-  | Extract<LaneArmRefusal, 'lane-gated' | 'baseline-missing' | 'shadow-record-short'>
+  // whose shadow record is short of its floor (Kit wave 15, `LANE_ARM_RECORD_MIN`), and Live on a Kit launch row while the
+  // fleet box's package store lacks a package its launches compose (Kit W24).
+  | Extract<LaneArmRefusal, 'lane-gated' | 'baseline-missing' | 'shadow-record-short' | 'kit-store'>
   // The kit doors' words (Kit W1 A8): declared once, `KIT_DOOR_REFUSALS` below, each with its status.
   | KitDoorRefusal
   // The credential gateway's words (Kit W4): declared once, `KIT_GATEWAY_REFUSALS` below, each with its status.
@@ -637,6 +641,11 @@ export const KIT_DOOR_REFUSALS = {
   'bad-scope': 400, 'bad-role': 400, 'unknown-package': 400, 'overlord-hook': 400,
   'unknown-source': 404,
   'census-changed': 409, 'already-seeded': 409, 'seed-first': 409, 'role-layers-exist': 409, 'no-homes-read': 409,
+  // The census carried no package store reading (a ccd from before Kit W24), so the seed cannot tell staged from unstaged (D-9905).
+  'store-unmeasured': 409,
+  // A layer write (Kit W24, D-9905, D-9907): names a package recorded at a version that is not concrete, or, with a Live Kit launch
+  // row composing the layer, adds a package the fleet box's package store does not stage (the body carries each gap).
+  'version-not-concrete': 409, 'kit-store': 409,
   // `GET /api/kit/route` (Kit W3 PR B): the store's state refuses the hand run's kit; the decider's own word rides `refusal`.
   'kit-refused': 409,
   'store-unavailable': 503, 'store-unreadable': 503, 'census-unreadable': 503, 'ccd-too-old': 503, 'fleet-unmeasured': 503,
@@ -755,6 +764,7 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   'not-held': 409, 'not-waiting': 409, 'not-remote': 409, 'not-seeded': 409, 'pool-mismatch': 409, 'run-closed': 409,
   'sweep-stopped': 409, 'floor': 409, 'no-effort-rungs': 409, 'unrouteable-record': 409, 'marker-still-controls': 409, 'conflict': 409,
   'incarnation-changed': 409, 'fable-operator-only': 409, 'lane-gated': 409, 'baseline-missing': 409, 'shadow-record-short': 409,
+  // `kit-store` (the lane-arm door's word as well as the layer door's) is declared once, in `KIT_DOOR_REFUSALS`.
   [SWAP_REFUSALS.sessionBusy]: 409, [SWAP_REFUSALS.statusUnknown]: 409, [SWAP_REFUSALS.hibernated]: 409,
   // 413, 415, 429
   'oversize': 413, 'too-large': 413,

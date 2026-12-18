@@ -19,6 +19,10 @@ export const FLOW_GATE_TEXT: Readonly<Record<'auth-off' | 'unauthenticated' | 'i
   'step-up-locked': "Confirm it's you is locked on this device after too many tries; sign out and sign in again",
 };
 
+/** The code a Flows write is refused with when the version's packages alone overflow the kit route (kit-flow-budget-1), picked from
+ *  its own union in `shared/refusal.ts`, so renaming the code there fails to compile here. */
+const FLOW_TOO_LARGE: Readonly<Pick<Record<FlowDoorRefusal, string>, 'flow-too-large'>> = { 'flow-too-large': 'flow-too-large' };
+
 /** A refusal's word, with the server's detail when it sent one ("conflict: the draft breaks the flow rules"); the pinned
  *  delete's own word is said in words instead ("it is pinned by 1 programme, and a pinned flow is kept", D-9211). It moved here
  *  from the screen (Kit wave 18) so the programmes hook and the screen say a failure alike. */
@@ -30,7 +34,9 @@ export const failWord = (e: unknown, gateText: Readonly<Record<string, string>> 
   if (gate !== null) return gate;
   if (typeof detail !== 'string' || detail === '') return word;
   // The pinned delete's own word (D-9211): said in words, since the detail already counts the programmes.
-  return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
+  if (word === 'flow-pinned') return `it is ${detail}, and a pinned flow is kept`;
+  // kit-flow-budget-1: the detail is the whole sentence ("this version's packages alone make a kit of ..."), so no code goes in front.
+  return word === FLOW_TOO_LARGE['flow-too-large'] ? detail : `${word}: ${detail}`;
 };
 
 /** The programmes read answered with no list: a failed read, said after "The programmes could not be read:". */
