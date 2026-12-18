@@ -261,7 +261,10 @@ Workspace: the Overlord programme's coordinator (slug `overlord`); issue #2491
 | Overlord start | The created body waits for its generation; failed starts leave no row and the Overlord reads as itself | #5157; run 6182, wave 392 (tickets `overlord-start-card-before-generation` and `overlord-failed-start-leftovers`) | merged (6387a5005e, 2026-12-16 22:48:25Z) after review 6204 (calls 5852, 5995, 6063 and 6067) |
 | Overlord start | A built-in plugin's tool server is kept off every surfaced start | #5170; run 6212, wave 393 (ticket `overlord-start-extra-tool-server`) | merged (7fa39f5bce, 2026-12-17 06:05:59Z) after review 6233 (calls 6068, 6070, 6079 and 6131) |
 | Overlord start | The keep-off's follow-ups: browser-lane spawn pins, the rig scenarios, the suite reads the list | #5206; run 6265, wave 394 (ticket `overlord-start-keep-off-follow-ups`) | merged (8b0d3ec3a0, 2026-12-17 15:14:25Z) after review 6273 (call 6215) |
-| Unattended work | A1: the resumption measure, in shadow (R1 to R4), carrying call 5755's follow-ups | run 6277, wave 395 (ticket `uw-a1-resumption`) | in progress (dispatched 2026-12-17 15:19Z; call 6220) |
+| Unattended work | A1: the resumption measure, in shadow (R1 to R4), carrying call 5755's follow-ups | #5225 (draft); run 6277, wave 395 (ticket `uw-a1-resumption`) | in progress (dispatched 2026-12-17 15:19Z, call 6220; review 6326 at e3789b5009 found two blocking findings and sent it back for fix round 1, calls 6338 and 6339; the fix round is pushed at c472b0ed72 and its wave-done is owed) |
+| Renewal and continuity | The renewal's standing check takes the stay's exit-6 tail: the deciders only, the lane wiring waits for A1; the raise memo keyed by programme | #5223; run 6310, wave 396 (ticket `renewal-tail-aware-standing`) | merged (149cacf0cf, 2026-12-18 01:27:28Z) after review 6318 (calls 6296, 6301 and 6331; D-9919 and D-9920) |
+| Overlord start | Start-lane follow-ups: a body still owed a stop keeps its row in the fleet list; every fleet arm pinned; the wording of reviews 6204 and 6273 | #5226; run 6319, wave 397 (ticket `overlord-failed-start-leftovers`) | merged (76ea3e2b0c, 2026-12-18 04:59:37Z) after review 6329 (calls 6322, 6323 big, and 6343; D-9923) |
+| Own lists capture | W4: the carries of review 6176 (the stored-row duplicate check first, a given-up older trusted build seen, Capture again's detail, the reader guard widened, the `unread` bound only if it needs no column, wording) | run 6333, wave 398 (ticket `own-lists-w4-review-carries`) | in progress (dispatched 2026-12-18 05:02Z; call 6351; numbers 9924 to 9928 issued) |
 | W3 | Brief first, then answer first (two steps) | not planned yet | follows W2 |
 | W4 | Learn | not planned yet | follows W3 |
 | W4b | The fleet playbook | not planned yet | follows W3 |
@@ -3539,6 +3542,139 @@ calls that shaped them and what is carried. The calls cited are this coordinator
 - **Still open.** Wave 395 (run 6277, branch `ws/overlord-uw-a1`) is dispatched, with five items. Run 3009 is planned.
   Item 1267 and the other items named in the status wait on the operator.
 
+### Since #5215 (2026-12-17 15:20Z to 2026-12-18 05:30Z)
+
+Four merges landed in the period: waves 396 and 397, the tracker pilot spec #4862 and the ledger pull request #5215. Wave 395 (A1) is in fix round 1 and wave 398 was dispatched at the end. Each wave's task note
+is on `main` under `docs/superpowers/programs/overlord/` (`renewal-tail-aware-standing.md`, `start-lane-follow-ups.md`;
+A1's is `uw-a1-resumption.md` on its branch). This section records the landings, the calls that shaped them and what
+is carried. The calls cited are this coordinator's. One is big: 6323.
+
+- **What landed.** Through the merge queue, in merge order.
+  - 2026-12-17: #5215, the ledger pull request for the last fold (ec2f81417c, 19:30:34Z). It failed one test once: the
+    ledger named wave 395's issued deviation block before any plan defined it, and the deviation-refs floor test
+    refused it; the block's numbers are written without the prefix (43cee87837) until the plan entries define them.
+  - 2026-12-17: #4862, the external tracker pilot spec (a7576e1b9c, 21:24:27Z, at 0ebfe0f09b). Approved by the operator
+    on its six recommended answers (see Rulings). Another programme owns the pilot's build.
+  - 2026-12-18: wave 396 #5223 (149cacf0cf, 01:27:28Z, at 668c377033), run 6310, after review 6318. The renewal lane's
+    standing check is tail-aware in the deciders (`renewalFeed.ts`, `renewalActs.ts` and the sim sets); the lane hunk
+    that calls them is not applied, because wave 395 holds `generationsLane.ts` (call 6301). With the tail absent every
+    decider answers as before. The comments name four arms where exit 6 is not reported, and the raise memo is keyed
+    by programme and head, each with a mutant.
+  - 2026-12-18: wave 397 #5226 (76ea3e2b0c, 04:59:37Z, at ae7eddb76a), run 6319, after review 6329. The fleet list keeps a
+    row for any Overlord body whose stop is still owed (call 6323); the four arms of `GET /api/fleet` are pinned by
+    cases; the title has one owner; a Rebind's first prompt is pinned; and the wording of review 6273 is brought in line.
+  - Open at the end: wave 395 #5225 (draft, fix round 1 pushed at c472b0ed72) and wave 398 (run 6333, no PR yet).
+- **Decisions of the period.**
+  - **Order and parallelism.** Call 6220 opened A1 (wave 395) alone after wave 394 (A1 is on the plan's critical path: U6
+    needs it merged plus a seven-day shadow window; review 6273's F1 to F7 are cosmetic and gate nothing). On
+    2026-12-17 the operator asked whether workers were used in parallel. Call 6296 opened wave 396 beside A1, the one
+    wave proven disjoint by claims, and set the standing rule: keep two to three Overlord workers running whenever
+    claims prove their files disjoint. Call 6322 revised call 6220: the follow-up wave for review 6273 and the review
+    6204 set runs now, as wave 397, fenced off `server.ts`, `generationsLane.ts` and the PWA fleet files. Call 6351
+    opened wave 398 on the same rule.
+  - **Wave 396.** Call 6301: keep the wave out of `generationsLane.ts` (A1 edits it too, and two workers on overlapping
+    claims is a ledger defect); the deciders ship with a tail input whose absence keeps today's behaviour, and the
+    10-line lane hunk goes in after A1 merges. Call 6331: land on review 6318 (no finding blocks); F2's three-valued
+    tail read, F1's limit wording and F5's count go into the lane-wiring wave, because F2 bites only once the hunk is
+    wired.
+  - **Wave 397.** Call 6323 (big): review 6204's F1: a body whose stop is owed may still be running, and hiding a
+    possibly running process from the fleet list is the worse error; the list keeps a row for it, and hides only bodies
+    the designation neither binds, nor waits on, nor owes a stop. Call 6343: land on review 6329 (five findings, none
+    blocking); F1, F2 and F4 (wording of test titles and comments) go to a later wave, F3 and F5 are known limits.
+  - **Wave 395 (fix round 1, mail 66745).** Call 6338: review 6326's F1 option (b): A1 records the disabled cause for
+    the span the lane did not observe, with the plan's Step 1 case, because `lastJudgedAt` is overwritten each pass and
+    U6 could not recover a cause A1 never stored. Call 6339: F3 accepted as a departure, A1's move of M2's mint scope
+    episode half to the start report (slug `mint-scope-episodes-at-mint`), the spec-correct fix, with the note's claim
+    that nothing a coordinator is told changes corrected.
+  - **Wave 398.** Call 6351: review 6176's F2 (an `unread` answer never gives a build up, so a head build starves older
+    candidates): bound it in the wave only if no new column and no edit to `schema.ts`, `store.ts` or `ports.ts` is
+    needed (wave 395 holds them); otherwise the worker writes the shape under its note's ledger-fold list and mails the
+    coordinator, and the work is scheduled after wave 395 lands.
+- **Deviations.** Blocks issued, and their use (a block is defined, or recorded unused, in the wave's plan or note; the
+  coordinator defines the used ones on this ledger pull request):
+  - Numbers 9912 to 9915 (395, issued at its run-open; written without the prefix until A1's plan entries define them):
+    9912 `compaction-resumption-own-cursor` (compaction start rows keep a cursor of their own), 9913
+    `turn-end-keyed-on-turnat` (the turn-end row is keyed on the turn's own time), 9914 `a1-reporting-reads-to-u6` (R3,
+    R4's time to a first phase and the phase wakes go to U6), 9915 `resumption-history-and-gap-words` (`no-history`, and
+    the gap row's word).
+  - D-9919 and D-9920 (396), defined in `docs/superpowers/plans/2026-12-18-overlord-follow-up-departures.md`: D-9919 the
+    tail-aware standing deciders, D-9920 the memo keyed by programme. 9921 and 9922 were returned unused.
+  - D-9923 (397), defined in the same plan: `owed-ids-ride-the-fact` (the row arm of `DesignationFact` carries
+    `stopsOwed`). 9924 to 9928 were returned unused and given to wave 398 as its block.
+  - Slug-only departures keep their slugs and take no number: a departure that changes nothing a reader sees is named by
+    slug in its wave's note. Wave 395's: `mint-scope-episodes-at-mint`, `settled-mark` (a settled mark on a closed start
+    row), `resumption-gate-without-resolver-notes`, `start-row-of-naming`, `ready-half-of-helper`,
+    `step-0-test-edits-outside-the-list`, `census-admissions-mail-routes`, `ports-members-with-callers` and
+    `pause-unread-closed`; wave 396's `tail-lane-wiring-after-a1`, `tail-read-at-or-before-the-stay`,
+    `stays-tail-from-the-renewal` and `memo-keyed-by-programme`; wave 397's `rebind-pin-by-act-kind` and
+    `arm-cases-feed-whole-rows`.
+- **Reviews and how each was ruled.** Where a call is cited above the ruling is there; the rest:
+  - Review 6318 (wave 396, round 1): five findings, none blocking. F1 (known limit, understated in the note): once wired,
+    a stay can read as tailed when its own degrade did not follow exit 6, in two narrow paths that each need a lost raise
+    as well. F2: the tail read returns a bare boolean, so "no tail" and "tail unreadable" are one value. F3: the new
+    newest-answered-try reader is a second copy of the lane's inline rule until the hunk lands. F4: the wave's arm 1 and
+    arm 2 cases run the deciders' composition, not the lane, so they are unproven end to end until the wiring's four
+    lane cases. F5: the note counts five `continuity-generations-*` suites where four exist (234 tests, five files with
+    the generation-day sim).
+  - Review 6326 (wave 395, round 1): eleven findings, two blocking. F1 (blocking until ruled; call 6338): the unobserved
+    span read `no-recent-pass` whatever the cause. F2 (blocking, small): the survivor "the fill without its `until`
+    bound" is not equivalent; with it removed 141 cases stayed green, so a row whose only move came after its bound
+    never settles; the fix adds the case "a move after the bound still settles the row". F3 (call 6339). F4 (known
+    limit): a start row of a programme that stops being bound before it is filled is never settled, so after the next
+    start it reads `no-move-before-next-start` (U6 must require `settledAt` before it reports a failure share). F5: a
+    new private method on the watcher; it becomes a module-level function (plan Global constraints). F6: the note said
+    bounds are per programme, the code and spec say per session; the note is corrected. F7: the compaction skip memo is
+    set before the open rows are marked (conservative direction, a limit). F8: the settled mark and the gap kind are not in
+    the departures; ledgered as `settled-mark`. F9: a first sight after a restart never blinds (already a known limit).
+    F10 and F11: notes for U6 (the compaction blind hides a measured count; the newest compaction line is replayed
+    every pass).
+  - Review 6329 (wave 397, round 1): five minors. F1: a case's title and one assertion claim more than it measures (the
+    rebind door's no-type half is pinned in the rebind route suite). F2: the fleet-rows case measures "running" only on
+    the broadcast arm's hand-built assembly. F3: the comment at `server.ts#listedFleetAnswer` and a test title still state
+    the pre-397 hide rule (the brief barred a committed edit to `server.ts`). F4: one wording for the base-wins and
+    first-list-wins variants of the union arm. F5: the title guard sees only a second declaration named `OVERLORD_TITLE`.
+- **Carried.** Follow-up tickets and where they ride:
+  - The lane-wiring wave, after A1 merges (call 6331; review 6318): the lane hunk and its four lane cases; F2's
+    three-valued tail read; F1's limit wording; F3's "once wired" comment; F4's note that arms 1 and 2 are unproven end to
+    end until then; F5's count. Arm 4 (a standing ask for exit 6's own item on a generation that did not degrade) and the
+    log-line key for arm 3 are named in the wave 396 note's "Waves left".
+  - A later wording wave (call 6343; review 6329): F1, F2 and F4; F3's `server.ts` comment and the test title ride
+    with any wave that may edit `server.ts`. Known limits: F5 (the guard's scope), and that a body owed a stop is listed
+    whether it is running or not.
+  - Wave 395's fix round (calls 6338, 6339): F1, F2, F5, F6 in code and tests; F3 and F8 as departures; F4, F7, F10, F11
+    as limits in the note.
+  - Wave 398's note's "For the ledger fold": review 6176's F7 correction to the W3 note's step 0 and recipe-version row;
+    F2's shape if it needs a column.
+  - To this ledger fold (owed here): wave 397's review 6273 F2 (the second F1 mutant proves the committed row, not
+    ccd's composition), F6 (the launch-env switch mutant also reds the rig's two Overlord cases) and F7 (the row's
+    settings merge last holds among the composers that run before the row's); and the hide rule D-9848 states now reads:
+    a body the designation neither binds, nor waits on, nor owes a stop has no row (D-9923).
+  - Still owed: a `plan put` that drops done-in-substance tickets.
+- **Rulings.** The operator's, in the period:
+  - 2026-12-17: item 1267 ticked in the console: the external tracker pilot spec is approved on its six recommended
+    answers (the delegated rulings of 2026-12-14, item 1162). The joint hold lifted with no finding that changed an
+    answer. Goals modification 245 records it; #4862 merged and modification 245 is marked merged. Another programme
+    was told.
+  - 2026-12-17 18:38Z: the operator asked whether workers are used efficiently to maximise parallelism. It is a steer,
+    not an item; call 6296 answered it (above).
+  - Items 1178 and 1321 wait on the operator.
+- **Goals modifications.** 245 (item 1267, carried by #4862, marked merged). No other modification was recorded in the
+  period.
+- **Slips.** Process mistakes recorded by the coordinator:
+  - PR #5215 went red once on the deviation-refs floor test (it spelled 9915 with its prefix before a plan defined it); fixed by writing
+    the block without the prefix.
+  - The briefs of review runs 6318, 6326 and 6329 told the reviewer to write the report under its own worktree; the
+    reviewer contract puts it under its clips folder (the close route cannot read a worktree), and each reviewer
+    followed the contract and said so. The reports were copied before their runs closed.
+  - Wave 395's worker took a departure it could not number (the floor guard refuses a reference no plan defines), so its
+    note names the slugs only; the coordinator maps slug to number here.
+- **Waves left.** Stated at the wave 398 boundary as 3 to 4 beyond A1 and wave 398 themselves: the lane-wiring wave (after
+  A1), U6 (after A1 and a seven-day shadow window), a later wording wave for review 6329's F1, F2 and F4, and one more
+  own-lists wave only if wave 398's F2 needs a column. A1's re-review and landing come first. At the wave 395 boundary the
+  statement was 3 to 5 (call 6220).
+- **Still open.** Wave 395 (run 6277, branch `ws/overlord-uw-a1`, draft #5225) is in fix round 1, and wave 398 (run 6333)
+  is working. Run 3009 is planned. Items 1178 and 1321 wait on the operator.
+
 ## Carried constraints
 
 - **Characterization first.** Every foundation that moves code pins today's behaviour first, green on the old code.
@@ -3741,6 +3877,15 @@ the resumption measure in shadow, dispatched at 15:19Z under call 6220. It carri
 review, U6 after A1 merges and a seven-day shadow window, one small follow-up wave for review 6273's F1 to F7 and review
 6204's set, and one more if A1's review sends work back. The Overlord's Try again is live (v0.0.1881).
 
+**Update, 2026-12-18 05:30Z** ("Since #5215" has the detail). Main is at 76ea3e2b0c (#5226 merged at 04:59:37Z). Waves
+372 and 376 to 394, 396 and 397 have landed, and their runs are closed `done`. Open: wave 395 (run 6277, branch
+`ws/overlord-uw-a1`, draft #5225, ticket `uw-a1-resumption`), A1 of the coordinator unattended-work plan, in fix round 1
+after review 6326 (calls 6338 and 6339); its wave-done is owed, then a new review run. Wave 398 (run 6333, ticket
+`own-lists-w4-review-carries`), the carries of review 6176, dispatched at 05:02Z under call 6351 with block 9924 to
+9928. Run 3009 is a planned placeholder. The waves left are stated as 3 to 4 beyond A1 and wave 398: the lane-wiring wave,
+U6, a later wording wave for review 6329 and one more own-lists wave only if wave 398's `unread` bound needs a column. The
+standing rule since call 6296: keep two to three Overlord workers running whenever claims prove their files disjoint.
+
 - **Where to start.** Read the spec's "In short", §14 (the build order) and "Where things stand". Then read the plan
   of the piece you take, and its task note if it has one. Each plan is self-contained.
 - **Done.** W0 (#2632, #2711), the W1a foundations, and the W1a machine (the `continuity-v1` word is on main). The recall clause (#2919) and the Overlord
@@ -3757,17 +3902,19 @@ review, U6 after A1 merges and a seven-day shadow window, one small follow-up wa
   test box hardening (#3420) and the bridge flush (#3467). W2 has its plans and its first twelve pieces. The Waves table
   has each PR.
 - **Open runs, and what each waits on.** Every PR below is a draft until the coordinator accepts it.
-  - Wave 395 (run 6277, ticket `uw-a1-resumption`, A1 of the unattended-work plan, order 7, runs alone): working. Its step 0
-    carries call 5755's follow-ups (`uw-a1-carried-followups`): `readyListFor`'s three-word pause, review 6068's N1 to N4,
-    U4's `insertCall` in the door's transaction, and C1 F4's queued-state mail reader. `server/src/server.ts` is held by
-    another programme's claim, so the worker sends its holder a packet first.
+  - Wave 395 (run 6277, ticket `uw-a1-resumption`, A1 of the unattended-work plan, order 7): fix round 1 pushed at
+    c472b0ed72; wave-done owed. On it: re-measure, advance, open a new review run, land. It holds the coordination
+    store, schema, ports, the watch loop, the session card and the generations lane.
+  - Wave 398 (run 6333, ticket `own-lists-w4-review-carries`): working beside A1, fenced off A1's files. Its task 5 (the
+    `unread` bound) is built only if it needs no column; otherwise its shape is written in the note and scheduled
+    after A1 lands.
   - Run 3009 (wave 193, approvals PR 3v, the verifier record v2) stays planned.
   - The capture runner: the acceptance reading still waits as above (calls 1444 and 1446); no capture run is open.
   - The weekly quiz line has no open run.
   - The rebrand has no open run. Left: B2 (the former package name), the rename flip (`rebrand-rename-flip`, on the
     operator's word), phase 4 and the removal phase.
-- **Queue next, as dispatch slots, CI and the disk allow.** Wave 395's review and landing, then U6 (after a seven-day shadow window), then one follow-up wave for review 6273's F1 to F7 and review 6204's set; the next own-lists wave takes review 6176's F1, F2, F4, F5 and F6. A census wave for `toId: 'overlord'` writers, carrying review 5859's F-M1 to F-M5 (call 5275). The tail-aware
-  wave: the lane's standing check aware of the exit-6 tail, with review 5851's comment fixes (call 5256). Then
+- **Queue next, as dispatch slots, CI and the disk allow.** Wave 395's re-review and landing, then the lane-wiring wave (review 6318's F1 to F5 and the lane hunk, with its four lane cases), then U6 (after a seven-day shadow window), then a wording wave for review 6329's F1, F2 and F4 (with F3's `server.ts` comment when a wave may edit that file) and review 6273's remaining wording; the next own-lists wave takes review 6176's leftovers (F2 only if it needs a column). A census wave for `toId: 'overlord'` writers, carrying review 5859's F-M1 to F-M5 (call 5275). Wave 396 took the
+  tail-aware standing check (call 5256); its lane wiring is the lane-wiring wave above. Then
   `renewal-call-bound` (option B, call 4911), `overlord-renew-off-serialiser` and `renewal-call-off-serialiser-cases`;
   option A waits. A ticket that takes a migration follows the slot rule. Then the remaining pieces the notes name: delegated rulings PRs 4, 5, 6, 9 and 12, then W3; W2r PR 5
   (it composes the fetcher, after address coverage S5 is settled) and PR 6; the collaboration detectors; the rebrand's
