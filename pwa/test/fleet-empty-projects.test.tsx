@@ -533,6 +533,23 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     await settled();
   });
 
+  it('E1: a new primary finger ends a finger press whose release never came: its card is no longer held', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    // A finger presses project-z and neither its up nor its cancel ever comes.
+    fireEvent.pointerDown(headOf('project-z'), finger(2, true));
+    // A new finger, primary (no other finger is down by the browser's count), taps project-a.
+    const other = headOf('project-a');
+    fireEvent.pointerDown(other, finger(3, true));
+    fireEvent.pointerUp(other, finger(3, true));
+    clickOf(other, 3, 'touch', 1);
+    await settled();
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    await settled();
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).not.toContain('project-z');
+  });
+
   it('E2: a keyboard click while a finger is held lands no press: the focused card keeps the hand', async () => {
     const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
     fireEvent.click(toggle());

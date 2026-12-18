@@ -444,9 +444,9 @@ const TAP_CLICK_WAIT_MS = 500;
  *  card the sheet was opened from; focus or a tap anywhere else, with no sheet open, ends it. A card is named by its
  *  head's project name (`ProjectCardHead`'s `.proj-card-name`, the card's project verbatim), so the card's markup is
  *  unchanged. A focus that leaves for nowhere (a blur to the page) is read once the browser has settled where it went.
- *  Review 4384 P1: while a press is down nothing changes the hand; what the press and any focus it moved say is applied
- *  once its click has landed, so a held card moves on the first draw after the tap, never under the pointer between
- *  the press and its click. Review 4387 F2: the card the press is down on is held beside the hand from the press until
+ *  Review 4384 P1: no press changes the hand until its own tap lands (with one press per pointer, another pointer's tap
+ *  meanwhile lands and moves the hand); what the press and any focus it moved say is applied once its click has landed,
+ *  so a held card moves on the first draw after the tap, never under the pointer between the press and its click. Review 4387 F2: the card the press is down on is held beside the hand from the press until
  *  the tap lands or the press ends, so a fleet frame that changes its sources meanwhile does not move it from under the
  *  pointer either.
  *  Review 4387 F1: only the primary button's press can end in a click, so only it counts; a right, middle or other
@@ -464,7 +464,8 @@ const TAP_CLICK_WAIT_MS = 500;
  *  pointer's press. A second finger's press no longer takes the first's, one pointer's release, cancel or tap no longer
  *  ends another's, and a keyboard's click (pointer id -1, no detail) lands no press. What each event does to the hand and
  *  to the presses is decided by `handStep` (`cardHand.ts`, pure); this hook owns the listeners and the timers, one click
- *  wait and one landing a pointer, and sets the returned set only when its members change. */
+ *  wait and one landing a pointer, and sets the returned set only when its members change. A primary touch or pen press
+ *  ends the held presses of its own pointer type, whose release was lost (the model decides; the hook clears their timers). */
 function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [cards, setCards] = useState<ReadonlySet<string>>(NO_HAND);
   useEffect(() => {
@@ -524,7 +525,15 @@ function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
       const pointerId = pointerOf(e);
       clearTimer(landings, pointerId);
       clearTimer(clickWaits, pointerId);
-      apply({ kind: 'press', pointerId, card: cardOf(e.target), said: readOf(e.target) });
+      const before = [...state.presses.keys()];
+      apply({
+        kind: 'press', pointerId, pointerType: typeof e.pointerType === 'string' ? e.pointerType : '',
+        primary: e.isPrimary === true, card: cardOf(e.target), said: readOf(e.target),
+      });
+      // A press the model ended (a primary touch or pen press ends the stale ones of its type) leaves no timer behind.
+      for (const id of before) {
+        if (id !== pointerId && !state.presses.has(id)) { clearTimer(clickWaits, id); clearTimer(landings, id); }
+      }
     };
     /** A press that ends with no click: as if there had been none. */
     const unclick = (pointerId: number): void => {

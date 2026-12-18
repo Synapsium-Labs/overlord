@@ -7,9 +7,15 @@
  *  menu each name the press they belong to. `useCardHand` (`FleetCards.tsx`) owns the listeners and the timers; this
  *  module decides what each event does to the hand and to the presses.
  *
- *  A press carries what it and any focus it moved say so far (`next`, applied when its tap lands) and what focus alone
- *  said (`focus`, applied when it ends with no click). A `HandSaid` is a card (a string), no card (null: the hand is
- *  off every card) or keep the hand (undefined: nothing said). */
+ *  A press carries what it said and what any focus move since said (`next`, applied when its tap lands) and what focus
+ *  alone said (`focus`, applied when it ends with no click). A focus move by any pointer is recorded on every press that
+ *  is down, by design: the browser has one focus. A `HandSaid` is a card (a string), no card (null: the hand is off every
+ *  card) or keep the hand (undefined: nothing said).
+ *
+ *  Review 4409 fix round, a lost release: a primary touch or pen press ends every other held press of its own pointer
+ *  type, because a primary pointer means no other pointer of that type is active, so those presses lost their release
+ *  (a touch whose up and cancel never came would otherwise hold its card until the window's blur). A mouse press, a
+ *  second finger's press and a press of another pointer type end nothing. */
 
 /** What a read says: a card, no card, or keep the hand (`undefined`). */
 export type HandSaid = string | null | undefined;
@@ -17,6 +23,7 @@ export type HandSaid = string | null | undefined;
 /** One press that is down. `card`: the card it is down on, held beside the hand until the press ends. */
 export interface HandPress {
   readonly card: string | null;
+  readonly pointerType: string;
   readonly next: HandSaid;
   readonly focus: HandSaid;
 }
@@ -31,7 +38,7 @@ export const HAND_AT_REST: HandState = { hand: null, presses: new Map() };
 
 export type HandEvent =
   | { kind: 'read'; said: HandSaid }
-  | { kind: 'press'; pointerId: number; card: string | null; said: HandSaid }
+  | { kind: 'press'; pointerId: number; pointerType: string; primary: boolean; card: string | null; said: HandSaid }
   | { kind: 'landed'; pointerId: number }
   | { kind: 'unclicked'; pointerId: number }
   | { kind: 'unclicked-all' };
@@ -52,15 +59,21 @@ export function handStep(s: HandState, e: HandEvent): HandState {
       if (e.said === undefined) return s;
       if (s.presses.size === 0) return { hand: e.said, presses: s.presses };
       const presses = new Map<number, HandPress>();
-      for (const [id, p] of s.presses) presses.set(id, { card: p.card, next: e.said, focus: e.said });
+      for (const [id, p] of s.presses) presses.set(id, { card: p.card, pointerType: p.pointerType, next: e.said, focus: e.said });
       return { hand: s.hand, presses };
     }
     case 'press': {
+      let base = s;
+      if (e.primary && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+        for (const [id, p] of s.presses) {
+          if (id !== e.pointerId && p.pointerType === e.pointerType) base = ended(base, id, 'focus');
+        }
+      }
       // Removed, then set last: a re-press of one pointer is the newest.
-      const presses = new Map(s.presses);
+      const presses = new Map(base.presses);
       presses.delete(e.pointerId);
-      presses.set(e.pointerId, { card: e.card, next: e.said, focus: undefined });
-      return { hand: s.hand, presses };
+      presses.set(e.pointerId, { card: e.card, pointerType: e.pointerType, next: e.said, focus: undefined });
+      return { hand: base.hand, presses };
     }
     case 'landed': return ended(s, e.pointerId, 'next');
     case 'unclicked': return ended(s, e.pointerId, 'focus');

@@ -7,9 +7,15 @@ import {
 } from '../src/fleet/cardHand';
 
 const run = (...events: HandEvent[]): HandState => events.reduce(handStep, HAND_AT_REST);
-const press = (pointerId: number, card: string | null, said: string | null | undefined = card): HandEvent =>
-  ({ kind: 'press', pointerId, card, said });
-const ids = (s: HandState): number[] => [...s.presses.keys()];
+// A press is a primary mouse press unless it says otherwise: a mouse press ends no other press.
+const press = (
+  pointerId: number, card: string | null, said: string | null | undefined = card,
+  pointerType = 'mouse', primary = true,
+): HandEvent => ({ kind: 'press', pointerId, pointerType, primary, card, said });
+// A press whose own read said nothing (the hand is kept).
+const mute = (pointerId: number, card: string | null, pointerType = 'mouse'): HandEvent =>
+  ({ kind: 'press', pointerId, pointerType, primary: true, card, said: undefined });
+const ids =(s: HandState): number[] => [...s.presses.keys()];
 
 describe('the card hand model', () => {
   it('a read with no press down moves the hand', () => {
@@ -60,7 +66,7 @@ describe('the card hand model', () => {
   });
 
   it('a press that ends with nothing said keeps the hand', () => {
-    const down = run({ kind: 'read', said: 'project-a' }, { kind: 'press', pointerId: 2, card: 'project-z', said: undefined });
+    const down = run({ kind: 'read', said: 'project-a' }, mute(2, 'project-z'));
     for (const kind of ['unclicked', 'landed'] as const) {
       const s = handStep(down, { kind, pointerId: 2 });
       expect(s.hand).toBe('project-a');
@@ -96,6 +102,43 @@ describe('the card hand model', () => {
     // an undefined focus leaves the hand as it was at that step
     const quiet = handStep(run({ kind: 'read', said: 'project-h' }, press(2, 'project-z')), { kind: 'unclicked-all' });
     expect(quiet.hand).toBe('project-h');
+  });
+
+  it('a primary touch press ends an earlier touch press, and the hand takes what focus said for it', () => {
+    const s = run(
+      { kind: 'read', said: 'project-h' }, press(2, 'project-z', 'project-z', 'touch'),
+      { kind: 'read', said: 'project-b' }, press(3, 'project-a', 'project-a', 'touch'),
+    );
+    expect(ids(s)).toEqual([3]);
+    expect(s.hand).toBe('project-b');
+    expect(handCards(s).has('project-z')).toBe(false);
+    // nothing said by focus: the hand is kept
+    const quiet = run({ kind: 'read', said: 'project-h' }, mute(2, 'project-z', 'touch'), press(3, 'project-a', 'project-a', 'touch'));
+    expect(quiet.hand).toBe('project-h');
+    expect(ids(quiet)).toEqual([3]);
+  });
+
+  it('a non-primary touch press ends nothing', () => {
+    const s = run(press(2, 'project-z', 'project-z', 'touch'), press(3, 'project-a', 'project-a', 'touch', false));
+    expect(ids(s)).toEqual([2, 3]);
+  });
+
+  it('a primary mouse press does not end a touch press', () => {
+    const s = run(press(2, 'project-z', 'project-z', 'touch'), press(1, 'project-a', 'project-a', 'mouse', true));
+    expect(ids(s)).toEqual([2, 1]);
+  });
+
+  it('a primary touch press does not end a mouse press', () => {
+    const s = run(press(1, 'project-a', 'project-a', 'mouse', true), press(2, 'project-z', 'project-z', 'touch', true));
+    expect(ids(s)).toEqual([1, 2]);
+  });
+
+  it('a primary pen press ends an earlier pen press and not a touch press', () => {
+    const s = run(
+      press(2, 'project-z', 'project-z', 'touch'), press(4, 'project-b', 'project-b', 'pen'),
+      press(5, 'project-a', 'project-a', 'pen'),
+    );
+    expect(ids(s)).toEqual([2, 5]);
   });
 
   it('the state given is never changed', () => {
