@@ -446,8 +446,8 @@ const TAP_CLICK_WAIT_MS = 500;
  *  unchanged. A focus that leaves for nowhere (a blur to the page) is read once the browser has settled where it went.
  *  Review 4384 P1: no press changes the hand until its own tap lands, except that a primary touch or pen press first
  *  ends the stale presses of its type (with one press per pointer, another pointer's tap meanwhile lands and moves the
- *  hand); what the press and any focus it moved say is applied once its click has landed,
- *  so a held card moves on the first draw after the tap, never under the pointer between the press and its click.
+ *  hand); what the press and any focus it moved say is applied once its click has landed, so a held card moves on the
+ *  first draw after the tap, never under the pointer between the press and its click.
  *  Review 4387 F2: the card the press is down on is held beside the hand from the press until the tap lands or the press
  *  ends, so a fleet frame that changes its sources meanwhile does not move it from under the pointer either.
  *  Review 4387 F1: only the primary button's press can end in a click, so only it counts; a right, middle or other

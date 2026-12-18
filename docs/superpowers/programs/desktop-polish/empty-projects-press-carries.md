@@ -58,9 +58,12 @@ no I/O). The hook keeps the listeners and the timers and asks the model.
   unchanged, and `NO_HAND` when it is empty.
 - A pointer event whose pointer id is not a number is read as pointer 0. For a click or a context menu, no number means
   no pointer named.
-- A lost release (fix round 1, review 6336 F2, call 6363). A primary touch or pen press ends every other held press of
-  its own pointer type, each as a press that ended with no click (the hand takes what focus said). A primary pointer
-  means no other pointer of that type is active, so such a press lost its release. The model decides it; the hook
+- A stale press (fix round 1, review 6336 F2, call 6363). A primary touch or pen press ends every other held press of
+  its own pointer type, each as a press that ended with no click (the hand takes what focus alone said, never what the
+  press itself said). A primary pointer means no other pointer of that type is down, so a press that is still held
+  lost its release. The model is never told of a release, though, so it cannot tell a lost release from a tap that was
+  released and still waits for its click or its landing: the rule ends that tap too, and it never lands (review 6340
+  F1, fix round 2). `main`'s one slot lost such a tap the same way. The model decides it; the hook
   passes the press's pointer type and whether it is primary. A timer an ended press leaves acts on a pointer with no
   press down, which the model ignores, and a new press of that id clears it. A mouse press, a second finger's press
   (not primary) and a press of another pointer type end nothing.
@@ -103,6 +106,18 @@ Red first on the unchanged hook, green after:
   - After the round: `cardHand.test.ts` and `fleet-empty-projects.test.tsx` together pass 69 of 69, the Chrome file
     16 of 16, and the pwa typecheck is clean. Every pwa test file related to `FleetCards.tsx` and `cardHand.ts` passes:
     96 files, 3015 tests (1 expected fail, 2 skipped).
+- Fix round 2 (review 6340) adds three model rows and one jsdom row, with no behaviour change:
+  - F2, model: a primary touch press ends a stale press with what focus said, never with what that press itself
+    said (red under N3); a primary re-press of the same touch or pen pointer replaces its press and does not end it
+    (red under N5); a primary press of a pointer type that is not touch, pen or mouse ends nothing (red under N8). Each
+    is green at the tip.
+  - F1: "E1, a recorded limit (review 6340 F1): a primary finger's press ends a released finger's tap still waiting to
+    land, so that tap's card is not taken" pins what the tip does in the shape a browser sends (finger 2 has lifted, so
+    finger 3 is primary). It is green at the tip and red under M8 and N3. The row "another pointer's press does not
+    cancel a tap's landing", with a non-primary finger 3, stays as it was.
+  - After the round: `cardHand.test.ts` 21 and `fleet-empty-projects.test.tsx` 52, together 73 of 73; the Chrome file
+    16 of 16; the pwa typecheck is clean; every pwa test file related to `FleetCards.tsx` and `cardHand.ts` passes:
+    96 files, 3019 tests (1 expected fail, 2 skipped).
 - The other pwa suites that render the fleet list, each alone, green after the cure: `fleet-screen` 128, `rollup` 47,
   `landing-line-hold` 5, `instrument-list` 31, `overview-card` 44, `overview-handle` 19, `fleet-class-chooser` 9. None
   needed a change.
@@ -119,15 +134,21 @@ Each mutant was applied alone on the tip, run through `cardHand.test.ts` and `fl
 Chrome file for M1, M3 and M4), and restored; every restore was proved with `git diff --exit-code`. All seven are red.
 With all restored, the two jsdom files are 59 of 59. Fix round 1 added O2 to O5 (review 6336's mutants, which the
 wave's cases did not catch) and M8, each run the same way in the two jsdom files only. Each is red, and with all
-restored the two jsdom files are 69 of 69.
+restored the two jsdom files are 69 of 69. Fix round 2 added N3, N5 and N8 (review 6340's mutants of the press rule,
+which the round-1 rows did not catch) and re-ran M1 and M8 at the round's tip, the same way. Each is red, and with all
+restored the two jsdom files are 73 of 73.
 
 Fix round 1 records one more review finding, with no change: F7. The hook's release reads the model's state itself
 (`state.presses.has`), to arm no timer for a pointer with no press down. `handStep` already ignores such a release, so
 the check decides nothing the model does not.
 
+Fix round 2 records one more review finding, with no change: review 6340 F6. One fix-round-1 commit message names the
+placeholder the deviation number replaced. The tree carries no placeholder, and the guard reads tracked text, not
+history.
+
 | Mutant | Change | Red |
 |---|---|---|
-| M1 one slot | the hook reads pointer id 0 for every pointer event, and 0 for every numeric click or menu id | jsdom 5 (the four E1 rows and the E2 row); Chrome 6 (the three new cases, both skins) |
+| M1 one slot | the hook reads pointer id 0 for every pointer event, and 0 for every numeric click or menu id | jsdom 7, re-measured at fix round 2's tip (the four first E1 rows, the `pointercancel` and context-menu rows of fix round 1, and the E2 row; 5 before fix round 1); Chrome 6 (the three new cases, both skins) |
 | M2 a release ends every press | a release's click wait ends every press | jsdom 1: "one finger's release does not end the other's press" |
 | M3 a click's pointer id ignored | `clickedPress` answers every click by the no-pointer-id rule | model 1 (the click row); jsdom 1 (the finger's tap while a mouse press is held). Chrome green: every Chrome click lands the newest press, which is also its own, and no Chrome case taps the older press while a newer one is down (review 6336 F5) |
 | M4 the keyboard lands the newest press | `clickedPress` lands the newest press for pointer id -1 | model 1; jsdom 1 (E2); Chrome 2 (the Enter case, both skins) |
@@ -138,7 +159,10 @@ the check decides nothing the model does not.
 | O3 a context menu ends every press (fix round 1) | `onContextMenu` asks `menuPresses` with no pointer | jsdom 1: "a context menu naming one pointer ends only its press" |
 | O4 a click clears every click wait (fix round 1) | `onClick` clears every pointer's click wait | jsdom 1: "another pointer's click does not cancel a released finger's click wait" |
 | O5 a press clears every landing (fix round 1) | `onPress` clears every pointer's landing | jsdom 1: "another pointer's press does not cancel a tap's landing" |
-| M8 no lost-release rule (fix round 1) | the `press` step ends no other press | model 2 (the touch row, the pen row); jsdom 1 (the F2 row) |
+| M8 no stale-press rule (fix round 1) | the `press` step ends no other press | at fix round 2's tip: model 3 (the touch row, the pen row, the focus-end row); jsdom 2 (the F2 row, the recorded-limit row). Fix round 1: model 2, jsdom 1 |
+| N3 the stale press ends with what it said (fix round 2) | the rule ends a stale press with `'next'`, not `'focus'` | model 1 (the focus-end row); jsdom 1 (the recorded-limit row) |
+| N5 a re-press ends itself (fix round 2) | the rule's same-id exclusion removed | model 1 (the same-pointer re-press row) |
+| N8 every type but mouse (fix round 2) | the rule's type match is "not mouse" instead of touch or pen | model 1 (the other-type row) |
 
 ## For the section note (the coordinator folds these)
 
@@ -147,7 +171,7 @@ Exact replacement text for `empty-projects-section.md`. This pull request does n
 **Section 1, item 1: the paragraph that begins "Nothing moves under the pointer".** Replace the whole paragraph with:
 
 > **Nothing the hold covers moves under the pointer** (review 4384 P1, review 4409 E3). No press changes the hand until
-> its own tap lands: what a press and any focus it moved say is applied once that press's `click` has landed (on the
+> its own tap lands, except that a primary touch or pen press first ends the stale presses of its type (below): what a press and any focus it moved say is applied once that press's `click` has landed (on the
 > next task, after the click's own handlers), and another pointer's tap meanwhile moves the hand but not the card this
 > press is down on. So a card the hand held moves on the first draw after the tap, when nothing is under
 > the pointer, and a tap on a row of the card below it opens that row. Before review 4384's round the hand moved at the
@@ -161,8 +185,10 @@ Exact replacement text for `empty-projects-section.md`. This pull request does n
 > the press (`pointercancel`), which is no act on a card, so the held card stays where it is through the scroll, and
 > the first tap after it lands where it is aimed; the card moves after that tap. A press that never ends in a click
 > leaves the hand as if there had been no press, and the card each press is down on is held until its tap lands or the
-> press ends (wave 208, section 5). A primary touch or pen press ends every held press of its own pointer type, since
-> no other pointer of that type is active and such a press lost its release (wave 271). A stale touch press followed
+> press ends (wave 208, section 5). A primary touch or pen press ends every other held press of its own pointer type,
+> since no other pointer of that type is down, so a press of that type still held lost its release (wave 271). The rule cannot tell a lost
+> release from a tap that was released and still waits for its click or its landing, so it ends that tap too and the
+> tap never lands; `main` lost such a tap the same way (review 6340 F1). A stale touch press followed
 > only by a mouse or the keyboard stays down until the window's blur. **What the hold does not cover:** a card that is neither the hand's nor pressed still moves between
 > the list and the section during a press, so the cards below it shift, and rows a fleet frame adds or removes above
 > the pointer shift what is under it (review 4409 E3; measured in a real Chrome, wave 271: a press held on the second
@@ -191,6 +217,12 @@ The rest of that paragraph stands.
   held, and the hand stops following keyboard focus: every focus read goes to the presses that are down. This cannot be
   told apart from a finger that is still held while a mouse taps, so it stays (call 6363). The pointer events spec
   promises the `pointerup` or the `pointercancel`.
+- **A released tap ended by the next primary press of its type** (review 6340 F1, fix round 2: words and a row, no
+  change to the model). A finger that has lifted makes the next finger primary, so a second finger's press during the
+  first finger's 500 ms click wait, or between its click and its landing, ends the first tap as a focus end; that tap
+  never lands and its card is not taken. The row "E1, a recorded limit (review 6340 F1)" pins it. `main`'s one slot
+  lost such a tap the same way, so this is no regression. Carrying "released" on the press would cure it; the
+  coordinator ruled to keep the model and correct the words.
 - **Unmeasured orders.** Whether Firefox's or WebKit's tap click carries the press's own pointer id, and the pointer id
   of Chrome's keyboard context menu, were not measured. If a tap's click names an id with no press down, that tap is
   not landed by its click; its press ends after the click wait with what focus said. If the keyboard's context menu
@@ -207,8 +239,10 @@ The rest of that paragraph stands.
   section 1, and "the card each press is down on" with a pointer for section 5. The words above add these:
   - in section 1, the sentence on a click with no pointer id (jsdom, an engine that sends none);
   - the correction that no press changes the hand until its own tap lands, while another pointer's tap meanwhile moves
-    the hand;
-  - the primary-press sentence and the stale-press sentence (fix round 1);
+    the hand, and (fix round 2, review 6340 F3) that a primary touch or pen press first ends the stale presses of its
+    type;
+  - the primary-press sentence and the stale-press sentence (fix round 1), and the sentence that the rule cannot tell a
+    lost release from a released tap still waiting for its click or its landing (fix round 2, review 6340 F1);
   - in section 5, a second replacement ("Once a press's tap lands…").
 
 Two of the plan's mutant expectations read differently once run, and both mutants are still red:

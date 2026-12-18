@@ -142,6 +142,13 @@ A mutant that stays green is reported in the task note with why, never dropped.
 - **T2 (F1, F3, F5):** four jsdom rows pinning the hook's attribution, each red only under its own mutant (O2 a cancel ends every press, O3 a context menu ends every press, O4 a click clears every click wait, O5 a press clears every landing). The archived-row tap's click gets `{ detail: 1 }` and its comment is corrected. The Chrome mouse-tap case is retitled to what it checks.
 - **Notes (F2, F5, F6, F7):** the task note's open item, M3 reason, departures (D-9934, below, and the section-note words beyond Task 3 Step 2), the single-pointer differences, the mutant rows and the section replacement words.
 
+## Fix round 2 (review 6340, the operator's ruling on the round, the last round)
+
+No behaviour change: rows and words only.
+
+- **T3 (F1, F2, F3):** three model rows, each red under its own mutant of the press rule: N3 (the stale press ends with `'next'`, not `'focus'`), N5 (the same-id exclusion removed) and N8 (the type match widened to every type but mouse). One jsdom row, "E1, a recorded limit (review 6340 F1)", pins that a primary finger's press ends a released finger's tap still waiting to land; the existing row with a non-primary finger 3 stays. The model header and the hook's doc comment say the rule cannot tell a lost release from such a tap, and that a primary touch or pen press first ends the stale presses of its type.
+- **Notes (F1, F3, F4, F5):** the task note's words on the rule, the section replacement words, an open item for the recorded limit, the mutant table (N3, N5, N8, and M1 and M8 re-measured) and the round's counts; the pull request's description refreshed from the note. F6 is recorded only.
+
 ## Deviations found
 
 - **D-9934 (2026-12-18)** — `hook-pointer-zero` (wave 271, fix round 1, review 6336 F6a; issued by the coordinator):
