@@ -1276,7 +1276,7 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
       ...BUSY.fleetFrames,
       { type: 'fleet', sessions: withRunBinding([
         ...BUSY_SESSIONS,
-        session('second-project', 'project-b', 'idle', 'idle', { role: 'coordinator' }),
+        session('second-project', 'project-b', 'working', 'busy', { role: 'coordinator', tasks: { total: 4, done: 1, running: 1, active: 'Checking failover' } }),
         session('retired', 'project-b', 'archived', 'dead', { role: 'coordinator', archivedAt: nowSec }),
       ] as never[], RUNS as never[]) },
     ],
@@ -1304,6 +1304,8 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
     expect(await entries.count()).toBe(2);
     await focus.click();
     const filter = directory.getByRole('searchbox');
+    await filter.fill('failover');
+    expect(await entries.count()).toBe(1);
     await filter.fill('absent');
     await directory.getByText(/No matches/).waitFor();
     await filter.fill('programme b');

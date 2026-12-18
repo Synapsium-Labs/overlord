@@ -44,7 +44,7 @@ function useCoordinators() {
       });
       const lead = claims.length ? hues.get(leadFacts(claims).slug) : undefined;
       const attention = operatorAsk(session) || !!session.limitWait || programmes.some(p => p.count);
-      const terms = [session.project, name, session.id, ...programmes.flatMap(p => [p.slug, p.title, ...p.blockers.map(b => b.title)])];
+      const terms = [session.project, name, session.id, session.tasks?.active, session.askSummary, ...programmes.flatMap(p => [p.slug, p.title, ...p.blockers.map(b => b.title)])];
       return { session, name, programmes, lead, attention, search: terms.join(' ').toLowerCase() };
     }).sort((a, b) => a.session.project.localeCompare(b.session.project) || a.name.localeCompare(b.name));
   }, [sessions, runs, waiting]);
@@ -190,7 +190,7 @@ export function CoordinatorDirectory({ fallback }: { fallback: ReactNode }): Rea
         <label className="coord-search text-ink-secondary">
           <Icon name="search" />
           <TextInput type="search" className="coord-filter" aria-label="Filter coordinators"
-            placeholder="Search coordinators and work" value={query}
+            placeholder="Filter by keyword" value={query}
             onChange={event => setQuery(event.target.value)} />
         </label>
         {names.size > 1 && (
