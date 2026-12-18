@@ -36,6 +36,12 @@ it('this box has a usable python3', () => {
   if (process.env.CI) expect(PY).toBeTruthy();
 });
 
+it.skipIf(!PY)('bounds the reader and checks paired pilot records without a live client', () => {
+  const file = join(CCD_DIR, '..', 'server', 'test', 'fixtures', 'codexbridge', 'pilot_test.py');
+  const result = spawnSync(PY!, ['-I', '-B', file], { encoding: 'utf8', timeout: 30_000 });
+  expect(result.status, result.stderr).toBe(0);
+});
+
 afterEach(async () => { await killBridges(); });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -690,6 +696,17 @@ describe.skipIf(!PY)('the drain (Review Focus 3, D-6429)', () => {
 });
 
 describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focus 4)', () => {
+  it('a buffered exhausted continuation returns an explicit non-retrying error', async () => {
+    const part = { status: 200, sse: created(1) + completed({ input: 1000, output: 2 }, { end_turn: false }) };
+    await withBridge([part, part, part, part], async ({ bridge, up }) => {
+      const a = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+      expect(up.requests).toHaveLength(4);
+      expect(a.status).toBe(502);
+      expect(a.headers['x-should-retry']).toBe('false');
+      expect(a.json?.error.message).toContain('continuation-cap');
+    });
+  });
+
   it('end_turn false with no call is continued upstream, at most CONTINUE_MAX times', async () => {
     const part = (n: number): ResponsesAnswer => ({
       status: 200, sse: created(n) + done(0, msgItem(`msg_fx${n}`, `part ${n}`)) + completed({ input: 1000 + n, output: 2 }, { end_turn: false }),
@@ -703,11 +720,10 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
       const starts = a.frames.filter((f) => f.event === 'content_block_start').map((f) => f.data.index);
       expect(starts).toEqual([0, 1, 2, 3]);
       expect(textOf(a)).toBe('part 1part 2part 3part 4');
-      const md = a.frames.find((f) => f.event === 'message_delta')!.data;
-      expect(md.delta.stop_reason).toBe('end_turn');
-      expect(md.usage.output_tokens).toBe(8);
-      expect(md.usage.input_tokens).toBe(1004);
-      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 1);
+      expect(a.frames.some((f) => ['message_delta', 'message_stop'].includes(f.event))).toBe(false);
+      expect(a.frames.at(-1)?.data.error.message).toContain('continuation-cap');
+      const stats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 1);
+      expect(stats.outcomes['2xx'] ?? 0).toBe(0);
       expect(stats.outcomes['continuation-cap']).toBe(1);
       expect(stats.outcomes.continuations).toBe(3);
       // a continued message never trains the ratio (D24, D-6427): its last input (1004) is past CALIBRATE_MIN_TOKENS,

@@ -412,9 +412,9 @@ def lane_window(config_dir: str) -> int:
 
 
 def overflow_answer(e: errors.BridgeError, req: inbound.NeutralRequest, st: stats.Stats,
-                    config_dir: str) -> errors.BridgeError:
+                    config_dir: str, guarded: bool = False) -> errors.BridgeError:
     """D-6415: the overflow row with its numbers, the upstream request id kept, and the refusal in the stats file."""
-    n = count.estimate(req.countable_bytes, st.ratio(ROUTE, req.model), req.image_count)
+    n = count.estimate(req.countable_bytes, st.estimate_ratio(ROUTE, req.model, guarded), req.image_count)
     window = lane_window(config_dir)
     m = min(window, int(math.floor(n * OVERFLOW_FRACTION / 1000)) * 1000)
     st.refusal(ROUTE, req.model, n, window)
@@ -539,8 +539,12 @@ def _fresh(lib: object, token: Optional[str], now: float) -> bool:
 
 
 # ── the upstream feed ────────────────────────────────────────────────────────────────────────────────────────────
+FEED_CHUNKS = 64
+FEED_CHUNK_BYTES = 16384
+
+
 class _Feed:
-    """A reader thread over one upstream body: it parses each chunk and hands the events over, so the request's
+    """A reader thread over one upstream body: it queues at most 1 MiB of wire bytes so the request's
     thread can wait with a deadline. `end` is None while the body is open, else `eof`, `timeout` or `error`.
 
     `stop` closes the connection at once, from the request's thread: `backend.Upstream.close` shuts the socket down
@@ -551,7 +555,10 @@ class _Feed:
     def __init__(self, up: backend.Upstream) -> None:
         self._up = up
         self._cond = threading.Condition()
-        self._events = []  # type: List[sse.SseEvent]
+        self._chunks = []  # type: List[bytes]
+        self._parser = sse.SseParser()  # used only on the consumer thread
+        self.high_water = 0
+        self.blocked = False
         self.end = None  # type: Optional[str]
         self._stopped = False
         self._closed = False
@@ -559,24 +566,24 @@ class _Feed:
         self._thread.start()
 
     def _run(self) -> None:
-        parser = sse.SseParser()
         end = "eof"
         try:
             for chunk in self._up.chunks:
-                if self._stopped:
-                    break
-                parsed = parser.feed(chunk)
-                if parsed:
+                for offset in range(0, len(chunk), FEED_CHUNK_BYTES):
                     with self._cond:
-                        self._events.extend(parsed)
+                        while len(self._chunks) >= FEED_CHUNKS and not self._stopped:
+                            self.blocked = True
+                            self._cond.wait()
+                        if self._stopped:
+                            return
+                        self._chunks.append(chunk[offset:offset + FEED_CHUNK_BYTES])
+                        self.high_water = max(self.high_water, len(self._chunks))
                         self._cond.notify_all()
-            parsed = parser.close()
         except backend.UpstreamTimeout:
-            end, parsed = "timeout", []
-        except Exception:  # a reset, a closed connection: the stream ends here, and the reducer calls it truncated
-            end, parsed = "error", []
+            end = "timeout"
+        except Exception:
+            end = "error"
         with self._cond:
-            self._events.extend(parsed)
             self.end = end
             self._cond.notify_all()
         self._close()
@@ -595,15 +602,23 @@ class _Feed:
         """Read no more, and close the connection now."""
         with self._cond:
             self._stopped = True
+            self._cond.notify_all()
         self._close()
 
     def take(self, timeout: float) -> Tuple[List[sse.SseEvent], Optional[str]]:
         """The events parsed since the last call, waiting up to `timeout` for one, and the end (None while open)."""
         with self._cond:
-            if not self._events and self.end is None and timeout > 0:
+            if not self._chunks and self.end is None and not self._stopped and timeout > 0:
                 self._cond.wait(timeout)
-            out, self._events = self._events, []
-            return out, self.end
+            chunks, self._chunks = self._chunks, []
+            end = self.end
+            self._cond.notify_all()
+        out = []  # type: List[sse.SseEvent]
+        for chunk in chunks:
+            out.extend(self._parser.feed(chunk))
+        if end == "eof":
+            out.extend(self._parser.close())
+        return out, end
 
 
 def client_closed(connection: socket.socket) -> bool:
@@ -892,6 +907,9 @@ class _Request:
         self.state.stats.request_id(bounded)
 
     # ── the count ──
+    def _guarded(self) -> bool:
+        return os.path.isfile(os.path.join(self.state.cfg.lane_dir, "bridge-context-guard"))
+
     def count_tokens(self) -> Tuple[int, Dict[str, str], bytes]:
         st = self.state
         data = self.body()
@@ -899,7 +917,8 @@ class _Request:
         req = inbound.from_anthropic(data, self.h.headers, names=st.stats, output_config=output_config,
                                      lookup=st.store.get)
         st.stats.outcome("countTokens")
-        n = count.estimate(req.countable_bytes, st.stats.ratio(ROUTE, req.model), req.image_count)
+        ratio = st.stats.estimate_ratio(ROUTE, req.model, self._guarded())
+        n = count.estimate(req.countable_bytes, ratio, req.image_count)
         return _json_answer(200, {"input_tokens": n})
 
     # ── the message ──
@@ -940,7 +959,9 @@ class _Request:
         reading = self.reading()
         lib = self.lib
         prev_status = None
+        version = None
         try:
+            version = lib.status_version(cfg.auth_dir)
             prev_status = lib.read_status(cfg.auth_dir)
         except Exception as x:
             log_exception(x)
@@ -953,7 +974,7 @@ class _Request:
             result = self._one_response(turn, reading, out)
             if isinstance(result, errors.BridgeError):
                 if result.kind == "overflow":
-                    result = overflow_answer(result, req, st.stats, cfg.config_dir)
+                    result = overflow_answer(result, req, st.stats, cfg.config_dir, self._guarded())
                 out.error(result)
                 self.settle(_count_failure(st.stats, out, result))
                 return
@@ -969,14 +990,18 @@ class _Request:
                 if continued >= CONTINUE_MAX:
                     st.stats.outcome("continuation-cap")
                     self.settle("continuation-cap")
-                    stop = "end_turn"
-                else:
-                    continued += 1
-                    st.stats.outcome("continuations")
-                    self.settle("continuations")
-                    items = items + red.output_items
-                    out.continuation()
-                    continue
+                    # A partial answer is never a completed task. Do not replay the whole message.
+                    failure = _local_error(502, errors.API_ERROR, "continuation-cap: upstream turn unfinished",
+                                           retry=False)
+                    out.error(failure)
+                    _count_failure(st.stats, out, failure)
+                    return
+                continued += 1
+                st.stats.outcome("continuations")
+                self.settle("continuations")
+                items = items + red.output_items
+                out.continuation()
+                continue
             break
         usage = reducer.anthropic_usage(reducer.Usage(last.input, last.cached, last.cache_write, output_sum))
         st.stats.usage(ROUTE, req.model, req.countable_bytes, last.input, image_count=req.image_count,
@@ -993,9 +1018,9 @@ class _Request:
         else:
             out.finish(stop, usage)
         state = prev_status.get("state") if isinstance(prev_status, dict) else None
-        if state in (errors.STATE_LIMIT_PAUSED, errors.STATE_INELIGIBLE):
+        if version is not None and state in (errors.STATE_LIMIT_PAUSED, errors.STATE_INELIGIBLE):
             try:
-                lib.record_upstream(cfg.auth_dir, state="ok", code=None, request_id=None)
+                lib.record_upstream(cfg.auth_dir, state="ok", code=None, request_id=None, expected=version)
             except Exception as x:
                 log_exception(x)
 
@@ -1304,6 +1329,10 @@ class _Request:
                     out.ping()
         finally:
             feed.stop()
+            if feed.blocked:
+                st.stats.outcome("feed-backpressure")
+            elif feed.high_water >= FEED_CHUNKS // 2:
+                st.stats.outcome("feed-half-full")
             self._observe(turn, red, ans, first_at, end_at, reasoning_at)  # every return, the errors too (D-8618)
         term = red.finish()
         released = red.release()
