@@ -34,6 +34,9 @@ import { framesScan } from '../../../shared/framesScan.mjs';
 import { nodeOwnListsFs } from './captureOwnListsChecks.js';
 import { CaptureRunner, tmuxLauncher, type CaptureDeliveryDeps, type CaptureFramesDeps, type CaptureLauncher, type CaptureOwnListsDeps, type TmuxLauncherSeams } from './captureRunner.js';
 import { startStandIn, type StandIn } from './captureStub.js';
+import { KitDesk, KIT_REAP_EVERY_MS } from './kitDesk.js';
+import { githubUrlOf, kitShell, KIT_FETCH_MAX_FILE_BYTES, runKitFetch } from './kitFetch.js';
+import { TESTBOX_KIT_DEADLINE_MS } from '../../../shared/agent-protocol.js';
 import { durationMs, hostPort, readRepoRows, readTestboxConfig, type TestboxConfig } from './config.js';
 import { reflinkProbe, reflinkProbeDir } from './fsprobe.js';
 import { attachDrainer, Drainer, drainerOf } from './drainer.js';
@@ -328,6 +331,15 @@ export function captureRunnerFor(root: string, tmuxBase: string, toolsPath: () =
   });
 }
 
+/** The kit desk (Kit W25): the role from the box's own lines, and the runner with git behind `kitShell` (the cap and the empty
+ *  environment are the runner's own, so the exec's environment is only `PATH` and `LANG`), GitHub's URL, the service's `tar`, and
+ *  every call bounded by the kit deadline. */
+export function kitDeskFor(cfg: TestboxConfig, now: () => number = () => Date.now()): KitDesk {
+  const exec = boundedExec({ PATH: SERVICE_PATH, LANG: 'C' }, TESTBOX_KIT_DEADLINE_MS);
+  const deps = { git: kitShell(exec), remoteUrlOf: githubUrlOf, root: cfg.root, tar: exec, now, maxFileBytes: KIT_FETCH_MAX_FILE_BYTES };
+  return new KitDesk({ role: probeRole(cfg.lines), run: (id, source) => runKitFetch(deps, id, source), root: cfg.root });
+}
+
 /** What the desk reads of a build's file (L3): its own kind through `lstat`, never a link's target, its hard-link count and
  *  its real path; `null` when any of it cannot be read (a dangling link among them). */
 export function buildFileFacts(file: string): BuildFileFacts | null {
@@ -453,6 +465,7 @@ export function serviceFor(cfg: TestboxConfig, release: string, exit: (code: num
     // Spec 2026-11-22 PR 3b: the capture's tools are the current set's when each capture starts, and it starts only while
     // the box admits work (gate G2).
     captures: captureDeskFor(cfg, { ...seams.capture, release: facts.release, toolsPath: () => tools.bin(), admitting: () => tools.admitting() }),
+    kits: kitDeskFor(cfg, seams.box?.now),
     // D-8907: a submission queued while a drain has the queue on disk goes there at once; a cancel for a run on disk
     // removes it there; and a run on disk keeps its id.
     queued: () => drain.queued(), cancelHandedOver: (id) => tools.cancelHandedOver(id), handedOver: (id) => tools.handedOver(id),
@@ -522,10 +535,14 @@ async function main(): Promise<void> {
     ticking = true;
     void timerWork(service).finally(() => { ticking = false; });
   }, cfg.fetchEveryMs);
+  // Kit W25 (decision 8): the kit desk's reaper, once now and every minute, beside the service's timer, never awaited.
+  service.reapKits(Date.now());
+  const kitTimer = setInterval(() => service.reapKits(Date.now()), KIT_REAP_EVERY_MS);
   console.log(`ccrc-testbox on ${cfg.listen.host}:${server.port}`);
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.on(sig, () => {
       clearInterval(timer);
+      clearInterval(kitTimer);
       clearInterval(drainTimer);
       // The two files say this process serves: they go before it does.
       boxFs.remove(path.join(BOX_PATHS.runtimeDir, READY_FILE));

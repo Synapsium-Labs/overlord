@@ -39,8 +39,10 @@ import type {
   ProbeAnswer, ProbeSubmit, RunCancel, RunLog, RunSubmit, RunSummary, StatusAnswer, TestboxFrame, TestboxFrameType, TestboxRepoPackage,
   TestboxRepoRow, TestboxSync, TestboxToolVersions,
 } from '../../../shared/testbox.js';
+import type { KitActedFrame, KitActFrame, KitStateFrame, KitSubmit } from '../../../shared/kitInstall.js';
 import type { MirrorOps } from './mirror.js';
 import type { CaptureDesk } from './captureDesk.js';
+import type { KitDesk } from './kitDesk.js';
 import type { ProbeDesk } from './probeDesk.js';
 import { admit, cancel as queueCancel, enqueue, EMPTY_QUEUE, finish, positions, queueCounts, type QueueState } from './queue.js';
 import { cachedFiles, dropCached, registryCacheDir } from './registry.js';
@@ -95,6 +97,8 @@ export interface ServiceDeps {
   readonly probes?: ProbeDesk;
   /** The build capture desk (spec 2026-11-22); absent, a `capture.submit` is refused. */
   readonly captures?: CaptureDesk;
+  /** The kit desk (Kit W25: fetch, check and pack a package); absent, a `kit.submit` and a `kit.act` are refused. */
+  readonly kits?: KitDesk;
   /** Where the service's notes go (D-8966: a lifecycle script it could not read for a package's install inputs; D-9005:
    *  a retention arm that failed); absent, stderr, as the drain's driver writes its own. */
   readonly log?: (line: string) => void;
@@ -130,7 +134,7 @@ export interface RunSink {
 
 /** A connection, as the dispatch table sees it: a run's frames, or a probe's (D-8290). */
 export interface Conn {
-  send(frame: RunLog | RunSummary | ProbeAnswer | CaptureAnswer): void;
+  send(frame: RunLog | RunSummary | ProbeAnswer | CaptureAnswer | KitStateFrame | KitActedFrame): void;
   /** Close the connection: the box will not take what it sent. */
   refuse(reason: string): void;
 }
@@ -233,6 +237,18 @@ export class TestboxService {
     this.d.captures.submit(f, conn);
   }
 
+  /** A kit submission (Kit W25): the desk's, or refused when this service has none. */
+  kitSubmit(f: KitSubmit, conn: Conn): void {
+    if (this.d.kits === undefined) { conn.refuse('kit.submit is not a frame this service takes'); return; }
+    this.d.kits.submit(f, (s) => conn.send(s));
+  }
+
+  /** A kit release or drop (Kit W25): the desk's, answered with `kit.acted`. */
+  async kitAct(f: KitActFrame, conn: Conn): Promise<void> {
+    if (this.d.kits === undefined) { conn.refuse('kit.act is not a frame this service takes'); return; }
+    conn.send(await this.d.kits.act(f));
+  }
+
   /** A probe submission (D-8290): the desk's, or refused when this service has none. */
   probe(f: ProbeSubmit, conn: Conn): void {
     if (this.d.probes === undefined) { conn.refuse('probe.submit is not a frame this service takes'); return; }
@@ -283,7 +299,10 @@ export class TestboxService {
   }
 
   /** No run, pristine build or capture is in progress (D-8907: what a drain waits for before it answers). */
-  quiet(): boolean { return this.driving.size === 0 && (this.d.captures?.idle() ?? true); }
+  quiet(): boolean { return this.driving.size === 0 && (this.d.captures?.idle() ?? true) && (this.d.kits?.idle() ?? true); }
+
+  /** The kit desk's reaper, run by the entry point every minute (Kit W25, decision 8); absent desk, nothing. */
+  reapKits(now: number): void { this.d.kits?.reap(now); }
 
   /** How many runs and builds are in progress, as the status answer counts them (D-8907: the drain's answer). */
   inProgress(): number { return queueCounts(this.queue).inProgress; }
@@ -659,4 +678,6 @@ export const FRAME_HANDLERS: Readonly<Partial<Record<TestboxFrameType, FrameHand
   'tools.sync': async (svc, f, conn) => (await import('./toolsync.js')).onToolsSync(svc, f, conn),
   'probe.submit': (svc, f, conn) => svc.probe(f as ProbeSubmit, conn),
   'capture.submit': (svc, f, conn) => svc.capture(f as CaptureSubmit, conn),
+  'kit.submit': (svc, f, conn) => svc.kitSubmit(f as KitSubmit, conn),
+  'kit.act': (svc, f, conn) => svc.kitAct(f as KitActFrame, conn),
 };
