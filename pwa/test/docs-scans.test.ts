@@ -169,7 +169,9 @@ describe("clause 1: no Docs file reads a draft's state (M4.T7, base form)", () =
 // assignment outside the parse worker's own files.
 //   Library specifiers (an import or export declaration, a literal dynamic `import()`, an `import('x').T` type, an
 //   `import x = require('x')`) have these homes, exactly: `/host` in `docs/reader/bridge.ts`; `/render` in
-//   `lib/readerRenderJob.ts`; `/assets/…?raw` in `docs/reader/assets.ts`; `/frame` under `docs/reader/`; the bare
+//   `lib/readerRenderJob.ts`; `/assets/…?raw` in `docs/reader/assets.ts`; `/frame` under `docs/reader/` and, for its
+//   one name `mermaidPageModule` only, in `docs/mockup/modules.ts` (wave 130, point 6: a second name, a default, a namespace,
+//   a type-only form, an alias, a re-export, a dynamic import or a second import there is a `library:frame-names` hit); the bare
 //   package, `/enhance`, `/highlight`, `/conformance` and every other subpath nowhere.
 //   In `pwa/src/docs`: no `postMessage` call, no `MessageChannel` identifier, no `onmessage` member, no `onmessageerror`
 //   member, no `addEventListener('messageerror', …)` call (bare or member), no `BroadcastChannel` identifier, no
@@ -247,8 +249,32 @@ const LIBRARY_HOMES: ReadonlyArray<readonly [(sub: string) => boolean, (file: st
   [(sub) => sub === '/assets/mermaid/mermaid.mjs?raw', (file) => file === 'src/docs/mockup/listed/listed-lib-mermaid.ts'],
   [(sub) => sub === '/assets/assets.json?raw', (file) => file === 'src/docs/mockup/libraryAssets.ts'],
   [(sub) => /^\/assets\/.+\?raw$/.test(sub), (file) => file === 'src/docs/reader/assets.ts'],
-  [(sub) => sub === '/frame', (file) => ['src/docs/reader/bridge.ts', 'src/docs/reader/assets.ts', 'src/docs/reader/labPolicy.ts', 'src/docs/reader/appearance.ts'].includes(file)],
+  // The frame entry's homes are the reader's four files and, for the library's Mermaid page module alone, the mockup modules file
+  // (wave 130, point 6; `frameNamesHit` holds it to that one name).
+  [(sub) => sub === '/frame', (file) => ['src/docs/reader/bridge.ts', 'src/docs/reader/assets.ts', 'src/docs/reader/labPolicy.ts', 'src/docs/reader/appearance.ts', MOCKUP_MODULES_HOME].includes(file)],
 ];
+
+/** The one file of the mockup folder that may import the frame entry, and only the library's Mermaid page module from it (wave
+ *  130, point 6), by exact path. */
+const MOCKUP_MODULES_HOME = 'src/docs/mockup/modules.ts';
+/** The one value name that file may import from the frame entry. */
+const MOCKUP_MODULES_FRAME_NAME = 'mermaidPageModule';
+
+/** Whether one use of the frame entry in `MOCKUP_MODULES_HOME` breaks its one-name rule: it is a static value import of exactly
+ *  `{ mermaidPageModule }` (no default, namespace, alias, second name, type-only form, re-export or dynamic import), and it is the
+ *  file's first use of the entry, so a second import of the same name is a hit too. */
+function frameNamesHit(use: ModuleUse, firstUse: boolean): boolean {
+  if (!firstUse) return true;
+  const n = use.node;
+  if (!use.value || use.dynamic || !ts.isImportDeclaration(n)) return true;
+  const clause = n.importClause;
+  if (clause === undefined || clause.name !== undefined || clause.isTypeOnly) return true;
+  const bindings = clause.namedBindings;
+  if (bindings === undefined || !ts.isNamedImports(bindings) || bindings.elements.length !== 1) return true;
+  const el = bindings.elements[0];
+  if (el === undefined) return true;
+  return el.isTypeOnly || el.propertyName !== undefined || el.name.text !== MOCKUP_MODULES_FRAME_NAME;
+}
 
 /** Where the message scan reads: all of `pwa/src`. */
 const inMessageScope = (file: string): boolean => file.startsWith('src/');
@@ -336,12 +362,14 @@ function scanReaderFile(source: string, file: string): { hits: ReaderHit[]; uses
     hits.push({ file, at: `${file}:${line + 1}:${character + 1}`, rule });
   };
 
+  let frameUses = 0;
   for (const use of moduleUses(sf)) {
     if (use.specifier === LIBRARY || use.specifier.startsWith(`${LIBRARY}/`)) {
       uses.push(`${file} ${use.specifier}`);
       const sub = use.specifier.slice(LIBRARY.length);
       const home = LIBRARY_HOMES.find(([isSub]) => isSub(sub));
       if (home === undefined || !home[1](file)) hit(use.node, `library:${sub === '' ? '(bare)' : sub.replace(/^(\/[^/]+).*$/, '$1')}`);
+      else if (sub === '/frame' && file === MOCKUP_MODULES_HOME && frameNamesHit(use, frameUses++ === 0)) hit(use.node, 'library:frame-names');
     } else {
       const target = relativeTarget(file, use.specifier);
       if (target === RENDER_JOB) {
@@ -506,6 +534,49 @@ describe('clause W8a: the reader library has its homes (M8.10 amended, M8.21)', 
       'src/docs/mockup/listed/listed-lib-mermaid.ts @synapsium-labs/pinax-lib/assets/mermaid/mermaid.mjs?raw',
       'src/docs/mockup/libraryAssets.ts @synapsium-labs/pinax-lib/assets/assets.json?raw',
     ]));
+  });
+
+  // Wave 130, point 6: the frame entry's one home outside `docs/reader/` is the mockup modules file, which imports the library's
+  // page module for Mermaid and nothing else from the entry.
+  it("W130 point 6: the frame entry's home in the mockup modules file is real, and the file imports the one name alone", () => {
+    const { hits, uses } = readerScan(PWA);
+    expect(uses).toEqual(expect.arrayContaining(['src/docs/mockup/modules.ts @synapsium-labs/pinax-lib/frame']));
+    expect(names(hits, 'library:')).toEqual([]);
+  });
+
+  it('W130 point 6 planted: the frame entry in any other file of the mockup folder, or of the docs screen, is red', () => {
+    const dir = treeCopy();
+    const rels = ['src/docs/mockup/load.ts', 'src/docs/mockup/modulesSibling.ts', 'src/docs/mockup/exportMockup.ts', 'src/docs/MockupView.tsx'];
+    for (const rel of rels) plant(dir, rel, "\nimport { mermaidPageModule as planted } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n");
+    expect(names(readerScan(dir).hits, 'library:').sort()).toEqual(rels.map((rel) => `${rel} library:/frame`).sort());
+  });
+
+  it("W130 point 6 planted: in the modules file a second name, a namespace, a default, a type import, an alias, a re-export, a dynamic import or a second import from the frame entry is red", () => {
+    const home = 'src/docs/mockup/modules.ts';
+    const homeFile = (dir: string): string => path.join(dir, ...home.split('/'));
+    const dir = treeCopy();
+    const real = readFileSync(homeFile(dir), 'utf8');
+    const forms: ReadonlyArray<readonly [string, string]> = [
+      ['a second name', "import { mermaidPageModule, parseAppearance } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;\n"],
+      ['a second name first', "import { parseAppearance, mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;\n"],
+      ['another name alone', "import { parseAppearance } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;\n"],
+      ['a namespace', "import * as planted from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
+      ['a default and the name', "import planted, { mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
+      ['a type import', "import type { Appearance } from '@synapsium-labs/pinax-lib/frame';\nexport type Planted = Appearance;\n"],
+      ['the name aliased', "import { mermaidPageModule as planted } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
+      ['a re-export', "export { parseAppearance } from '@synapsium-labs/pinax-lib/frame';\n"],
+      ['a star re-export', "export * from '@synapsium-labs/pinax-lib/frame';\n"],
+      ['a dynamic import', "export const planted = () => import('@synapsium-labs/pinax-lib/frame');\n"],
+      ['the one name again', "import { mermaidPageModule as planted } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
+    ];
+    for (const [what, text] of forms) {
+      // The real file already holds the one import, first; each form is added after it, so each is a use that is wrong in itself or a second.
+      writeFileSync(homeFile(dir), `${real}\n${text}`);
+      expect(names(readerScan(dir).hits, 'library:'), what).toEqual([`${home} library:frame-names`]);
+    }
+    // The file as it stands is clean, so the rule is not red for want of its own import.
+    writeFileSync(homeFile(dir), real);
+    expect(names(readerScan(dir).hits, 'library:')).toEqual([]);
   });
 
   it('M8.10: pwa/src/docs holds no port, frame or frame policy of its own', () => {
