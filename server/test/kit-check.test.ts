@@ -531,6 +531,83 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
         unreadable(plugin({ [path]: skillWith('hooks: {Stop: []}') }));
       }
     });
+    // Round 3, 1 and 2: line breaks and the byte-order mark
+    it.each([
+      ['a lone CR before hooks', '---\nname: x\rhooks:\n  Stop:\n    - x: 1\n---\n'],
+      ['a lone CR hiding a key', '---\nname: x\ndescription: a\r? hooks\n---\n'],
+      ['a lone CR ending the opening line', '---\rname: x\rhooks:\r  Stop:\r    - x: 1\r---\r'],
+      ['a lone CR in the body', '---\nname: x\n---\nbody\rmore\n'],
+      ['a NEL', '---\nname: x\u0085hooks:\n---\n'],
+      ['a line separator', '---\nname: x\u2028hooks:\n---\n'],
+      ['a paragraph separator', '---\nname: x\u2029hooks:\n---\n'],
+    ])('manifest-unreadable: a text with %s', (_n, text) => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': text }));
+      unreadable(plugin({ 'agents/helper.md': text }));
+      unreadable(plugin({ 'commands/run.md': text }));
+    });
+    it('still reads CRLF text, and a CR inside a CRLF pair', () => {
+      const text = '---\r\nname: x\r\nhooks:\r\n  Stop:\r\n    - x: 1\r\n---\r\nbody\r\n';
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': text })).hookEvents).toEqual(['Stop']);
+    });
+    it('reads a text that starts with a byte-order mark as if the mark were absent', () => {
+      const fm = skillWith('hooks:\n  Stop:\n    - x: 1');
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': `\uFEFF${fm}`, 'agents/helper.md': `\uFEFF${fm}` })).hookEvents).toEqual(['Stop']);
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': '\uFEFF---\nname: x\nhooks:\n  Stop:\n' }));
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': '\uFEFF---\n  name: x\n---\n' }));
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': '\uFEFF# no frontmatter' })).hookEvents).toEqual([]);
+    });
+
+    // Round 3, 3: the hooks block's child lines, and anchors, aliases, tags and flow openers at any indent
+    it.each([
+      ['an anchor as a child key', 'hooks:\n  Stop: []\n  &a Notification: []'],
+      ['an alias as a child key', 'hooks:\n  Stop: []\n  *a : []'],
+      ['a flow mapping as a child', 'hooks:\n  Stop: []\n  {Notification: []}'],
+      ['a flow sequence as a child', 'hooks:\n  Stop: []\n  [Notification]'],
+      ['an escaped quoted child key', 'hooks:\n  Stop: []\n  "Notif\\u0069cation": []'],
+      ['a doubled-quote child key', "hooks:\n  Stop: []\n  'No''tify': []"],
+      ['a list item at the child indent', 'hooks:\n  Stop: []\n  - Notification'],
+      ['a child key with a space', 'hooks:\n  Stop: []\n  Not ification: []'],
+      ['an empty quoted child key', "hooks:\n  Stop: []\n  '': []"],
+      ['a child indented less than the first', 'hooks:\n    Stop: []\n  Notification: []'],
+      ['an anchor deep in the block', 'hooks:\n  Stop:\n    &a x'],
+      ['an alias deep in the block', 'hooks:\n  Stop:\n    *a'],
+      ['a tag deep in a value', 'meta:\n  note: x\n    !!str y'],
+      ['a flow opener indented under another key', 'meta:\n  [a, b]'],
+      ['a flow mapping indented under another key', 'meta:\n  {a: 1}'],
+      ['an inline anchor on the hooks line', 'hooks: &a\n  Stop: []'],
+      ['an inline tag on the hooks line', 'hooks: !!map\n  Stop: []'],
+      ['an inline flow value on the hooks line', 'hooks: {}'],
+      ['an inline block scalar on the hooks line', 'hooks: |\n  Stop: []'],
+      ['an inline scalar on the hooks line', 'hooks: none\n  Stop: []'],
+    ])('manifest-unreadable: frontmatter with %s', (_n, fm) => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) }));
+      unreadable(plugin({ 'agents/helper.md': skillWith(fm) }));
+    });
+    it('reads quoted child keys and a comment after hooks:', () => {
+      const fm = 'hooks: # the hooks\n  "Stop": []\n  \'Notification\' : []\n  # a comment\n\n  SubagentStop:\n    - matcher: x\n      hooks:\n        - type: command';
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) })).hookEvents).toEqual(['Notification', 'Stop', 'SubagentStop']);
+    });
+
+    // Round 3, 5: a block sequence under an empty-valued key
+    it('reads clean a column-0 block sequence under a key with an empty value', () => {
+      const fm = 'allowed-tools:\n- Bash\n- Read\n# between\n\n- Write\n  more: x\ntools: # none yet\n- Grep\nname2: x';
+      const t = plugin({ 'skills/skill-a/SKILL.md': skillWith(fm), 'agents/helper.md': skillWith(fm) });
+      expect(parts(t).hookEvents).toEqual([]);
+    });
+    it.each([
+      ['a list item as the first line', '- Bash'],
+      ['a list item under hooks:', 'hooks:\n- Stop'],
+      ['a list item under hooks: with a comment', 'hooks: # c\n- Stop'],
+      ['a list item after the hooks children', 'hooks:\n  Stop: []\n- Notification'],
+      ['a list item under a quoted hooks key', '"hooks":\n- Stop'],
+      ['a list item under a key with a value', 'tools: Bash\n- Read'],
+      ['a list item after another key took the list', 'a:\n- x\nb: 1\n- y'],
+      ['a list item with no space after the dash', 'a:\n-x'],
+    ])('manifest-unreadable: %s', (_n, fm) => {
+      const text = fm.startsWith('- ') ? `---\n${fm}\nname: x\n---\n` : skillWith(fm);
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': text }));
+      unreadable(plugin({ 'commands/run.md': text }));
+    });
     it('reads a SKILL.md nested inside a wrapped skill folder', () => {
       const t = tree({ 'skills/skill-a/SKILL.md': '# s', 'skills/skill-a/sub/SKILL.md': skillWith('hooks:\n  Stop:\n    - x: 1') });
       expect(parts(t, { ...REPO, path: 'skills/skill-a' }).hookEvents).toEqual(['Stop']);
@@ -539,6 +616,71 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(plugin({ 'skills/skill-a/SKILL.md': { link: '../../README.md', text: '# s' } }));
       unreadable(plugin({ 'agents/helper.md': { link: '../README.md', text: '# s' } }));
       unreadable(tree({ '.claude-plugin/plugin.json': { link: 'real.json', text: manifest() }, 'real.json': manifest() }));
+    });
+  });
+
+  // Round 3, 4: a manifest that sends skills, agents or commands to other paths
+  describe('skills, agents and commands a manifest names by path', () => {
+    const hooked = (ev: string): string => `---\nname: x\nhooks:\n  ${ev}:\n    - x: 1\n---\n`;
+    it('adds the directories and files it names to the default ones, in the parts lists', () => {
+      const t = plugin({
+        'skills/own/SKILL.md': '# own', 'extra/s1/SKILL.md': '# s1', 'extra/s2/SKILL.md': '# s2', 'one/SKILL.md': '# one',
+        'agents/own.md': 'a', 'team/lead.md': 'l', 'team/deep/x.md': 'x', 'solo.md': 's',
+        'commands/own.md': 'c', 'cmds/go.md': 'g',
+      }, manifest({ skills: ['./extra', 'one'], agents: ['./team', './solo.md'], commands: './cmds' }));
+      expect(parts(t)).toMatchObject({ skills: ['one', 'own', 's1', 's2'], agents: ['lead', 'own', 'solo'], commands: ['go', 'own'] });
+    });
+    it('names a skill from a path that is a SKILL.md file, a directory that holds one, or the package root file', () => {
+      expect(parts(plugin({ 'a/b/SKILL.md': '# b' }, manifest({ skills: './a/b/SKILL.md' }))).skills).toEqual(['b']);
+      expect(parts(plugin({ 'SKILL.md': '# r' }, manifest({ skills: './SKILL.md' }))).skills).toEqual(['pkg-a']);
+      expect(parts(plugin({ 'a/b/SKILL.md': '# b' }, manifest({ skills: 'a/b' }))).skills).toEqual(['b']);
+    });
+    it('reads frontmatter hooks in every file at those paths, at any depth', () => {
+      const t = plugin({
+        'extra/s1/deep/SKILL.md': hooked('Stop'), 'team/sub/lead.md': hooked('SubagentStop'), 'cmds/x/go.md': hooked('Notification'), 'solo.md': hooked('SessionEnd'),
+      }, manifest({ skills: './extra', agents: ['./team', 'solo.md'], commands: './cmds' }));
+      expect(parts(t).hookEvents).toEqual(['Notification', 'SessionEnd', 'Stop', 'SubagentStop']);
+    });
+    it('manifest-unreadable: a carrier at those paths with no text, or an unread form', () => {
+      for (const [key, path] of [['skills', 'extra/s1/SKILL.md'], ['agents', 'team/lead.md'], ['commands', 'cmds/go.md']] as const) {
+        const m = manifest({ [key]: `./${path.slice(0, path.indexOf('/'))}` });
+        unreadable(plugin({ [path]: { bytes: 5 } }, m));
+        unreadable(plugin({ [path]: '---\nname: x\nhooks: {Stop: []}\n---\n' }, m));
+      }
+    });
+    it('reads the same keys on a marketplace entry that stands for a plugin', () => {
+      const t = marketTree([{ name: 'pkg-a', source: './p', agents: './team' }], { 'p/team/lead.md': hooked('SubagentStop') });
+      expect(parts(t, MARKET)).toMatchObject({ agents: ['lead'], hookEvents: ['SubagentStop'] });
+    });
+    it.each([
+      ['an object for skills', manifest({ skills: { a: 'b' } }), {}],
+      ['a number for agents', manifest({ agents: 5 }), {}],
+      ['null for commands', manifest({ commands: null }), {}],
+      ['a list holding a non-path', manifest({ skills: ['./x', 5] }), { 'x/SKILL.md': '#' }],
+      ['a boolean for skills', manifest({ skills: true }), {}],
+      ['a path that climbs out', manifest({ agents: '../x.md' }), { 'x.md': 'x' }],
+      ['an absolute path', manifest({ agents: '/x.md' }), {}],
+      ['a path the package does not hold', manifest({ commands: './missing' }), {}],
+      ['a path that is the package itself', manifest({ commands: './' }), {}],
+      ['a path that is a link', manifest({ agents: './l.md' }), { 'l.md': { link: 'x.md', text: 'x' }, 'x.md': 'x' }],
+    ])('manifest-unreadable: %s', (_n, m, extra) => {
+      unreadable(plugin(extra as Record<string, F>, m));
+    });
+    it('names the manifest keys it does not read in the detail, and refuses none of them', () => {
+      const t = plugin({ 'README.md': 'r' }, manifest({ lspServers: {}, outputStyles: './s', description: 'd', version: '1', author: { name: 'a' }, keywords: [] }));
+      const r = accepted(checkKitTree(REPO, COMMIT, t));
+      expect(r.detail).toBe('keys not read: lspServers, outputStyles (pkg-a@owner-a-repo-a).');
+      expect(accepted(checkKitTree(REPO, COMMIT, plugin({}, manifest({ homepage: 'h', repository: 'r', license: 'MIT', hooks: {}, mcpServers: {} })))).detail).toBeNull();
+    });
+    it('joins the unread keys with a template note, and flags an entry that stands for a plugin but not the marketplace\'s own keys', () => {
+      const both = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/x.json': { bytes: 70000 } }, manifest({ themes: [] }))));
+      expect(both.detail).toMatch(/templates of .* are not shown.*keys not read: themes/);
+      const own = marketTree([{ name: 'pkg-a', source: './p', strict: false, category: 'c', tags: [], description: 'd' }], { 'p/x': 'x' });
+      expect(accepted(checkKitTree(MARKET, COMMIT, own)).detail).toBeNull();
+      const odd = marketTree([{ name: 'pkg-a', source: './p', lspServers: {} }], { 'p/x': 'x' });
+      expect(accepted(checkKitTree(MARKET, COMMIT, odd)).detail).toMatch(/keys not read: lspServers/);
+      const withManifest = marketTree([{ name: 'pkg-a', source: './p', category: 'c', lspServers: {} }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a' }) });
+      expect(accepted(checkKitTree(MARKET, COMMIT, withManifest)).detail).toBeNull();
     });
   });
 
@@ -611,6 +753,33 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     it('has no detail when every template is shown', () => {
       expect(accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/ok.json': '{}' }))).detail).toBeNull();
     });
+  });
+});
+
+describe('checkKitTree: the root each package was decided at', () => {
+  const roots = (r: ReturnType<typeof checkKitTree>): [string, string][] => [...accepted(r).roots.entries()];
+  it('is the repository root for a plugin at the root', () => {
+    expect(roots(checkKitTree(REPO, COMMIT, tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }) })))).toEqual([['pkg-a@owner-a-repo-a', '']]);
+  });
+  it('is the subtree path for a repo source with a path', () => {
+    const t = tree({ 'pkgs/pkg-b/.claude-plugin/plugin.json': json({ name: 'pkg-b' }), 'pkgs/pkg-b/x': 'x' });
+    expect(roots(checkKitTree({ ...REPO, path: 'pkgs/pkg-b' }, COMMIT, t))).toEqual([['pkg-b@owner-a-repo-a', 'pkgs/pkg-b']]);
+  });
+  it('is the directory a marketplace entry names, normalized, and the root for ./', () => {
+    const t = marketTree(
+      [{ name: 'pkg-a', source: './plugins/pkg-a' }, { name: 'pkg-b', source: './plugins/./pkg-b/' }, { name: 'pkg-c', source: './' }],
+      { 'plugins/pkg-a/x': 'x', 'plugins/pkg-b/x': 'x' },
+    );
+    expect(roots(checkKitTree(MARKET, COMMIT, t))).toEqual([
+      ['pkg-a@market-a', 'plugins/pkg-a'], ['pkg-b@market-a', 'plugins/pkg-b'], ['pkg-c@market-a', ''],
+    ]);
+    const one = checkKitTree({ kind: 'marketplace-plugin', repo: 'owner-a/market-a', plugin: 'pkg-a', ref: null }, COMMIT, t);
+    expect(roots(one)).toEqual([['pkg-a@market-a', 'plugins/pkg-a']]);
+  });
+  it('is the skill folder for a wrapped skill, and the root for a root SKILL.md', () => {
+    const t = tree({ 'skills/skill-a/SKILL.md': '# s', 'skills/skill-a/x': 'x' });
+    expect(roots(checkKitTree({ ...REPO, path: 'skills/skill-a' }, COMMIT, t))).toEqual([['skill-a@owner-a-repo-a', 'skills/skill-a']]);
+    expect(roots(checkKitTree({ ...REPO, repo: 'owner-a/skill-z' }, COMMIT, tree({ 'SKILL.md': '# z' })))).toEqual([['skill-z@owner-a-skill-z', '']]);
   });
 });
 

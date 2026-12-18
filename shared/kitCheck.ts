@@ -28,8 +28,10 @@ export interface KitTreeEntry { path: string; kind: 'file' | 'link' | 'dir' | 'o
  *  `manifest-unreadable`: a hook is never left unshown. A template with no text is left out and named in the result's detail. */
 export interface KitTree { entries: KitTreeEntry[]; texts: ReadonlyMap<string, string> }
 
+/** `roots` maps each package's name to the repository-relative directory the check decided it lives in (`''` for the repository
+ *  root; for a wrapped skill, the skill folder), so the runner packs from the check's own decision and re-derives nothing. */
 export type KitCheckResult =
-  | { ok: true; packages: KitCheckedPackage[]; sourceName: string; detail: string | null }
+  | { ok: true; packages: KitCheckedPackage[]; roots: ReadonlyMap<string, string>; sourceName: string; detail: string | null }
   | { ok: false; refusal: KitFetchRefusal; detail: string };
 
 class Refuse extends Error {
@@ -113,7 +115,7 @@ function inlineHookNames(v: Record<string, unknown>): string[] {
 }
 
 /** A path a manifest names, relative to the package root: `./` allowed, `.` and empty segments dropped, never climbing out. */
-function resolveRel(p: string, kind: PartKind): string {
+function resolveRel(p: string, kind: string): string {
   if (p.startsWith('/')) throw unreadable(`the manifest's ${kind} names "${p}", an absolute path`);
   const stack: string[] = [];
   for (const seg of p.split('/')) {
@@ -154,8 +156,12 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     if (!isCarrier(rel)) continue;
     const path = fullPath(s, rel);
     if (e.kind === 'link') throw unreadable(`${path} is a link`);
-    const text = tree.texts.get(path);
-    if (text === undefined) throw unreadable(`${path} could not be read`);
+    const raw = tree.texts.get(path);
+    if (raw === undefined) throw unreadable(`${path} could not be read`);
+    // A byte-order mark is no part of the text; a line break this check does not split on (a lone CR, NEL, LS, PS) is one to some
+    // YAML loaders, so a text holding one could hide a key from the lines read here.
+    const text = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+    if (/\r(?!\n)|[\u0085\u2028\u2029]/.test(text)) throw unreadable(`${path} holds a line break this check does not read`);
     const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
     if (lines[0]?.trimEnd() !== '---') continue;
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
@@ -174,9 +180,13 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
         const ind = l.length - t.length;
         if (ind === 0) break;
         indent ??= ind;
+        if (ind < indent) throw unreadable(`the hooks of ${path} are indented in a form this check does not read`);
         if (ind !== indent) continue;
-        const m = /^["']?([A-Za-z][A-Za-z0-9_-]*)["']?[ \t]*:/.exec(t);
-        if (m) names.push(m[1]!);
+        // A line at the child indent must be an event key this check reads.
+        const m = KEY_CAPTURE.exec(t);
+        const name = m === null ? null : (m[1] ?? m[2] ?? m[3]!);
+        if (name === null || name === '' || CONTROL_CHARS.test(name)) throw unreadable(`the hooks of ${path} hold "${t.slice(0, 40)}", which is not an event key this check reads`);
+        names.push(name);
       }
       if (names.length === 0) throw unreadable(`the hooks of ${path} name no event this check can read`);
       out.push(...names);
@@ -191,23 +201,36 @@ const HOOKS_KEY = /^(?:hooks|"hooks"|'hooks')[ \t]*:/;
 /** A top-level key this check reads: plain (`[A-Za-z0-9_.-]+`) or single- or double-quoted with no backslash and no doubled quote
  *  inside, then optional spaces and the colon. */
 const TOP_KEY = /^(?:[A-Za-z0-9_.-]+|'[^'\\]*'|"[^"\\]*")[ \t]*:/;
+/** The same key forms, capturing the plain, single-quoted and double-quoted name. */
+const KEY_CAPTURE = /^(?:([A-Za-z0-9_.-]+)|'([^'\\]*)'|"([^"\\]*)")[ \t]*:/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /** Fail closed on YAML this check does not parse (`shared/` imports no YAML reader), so a hook never hides from the confirm
  *  screen behind another spelling of its key. A positive whitelist: every column-0 line that is not blank or a comment must be a
- *  key `TOP_KEY` reads (so no escaped or doubled-quote key, anchor, alias, tag, flow collection, list item or explicit key), the
- *  first content line must not be indented (a uniformly indented mapping would hide `hooks:`), and no line, indented or not,
- *  starts with `?`, `<<` or `!`. A line that merely mentions the word hooks in its value is clean. */
+ *  key `TOP_KEY` reads, or a `- ` block-sequence item of the top-level key just above it when that key has an empty value (never
+ *  under `hooks:`); the first content line must not be indented (a uniformly indented mapping would hide `hooks:`); and no line,
+ *  at any indent, starts with `?`, `<<`, an anchor `&`, an alias `*`, a tag `!` or a flow opener `{` or `[`. A line that merely
+ *  mentions the word hooks in its value is clean. */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
   const refuse = (line: string): Refuse => unreadable(`the frontmatter of ${path} holds "${line.trim().slice(0, 40)}", a form this check does not read`);
   let first = true;
+  let listOwner = false; // the last top-level key has an empty value, so a column-0 `- ` item is its own
   for (const l of fm) {
     const t = l.trimStart();
     if (t === '' || t.startsWith('#')) continue;
     const col0 = t.length === l.length;
     if (first && !col0) throw refuse(l);
     first = false;
-    if (t.startsWith('?') || t.startsWith('<<') || t.startsWith('!')) throw refuse(l);
-    if (col0 && !TOP_KEY.test(l)) throw refuse(l);
+    if (t.startsWith('?') || t.startsWith('<<') || /^[&*!{[]/.test(t)) throw refuse(l);
+    if (!col0) continue;
+    if (/^-(?:[ \t]|$)/.test(l)) {
+      if (!listOwner) throw refuse(l);
+      continue;
+    }
+    const key = TOP_KEY.exec(l);
+    if (key === null) throw refuse(l);
+    listOwner = !HOOKS_KEY.test(l) && l.slice(key[0].length).replace(/#.*$/, '').trim() === '';
   }
 }
 
@@ -265,7 +288,50 @@ function totals(s: Scope): { bytes: number; files: number } {
   return { bytes, files };
 }
 
-interface Built { pkg: KitCheckedPackage; truncated: boolean }
+interface Built { pkg: KitCheckedPackage; root: string; truncated: boolean; unread: string[] }
+
+/** The manifest keys this check reads or ignores by design; any other key is named in the result's detail, never refused. */
+const MANIFEST_KEYS: readonly string[] = [
+  'name', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'skills', 'agents', 'commands', 'hooks', 'mcpServers',
+];
+/** What a marketplace entry that stands for a plugin carries beside the manifest keys. */
+const ENTRY_KEYS: readonly string[] = ['source', 'strict', 'category', 'tags'];
+
+/** The places a manifest's `skills`, `agents` or `commands` name, as paths in the package, beside the default directories: a path
+ *  string or a list of them, each a file or directory the package holds. Any other form is refused. */
+function customPaths(s: Scope, declarers: readonly Record<string, unknown>[], key: 'skills' | 'agents' | 'commands'): string[] {
+  const out: string[] = [];
+  for (const d of declarers) {
+    const v = d[key];
+    if (v === undefined) continue;
+    const paths = typeof v === 'string' ? [v] : Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null;
+    if (paths === null) throw unreadable(`the manifest's ${key} is in a form this check does not read`);
+    for (const p of paths) {
+      const rel = resolveRel(p, key);
+      const e = s.files.get(rel);
+      if (e?.kind === 'link') throw unreadable(`the manifest's ${key} names ${p}, which is a link`);
+      if (e === undefined && ![...s.files.keys()].some((k) => k.startsWith(`${rel}/`))) throw unreadable(`the manifest's ${key} names ${p}, which the package does not hold`);
+      out.push(rel);
+    }
+  }
+  return sortedUnique(out);
+}
+
+/** The skill names at a custom path: the path itself when it holds a `SKILL.md` (or is one), and each direct child directory that does. */
+function skillNamesAt(s: Scope, rel: string, plugin: string): string[] {
+  const last = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
+  const out = childNames(s, rel, '', 'SKILL.md');
+  if (isFileIn(s, `${rel}/SKILL.md`)) out.push(last(rel));
+  if (last(rel) === 'SKILL.md' && isFileIn(s, rel)) out.push(rel === 'SKILL.md' ? plugin : last(rel.slice(0, -'/SKILL.md'.length)));
+  return out;
+}
+
+/** The agent or command names at a custom path: the file itself, or each direct `.md` child of the directory. */
+function mdNamesAt(s: Scope, rel: string): string[] {
+  const out = childNames(s, rel, '.md', null);
+  if (rel.endsWith('.md') && isFileIn(s, rel)) out.push(rel.slice(rel.lastIndexOf('/') + 1, -'.md'.length));
+  return out;
+}
 
 function holdableName(plugin: string, sourceName: string, version: string): string {
   const name = `${plugin}@${sourceName}`;
@@ -275,13 +341,22 @@ function holdableName(plugin: string, sourceName: string, version: string): stri
 }
 
 /** A plugin: the parts its tree and its manifest (the plugin manifest, or the marketplace entry that stands for one) name. */
-function buildPlugin(tree: KitTree, s: Scope, plugin: string, sourceName: string, version: string, declarers: readonly Record<string, unknown>[]): Built {
+function buildPlugin(
+  tree: KitTree, s: Scope, plugin: string, sourceName: string, version: string, declarers: readonly Record<string, unknown>[],
+  extraKeys: readonly string[] = [],
+): Built {
   const name = holdableName(plugin, sourceName, version);
   checkLinks(s);
+  // Where the manifest sends skills, agents and commands, besides `skills/`, `agents/` and `commands/`.
+  const custom = { skills: customPaths(s, declarers, 'skills'), agents: customPaths(s, declarers, 'agents'), commands: customPaths(s, declarers, 'commands') };
+  const under = (roots: readonly string[], rel: string): boolean => roots.some((r) => rel === r || rel.startsWith(`${r}/`));
   const hookEvents = sortedUnique([
     ...declaredNames(tree, s, 'hooks', 'hooks/hooks.json', declarers),
-    ...frontmatterEvents(tree, s, (rel) => /^skills\/(?:[^/]+\/)*SKILL\.md$/.test(rel) || /^(?:agents|commands)\/(?:[^/]+\/)*[^/]+\.md$/.test(rel)),
+    ...frontmatterEvents(tree, s, (rel) =>
+      /^skills\/(?:[^/]+\/)*SKILL\.md$/.test(rel) || /^(?:agents|commands)\/(?:[^/]+\/)*[^/]+\.md$/.test(rel)
+      || (under(custom.skills, rel) && /(?:^|\/)SKILL\.md$/.test(rel)) || (under([...custom.agents, ...custom.commands], rel) && rel.endsWith('.md'))),
   ]);
+  const unread = Object.keys(declarers[0] ?? {}).filter((k) => !MANIFEST_KEYS.includes(k) && !extraKeys.includes(k)).sort(byString);
   const mcpServers = declaredNames(tree, s, 'mcpServers', '.mcp.json', declarers);
   const templates: { path: string; text: string }[] = [];
   let truncated = false;
@@ -301,12 +376,14 @@ function buildPlugin(tree: KitTree, s: Scope, plugin: string, sourceName: string
   const { bytes, files } = totals(s);
   return {
     truncated,
+    unread,
+    root: s.root,
     pkg: {
       name, plugin, version, bytes, files, wrapped: false,
       parts: {
-        skills: childNames(s, 'skills', '', 'SKILL.md'),
-        agents: childNames(s, 'agents', '.md', null),
-        commands: childNames(s, 'commands', '.md', null),
+        skills: sortedUnique([...childNames(s, 'skills', '', 'SKILL.md'), ...custom.skills.flatMap((r) => skillNamesAt(s, r, plugin))]),
+        agents: sortedUnique([...childNames(s, 'agents', '.md', null), ...custom.agents.flatMap((r) => mdNamesAt(s, r))]),
+        commands: sortedUnique([...childNames(s, 'commands', '.md', null), ...custom.commands.flatMap((r) => mdNamesAt(s, r))]),
         hookEvents,
         mcpServers,
         scripts: scriptsOf(s),
@@ -324,6 +401,8 @@ function buildWrapped(tree: KitTree, s: Scope, skill: string, sourceName: string
   const { bytes, files } = totals(s);
   return {
     truncated: false,
+    unread: [],
+    root: s.root,
     pkg: {
       name, plugin: skill, version, bytes, files, wrapped: true,
       parts: {
@@ -369,7 +448,10 @@ function packageAt(tree: KitTree, root: string, plugin: string, sourceName: stri
   if (s === null) throw new Refuse('not-found', `the plugin "${plugin}" has no files at ${root}`);
   const manifest = readManifest(tree, s, '.claude-plugin/plugin.json');
   if (manifest !== undefined && !isObj(manifest)) throw unreadable(`${fullPath(s, '.claude-plugin/plugin.json')} is not a JSON object`);
-  return buildPlugin(tree, s, plugin, sourceName, version, manifest === undefined ? [entry.raw] : [manifest, entry.raw]);
+  // The manifest is the plugin.json when there is one; an entry with none stands for it, with the marketplace's own keys beside.
+  return manifest === undefined
+    ? buildPlugin(tree, s, plugin, sourceName, version, [entry.raw], ENTRY_KEYS)
+    : buildPlugin(tree, s, plugin, sourceName, version, [manifest, entry.raw]);
 }
 
 function decide(source: KitInstallSource, commit: string, tree: KitTree): { built: Built[]; sourceName: string } {
@@ -424,12 +506,10 @@ export function checkKitTree(source: KitInstallSource, commit: string, tree: Kit
   try {
     const { built, sourceName } = decide(source, commit, tree);
     const cut = built.filter((b) => b.truncated).map((b) => b.pkg.name);
-    return {
-      ok: true,
-      packages: built.map((b) => b.pkg),
-      sourceName,
-      detail: cut.length === 0 ? null : `Some templates of ${cut.join(', ')} are not shown: past ${KIT_TEMPLATE_MAX} files or ${KIT_TEMPLATE_MAX_BYTES} bytes each, with a path outside flows/<name>.json, or with no text carried.`,
-    };
+    const notes: string[] = [];
+    if (cut.length > 0) notes.push(`Some templates of ${cut.join(', ')} are not shown: past ${KIT_TEMPLATE_MAX} files or ${KIT_TEMPLATE_MAX_BYTES} bytes each, with a path outside flows/<name>.json, or with no text carried.`);
+    for (const b of built) if (b.unread.length > 0) notes.push(`keys not read: ${b.unread.join(', ')} (${b.pkg.name}).`);
+    return { ok: true, packages: built.map((b) => b.pkg), roots: new Map(built.map((b) => [b.pkg.name, b.root] as const)), sourceName, detail: notes.length === 0 ? null : notes.join(' ') };
   } catch (e) {
     if (e instanceof Refuse) return { ok: false, refusal: e.refusal, detail: e.detail };
     throw e;
