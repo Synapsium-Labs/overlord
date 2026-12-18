@@ -42,8 +42,9 @@ interface RigOpts {
   caps?: readonly string[] | null;
   /** What the fake op answers; it moves the fixture's state first unless `effect` is false. */
   answer?: (sub: string, fields: AccountOpFields) => AccountOpResult;
-  /** Whether a good answer actually moves the marker or the roster (false: the box said ok and nothing changed). */
-  effect?: boolean;
+  /** Whether a good answer actually moves the marker or the roster (false: the box said ok and nothing changed; `unset`: a
+   *  `set` leaves the roster fact with no value at all). */
+  effect?: boolean | 'unset';
   unlistable?: boolean;
   /** Every listing from the n-th (1-based) on fails. */
   unlistableFrom?: number;
@@ -74,7 +75,7 @@ const rig = (o: RigOpts = {}) => {
           if (sub === 'enable') disabled.delete(id);
           if (sub === 'disable') disabled.add(id);
           if (sub === 'set' && (fields['fableBilling'] === 'included' || fields['fableBilling'] === 'credits')) {
-            billings.set(id, fields['fableBilling']);
+            billings.set(id, o.effect === 'unset' ? null : fields['fableBilling']);
             sync();
           }
         }
@@ -354,6 +355,13 @@ describe('the costliest-class writer', () => {
   it('an unset roster fact is not re-measured as `credits` when the op changed nothing', async () => {
     const t = rig({ effect: false, roster: { 'lane-a': 'included' } });
     expect(await writerOf(t.writers, COSTLIEST).write(change(COSTLIEST, true, false), ACTOR)).toMatchObject({ kind: 'unmeasured' });
+  });
+
+  it('review 6268\'s F2: an op that exits 0 and leaves the fact unset is unmeasured for false, never applied as `credits`', async () => {
+    const t = rig({ effect: 'unset', roster: { 'lane-a': 'included' } });
+    expect(await writerOf(t.writers, COSTLIEST).write(change(COSTLIEST, true, false), ACTOR)).toMatchObject({ kind: 'unmeasured' });
+    expect(t.calls.map((c) => c.fields)).toEqual([{ fableBilling: 'credits' }]);
+    expect(t.billings.get('lane-a')).toBeNull();
   });
 
   it('the roster\'s fact is not the change\'s from: moved, and no op runs', async () => {
