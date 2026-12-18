@@ -19,7 +19,7 @@ import { ITEM_TEXT_MAX, ITEM_TITLE_MAX, endRunAction, itemRunName, outsideDocLin
 import type { CoordStore, RunRow } from './store.js';
 import { coordinatorOfRun, workerOfRun } from './bindingReads.js';
 import { endRequestAskMail } from './ledgersMail.js';
-import { insertSystemMailTx } from './rundefsTx.js';
+import { sendRunNoticeTx, warnUnboundNotice } from './rundefsTx.js';
 import type { ItemReachOf } from './pushOutboxStore.js';
 
 /** A repeat from the same asker is refused for this long after a decline or a withdraw, unless the stuck reason changed (A24). */
@@ -139,11 +139,16 @@ export function endRequestRun(deps: EndRequestDeps, runId: number, askerId: stri
     // `soon` with no label: nothing pushes, at raise or later (A20).
     neededBy: 'soon' as const, soonLabel: null, secretSlot: null, action, heldUntil: decision.heldUntil,
   };
+  // The ask is `send-unbound` (run notice provenance): a changed recipient or a run with no witness still mails, and the log says so.
+  let sent = null as { queued: boolean } | null;
   const id = deps.coord.raiseItemWithMail(input, now, actor, (itemId) => {
     if (mailTo === null) return null;
     const mail = endRequestAskMail({ itemId, runId, runName: endRequestRunName(run), askerId, why, graceSeconds: askGraceSeconds() });
-    return insertSystemMailTx(deps.coord, null, { fromId: 'operator', toId: mailTo, runId: null, kind: 'status', subject: mail.subject, body: mail.body });
+    sent = sendRunNoticeTx(deps.coord, { notice: 'end-request-ask', runId, want: { recipient: { column: 'claimedBy', id: mailTo } },
+      mode: 'send-unbound', handle: deps.coord }, null, { fromId: 'operator', toId: mailTo, runId: null, kind: 'status', subject: mail.subject, body: mail.body });
+    return sent;
   }, deps.itemReach?.(input));
+  if (sent !== null) warnUnboundNotice('end-request-ask', runId, sent);
   return { ok: true, id, line: decision.line, heldUntil: decision.heldUntil };
 }
 
