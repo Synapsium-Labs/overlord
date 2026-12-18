@@ -53,7 +53,7 @@ export type UnattendedLaneCoord = Pick<WatcherCoordPort,
   | 'firstMoveSince' | 'noteFirstMove' | 'noteResumptionUnmeasured' | 'noteStartScope' | 'noteTurnEnd' | 'openResumptionsOf'
   | 'resumptionsToFill' | 'startScopeOf' | 'stepHistoryBeganAt' | 'stepWordsAt' | 'turnScopeFallbackOf'
   // The measure's own record of what it did not observe and what it need not judge twice (final review I1, I2).
-  | 'gapOverlaps' | 'noteGap' | 'noteSettled' | 'turnEndRecordedAt'
+  | 'gapWordOver' | 'noteGap' | 'noteSettled' | 'turnEndRecordedAt'
   // The Live digest's own (`unattendedStore.ts#UnattendedMailCoord`): the handle `mailUnattendedDigest` opens its one transaction on,
   // and the mail writer's four. The lane names none of them itself; it hands the store over.
   | 'db' | 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;
@@ -79,6 +79,9 @@ export interface UnattendedPassArgs {
   readonly paused: boolean; readonly arming: StallArming; readonly now: number; readonly gapMs: number;
   readonly verdicts: WorkMapInput['verdicts']; readonly cap: UnattendedCap;
 }
+/** A judged programme's row as the pass read it before its judgement: its previous `lastJudgedAt` and the newest time the stall
+ *  watch was seen disabled (review 6326 F1), the two facts its gap row is decided on (`gapRowOf`). */
+type PreviousJudgement = { readonly last: number | null; readonly watchDisabledAt: number | null };
 
 // The words, each taken from the list that holds it (the decider's idiom), so this file quotes no kebab word of its own.
 const [, CAP_FULL] = STEP_SUSPENSIONS;
@@ -316,14 +319,15 @@ const named = <T>(read: string, call: () => T): T => {
  *  `due` (r1 and r2) or handles at once (r3). A programme-level call that throws throws by its own name (`ProgrammeReadFailed`). */
 function judgeProgramme(
   deps: UnattendedLaneDeps, store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, reads: PassReads, program: string,
-  due: DueRung[], warn: (line: string) => void, judgedFacts: Map<string, TicketFacts>, previous: Map<string, number | null>,
+  due: DueRung[], warn: (line: string) => void, judgedFacts: Map<string, TicketFacts>, previous: Map<string, PreviousJudgement>,
 ): void {
   const { now } = args;
   const row = named('programmeLifecycleRow', () => store.programmeLifecycleRow(program));
   const state: ProgramState = row === null || !isProgramState(row.state) ? 'unknown' : row.state;
   const coordinator = row === null || row.placeholder !== null ? null : row.coordinator;
   const open = named('openUnattendedOf', () => store.openUnattendedOf(program));
-  const last = named('unattendedProgrammeOf', () => store.unattendedProgrammeOf(program))?.lastJudgedAt ?? null;
+  const programmeRow = named('unattendedProgrammeOf', () => store.unattendedProgrammeOf(program));
+  const last = programmeRow?.lastJudgedAt ?? null;
   const gapPass = isGapPass(last, now, args.gapMs);
   const { facts, operator, failure } = factsOf(deps, store, judged, args, reads, program, coordinator, state, open.length > 0, warn);
   judgedFacts.set(program, facts);   // the resumption half's turn scope reads this pass's ticket facts (`turnStartsOf`), never a second read
@@ -333,7 +337,8 @@ function judgeProgramme(
   const freed = readiness.kind === 'read' && readiness.capFreedSlot
     && steps.some((s) => (s.kind === 'keep' || s.kind === 'open') && s.stepWord === CAP_FULL);
   named('judgeUnattendedProgramme', () => store.judgeUnattendedProgramme(program, { now, readiness, steps, capFullFreedSlot: freed }));
-  previous.set(program, last);   // the judgement is written: the resumption half records the span since `last` (`gapRowOf`), once
+  // The judgement is written: the resumption half records the span since `last` (`gapRowOf`), once, with its cause.
+  previous.set(program, { last, watchDisabledAt: programmeRow?.watchDisabledAt ?? null });
   for (const s of steps) {
     if (s.kind !== 'end' || !s.endedBy.startsWith('progress:')) continue;
     const e = open.find((x) => x.ticketId === s.key.ticketId && x.startedAt === s.key.startedAt);
@@ -457,7 +462,7 @@ export function turnEndsOf(store: UnattendedLaneCoord, t: ResumptionTurn): void 
   const word = turnEndCounts(
     { session: t.session, program: t.program, key, stopAt: line.stopAt, providerFailure: line.providerFailure, programmeWord: t.programmeWord },
     {
-      gapOverlaps: (program, from, to) => store.gapOverlaps(program, from, to),
+      gapWordOver: (program, from, to) => store.gapWordOver(program, from, to),
       stepWordsAt: (programs, at) => store.stepWordsAt(programs, at),
       stepHistoryBeganAt: (program) => store.stepHistoryBeganAt(program),
       firstMoveSince: (q) => store.firstMoveSince(q),
@@ -485,7 +490,7 @@ function programmeWordOf(store: UnattendedLaneCoord, program: string, args: Unat
  *  turns to judge). */
 function resumptionPass(
   store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, judgedFacts: ReadonlyMap<string, TicketFacts>,
-  previous: ReadonlyMap<string, number | null>, warn: (line: string) => void,
+  previous: ReadonlyMap<string, PreviousJudgement>, warn: (line: string) => void,
 ): void {
   let bound: ReturnType<UnattendedLaneCoord['activeBoundProgrammesOf']>;
   try { bound = store.activeBoundProgrammesOf(); } catch (err) {
@@ -499,7 +504,8 @@ function resumptionPass(
       }
     };
     guard('gap record', () => {
-      const gap = gapRowOf(previous.get(program) ?? null, args.now, args.gapMs);   // a programme not judged this pass has no entry: no gap
+      const p = previous.get(program);   // a programme not judged this pass has no entry: no gap
+      const gap = p === undefined ? null : gapRowOf(p.last, args.now, args.gapMs, p.watchDisabledAt);
       if (gap !== null) store.noteGap({ session, program, ...gap });
     });
     guard('fill of first moves', () => fillFirstMoves(store, session, program, args.now));
@@ -532,7 +538,7 @@ export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCo
   const reads = passReadsOf(store, warn);
   const due: DueRung[] = [];
   const judgedFacts = new Map<string, TicketFacts>();
-  const previous = new Map<string, number | null>();   // each judged programme's previous `lastJudgedAt`, set once its judgement is written
+  const previous = new Map<string, PreviousJudgement>();   // each judged programme's previous judgement, set once its judgement is written
   for (const program of subjects) {
     try {
       judgeProgramme(deps, store, judged, args, reads, program, due, warn, judgedFacts, previous);

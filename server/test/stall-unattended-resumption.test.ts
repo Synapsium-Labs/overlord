@@ -329,7 +329,7 @@ describe('the readers T5 and T6 build on', () => {
 
 /** The real store's six readers (`TurnEndReaders`), handed to the L1 rule as it will be by the lane. */
 const readersOf = (s: CoordStore): TurnEndReaders => ({
-  gapOverlaps: (program, from, to) => s.gapOverlaps(program, from, to),
+  gapWordOver: (program, from, to) => s.gapWordOver(program, from, to),
   stepWordsAt: (programs, at) => s.stepWordsAt(programs, at),
   firstMoveSince: (q) => s.firstMoveSince(q),
   startScopeOf: (session, program, startKind, at) => s.startScopeOf(session, program, startKind, at),
@@ -1709,10 +1709,10 @@ describe('F1: a gap row is the span the lane did not observe (seeded store half)
     expect(startRow(t, 'renewal', 10).untilAt).toBeNull();
   });
 
-  it('gapOverlaps(program, from, to): a gap overlaps a turn [from, to] strictly: a turn that ends at the gap\'s start, or begins at its end, was observed', () => {
+  it('gapWordOver(program, from, to): a gap overlaps a turn [from, to] strictly: a turn that ends at the gap\'s start, or begins at its end, was observed', () => {
     const s = store();
     gapOf(s, 100, 300);
-    const o = (from: number, to: number, program = P): boolean => s.gapOverlaps(program, from, to);
+    const o = (from: number, to: number, program = P): boolean => s.gapWordOver(program, from, to) !== null;
     expect(o(50, 100)).toBe(false);       // stopAt == the gap's start
     expect(o(50, 101)).toBe(true);
     expect(o(300, 400)).toBe(false);      // turnAt == the gap's end
@@ -1722,6 +1722,27 @@ describe('F1: a gap row is the span the lane did not observe (seeded store half)
     expect(o(150, 150)).toBe(true);       // a zero-length turn inside
     expect(o(100, 100)).toBe(false);
     expect(o(150, 200, PB)).toBe(false);  // another programme's turn
+  });
+
+  it('gapWordOver answers the overlapping gap\'s own word, the earliest gap\'s where two overlap (review 6326 F1)', () => {
+    const s = store();
+    s.noteGap({ session: COORD, program: P, at: 100, untilAt: 300, unmeasuredWhy: STALL_WATCH_DISABLED_MARKER });
+    gapOf(s, 400, 500);
+    expect(s.gapWordOver(P, 150, 200)).toBe(STALL_WATCH_DISABLED_MARKER);
+    expect(s.gapWordOver(P, 450, 460)).toBe(NO_RECENT_PASS_GAP);
+    expect(s.gapWordOver(P, 250, 450)).toBe(STALL_WATCH_DISABLED_MARKER);   // across both: the earlier gap's
+    expect(s.gapWordOver(P, 300, 400)).toBeNull();                         // between them: observed
+  });
+
+  it('noteWatchDisabled stamps a judged programme\'s row and creates none for a programme never judged (review 6326 F1)', () => {
+    const s = store();
+    expect(s.noteWatchDisabled(P, 50)).toBe(false);
+    expect(s.unattendedProgrammeOf(P)).toBeNull();
+    s.judgeUnattendedProgramme(P, { now: 10, readiness: { kind: 'unmeasured', why: 'no-plan-store' }, steps: [], capFullFreedSlot: false });
+    expect(s.unattendedProgrammeOf(P)!.watchDisabledAt).toBeNull();
+    expect(s.noteWatchDisabled(P, 50)).toBe(true);
+    expect(s.noteWatchDisabled(P, 70)).toBe(true);
+    expect(s.unattendedProgrammeOf(P)).toMatchObject({ lastJudgedAt: 10, watchDisabledAt: 70 });
   });
 });
 
@@ -1757,9 +1778,23 @@ describe('F1: turnEndCounts answers no-recent-pass across a gap (L1)', () => {
     expect(isGapPass(null, 1000, 150)).toBe(true);
     expect(isGapPass(850, 1000, 150)).toBe(false);
     expect(isGapPass(849, 1000, 150)).toBe(true);
-    expect(gapRowOf(null, 1000, 150)).toBeNull();                 // first sight is not a gap
-    expect(gapRowOf(850, 1000, 150)).toBeNull();
-    expect(gapRowOf(800, 1000, 150)).toEqual({ at: 800, untilAt: 1000, unmeasuredWhy: NO_RECENT_PASS_GAP });
+    expect(gapRowOf(null, 1000, 150, null)).toBeNull();                 // first sight is not a gap
+    expect(gapRowOf(850, 1000, 150, null)).toBeNull();
+    expect(gapRowOf(800, 1000, 150, null)).toEqual({ at: 800, untilAt: 1000, unmeasuredWhy: NO_RECENT_PASS_GAP });
+  });
+  it('gapRowOf\'s word (review 6326 F1): stall-watch-disabled when the watch was seen disabled after the previous judgement, else no-recent-pass', () => {
+    expect(gapRowOf(800, 1000, 150, 900)).toEqual({ at: 800, untilAt: 1000, unmeasuredWhy: STALL_WATCH_DISABLED_MARKER });
+    expect(gapRowOf(800, 1000, 150, 801)).toMatchObject({ unmeasuredWhy: STALL_WATCH_DISABLED_MARKER });
+    expect(gapRowOf(800, 1000, 150, 800)).toMatchObject({ unmeasuredWhy: NO_RECENT_PASS_GAP });   // seen at the judgement itself: before the span
+    expect(gapRowOf(800, 1000, 150, 500)).toMatchObject({ unmeasuredWhy: NO_RECENT_PASS_GAP });   // an older disabled span
+    expect(gapRowOf(850, 1000, 150, 900)).toBeNull();                                            // no gap, whatever the stamp
+  });
+  it('a turn across a disabled gap carries the gap\'s word, stall-watch-disabled (L1)', () => {
+    const s = store();
+    episodeOf(s, B, 10);
+    scopeRow(s, turn(150), [B]);
+    s.noteGap({ session: COORD, program: P, at: 100, untilAt: 300, unmeasuredWhy: STALL_WATCH_DISABLED_MARKER });
+    expect(turnEndCounts(turnIn(150, 200), readersOf(s))).toBe(STALL_WATCH_DISABLED_MARKER);
   });
 });
 
@@ -1773,29 +1808,55 @@ describe('F1: the lane writes the gap row on the pass that finds the gap and jud
   };
   const dispatchB = (w: World, atMin: number): void => { addWorkerB(w); w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(atMin), state: 'working' }); };
 
+  /** One poll of the live server while the stall watch is off: the stall pass judges nothing, and the generations pass (which runs
+   *  whatever the watch reads) sees the gate. The fixture fakes `Date` alone, so the watcher's wall clock is pointed at it, as the
+   *  server's one wall clock is both passes'. */
+  const poll = async (w: World, n: number): Promise<void> => {
+    await w.pass(n);
+    vi.spyOn((w.w as unknown as { deps: { time: { clock: { wall: () => number } } } }).deps.time.clock, 'wall').mockImplementation(() => Date.now());
+    await w.w.sweepGenerations(w.tick().records, Date.now() + 1, [...w.names]);
+  };
+
   it.each([
-    ['the stall watch disabled by its marker', true],
-    ['the server down (no pass at all)', false],
-  ])('%s for a span: B dispatched inside it, a turn inside it, its done line read on the first enabled pass: no-recent-pass, never counted; the gap row is [previous lastJudgedAt, gap pass]', async (_name, byMarker) => {
+    ['the stall watch disabled by its marker', 'marker', STALL_WATCH_DISABLED_MARKER],
+    ['the stall watch disabled by a level of Off chosen in Settings', 'settings', STALL_WATCH_DISABLED_MARKER],
+    ['the server down (no pass at all)', 'down', NO_RECENT_PASS_GAP],
+  ] as const)('%s for a span: B dispatched inside it, a turn inside it, its done line read on the first enabled pass: never counted, the span\'s cause its word; the gap row is [previous lastJudgedAt, gap pass]', async (_name, cause, word) => {
     const w = await world();
     const previous = (w.programmeRow()!.lastJudgedAt) as number;
-    if (byMarker) {
-      w.names.push(STALL_WATCH_DISABLED_MARKER);
-      await w.pass(30);
-      await w.pass(60);
+    if (cause === 'marker') w.names.push(STALL_WATCH_DISABLED_MARKER);
+    if (cause === 'settings') expect(w.coord.setStallSettings({ level: 'off' }, Date.now(), w.coord.stallSettings())).toMatchObject({ kind: 'written' });
+    if (cause !== 'down') {
+      await poll(w, 30);
+      await poll(w, 60);
       expect(w.programmeRow()!.lastJudgedAt).toBe(previous);          // the disabled passes judged nothing
+      expect(w.programmeRow()!.watchDisabledAt).toBe(min(60));       // the generations pass saw why
     }
     dispatchB(w, 60);                                                 // the lane never saw this dispatch
     w.setIdle(COORD, min(130), { turnAt: min(100) });                 // a turn inside the span: its working line was never read
-    if (byMarker) w.names.splice(w.names.indexOf(STALL_WATCH_DISABLED_MARKER), 1);
+    if (cause === 'marker') w.names.splice(w.names.indexOf(STALL_WATCH_DISABLED_MARKER), 1);
+    if (cause === 'settings') expect(w.coord.setStallSettings({ level: 'follow' }, Date.now(), w.coord.stallSettings())).toMatchObject({ kind: 'written' });
     await w.pass(131);
-    expect(turnEndRows(w).find((r) => r.at === min(100))).toMatchObject({ counted: 0, unmeasuredWhy: NO_RECENT_PASS_GAP, untilAt: min(130) });
+    expect(turnEndRows(w).find((r) => r.at === min(100))).toMatchObject({ counted: 0, unmeasuredWhy: word, untilAt: min(130) });
     expect(gapRowsOf(w)).toHaveLength(1);
-    expect(gapRowsOf(w)[0]).toMatchObject({ session: COORD, program: P, kind: 'gap', startKind: 'turn', at: previous, untilAt: min(131), unmeasuredWhy: NO_RECENT_PASS_GAP });
+    expect(gapRowsOf(w)[0]).toMatchObject({ session: COORD, program: P, kind: 'gap', startKind: 'turn', at: previous, untilAt: min(131), unmeasuredWhy: word });
     // a second pass writes no second gap row, and the turn end is not rewritten
     await w.pass(132);
     expect(gapRowsOf(w)).toHaveLength(1);
     expect(turnEndRows(w).filter((r) => r.at === min(100))).toHaveLength(1);
+  });
+
+  it('resumptionOf reports the span from the lastJudgedAt gap as stall-watch-disabled (plan A1-1 Step 1; review 6326 F1), and a later span with the server down as no-recent-pass', async () => {
+    const w = await world();
+    const previous = (w.programmeRow()!.lastJudgedAt) as number;
+    w.names.push(STALL_WATCH_DISABLED_MARKER);
+    await poll(w, 30);
+    w.names.splice(w.names.indexOf(STALL_WATCH_DISABLED_MARKER), 1);
+    await w.pass(60);                                                 // the first enabled pass finds the disabled span
+    await w.pass(120);                                                // then the server is down for an hour: the stamp is older than 60
+    const gaps = w.coord.resumptionOf(COORD, 0).filter((r) => r.kind === 'gap');
+    expect(gaps.map((r) => [r.at, r.untilAt, r.unmeasuredWhy])).toEqual([[previous, min(60), STALL_WATCH_DISABLED_MARKER], [min(60), min(120), NO_RECENT_PASS_GAP]]);
+    expect(gaps.every((r) => r.readyCount === null)).toBe(true);     // never a count of 0
   });
 
   it('a turn begun inside the gap whose done line arrives after the gap pass is no-recent-pass too (the end\'s overlap test covers the turn\'s start)', async () => {
@@ -1899,6 +1960,19 @@ describe('F2: a closed row settles once, and a recorded turn end is not judged a
     expect(startRowOfKey(w2, later).settledAt).toBeNull();
     await w2.pass(11);
     expect(startRowOfKey(w2, later).settledAt).toBe(min(11));
+  });
+
+  it('pass-driven: a move after the bound still settles the row (the fill asks only up to its untilAt; review 6326 F2)', async () => {
+    const w = await World.standard({ plan: TWO_PHASES });
+    const row = startAt(w, min(-5));
+    const next = startAt(w, min(2), { outcome: 'swapped' });           // bounds the row at min(2)
+    at(min(3));
+    addWorkerB(w);
+    w.openRun({ ticket: 'tb', wave: 2, worker: WORKER_B, dispatchedAt: min(3), state: 'working' });   // the scope's only move, after the bound
+    await w.pass(5);
+    expect(startRowOfKey(w, next).firstMoveAt).toBe(min(3));           // the move stands, in the scope: the next row's
+    expect(startRowOfKey(w, row)).toMatchObject({ untilAt: min(2), firstMoveAt: null, settledAt: min(5) });
+    expect(w.coord.resumptionsToFill(COORD, P).map((r) => r.at)).toEqual([]);
   });
 
   it('pass-driven: a standing done line is judged once across three passes (its turn-end row exists; turnEndCounts is not asked again)', async () => {

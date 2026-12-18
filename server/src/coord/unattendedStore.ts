@@ -34,10 +34,13 @@ export type UnattendedReading = 'read' | 'held' | 'unmeasured' | typeof NO_CURRE
 export type UnattendedPass = {
   readonly now: number; readonly readiness: Readiness; readonly steps: readonly EpisodeStep[]; readonly capFullFreedSlot: boolean;
 };
-/** One row of `coord_unattended_programmes` (Table 9b). `lastJudgedAt` is null until a judged pass (the count-only pass never stamps). */
+/** One row of `coord_unattended_programmes` (Table 9b). `lastJudgedAt` is null until a judged pass (the count-only pass never stamps).
+ *  `watchDisabledAt` (A1, review 6326 F1): the newest time the generations pass saw the stall watch disabled while the programme was
+ *  bound (`noteWatchDisabled`), null when it never did; the gap row reads it for its word (`unattended.ts#gapRowOf`). */
 export type UnattendedProgrammeRow = {
   program: string; lastJudgedAt: number | null; unmeasured: number; lastUnmeasuredWhy: string | null; skippedEmpty: number;
   unsequenced: number; unsequencedActiveEpic: number; failedRetry: number; lastReading: UnattendedReading | null; capFullFreedSlot: number;
+  watchDisabledAt: number | null;
 };
 /** One answer of `stepWordsAt`: an episode open at the asked time and the step-side word in force then. */
 export type StepWordAt = { program: string; ticketId: number; stepWord: StepSuspension | null };
@@ -421,11 +424,17 @@ export function noteGap(db: DatabaseSync, r: GapRow): boolean {
      ON CONFLICT DO NOTHING`,
   ).run(r.session, r.program, GAP, GAP_START_KIND, r.at, r.untilAt, r.unmeasuredWhy).changes === 1;
 }
-/** Does any gap row of the programme overlap the turn `[from, to]`? Strictly: a gap that ends at the turn's start, or begins at its
- *  stop, left the turn observed. */
-export function gapOverlaps(db: DatabaseSync, program: string, from: number, to: number): boolean {
-  return db.prepare(`SELECT 1 AS hit FROM coord_unattended_resumption WHERE program = ? AND kind = '${GAP}' AND at < ? AND untilAt > ? LIMIT 1`)
-    .get(program, to, from) !== undefined;
+/** The word of the earliest gap row of the programme that overlaps the turn `[from, to]`, or null when none does. Strictly: a gap
+ *  that ends at the turn's start, or begins at its stop, left the turn observed. */
+export function gapWordOver(db: DatabaseSync, program: string, from: number, to: number): string | null {
+  const r = db.prepare(`SELECT unmeasuredWhy FROM coord_unattended_resumption WHERE program = ? AND kind = '${GAP}' AND at < ? AND untilAt > ?
+    ORDER BY at LIMIT 1`).get(program, to, from) as { unmeasuredWhy: string } | undefined;
+  return r === undefined ? null : r.unmeasuredWhy;
+}
+/** Review 6326 F1: the generations pass saw the stall watch disabled at `at` while `program` was bound. An UPDATE only: a programme
+ *  with no row was never judged, and its first judged pass is no gap. Answers whether it wrote. */
+export function noteWatchDisabled(db: DatabaseSync, program: string, at: number): boolean {
+  return db.prepare('UPDATE coord_unattended_programmes SET watchDisabledAt = ? WHERE program = ?').run(at, program).changes > 0;
 }
 /** A start row whose span is over and found no move: a compare-and-set of `settledAt` from null, on a row with no first move.
  *  Answers whether it wrote. */

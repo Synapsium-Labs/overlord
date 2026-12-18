@@ -111,7 +111,8 @@ const [NO_SCOPE] = SCOPE_MISSING_REASONS;
 const SCOPE_UNREAD = UNMEASURED_START_REASONS[5];
 
 /** The kinds of a row of `coord_unattended_resumption` (spec §13): a coordinator's start, a turn end, and a gap, a span of a
- *  programme the lane did not observe (`no-recent-pass`: no turn is judged across it). The gap's word is the end word `gap`'s,
+ *  programme the lane did not observe (`stall-watch-disabled` when the watch was seen disabled inside it, else `no-recent-pass`;
+ *  no turn is judged across it, and a turn over it carries its word). The gap's kind is the end word `gap`'s,
  *  the same unobserved span, spelled once (`END_WORDS`). */
 export const RESUMPTION_KINDS = ['start', 'turn-end', END_WORDS[1]] as const;
 export type ResumptionKind = (typeof RESUMPTION_KINDS)[number];

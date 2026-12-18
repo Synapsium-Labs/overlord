@@ -71,7 +71,7 @@ describe('the migration (the plan\'s F15)', () => {
     const file = path.join(mkTmp('ccrc-limit-samples-up-'), '.ccrc', 'coord.db');
     const first = openCoordDb(file);
     first.exec("CREATE TABLE kept_fixture (x TEXT); INSERT INTO kept_fixture VALUES ('kept')");
-    first.exec('DROP TABLE coord_unattended_resumption;'); // 189, the resumption record (its indexes go with it)
+    first.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
     first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     first.exec('DROP TABLE limit_samples');
     // Undo the forty-two later migrations too: programme lifecycle (127), timers (128), invariant findings (129),

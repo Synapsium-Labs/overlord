@@ -850,7 +850,8 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[184] (flow_hidden_templates, the operator's hidden templates list, Kit wave 18),
     // and MIGRATIONS[185] (products' and plan_tickets' tracker columns, programme console C7),
     // and MIGRATIONS[186] (admission_wake_mail.notice, the producer's word on a run notice's evidence row, run notice provenance).
-    // and MIGRATIONS[188] (coord_unattended_resumption, the resumption record, coordinator unattended work A1).
+    // and MIGRATIONS[188] (coord_unattended_resumption, the resumption record, and coord_unattended_programmes.watchDisabledAt,
+    // coordinator unattended work A1).
     expect(COORD_SCHEMA_VERSION).toBe(189);
     expect(MIGRATIONS.length).toBe(189);
   });

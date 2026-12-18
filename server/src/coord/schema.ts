@@ -5957,8 +5957,11 @@ export const MIGRATIONS: readonly string[] = [
   // `unmeasuredWhy` the word; no turn is judged across it). No scope column: each row reads its scope from `coord_start_scopes` by
   // its own key. Three partial unique indexes are the keys: a start on (session, program, startKind, at), a turn end on (session,
   // program, at), a gap on (program, at); the other partial indexes serve the hot reads (the fill list, the open rows, the
-  // compaction cursor). ONE writer module, `unattendedStore.ts`. No CHECK. ONE NEW TABLE AND ITS INDEXES: an older build opening a
-  // file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead); whoever lands
+  // compaction cursor). And `coord_unattended_programmes.watchDisabledAt`: the newest time the generations pass saw the stall watch
+  // disabled while the programme was bound, so a gap that spans it carries `stall-watch-disabled` (review 6326 F1). ONE writer
+  // module, `unattendedStore.ts`. No CHECK. ONE NEW TABLE AND ITS INDEXES, AND ONE COLUMN: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names them; its INSERTs into the programme table name their own columns, so its
+  // rows read the column unset. The slot is POSITIONAL (main may be ahead); whoever lands
   // later renumbers; RE-MEASURE before merge (it must print 188 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
@@ -5973,6 +5976,7 @@ export const MIGRATIONS: readonly string[] = [
     WHERE kind = 'start' AND firstMoveAt IS NULL AND unmeasuredWhy IS NULL AND settledAt IS NULL;
   CREATE INDEX coord_unattended_resumption_open ON coord_unattended_resumption (session, at) WHERE kind = 'start' AND untilAt IS NULL;
   CREATE INDEX coord_unattended_resumption_cursor ON coord_unattended_resumption (session, startKind, at) WHERE kind = 'start';
+  ALTER TABLE coord_unattended_programmes ADD COLUMN watchDisabledAt INTEGER;
   `,
 ];
 

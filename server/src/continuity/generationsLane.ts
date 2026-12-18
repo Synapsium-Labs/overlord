@@ -158,7 +158,9 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   // Own lists W3: the hold's expected surface reads the Overlord's own lists through `overlordExpectedSurface`
   | 'claudeBuildOwnLists'
   // Plan A1-1: the start rows of the resumption measure (`resumptionRowsOf`), their programme's word and the compaction cursor
-  | 'openResumption' | 'noteResumptionUnmeasured' | 'unattendedProgrammeOf' | 'openResumptionsOf' | 'newestCompactionResumptionAt'>;
+  | 'openResumption' | 'noteResumptionUnmeasured' | 'unattendedProgrammeOf' | 'openResumptionsOf' | 'newestCompactionResumptionAt'
+  // Review 6326 F1: the stall watch seen disabled, for the gap row's word (`watchDisabledSeenOf`)
+  | 'noteWatchDisabled'>;
 
 /** What the registry says of one row at the pass: its current conversation (null: unreadable), its account and its child
  *  mark. */
@@ -354,6 +356,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
   const { coord, clock } = deps;
   const D: GenerationsDeciders = { renewalDue, softRenewalMay, generationStep, renewalFeed, renewalPermit, pendingDeadlineOf, ...deps.decide };
   const now = clock.wall();
+  watchDisabledSeenOf(deps, now);
   const live = laneArmRowViewOf(CONTINUITY_LANE, coord.laneArmSetting(CONTINUITY_LANE), (deps.gate ?? laneArmGate)(CONTINUITY_LANE)).live;
   const skipped = zeroSkips();
   const gaps: (ObservedGap & { identity: string })[] = [];
@@ -953,6 +956,25 @@ export function resumptionRowsOf(deps: ResumptionDeps, session: string, start: S
       const readyCount = row.counted ? openUnsuspendedCountOf(coord.stepWordsAt([b.program], countAt)) : null;
       coord.openResumption({ session, program: b.program, key, readyCount, unmeasuredWhy: row.word });
     } catch (e) { said(b.program, e); }
+  }
+}
+
+/** Review 6326 F1 (spec §13's last bullet): while the stall watch reads disabled, the stall pass judges nothing, so the gap its
+ *  next judged pass finds could not tell why. This pass runs while the watch is disabled, so it records the cause while it can
+ *  still see it: each bound programme's row takes this pass's time (`noteWatchDisabled`), and the gap that spans it carries
+ *  `stall-watch-disabled` (`unattended.ts#gapRowOf`). An unread gate records nothing (the gap keeps `no-recent-pass`). A write
+ *  that throws is logged, never thrown, and the next programme goes on. */
+function watchDisabledSeenOf(deps: ResumptionDeps, now: number): void {
+  if (deps.stallDisabled !== 'disabled') return;
+  let bound: ReturnType<ResumptionDeps['coord']['activeBoundProgrammesOf']>;
+  try { bound = deps.coord.activeBoundProgrammesOf(); } catch (e) {
+    deps.log(`ccrc-server: generations: the stall watch's disabled reading was not recorded (its programmes): ${errText(e)}`);
+    return;
+  }
+  for (const b of bound) {
+    try { deps.coord.noteWatchDisabled(b.program, now); } catch (e) {
+      deps.log(`ccrc-server: generations: the stall watch's disabled reading was not recorded for ${b.program}: ${errText(e)}`);
+    }
   }
 }
 

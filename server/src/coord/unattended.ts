@@ -693,10 +693,13 @@ export function resumptionUnmeasured(row: ProgrammeReadingFacts | null, gapMs: n
  *  hold (`RungFacts.gapPass`), the start's word (`resumptionUnmeasured`) and the gap row (`gapRowOf`) all read it. */
 export const isGapPass = (last: number | null, now: number, gapMs: number): boolean => last === null || now - last > gapMs;
 /** The gap row a judged pass writes for a bound programme (final review I1 and I4): the span from the programme's previous
- *  judgement `last` to this pass, with the word `no-recent-pass`; null where there is no previous judgement (first sight is not a
- *  gap) or the pass follows none. The turn rule (`turnEndCounts`) judges no turn that overlaps one. */
-export function gapRowOf(last: number | null, now: number, gapMs: number): { readonly at: number; readonly untilAt: number; readonly unmeasuredWhy: string } | null {
-  return last === null || !isGapPass(last, now, gapMs) ? null : { at: last, untilAt: now, unmeasuredWhy: NO_RECENT_PASS };
+ *  judgement `last` to this pass; null where there is no previous judgement (first sight is not a gap) or the pass follows none.
+ *  Its word (review 6326 F1, spec §13's last bullet): `stall-watch-disabled` when the generations pass saw the watch disabled
+ *  inside the span (`watchDisabledAt` after `last`, the programme row's newest such time), else `no-recent-pass` (the server down,
+ *  a judge that threw). The turn rule (`turnEndCounts`) judges no turn that overlaps one. */
+export function gapRowOf(last: number | null, now: number, gapMs: number, watchDisabledAt: number | null): { readonly at: number; readonly untilAt: number; readonly unmeasuredWhy: string } | null {
+  if (last === null || !isGapPass(last, now, gapMs)) return null;
+  return { at: last, untilAt: now, unmeasuredWhy: watchDisabledAt !== null && watchDisabledAt > last ? START_DISABLED : NO_RECENT_PASS };
 }
 /** Does a start row settle at this pass (final review I2)? Its span is over (`untilAt` at or before the pass) and the fill found
  *  no move in it. A move is stamped with the server's time when written, so nothing that happens later can add one before
@@ -750,9 +753,10 @@ export interface TurnEndFacts {
 }
 /** The six readers `turnEndCounts` asks, injected by the lane and typed by shape, so this file imports no store. */
 export interface TurnEndReaders {
-  /** Does a gap row of the programme (a span the lane did not observe, `gapRowOf`) overlap the turn `[from, to]`? Strictly: a gap
-   *  that ends at the turn's start, or begins at its stop, left the turn observed. */
-  gapOverlaps(program: string, from: number, to: number): boolean;
+  /** The word of the earliest gap row of the programme (a span the lane did not observe, `gapRowOf`) that overlaps the turn
+   *  `[from, to]`, or null when none does. Strictly: a gap that ends at the turn's start, or begins at its stop, left the turn
+   *  observed. */
+  gapWordOver(program: string, from: number, to: number): string | null;
   /** The oldest time the programme's step-side history holds (`unattendedStore.ts#stepHistoryBeganAt`), or null when it holds none. */
   stepHistoryBeganAt(program: string): number | null;
   stepWordsAt(programs: readonly string[], at: number): readonly { readonly program: string; readonly ticketId: number; readonly stepWord: StepSuspension | null }[];
@@ -764,7 +768,7 @@ export interface TurnEndReaders {
 /** R2's rule (spec §13, ruling P2): one word for one turn end, a `TURN_END_VERDICTS` word or, when the caller hands one, the
  *  programme's own unmeasured word, returned as it stands. Counted when a step of the turn's scope stood ready at the turn's
  *  start (`openUnsuspendedCountOf` over `stepWordsAt([program], turnAt)` restricted to the scope's tickets), the scope's ready half
- *  was read, no gap row of the programme overlaps `[turnAt, stopAt]` (else `no-recent-pass`: the lane did not observe that span),
+ *  was read, no gap row of the programme overlaps `[turnAt, stopAt]` (else that gap's word: the lane did not observe that span),
  *  the programme's step-side history began at or before the turn's start (else `no-history`), the programme read no unmeasured word, and `firstMoveSince({ from: turnAt, until: stopAt, scope })` found no move.
  *  The scope is the turn's own row, or, only when none stands (no pass read the `working` line), the fallback's: the newest `turn`
  *  or mint row STRICTLY before the `turnAt`, so the turn's own row is never the fallback and a renewal's scope beats the turn
@@ -784,9 +788,11 @@ export function turnEndCounts(turn: TurnEndFacts, readers: TurnEndReaders): stri
   if (stored === null) return NO_SCOPE;
   if (stored.readyRead !== null) return SCOPE_UNREAD;
   // A turn that overlaps a span the lane did not observe (the stall watch off, the server down, a judge that threw) cannot be told
-  // from the stale step history that span left: `no-recent-pass`. The overlap test also covers a turn that began inside the span and
-  // ends after it, so a turn's scope row needs no gap word of its own (`turnStartsOf` is unchanged).
-  if (readers.gapOverlaps(turn.program, key.at, turn.stopAt)) return NO_RECENT_PASS;
+  // from the stale step history that span left: the gap's own word (`stall-watch-disabled` or `no-recent-pass`). The overlap test
+  // also covers a turn that began inside the span and ends after it, so a turn's scope row needs no gap word of its own
+  // (`turnStartsOf` is unchanged).
+  const gapWord = readers.gapWordOver(turn.program, key.at, turn.stopAt);
+  if (gapWord !== null) return gapWord;
   // The step-side history (`stepWordsAt`) exists only from the time the lane began recording it: a turn that began before it
   // cannot be told ready from never-recorded, so it is unmeasured. A ticket missing from the answer alone keeps its meaning
   // (not ready: its episode ended, or none was opened yet), and a history that begins exactly at the turn's start is judged.

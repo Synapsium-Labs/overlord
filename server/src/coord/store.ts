@@ -7298,7 +7298,8 @@ export class CoordStore {
   noteResumptionUnmeasured(id: number, why: string): boolean { return unattendedStore.noteResumptionUnmeasured(this.db, id, why); }
   noteTurnEnd(row: unattendedStore.TurnEndRow): boolean { return unattendedStore.noteTurnEnd(this.db, row); }
   noteGap(row: unattendedStore.GapRow): boolean { return unattendedStore.noteGap(this.db, row); }
-  gapOverlaps(program: string, from: number, to: number): boolean { return unattendedStore.gapOverlaps(this.db, program, from, to); }
+  gapWordOver(program: string, from: number, to: number): string | null { return unattendedStore.gapWordOver(this.db, program, from, to); }
+  noteWatchDisabled(program: string, at: number): boolean { return unattendedStore.noteWatchDisabled(this.db, program, at); }
   noteSettled(id: number, at: number): boolean { return unattendedStore.noteSettled(this.db, id, at); }
   turnEndRecordedAt(session: string, program: string, at: number): boolean { return unattendedStore.turnEndRecordedAt(this.db, session, program, at); }
   turnScopeFallbackOf(session: string, program: string, at: number): unattendedStore.StartKey | null { return unattendedStore.turnScopeFallbackOf(this.db, session, program, at); }
