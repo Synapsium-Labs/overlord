@@ -205,6 +205,8 @@ No capability token: the field's absence is the evidence, and it reads as unmeas
   kept or refused `name@version`, then one summary line; rc 0 when it ran, whatever it staged or refused; rc 1 when the
   store is missing or its work directory cannot be made; rc 2 when no usable roster can be read, staging nothing; rc 3,
   `records-unwritable`, when the records file or its sorted copy cannot be written, staging nothing, since fix round 2;
+  rc 4 when staging stopped, after the run's summary, with its stop word on each version it did not stage (`disk-full` after
+  a failed copy, `disk-low` under the floor, `disk-unmeasured` when free space cannot be read), since fix round 4;
   every non-zero rc marks the install's `kit-store` step degraded);
   `_kit_tree_digest <dir>` (sha256 hex over sorted `<path> <sha256>` lines, the three markers left out);
   `_kit_tree_listing <dir>` (sorted `<path> <bytes>` lines, the markers left out, content never read);
@@ -455,6 +457,9 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
   Added in fix round 4 (review 6352 F1, call 6392): staging stops at the first failed copy (`disk-full`) and before any copy
   that would leave the store's filesystem under the copy's bytes plus 2 GiB free (`disk-low`, or `disk-unmeasured` when
   `df` cannot be read); every remaining version then reads not staged with that word, and the step returns 4 (degraded).
+  Refined in fix round 5 (review 6355 F1, F2): the floor's bytes are the chosen copy's regular files, summed in a pass of their
+  own (`_kit_tree_bytes`, not the size listing), and free space is read through ccrc's `_set_df` with the store's path (its
+  10 s bound and anchored columns), the library's own `df` reader being removed.
 - **D-9904** — The server measures the store through `ccd kit-homes --all`'s new optional `packageStore` field; absent is
   `unmeasured`, never empty (Decision 2).
 - **D-9905** — A concrete version is an allow grammar (`KIT_CONCRETE_VERSION_RE`), refused at the seed and at a layer
@@ -468,6 +473,6 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
 - **D-9907** — A layer write that adds a package a Live row composes is checked against the store (Decision 4).
 - **D-9908** — `kit-flow-budget-1`: one budget decider in `needsRefusalOf`, read by Publish, the default and Move.
 - **D-9909** — A growth waiver for the new `ccd/lib/ccrc-kit-store.sh` (Task 3, Decision 6): the staging rules live in the
-  library, which is all new code (+180 net code lines after Task 4 and the final review's link refusal grew it, +185 after fix round 2's records-unwritable check, +203 after fix round 4's full-disk stop and free-space floor; the waiver's `maxDelta` is 203, within the 215 allowed by call 6392), so that
+  library, which is all new code (+180 net code lines after Task 4 and the final review's link refusal grew it, +185 after fix round 2's records-unwritable check, +203 after fix round 4's full-disk stop and free-space floor, +209 after fix round 5's regular-file size read and its one free-space reader, `_set_df`; the waiver's `maxDelta` is 209, within the 215 allowed by call 6392), so that
   ccd/ccrc stays under its limit.
 - The block's eighth number was not used: it is left undefined, and this plan does not write it.
