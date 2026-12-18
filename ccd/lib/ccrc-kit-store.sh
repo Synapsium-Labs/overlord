@@ -103,7 +103,8 @@ _kit_tree_bytes() {   # <dir> -> the sum; rc 1 when the tree cannot be walked al
   printf '%s\n' "$out" | awk '{ s += $1 } END { print s + 0 }'
 }
 
-_kit_store_say() { echo "install: kit store: $1 $2"; }   # <name@version> <outcome>
+# <name@version> <outcome>; under `_kit_store_place` (`_KS_CAPTURE=1`) the outcome is kept in `_KS_SAID` instead of printed
+_kit_store_say() { if [ "${_KS_CAPTURE-}" = 1 ]; then _KS_SAID="$2"; else echo "install: kit store: $1 $2"; fi; }
 
 # Rule 3 and 4 for one lane copy (`<dir> <version> <commit>`): prints the refusal word and returns 1, or returns 0.
 _kit_store_prove() {
@@ -166,6 +167,39 @@ _kit_store_put() {
   bytes=$(_kit_tree_bytes "$dest") || { bytes=0; KIT_STORE_UNMEASURED=$((KIT_STORE_UNMEASURED + 1)); }   # 0 is empty, never "not measured"
   KIT_STORE_STAGED=$((KIT_STORE_STAGED + 1)); KIT_STORE_BYTES=$((KIT_STORE_BYTES + bytes))
   _kit_store_say "$n@$v" staged
+}
+
+# Kit W25: place ONE checked package (`<src dir>`, an unpacked tree the caller proved) at `<name>/<version>`, for `ccrc testbox-admin
+# kit-pull`. It writes nothing itself: `_kit_store_put` is the one writer, and the floor is `_kit_store_room`, as for staging. It
+# prints `staged`, `kept` or `not staged — <word>`; rc 0 for staged or kept, 1 for a refusal and 4 for a stop (`disk-low`,
+# `disk-unmeasured`, `disk-full`; `_KS_STOP` names it). A version already in the store is compared with `<src>` by its size listing
+# and then its digest, both against the sidecars staged with it: both equal is `kept`, anything else `store-differs`, and the store
+# is never rewritten (decision 14: a lane's staged copy of the same commit is such a version).
+_kit_store_place() {   # <src dir> <name> <version>
+  local src="$1" store="$HOME/.ccrc/kit" nd rc=0 digest list
+  _KS_STORE="$store"; _KS_NAME="$2"; _KS_VERSION="$3"; _KS_STOP=""; _KS_SAID=""; _KS_CAPTURE=1
+  KIT_STORE_STAGED=0; KIT_STORE_BYTES=0; KIT_STORE_KEPT=0; KIT_STORE_REFUSED=0; KIT_STORE_UNMEASURED=0
+  nd="$store/$2"
+  if ! _kit_store_name_ok "$2"; then _KS_SAID="not staged — name-outside-grammar"; rc=1
+  elif ! _kit_store_version_ok "$3"; then _KS_SAID="not staged — version-not-concrete"; rc=1
+  elif [ -L "$store" ] || [ ! -d "$store" ]; then _KS_SAID="not staged — store-missing"; rc=1
+  elif [ -d "$nd/$3" ] || [ -L "$nd/$3" ]; then
+    if [ -d "$nd/$3" ] && [ ! -L "$nd/$3" ] && list=$(_kit_tree_listing "$src") && [ -f "$nd/.$3.list" ] && [ -f "$nd/.$3.sha256" ] \
+      && [ "$list" = "$(cat -- "$nd/.$3.list" 2>/dev/null)" ] && digest=$(_kit_tree_digest "$src") && [ "$digest" = "$(cat -- "$nd/.$3.sha256" 2>/dev/null)" ]; then
+      _KS_SAID=kept
+    else _KS_SAID="not staged — store-differs"; rc=1; fi
+  elif ! digest=$(_kit_tree_digest "$src"); then _KS_SAID="not staged — copy-unreadable"; rc=1
+  else
+    _kit_store_room "$src" && rc=0 || rc=$?
+    case "$rc" in
+      0) _kit_store_put "$src" "$digest" || :; [ "$_KS_SAID" = staged ] || rc=1; [ -z "$_KS_STOP" ] || rc=4 ;;
+      2) _KS_SAID="not staged — copy-unreadable"; rc=1 ;;
+      *) _KS_SAID="not staged — $_KS_STOP"; rc=4 ;;
+    esac
+  fi
+  _KS_CAPTURE=0
+  echo "$_KS_SAID"
+  return "$rc"
 }
 
 # The floor: the apparent bytes of `<dir>`'s regular files (`_kit_tree_bytes`, no content read) in KiB, rounded up, plus

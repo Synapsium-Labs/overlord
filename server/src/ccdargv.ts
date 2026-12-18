@@ -1309,6 +1309,11 @@ export const KIT_LIVE_CAP = 'kit-live-v1';
  *  list prints it. */
 export const KIT_ROLES_CAP = 'kit-roles-v1';
 
+/** The `ccd caps` token that says the fleet box's `ccrc testbox-admin` has `kit-pull` and the store library's `_kit_store_place`
+ *  (Kit W25): the install lane's Confirm places a checked package only while it is advertised (`capSupported`: no evidence
+ *  refuses, so an older fleet box answers `fleet-not-ready` before any pull). `ccd/ccd`'s caps list prints it. */
+export const KIT_INSTALL_CAP = 'kit-install-v1';
+
 /** The `ccd caps` token that says this box parses `--child <runId>` on
  *  `ws-add`, stamps `$REG/<id>.child` before the first spawn, and exports a
  *  child's own TMPDIR on every spawn path (child-workspace reclamation, spec
