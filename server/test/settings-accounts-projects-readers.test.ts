@@ -11,10 +11,14 @@
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import type { ProjectPoolWire } from '../../shared/api.js';
-import { checkDocumentText, liveValueAt } from '../../shared/settingsDoc.js';
+import { entryFor } from '../../shared/settingsCatalogue.js';
+import { checkDocumentText, liveValueAt, resolveChange, type Change } from '../../shared/settingsDoc.js';
+import type { AuthorityView } from '../src/coord/overlordAuthority.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { composeDocument } from '../src/settings/compose.js';
+import { planSettings } from '../src/settings/planner.js';
+import { projectsListingVerdict, type ProjectsListingRead } from '../src/settings/projectsListing.js';
 import { gatherReadings, type ProjectsSource } from '../src/settings/readings.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -105,6 +109,42 @@ describe('the projects\' readers: the console\'s listing, each pool tag and the 
     expect(thrown.at('projects')).toEqual(UNREADABLE);
     const none = await docOf({});
     expect(none.at('projects')).toEqual(UNREADABLE);
+  });
+});
+
+describe('review 6268\'s F1 (call 6401): a measured walk that could not read a project folder', () => {
+  // The source the composition root fills: the walk's verdict first (`projectsListingVerdict`), then the listed projects.
+  const walked = (listed: ProjectsListingRead): ProjectsSource => ({ list: async () => {
+    const v = projectsListingVerdict(listed);
+    return v.readable ? { ok: true, projects: [{ name: 'project-a', pool: { state: 'untagged' } }] } : { ok: false, why: v.why };
+  } });
+  const VIEW: AuthorityView = {
+    designation: null, operatorRung: null, latches: new Map(), accountSet: null, modelClass: null, decisionRows: new Map(),
+    consent: null, lastConfirm: null,
+  };
+  const planOne = (live: Awaited<ReturnType<typeof docOf>>['doc'], c: Change) => planSettings({
+    live, body: { version: 1, changes: [c] }, changes: [resolveChange(c, entryFor(c.path)!)],
+    written: new Set(['projects.<name>.pool']), checks: new Map(), stepUps: new Map(), held: () => undefined,
+    authority: VIEW, decisionRows: () => null,
+  }).lines.map((l) => [l.path, l.verdict, l.why]);
+  it('reads the projects section unreadable, so a change to the unread project plans refused, unmeasured, never Do it there', async () => {
+    const d = await docOf({ projects: walked({ registry: 'listed', walk: 'measured', unreadable: ['project-b'] }) });
+    expect(d.at('projects')).toEqual(UNREADABLE);
+    expect(d.unreadable).toContain('projects');
+    expect(planOne(d.doc, { path: 'projects.project-b.pool', from: null, to: 'pool-a' }))
+      .toEqual([['projects.project-b.pool', 'refused', 'unmeasured: a section above this key could not be read']]);
+  });
+  it('with every folder read, the listing stands and a project it does not hold plans Do it there', async () => {
+    const d = await docOf({ projects: walked({ registry: 'listed', walk: 'measured', unreadable: [] }) });
+    expect(d.at('projects.project-a.pool')).toBeNull();
+    expect(planOne(d.doc, { path: 'projects.project-b.pool', from: null, to: 'pool-a' })[0]?.[1]).toBe('do-it-there');
+  });
+  it('the verdict names a count and no folder, and a failed listing or an unmeasured walk is unreadable too', () => {
+    expect(projectsListingVerdict({ registry: 'listed', walk: 'measured', unreadable: ['project-b', 'project-c'] }))
+      .toEqual({ readable: false, why: '2 project folders could not be read' });
+    expect(projectsListingVerdict({ registry: 'unlistable', walk: 'measured', unreadable: [] }).readable).toBe(false);
+    expect(projectsListingVerdict({ registry: 'listed', walk: 'unmeasured', unreadable: [] }).readable).toBe(false);
+    expect(projectsListingVerdict({ registry: 'listed', walk: 'measured', unreadable: [] })).toEqual({ readable: true });
   });
 });
 
