@@ -64,7 +64,25 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
 - `kit_packages.name` is the primary key (one catalogue version per name). An update is therefore the same row moved to a
   new version. Pinned sessions keep their old version directory, and new launches take the new one (K10).
 - Wave 24's round 5 review report (`review-6367-02b9037d.md`) is no longer on disk (its clips directory was reclaimed).
-  Task 1 works from the brief's text of F1 to F5 and F9.
+  Task 1 works from the findings' text the coordinator mailed with the ruling (mail 67404, item 6).
+- **A placed version with no catalogue row reaches no session** (ruling item 2(d)). The kit a launch gets is built by
+  `decideKit` (`server/src/kit/decideKit.ts`): a layer names a package by its name, a name with no `kit_packages` row is
+  refused `unknown-package`, and every entry's version is the catalogue row's `version`, never a store listing. ccd's
+  compose passes one `--plugin-dir` per kit entry at that entry's version (`ccd/ccd#_kit_live_compose`). So a version the
+  store holds and no row names is never composed. Nothing turns a store-only version into a row:
+  - the seed (`seedOf`) takes its packages from the homes' installed plugins only, and reads the store census only to mark
+    a version `not-staged`; it runs once, and refuses `already-seeded` once any `kit_packages` row exists;
+  - doctor's `--fix` staging (`_fix_kit-store`, `_kit_store_stage`) writes only the store and its sidecars, and cannot
+    reach `coord.db`;
+  - the store census (`ccd kit-homes --all`'s `packageStore`) is a read, consumed by the seed's `staged` check and the
+    layer door's store refusal (`layerStoreRefusalOf`), neither of which writes a row.
+
+  `recordInstall` (Task 7) is the only new writer of a row, and only on Confirm. Task 7 puts an anchor on `decideKit`'s
+  entry line (`@kit-version-from-catalogue`) and a case that a store holding versions `v1` and `v2` of `pkg-a@market-a`,
+  with the row at `v1`, composes `v1`, and a layer naming a store-only name is refused `unknown-package`.
+- Wave 24's lane staging copies a lane's whole version directory, less Claude Code's three marker files (`.in_use`,
+  `.links_materialized`, `.orphaned_at`; `_kit_store_put`). Its version is the lane's recorded version, which for a git
+  plugin with no manifest version is the commit's first 12 hex, the form this wave's installs use. See Decision 14.
 
 ## Decisions
 
@@ -75,11 +93,15 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
 | 3 | The source's name and kind | the repository verbatim; a derived name | A marketplace repository's source is **its `marketplace.json` `name`**, the name lanes already use for it. A plain repository's source is **`<owner>-<repo>`, lowercased**. Both must fit the store's name grammar, or the check refuses `unholdable`. The source row is `kind: github`, `location: <owner>/<repo>`. A name already held by a source at another location refuses `source-name-taken` at the check |
 | 4 | A plain skill folder | refuse; wrap it | **Wrap it** (spec §3). The box packs `skills/<skill>/…` plus a generated `.claude-plugin/plugin.json` `{"name":<skill>,"version":<12 hex>}`, so compose's `--plugin-dir` takes it as it is. The check marks it `wrapped: true`, and the confirm screen says so |
 | 5 | Limits and failure words | — | Fetch and check refuse with one word each, never folded: `fetch-failed` (git or the network), `not-found` (no such ref, path or plugin), `no-manifest` (no plugin, marketplace or `SKILL.md` where named), `manifest-unreadable` (a manifest that is not the JSON it must be), `over-size` (regular-file bytes over **64 MiB** per install, or over **2,000 files**), `unholdable` (name or version outside the store's rules), `external-plugin-source` (a marketplace entry whose source is not a path inside the same repository: follow-up `kit-install-external-1`), `source-name-taken`. A box that is busy, is not the test box, or does not know the frame answers its own word (`box-busy`, `not-test-box`, `box-unsupported`) |
-| 6 | Trust and the step-up | confirm always steps up; never | **Confirm asks the account gate with no step-up, unless the body asks to trust the source**, which is the step-up (K15) and sets trust in the same transaction. A package from an untrusted source may be stored: `decideKit` already refuses `untrusted-source` at compose, so it reaches no session until the source is trusted. A hook gets a warning line, as the spec says, and no step-up of its own. The Overlord's role layer keeps its `overlord-hook` refusal |
-| 7 | A session that runs `ccrc testbox-admin kit-pull` | add it to the classifier, hook and child deny file now; an accident guard in the sub | **The sub refuses inside a Claude Code session (`CLAUDECODE` set) and without the server's composed fields**, a speed bump like `_ccrc_operator_only`. The three refusal layers are in files S5 holds (claim 11450), so the classifier, hook and deny rows are follow-up `kit-install-session-deny-1`, filed for after S5 releases them. What a pull can place is bounded: only a tar the box checked, at its recorded hash, and a placed version reaches no session until the server writes its catalogue row on Confirm |
-| 8 | Where checked bytes wait, and how long | the server; the fleet box; the test box | **The test box**, `captures/kit/<installId>/package.tar` (service user, 0640), until 24 h after the check. Then the server reads the install as `expired`, and the box's reaper removes the directory at 26 h. Nothing reaches the fleet box before Confirm. A Decline marks the row and sends nothing |
+| 6 | Trust and the step-up (amended by ruling item 3) | confirm always steps up; never; when it widens | **Confirm takes the step-up when it widens**: when the body asks to trust the source (K15, trust set in the same transaction), and whenever any layer already names one of the install's package names. `kit_packages.name` is the key, so confirming an update moves the version that every session whose layer names it launches next, hooks included. A first install that no layer names asks the account gate with no step-up. Both arms are `installActOf`'s (`stepUp` true in either), each with a red-first case. A package from an untrusted source may be stored: `decideKit` refuses `untrusted-source` at compose, so it reaches no session until the source is trusted. A hook gets a warning line and no step-up of its own. The Overlord's role layer keeps its `overlord-hook` refusal |
+| 7 | A session that runs `ccrc testbox-admin kit-pull` (amended by ruling item 2) | a speed bump only; the three refusal rows; the box refusing an unreleased pull | **All three, in this PR.** (a) The classifier's forbidden row, the session hook's arm and the child deny rule name `ccrc testbox-admin kit-pull` under every name (Task 10, last, placed as the coordinator's mail 67408 says, with no claim on the three files). (b) The sub refuses inside a Claude Code session (`CLAUDECODE` set), a speed bump like `_ccrc_operator_only`. (c) The box refuses a pull of an install the server has not released on Confirm (Decision 11). So a run past every accident guard still cannot place a tar the operator declined or never confirmed, and a placed version reaches no session until the server writes its catalogue row |
+| 8 | Where checked bytes wait, and how long (amended by ruling item 2(b)) | the server; the fleet box; the test box | **The test box**, `captures/kit/<installId>/package.tar` (service user, 0640). Nothing reaches the fleet box before Confirm. **A Decline drops the tar at once**: the lane sends `kit.act drop` after marking the row, and the box removes the install's directory. **Expiry drops it within a minute**: the box service's reaper runs every minute and removes an unreleased install 24 h after its check (the same `KIT_INSTALL_TTL_MS` the server reads `expired` by). A released install is kept until the server drops it after `stored`, or 26 h after its check (`KIT_BOX_KEEP_MS`, the backstop for a drop that never arrived). A drop that fails leaves the reaper to it and is logged, never retried in a loop |
 | 9 | Wave 19's three carries | — | The check returns each package's `flows/<stem>.json` texts (at most 16 per package, 64 KiB each). Confirm records them in `kit_package_templates`, and the `packageTemplateFiles` port reads them for the catalogue's current versions, with a failure arm (`{ kind: 'unreadable' }`) that refuses where a template is named, never reading as "no packages". `GET /api/flows` joins `MASKED_GET_ROUTES`. The catalogue is built only when a request names a template (create and hide), or lists them (`GET /api/flows`) |
 | 10 | The door file and the census | kit/routes.ts; its own file | **Its own file**, `server/src/kit/installRoutes.ts`, with a hand-kept `KIT_INSTALL_DOORS` in `box-token-census.test.ts`, checked against it in both directions, the `KIT_OAUTH_DOORS` shape. The four doors are session-gated, behind the account gate, and none is EXEMPT. CLAUDE.md's Kit sentence gains them (the census reads it) |
+| 11 | How the box knows Confirm released an install (ruling item 2(c)) | a signed token; a release marker the box service writes | **A release marker.** One new frame pair in the test box family: `kit.act { installId, act: 'release' \| 'drop', tarSha256 }` and its answer `kit.acted { installId, act, outcome: 'done' \| 'absent' \| 'mismatch' }`, carried by the same agent op (`testbox-kit`, whose request becomes a union of fetch, release and drop). On `release` the box service hashes its `package.tar`, and only when it equals `tarSha256` writes `captures/kit/<id>/released` (service user, 0640) holding that hash (`mismatch` otherwise, `absent` when the install is gone). The box side of `kit-pull` refuses `kit-not-released` unless `released` is a regular file, not a link, owned by the service user, holding exactly the `--sha256` it was given. Confirm's order is release, pull, record, drop. The release travels only over the box link (the agent's token), which a session that runs `kit-pull` by hand does not drive. The marker is not a credential: it records the operator's Confirm where the bytes wait. It adds two frames and a marker file, and no new op, sub or verb |
+| 12 | How an in-flight row ends after a server restart (ruling item 5) | a timeout read on every request; a boot settle | **A boot settle.** `settleInterruptedInstalls(db, now)` (kitStore, the one writer) runs once at server start, before the doors register: a `fetching` row becomes `refused` with word `interrupted`, and a `placing` row becomes `delivery-failed` with word `interrupted`. Within one process the lane always ends its row: every op and pull is bounded by its deadline, and a throw is caught and recorded as `interrupted`. So the start door's `busy` (one row `fetching` or `placing`) never stands forever. A `delivery-failed` install may be confirmed again while it is within its TTL: the box still holds its released tar, and a pull of a version already placed answers `kept`, so a restart between placing and recording is recovered by a second Confirm, which writes the row |
+| 13 | The trust write and the fetch bounds (ruling item 5) | — | **Trust goes through the existing writer.** `recordInstall` writes a missing source row (kind `github`, untrusted, origin `install`), and trust is set by the body of `setSourceTrust`, factored into an inner function the same file calls inside the one transaction (one statement, one `trust` event), never a second `UPDATE`. A source row that exists untrusted is moved to trusted by that writer when `trustSource` is true, and left as it is otherwise. A source row at another location never gets here (`source-name-taken` at the check). **The fetch is bounded before bytes land**: every git process on the box runs under a per-file write cap (`ulimit -f`, `KIT_FETCH_MAX_FILE_BYTES` = 256 MiB) so a pack or a checked-out file past it stops the process (`over-size`, by its SIGXFSZ exit); before any checkout, `git ls-tree -r -l -z` of the pinned commit is read with a bound, and more than 2,000 entries or 64 MiB of blob bytes is `over-size` with nothing checked out. **Nothing from the package runs on the box**: no submodule is fetched (a gitlink entry is left out of the package and named in the check's `detail`), LFS smudge is off (`GIT_LFS_SKIP_SMUDGE=1`, and no filter is configured anywhere), the repository's own hooks and config never reach the box (`git init --template=` empty, `core.hooksPath=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, an empty `HOME`), protocols other than https are refused (`protocol.allow=never`, `protocol.https.allow=always`; `file` only through the test seam), and the check reads texts and never executes a file |
+| 14 | A lane's staged copy of the same version (ruling item 4) | rewrite it; refuse; keep it | **Refuse, never rewrite**, as wave 24's store rule says. A plugin with no manifest version that a lane already holds at the same commit was staged by wave 24 at the same `name@version`. `_kit_store_place` compares listings, then digests: equal answers `kept` (the catalogue then records the version the store already holds, the same bytes); different answers `kit-store-differs`, and the store is unchanged. Task 6 measures the two copies in fixtures (a git checkout of the commit copied as a lane copy is, against the box's tar of the same commit). Where they differ, the cause is a file one side has and the other has not: a `.git` or other untracked file in the lane's copy, or a line-ending conversion from that home's own git config. The operator sees "The store already holds this version with other files, from an account's plugin folder. Nothing was changed." The remedy is to install the package at another commit (a newer ref), which is a new version; the lane's copy stays, as every stored version does until `kit-store-collect-1` |
 
 ## Mixed versions
 
@@ -88,6 +110,7 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
 | this wave | older | any | The agent did not advertise `testbox-kit`, so the start door's lane gets `no-op`, and the install reads `refused` `fleet-not-ready` ("update the fleet box"). Confirm is never reached. Without `kit-install-v1` in `ccd caps`, Confirm also refuses `fleet-not-ready` before any pull |
 | this wave | this wave | older | The box's frame reader refuses `kit.submit`, and the agent maps a refusal or a close with no `kit.state` to `box-unsupported` ("update the test box") |
 | older | this wave | any | Nothing sends `testbox-kit` or `kit-pull`. The cap line is ignored |
+| this wave | this wave | older (knows `kit.submit`, not `kit.act`) | Cannot happen: the four frames ship together in one box build. Were it to, a release answers `box-unsupported` and Confirm records `delivery-failed`, with nothing placed (the box side of `kit-pull` has no tar to stream without the new service) |
 | this wave | this wave | this wave | as designed |
 
 ## Global Constraints
@@ -99,12 +122,16 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
   `mkTmp`). Never run install, update, doctor, a test box fetch or a pull against a live box. Tests that fetch use a local
   fixture repository through the runner's URL seam (`remoteUrlOf`), never the network.
 - R7: no home is edited. A pull writes only under `~/.ccrc/kit/`.
-- Do not edit `ccd/coordinator-skill/`, or the files claim 11450 holds (`ccd/ccrc`, `ccd/session-hook.sh`,
-  `shared/api.ts`, `server/src/coord/approvalguard.ts` and its tests). Before editing any file, take a claim on it
-  (`ccrc-api claims take`); a 409 stops the task and is reported.
+- Do not edit `ccd/coordinator-skill/`, `ccd/ccrc`, or the tests and corpus S5 holds (`server/test/approvalguard.test.ts`,
+  `server/test/session-hook-approval-deny.test.ts`, `server/test/fixtures/approvals/guard-corpus.json`). The three refusal
+  rows go into `server/src/coord/approvalguard.ts`, `ccd/session-hook.sh` and `shared/api.ts` in Task 10 only, last, with
+  no claim on those files, as the coordinator's mail 67408 sets out (S5 agreed, their call 6525). Before editing any other
+  file, take a claim on it (`ccrc-api claims take`); a 409 stops the task and is reported.
 - Growth check: `ccd/ccd` (+1 cap line), `ccd/ccrc-testbox-admin` (a source line and a dispatch row) and
   `ccd/lib/ccrc-kit-store.sh` (`_kit_store_place`, expected about +35 net code lines). If the library goes over the
-  limit, add `server/test/growth-waivers/D-9955-ccd-lib-ccrc-kit-store-sh.json` (D-9955), with the measured delta.
+  limit, add `server/test/growth-waivers/D-9955-ccd-lib-ccrc-kit-store-sh.json` (D-9955), with the measured delta. Task 10 grows
+  `ccd/session-hook.sh` by one arm; if that is over its limit, its waiver is D-9960, the block's last number, and the
+  coordinator is told before the push.
   Run growth-check armed (`GROWTH_CHECK=1`) before the push.
 - Wire discipline: every new field and frame is additive. `FLEET_PROTO` and `TESTBOX_PROTO` are unchanged. Each frame and
   each reply has one reader.
@@ -118,8 +145,9 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
 ## Review Focus
 
 1. **A declined or abandoned confirm leaves the fleet box's store unchanged.** Decline, expiry and a Confirm refused for
-   any reason (gate, step-up, stale revision, fleet not ready) run no `kit-pull`. Task 7 pins it with a pull port that
-   counts calls, and Task 6 with the store's tree hash.
+   any reason (gate, step-up, stale revision, fleet not ready) run no `kit-pull` and send no release. Task 7 pins it with
+   pull and box ports that count calls, Task 6 with the store's tree hash, and Task 6's box side refuses a pull of an
+   unreleased install (`kit-not-released`), so even a pull run by hand places nothing the operator did not confirm.
 2. **The bytes placed are the bytes checked.** A tar whose sha256 differs, or whose unpacked listing differs from the
    check's, is refused before the store is touched. So is a member with `..`, an absolute path, a hard link or a device.
    Task 6 carries each.
@@ -138,12 +166,14 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
 ### Task 1: Wave 24's review carries (F1 to F5, F9), one commit
 
 **Files:**
-- Modify: `server/test/kit-store-stage.test.ts`, `ccd/lib/ccrc-kit-store.sh` (header comments only), `ccd/ccrc-doctor-checks` (`_fix_kit-store`'s rc 4 line)
+- Modify: `server/test/kit-store-stage.test.ts`, `ccd/lib/ccrc-kit-store.sh` (the staged-bytes caller in `_kit_store_put`, a `KIT_STORE_UNMEASURED` count in the summary only when it is above 0, and the comments F4 and F5 name), `ccd/ccrc-doctor-checks` (`_fix_kit-store`'s rc 4 line)
 
 - [ ] **Step 1: F1.** Add the case "a staging case with a regular file named `blob -> x` reports the summary's staged
-  bytes": a lane copy holding a 3,000,000-byte regular file named `blob -> x` stages. The summary line reads
-  `1 staged (3000000 bytes)` (the exact bytes of every regular file in the fixture). This pins the summary caller of
-  `_kit_tree_bytes`.
+  bytes": a lane copy holding a 3,000,000-byte regular file named `blob -> x` stages, and the summary line carries the
+  exact bytes of every regular file in the fixture. This pins the summary caller of `_kit_tree_bytes` (measured red with
+  that caller put back to the old listing sum). The caller's `|| bytes=0` no longer folds a placed version it cannot walk
+  into 0: an unwalkable version's bytes are not counted, and the summary says how many versions went unmeasured (a case
+  with a version made unreadable after placing asserts that wording, red with the fold put back).
 - [ ] **Step 2: F2.** Give the fixture `df` a variant that answers by its path argument: ample space for a path under
   `$HOME/.ccrc/kit`, and 1000 KiB for any other path or for none. Run one staging case with it, which stages. Measure red:
   with `_kit_store_room` calling `_set_df` with no argument, the case reads `disk-low`. Record the result.
@@ -173,7 +203,7 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
   - `type KitInstallSource = { kind: 'repo'; repo: string; path: string | null; ref: string | null } | { kind: 'marketplace-plugin'; repo: string; plugin: string; ref: string | null } | { kind: 'marketplace'; repo: string; ref: string | null }`
   - `KIT_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/`; `KIT_REF_RE`: 1 to 128 of `[A-Za-z0-9._/-]`, no `..`, no leading `-` or `/`, no `//`; `KIT_PATH_RE`: relative `/`-separated segments of `[A-Za-z0-9._-]`, no `.` or `..` segment, at most 256 bytes.
   - `readKitInstallSource(v: unknown): KitInstallSource | null`, the one reader of a source on every side.
-  - `type KitFetchRefusal = 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable' | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready'`, with `KIT_FETCH_REFUSAL_MAP` and `KIT_FETCH_REFUSAL_SENTENCE`.
+  - `type KitFetchRefusal = 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable' | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready' | 'interrupted'`, with `KIT_FETCH_REFUSAL_MAP` and `KIT_FETCH_REFUSAL_SENTENCE`.
   - `interface KitCheckedPackage { name: string; plugin: string; version: string; bytes: number; files: number; wrapped: boolean; parts: { skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[] }; templates: { path: string; text: string }[] }`
   - `interface KitCheck { commit: string; source: { name: string; location: string }; packages: KitCheckedPackage[]; tarSha256: string; tarBytes: number; listing: string; listingSha256: string }`. `listing` is the sorted `<path> <bytes>` and `<path> -> <target>` lines of the unpacked tree, prefixed by `<name>/` per package, in exactly `_kit_tree_listing`'s form: each package's
     lines in `LC_ALL=C` sort order, the packages in `LC_ALL=C` order of their names, every line ending `\n`. The box computes
@@ -182,14 +212,17 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
     `node:crypto` may be imported: the box's runner records it in the check as `listingSha256`, and the server passes that
     value to the pull.
   - `readKitCheck(v: unknown): KitCheck | null`, the one reader.
+  - `type KitDeliveryRefusal = 'kit-not-released' | 'kit-tar-absent' | 'kit-hash-mismatch' | 'kit-listing-mismatch' | 'kit-member-refused' | 'kit-store-differs' | 'kit-disk-low' | 'kit-disk-unmeasured' | 'kit-place-failed' | 'in-session' | 'box-unsupported' | 'box-unreachable' | 'fleet-not-ready' | 'pull-failed' | 'interrupted'`, with its map and sentences (`pull-failed` is any other admin-lane code, which rides in `detail`). `interrupted` is in both vocabularies (Decision 12).
   - `type KitInstallState = 'fetching' | 'checked' | 'refused' | 'placing' | 'stored' | 'delivery-failed' | 'declined' | 'expired'`, its map, and `KIT_INSTALL_TTL_MS = 24 * 3_600_000`.
-  - `interface KitInstallView { id: string; at: number; actor: string; source: KitInstallSource; state: KitInstallState; refusal: KitFetchRefusal | null; detail: string | null; check: KitCheck | null; sourceTrusted: boolean | null; revision: number }`
+  - `interface KitInstallView { id: string; at: number; actor: string; source: KitInstallSource; state: KitInstallState; refusal: KitFetchRefusal | KitDeliveryRefusal | null; detail: string | null; check: KitCheck | null; sourceTrusted: boolean | null; layered: readonly string[]; revision: number }`. `layered` is the install's package names that some layer already names (an update; Decision 6).
 - Produces, in `shared/kit.ts`: `KIT_STORE_NAME_RE = /^[a-z0-9_@][a-z0-9._@-]{0,95}$/` and `isKitStoreHoldable(name: string, version: string): boolean`, the twins of `_kit_store_name_ok` and `_kit_store_version_ok` (concrete, no `..`, at most 64 bytes).
-- Produces, the frames: `kit.submit { installId: 32 hex; source: KitInstallSource }` and `kit.state { installId; state: 'refused' | 'queued' | 'running' | 'ended'; refusal: KitFetchRefusal | null; detail: string | null; check: KitCheck | null }`.
+- Produces, the frames: `kit.submit { installId: 32 hex; source: KitInstallSource }` and `kit.state { installId; state: 'refused' | 'queued' | 'running' | 'ended'; refusal: KitFetchRefusal | null; detail: string | null; check: KitCheck | null }`; `kit.act { installId; act: 'release' | 'drop'; tarSha256: 64 hex | null }` (a hash for `release` only) and `kit.acted { installId; act; outcome: 'done' | 'absent' | 'mismatch' }` (Decision 11).
+- Produces, in `shared/agent-protocol.ts`: `type TestboxKitReq = { act: 'fetch'; installId; source } | { act: 'release'; installId; tarSha256 } | { act: 'drop'; installId }`, read by one reader, `readTestboxKitReq`.
 
 - [ ] **Step 1: Failing tests.** One reader per shape: a source with any extra field, an owner/repo off the grammar, a
-  ref holding `..` or a leading `-`, and a path with a `..` segment each read `null`. Every `KitFetchRefusal` has a
-  sentence (derived from the map). A `kit.submit` frame with an extra field is refused by `readTestboxFrame`. The parity:
+  ref holding `..` or a leading `-`, and a path with a `..` segment each read `null`. Every `KitFetchRefusal` and
+  `KitDeliveryRefusal` has a sentence (derived from the map). A `kit.submit` frame with an extra field, and a `kit.act`
+  `release` with no hash or a `drop` with one, are refused by `readTestboxFrame`. The parity:
   `KIT_STORE_NAME_RE` and `isKitStoreHoldable` agree with the bash `_kit_store_name_ok` and `_kit_store_version_ok` over
   the existing table plus `-x`, `.x`, `1.0-..` and a 65-byte version.
 - [ ] **Step 2:** Run them. Expected: FAIL (module not found).
@@ -234,32 +267,52 @@ Templates are `flows/*.json` up to the caps; past a cap the package still checks
 
 **Files:**
 - Create: `agent/src/testbox/kitFetch.ts` (the runner), `agent/src/testbox/kitDesk.ts` (one at a time, refusals, reaper)
-- Modify: `agent/src/testbox/service.ts` (route `kit.submit`), `agent/src/testbox/main.ts` (wire the desk with `realGit`, `remoteUrlOf`)
+- Modify: `agent/src/testbox/service.ts` (route `kit.submit` and `kit.act`), `agent/src/testbox/main.ts` (wire the desk with `realGit`, `remoteUrlOf`, and the reaper's minute timer)
 - Test: `agent/test/testbox-kit-fetch.test.ts`, `agent/test/testbox-kit-desk.test.ts`
 
 **Interfaces:**
 - Consumes: Tasks 2 and 3.
-- Produces: `class KitDesk { submit(f: KitSubmit, send: (s: KitState) => void): void; reap(now: number): void }`; `runKitFetch(deps: { git: Git; remoteUrlOf: (repo: string) => string; root: string; tar: Exec; now: () => number }, installId: string, source: KitInstallSource, sources: ...): Promise<KitState>`; `KIT_BOX_KEEP_MS = 26 * 3_600_000`.
+- Produces: `class KitDesk { submit(f: KitSubmit, send: (s: KitState) => void): void; act(f: KitAct): Promise<KitActed>; reap(now: number): void }`; `runKitFetch(deps: { git: Git; remoteUrlOf: (repo: string) => string; root: string; tar: Exec; now: () => number; maxFileBytes: number }, installId: string, source: KitInstallSource, sources: ...): Promise<KitState>`; `KIT_BOX_KEEP_MS = 26 * 3_600_000`; `KIT_FETCH_MAX_FILE_BYTES = 256 * 1024 * 1024`; `KIT_REAP_EVERY_MS = 60_000`.
 
-The runner works in `<root>/captures/kit/<installId>/`. It runs `git init`, then resolves the ref: a 40-hex ref is
-taken as given, and anything else goes through `git ls-remote <url> <ref>` (no match is `not-found`, and a git or network
-failure is `fetch-failed`). Then `git fetch --depth 1 origin <commit>` and `git checkout --detach FETCH_HEAD` in a work
-tree. The `.git` directory is never packed. It reads the tree into a `KitTree` (no link is followed out of the tree) and
+The runner works in `<root>/captures/kit/<installId>/` and records the check's time there (`checked-at`). It runs
+`git init --template=` (no hooks), then resolves the ref: a 40-hex ref is taken as given, and anything else goes through
+`git ls-remote <url> <ref>` (no match is `not-found`, and a git or network failure is `fetch-failed`). Then
+`git fetch --depth 1 --no-recurse-submodules origin <commit>`. Before any checkout it reads `git ls-tree -r -l -z <commit>`
+with a bound: more than `KIT_INSTALL_MAX_FILES` entries, or more than `KIT_INSTALL_MAX_BYTES` of blob bytes, is
+`over-size` with nothing checked out; a gitlink entry is left out and named in `detail` (Decision 13). Only then
+`git checkout --detach FETCH_HEAD` in a work tree. Every git process runs under the per-file write cap
+(`/bin/sh -c 'ulimit -f "$1" && shift && exec "$@"' sh <blocks> git …`, arguments passed, never interpolated); an exit by
+SIGXFSZ is `over-size`, any other failure `fetch-failed`. Git's guards (Decision 13): an environment built from empty with
+an empty `HOME`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`, `GIT_LFS_SKIP_SMUDGE=1`,
+and `-c core.hooksPath=/dev/null -c protocol.allow=never -c protocol.https.allow=always -c credential.helper=
+-c transfer.fsckObjects=true -c submodule.recurse=false` (the test seam adds `protocol.file.allow=always`). The `.git`
+directory is never packed. It reads the tree into a `KitTree` (no link is followed out of the tree) and
 calls `checkKitTree`. On success it builds each package's directory under `pkg/<name>/` (the wrapped skill's manifest
 written there) and packs `pkg/` with
 `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu -cf package.tar -C pkg .`. It answers the
 check with `tarSha256`, `tarBytes` and the `listing` of `pkg/`. The work tree is removed, and only `package.tar` stays.
-The URL is `https://github.com/<repo>.git` from `remoteUrlOf`, and tests pass a `file://` fixture. Git runs with the
-mirror's guards: an environment built from empty, `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, and a
-`TESTBOX_KIT_DEADLINE_MS` bound. The desk refuses a second submit while one runs (`box-busy`) and refuses on a node whose
-config is not the test box's (`not-test-box`). `reap` removes `captures/kit/<id>` directories older than
-`KIT_BOX_KEEP_MS`, by a literal prefix and an all-hex id only.
+The URL is `https://github.com/<repo>.git` from `remoteUrlOf`, and tests pass a `file://` fixture. The whole run is
+bounded by `TESTBOX_KIT_DEADLINE_MS`. The desk refuses a second submit while one runs (`box-busy`) and refuses on a node
+whose config is not the test box's (`not-test-box`). `act` serves `kit.act` (Decision 11): `release` hashes the install's
+`package.tar` and writes `released` holding the hash when it equals `tarSha256` (`mismatch` otherwise); `drop` removes the
+install's directory; either answers `absent` when the directory is gone. The service calls `reap` every
+`KIT_REAP_EVERY_MS`: it removes an unreleased install `KIT_INSTALL_TTL_MS` after its `checked-at`, a released one after
+`KIT_BOX_KEEP_MS`, and a directory with no readable `checked-at` after `KIT_BOX_KEEP_MS` by its mtime. Every removal is by
+a literal prefix and an all-hex id only.
 
 - [ ] **Step 1: Failing tests** against local fixture repositories (made in `mkTmp` with `git init`): a branch ref
   resolves and is recorded as the full commit; a 40-hex ref fetches that commit; a missing branch is `not-found`; an
   unreachable remote (a `file://` path that does not exist) is `fetch-failed`; the tar holds no `.git`; the `listing`
   equals a `find`-derived listing of `pkg/`; the commit moves after the check and the tar is unchanged (Review Focus 3); a
-  second submit while one runs is `box-busy`; the reaper removes a 27 h directory and keeps a 25 h one and a non-hex name.
+  second submit while one runs is `box-busy`. The bounds: with `maxFileBytes` lowered to 100 KiB, a fixture holding a
+  300 KiB file is `over-size` (red with the `ulimit` wrapper removed); with the file cap lowered, a fixture with one entry
+  too many is `over-size` and no work tree file was written (red with the `ls-tree` pre-check removed). Nothing runs: a
+  fixture commit whose `.gitattributes` names `filter=probe`, fetched while the test process's own git config defines
+  `filter.probe.smudge` to touch a marker file, leaves no marker (red with the caller's `HOME` passed through); a fixture
+  with a submodule entry checks, and its package holds no directory for it. The acts: `release` with the right hash writes
+  `released`, with another hash answers `mismatch` and writes nothing, and on a dropped id answers `absent`; `drop` removes
+  the directory. The reaper removes an unreleased install at 24 h and 1 min and keeps one at 23 h 59 min, keeps a released
+  one at 25 h and removes it at 27 h, and never touches a non-hex name.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement the runner and the desk, and route the frame in `service.ts`.
 - [ ] **Step 4:** Run `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/testbox-kit-fetch.test.ts test/testbox-kit-desk.test.ts`
@@ -274,16 +327,16 @@ config is not the test box's (`not-test-box`). `reap` removes `captures/kit/<id>
 - Test: `agent/test/testbox-kit-op.test.ts`, `server/test/remote-io-testbox-kit.test.ts`
 
 **Interfaces:**
-- Produces: `FleetIO.testboxKit(installId: string, source: KitInstallSource): Promise<{ ok: true; state: KitStateFrame } | { ok: false; reason: 'no-op' | 'timeout' | 'transport' }>`.
+- Produces: `FleetIO.testboxKit(req: TestboxKitReq): Promise<{ ok: true; reply: KitStateFrame | KitActedFrame } | { ok: false; reason: 'no-op' | 'timeout' | 'transport' | 'box-unsupported' }>`.
 
-It is the `captureTestbox` pattern: the same settings read, connection, hello and status, then one `kit.submit`, waiting
-up to `TESTBOX_KIT_DEADLINE_MS` for `refused` or `ended`. A close or a frame-reader refusal with no `kit.state` answers
-`box-unsupported`. The source is validated by `readKitInstallSource` in `validateReq`, and it reaches no spawn, path or
-environment on the fleet box.
+It is the `captureTestbox` pattern: the same settings read, connection, hello and status, then one `kit.submit` (waiting
+up to `TESTBOX_KIT_DEADLINE_MS` for `refused` or `ended`) or one `kit.act` (waiting up to 60 s for `kit.acted`). A close or
+a frame-reader refusal with no answer is `box-unsupported`. The request is validated by `readTestboxKitReq` in
+`validateReq`, and it reaches no spawn, path or environment on the fleet box.
 
-- [ ] **Step 1: Failing tests:** an op request with an off-grammar source is refused before any connection; an
-  advertised op round-trips a stub box's `ended`; a stub box that closes on `kit.submit` answers `box-unsupported`; the
-  server's arm answers `no-op` for an agent whose `ops` lack it.
+- [ ] **Step 1: Failing tests:** an op request with an off-grammar source, or a `release` with no hash, is refused before
+  any connection; an advertised op round-trips a stub box's `ended` and a stub box's `kit.acted`; a stub box that closes on
+  `kit.submit` answers `box-unsupported`; the server's arm answers `no-op` for an agent whose `ops` lack it.
 - [ ] **Step 2 to 4:** Implement, then run both suites. Expected: PASS. Measure red: with the `ops` check removed, the
   `no-op` case fails.
 - [ ] **Step 5:** Commit: `feat(agent): the testbox-kit op (D-9954)`.
@@ -299,7 +352,7 @@ environment on the fleet box.
 - Produces: `ccrc testbox-admin kit-pull --install=<32 hex> --sha256=<64 hex> --listing-sha256=<64 hex>`. Its last line
   is `{"ok":true,"install":"<id>","placed":[{"name":…,"version":…,"outcome":"staged"|"kept"}]}`, or `{"ok":false,"code":<word>}`
   with the codes `kit-tar-absent`, `kit-hash-mismatch`, `kit-listing-mismatch`, `kit-member-refused`,
-  `kit-store-differs`, `kit-disk-low`, `kit-disk-unmeasured`, `kit-place-failed` and `in-session`. The admin lane's
+  `kit-store-differs`, `kit-disk-low`, `kit-disk-unmeasured`, `kit-place-failed`, `kit-not-released` and `in-session`. The admin lane's
   `not-connected`, `no-access-key`, `auth-refused`, `host-key-changed` and `host-key-unknown` codes, and the rest of its
   own, keep their meaning.
 - Produces: `_kit_store_place <src dir> <name> <version>`: it prints `staged`, `kept` or `not staged — <word>`. It is
@@ -308,9 +361,10 @@ environment on the fleet box.
   `store-differs`, never rewritten).
 - Produces: `KIT_INSTALL_CAP = 'kit-install-v1'` (`server/src/ccdargv.ts`).
 
-The box side (one ssh call, as root, privilege drop to the service user exactly as `build-copy` does) refuses unless
-`<root>/captures/kit/<id>/package.tar` is a regular file, not a link, owned by the service user, whose sha256 is the
-`--sha256` given. It then streams it. The fleet side refuses first, before any ssh, when `CLAUDECODE` is set
+The box side (one ssh call, as root, privilege drop to the service user exactly as `build-copy` does) refuses
+`kit-not-released` unless `<root>/captures/kit/<id>/released` is a regular file, not a link, owned by the service user,
+holding exactly the `--sha256` given (Decision 11), and `kit-tar-absent` unless `package.tar` there is a regular file,
+not a link, owned by the service user, whose sha256 is that same value. It then streams it. The fleet side refuses first, before any ssh, when `CLAUDECODE` is set
 (`in-session`, Decision 7). It writes the stream to `~/.ccrc/kit/.work.<pid>/package.tar`, checks its sha256, and lists
 its members with `tar -tvf`. It refuses `kit-member-refused` for any absolute name, `..` segment, hard link, device, FIFO
 or a link whose target is absolute or climbs out of its package. It unpacks with
@@ -324,7 +378,17 @@ per package. `.work.<pid>` is removed on every exit and swept by `_kit_store_swe
   hard link and a link to `/etc` each give `kit-member-refused`. A listing that differs gives `kit-listing-mismatch`.
   `CLAUDECODE=1` gives `in-session` with no `ssh` call. A floor stub gives `kit-disk-low`. An existing version with
   other bytes gives `kit-store-differs` and is never rewritten. The operator route `POST /api/testbox/admin/kit-pull` is
-  refused (`bad-sub`). `ccd caps` prints `kit-install-v1`.
+  refused (`bad-sub`). `ccd caps` prints `kit-install-v1`. The box side's script, run against a fixture box root (no
+  ssh), refuses `kit-not-released` with no `released` file, with one holding another hash, and with `released` a link,
+  and streams nothing in each (red with the marker check removed).
+- [ ] **Step 1b: Measure the lane collision (Decision 14, ruling item 4).** In one fixture HOME: a fixture git repository
+  holds a marketplace `market-a` with plugin `pkg-a` and no manifest version; a "lane copy" is a `git clone` of it whose
+  plugin directory at the commit is copied into a fixture lane's `plugins/cache/market-a/pkg-a/<12 hex>/`, with its
+  `installed_plugins.json` record, and staged by `_kit_store_stage` (wave 24's path). Then the box runner's tar of the
+  same commit (Task 4's `runKitFetch` output, made by the test) is pulled. Assert `kept`, the store's tree hash unchanged,
+  and record the measurement in the task report. A second case adds an untracked file to the lane copy before staging and
+  asserts `kit-store-differs`, with the store unchanged. The limit, said in the note: the fixture's lane copy is made as
+  this test makes it, not by Claude Code, so it measures this wave's side of the comparison, not Claude Code's copy.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run the three suites, the `shellcheck` ratchet and growth-check (`GROWTH_CHECK=1`). Expected: PASS. Add
@@ -335,7 +399,7 @@ per package. `.work.<pid>` is removed on every exit and swept by `_kit_store_swe
 ### Task 7: The install record, the lane and the doors
 
 **Files:**
-- Modify: `server/src/coord/schema.ts` (migration: `kit_installs`, `kit_package_templates`), `server/src/kit/kitStore.ts` (`startInstall`, `recordCheck`, `markInstall`, `recordInstall`, `installsView`)
+- Modify: `server/src/coord/schema.ts` (migration: `kit_installs`, `kit_package_templates`), `server/src/kit/kitStore.ts` (`startInstall`, `recordCheck`, `markInstall`, `recordInstall`, `settleInterruptedInstalls`, `installsView`; `setSourceTrust`'s body moved into an inner function both call), `server/src/kit/decideKit.ts` (the anchor only), `server/test/kit-store.test.ts` (the writer census learns the new writers)
 - Create: `server/src/kit/installDecide.ts` (L1), `server/src/kit/installLane.ts` (L4: runs the op and the pull), `server/src/kit/installRoutes.ts` (L4 doors), `server/src/kit/kitPull.ts` (L3: the `kit-pull` adapter over `TestboxAdminOps`)
 - Modify: `server/src/server.ts` (register; `/api/kit/installs` in `MASKED_GET_ROUTES`), `server/test/box-token-census.test.ts` (`KIT_INSTALL_DOORS`), `CLAUDE.md` (the Kit doors sentence)
 - Test: `server/test/kit-install-decide.test.ts`, `server/test/kit-install-routes.test.ts`, `server/test/kit-install-store.test.ts`
@@ -343,25 +407,36 @@ per package. `.work.<pid>` is removed on every exit and swept by `_kit_store_swe
 **Interfaces:**
 - Consumes: Tasks 2, 5, 6.
 - Produces: the tables `kit_installs (id TEXT PRIMARY KEY, at, actor, source JSON, state, refusal, detail, "check" JSON, revision INTEGER, endedAt)` and `kit_package_templates (name, version, path, text, PRIMARY KEY (name, version, path))`.
-- Produces: `installActOf(view: KitInstallView, act: 'confirm' | 'decline', body: { revision: number; trustSource: boolean }, now: number, facts: { capKitInstall: boolean; sourceTrusted: boolean | null }): { ok: true; pull: boolean; trust: boolean; stepUp: boolean } | { ok: false; refusal: 'not-checked' | 'expired' | 'stale-revision' | 'fleet-not-ready' | 'busy' }`.
-- Produces: `recordInstall(db, install: KitInstallView, placed: …, trust: boolean, actor: string): KitWrite`. It writes, in one `tx()`: each package's `kit_packages` row (origin `install`; a row of the same name moves to the new version), the source row if absent (kind `github`, untrusted unless `trust`), each package's templates, and the install's `stored` state.
+- Produces: `installActOf(view: KitInstallView, act: 'confirm' | 'decline', body: { revision: number; trustSource: boolean }, now: number, facts: { capKitInstall: boolean; sourceTrusted: boolean | null; layered: readonly string[] }): { ok: true; pull: boolean; trust: boolean; stepUp: boolean } | { ok: false; refusal: 'not-checked' | 'expired' | 'stale-revision' | 'fleet-not-ready' | 'busy' }`. `stepUp` is true when `trustSource` is, and when `layered` is not empty (Decision 6). Confirm is accepted from `checked` and from `delivery-failed` within the TTL (Decision 12).
+- Produces: `recordInstall(db, install: KitInstallView, placed: …, trust: boolean, actor: string): KitWrite`. It writes, in one `tx()`: each package's `kit_packages` row (origin `install`; a row of the same name moves to the new version), the source row if absent (kind `github`, untrusted, origin `install`), trust through the inner function `setSourceTrust` and it share when `trust` (Decision 13), each package's templates, and the install's `stored` state.
+- Produces: `settleInterruptedInstalls(db, now): number` (Decision 12), called once at server start before the doors register.
 - The doors (all session-gated, behind the account gate, refusing `auth-off` while sign-in is dark, none EXEMPT, none consulting the box token):
   - `POST /api/kit/installs` `{ source }`: starts one install. It refuses `busy` while one is `fetching` or `placing`, and `bad-source` for a source the reader refuses. It answers `{ id }` and runs the op off the request.
   - `GET /api/kit/installs`: the newest 20 installs as `KitInstallView[]`, an install past its TTL read as `expired`.
-  - `POST /api/kit/installs/:id/confirm` `{ revision, trustSource }`: the step-up only when `trustSource` is true. It moves to `placing`, runs `kit-pull`, then `recordInstall`, or `delivery-failed` with the pull's word.
-  - `POST /api/kit/installs/:id/decline` `{ revision }`: `declined`. It sends nothing to either box.
+  - `POST /api/kit/installs/:id/confirm` `{ revision, trustSource }`: the step-up when `installActOf` says. It moves to `placing`, then, in this order: `kit.act release` (an answer other than `done` is `delivery-failed` with `kit-tar-absent`, `kit-hash-mismatch` or `box-unsupported`), `kit-pull`, `recordInstall`, then `kit.act drop` (a failed drop is logged; the box's backstop removes it). A failed pull is `delivery-failed` with the pull's word.
+  - `POST /api/kit/installs/:id/decline` `{ revision }`: `declined`, then `kit.act drop` (Decision 8). It sends no release and runs no pull.
 
-- [ ] **Step 1: Failing tests.** The decider's table: every refusal, and `stepUp` true exactly when `trustSource` is.
+- [ ] **Step 1: Failing tests.** The decider's table: every refusal; `stepUp` true when `trustSource` is (red with that
+  arm removed) and when `layered` is not empty (red with that arm removed), false for a first install with neither.
   Routes: dark is `auth-off` on all four. Decline, expiry, a stale revision, a refused step-up and a fleet with no
-  `kit-install-v1` each make **zero** pull calls (a counting `kitPull` port; Review Focus 1). Confirm then a second
-  Confirm runs one pull. An update (a second install of the same plugin at another commit) moves the catalogue row and
-  leaves the earlier store version in the store. `GET /api/kit/installs` goes through the answer hook's mask. The census
-  holds `KIT_INSTALL_DOORS` equal to the file in both directions, and none of them in `SESSION_ONLY` or the box-token
-  lanes.
+  `kit-install-v1` each make **zero** pull calls and zero `release` calls (counting `kitPull` and box ports; Review Focus
+  1). Decline sends exactly one `drop` for its id (red with the drop removed). Confirm sends release, pull and drop in that
+  order; a second Confirm after `stored` runs nothing. A pull that fails, then a second Confirm, runs a second pull and
+  records the row. `settleInterruptedInstalls` moves a `fetching` row to `refused`/`interrupted` and a `placing` row to
+  `delivery-failed`/`interrupted`, after which the start door answers, not `busy` (red with the settle not called). An
+  update (a second install of the same plugin at another commit) moves the catalogue row and leaves the earlier store
+  version in the store. `recordInstall` with `trust` on a source row that exists untrusted sets it trusted with one
+  `trust` event; without `trust` it leaves it untrusted; and the `kit-store.test.ts` writer census still finds one writer
+  per table. The version reaches sessions only from the catalogue (Measured above): `decideKit` over a store census
+  holding `v1` and `v2` of `pkg-a@market-a`, with the row at `v1`, composes `v1`; a layer naming a store-only name is
+  refused `unknown-package`; the anchor `@kit-version-from-catalogue` sits on `decideKit`'s entry line, and `anchors`
+  passes. `GET /api/kit/installs` goes through the answer hook's mask. The census holds `KIT_INSTALL_DOORS` equal to the
+  file in both directions, and none of them in `SESSION_ONLY` or the box-token lanes.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement. The migration refuses to start rather than open empty, as every coord.db migration does.
-- [ ] **Step 4:** Run the suites, `box-token-census`, `secret-mask` and `single-definition`. Expected: PASS. Measure red:
-  with Decline running the pull, its zero-calls case fails; with the step-up skipped for `trustSource`, its case fails.
+- [ ] **Step 4:** Run the suites, `box-token-census`, `secret-mask`, `single-definition`, `kit-store` and `anchors`.
+  Expected: PASS. Measure red: with Decline running the pull, its zero-calls case fails; with each step-up arm skipped,
+  its case fails; with the drop or the settle removed, its case fails.
 - [ ] **Step 5:** Commit: `feat(kit): the install record, its lane and its four doors (D-9956)`.
 
 ### Task 8: The confirm screen
@@ -382,12 +457,15 @@ hex), size, and the lists of skills, agents, commands, hooks, MCP servers and sc
 line "This package has a hook. A hook runs in every session that has the package." A wrapped skill gets "This skill
 folder was packed as a package with one skill." When the source is not trusted, the K15 notice reads "This source is not
 trusted yet. You can trust it now; you will not be asked again for it." It sits beside a checkbox, "Trust <source>",
-which makes Confirm take the step-up. The buttons are Install and Not now. After `stored`, the screen says "Stored. Add
+which makes Confirm take the step-up. When `layered` names a package, the screen says "This is an update. Sessions
+whose layers name <name> get this version at their next launch." and Install takes the step-up. The buttons are Install
+and Not now. After `stored`, the screen says "Stored. Add
 it to a role or project layer to give it to sessions." Nothing here edits a layer. Every refusal word draws its own
 sentence from `KIT_FETCH_REFUSAL_SENTENCE`.
 
 - [ ] **Step 1: Failing tests:** the hook line appears exactly for packages with hooks; the trust checkbox appears only
-  for an untrusted source; Not now calls decline and never confirm; Install with the box checked runs the step-up path;
+  for an untrusted source; Not now calls decline and never confirm; Install with the box checked runs the step-up path, and so does Install on an install whose `layered` is not empty, with
+  the update line shown;
   each refusal word draws its sentence (derived from the map); polling stops at a final state.
 - [ ] **Step 2 to 4:** Implement, then run the two suites plus `literal-census`, `contrast` and `kit-screen`. Expected:
   PASS. Measure red: with the hook line's condition inverted, its case fails.
@@ -412,7 +490,35 @@ sentence from `KIT_FETCH_REFUSAL_SENTENCE`.
   as an empty list makes the unreadable case read `not-found`; the mask removed exposes the secret-shaped string.
 - [ ] **Step 5:** Commit: `feat(flows): the package template source, its failure arm and the masked list (D-9958)`.
 
-### Task 10: The task note, the whole-branch checks and the push
+### Task 10: The three refusal rows for `kit-pull` (last; ruling items 2(a), mail 67408)
+
+**Files (no claim, by the coordinator's arrangement with S5; additive hunks only):**
+- Modify: `server/src/coord/approvalguard.ts` (one row and one line of its own in the forbidden list, after the account or
+  kit rows, never beside the `ccrc sizing apply` row), `ccd/session-hook.sh` (one arm of its own beside the kit-run arm,
+  `CCD_KITRUN_RE`, never inside the `atcmd(… "sizing" …)` jq line), `shared/api.ts` (one spread line of its own in
+  `childDenyRules`, never a word in the `['update', 'rollback', 'rollout', 'setup', 'sizing apply']` list)
+- Create: `server/test/kit-pull-session-deny.test.ts` (S5's `approvalguard.test.ts`, `session-hook-approval-deny.test.ts`
+  and `fixtures/approvals/guard-corpus.json` are not edited)
+
+The names covered, for every layer: `ccrc testbox-admin kit-pull` and `overlord testbox-admin kit-pull` (through
+`commandNames('ccrc')`), each path-qualified (`~/.local/bin/ccrc …`, `/usr/local/bin/overlord …`), with flags between the
+head and the sub, and the direct script `ccrc-testbox-admin kit-pull` in any path. `ccd` and `ovd` have no `testbox-admin`
+verb (it is `ccd/ccrc`'s dispatch alone), so they have no row. Other `testbox-admin` subs (`status`, `build-copy`, …) stay
+open: a case pins `ccrc testbox-admin status` allowed in each layer. The hook arm refuses on every session, not only a
+child, because a top-level session runs with permissions bypassed and the hook is the layer that sees it (the account
+arm's reach); it is an accident guard, as the account arm is, and the note says so.
+
+- [ ] **Step 1: Failing tests** in the new file: the classifier marks each name forbidden; the hook (run as the existing
+  hook tests run it, in a fixture HOME) denies each name for a top-level session and a child; `childDenyRules` holds a
+  rule matching each name; `status` passes all three.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Add the three rows where mail 67408 places them. If `ccd/session-hook.sh`'s generated region is
+  touched, restamp with `~/.local/bin/ccrc restamp`; growth-check armed covers the hook.
+- [ ] **Step 4:** Run the new file, `approvalguard`, `session-hook-approval-deny` and `account-deny` suites. Expected: PASS.
+  Measure red: each of the three rows removed in turn reds its own cases.
+- [ ] **Step 5:** Commit: `feat(kit): kit-pull is refused to sessions in all three layers (D-9959)`.
+
+### Task 11: The task note, the whole-branch checks and the push
 
 **Files:**
 - Create: `docs/superpowers/programs/kit/kit-w25-install.md`
@@ -421,7 +527,9 @@ sentence from `KIT_FETCH_REFUSAL_SENTENCE`.
   table; and, in words the operator can follow, how to install the first package and give it to the worker and reviewer
   roles (Kit page, Install a package, the repository and the skill folder's path, read the confirm screen, trust the
   source with the passkey, Install; then the worker and reviewer role layers, add the package, save; sessions get it at
-  their next launch, and coordinators are not given it). It also lists the follow-ups below.
+  their next launch, and coordinators are not given it). It also says what the operator sees when a lane already holds
+  the same version with other files, and the remedy (Decision 14), with Task 6's measurement and its limit, and lists the
+  follow-ups below.
 - [ ] **Step 2:** Run the whole-tree guards before the push: `deviation-refs`, `anchors`, `citations`, `topology-clean
   --local`, `box-token-census`, `single-definition`, `growth-check` armed, the shellcheck ratchet, and `typecheck-tests`
   in `server/`, `agent/` and `pwa/`.
@@ -433,9 +541,7 @@ sentence from `KIT_FETCH_REFUSAL_SENTENCE`.
 
 | Slug | What |
 |---|---|
-| `kit-install-session-deny-1` | The classifier's forbidden row, the session hook's arm and the child deny file name `ccrc testbox-admin kit-pull` (and its `ovd` and `overlord` names), once S5 releases the three files (Decision 7) |
 | `kit-install-external-1` | A marketplace entry whose source is another repository or a URL is fetched as its own pinned source, not refused |
-| `kit-install-box-drop-1` | Decline tells the box to remove the tar at once, rather than leaving it to the 26 h reaper |
 | `kit-store-collect-1` | (carried from wave 24) a version no pin and no layer names is removed; an update now leaves the old version behind by design |
 
 ## Deviations found
@@ -443,16 +549,20 @@ sentence from `KIT_FETCH_REFUSAL_SENTENCE`.
 - **D-9953** — Wave 24's review round 5 carries F1 to F5 and F9 (Task 1). The report file is gone, so the work follows
   the brief's text.
 - **D-9954** — The capture delivery could not carry a package (measured above). Fetch and check are a new box job kind
-  (`kit.submit`/`kit.state`) and a new agent op (`testbox-kit`), not a capture recipe, because a capture names a Claude
-  Code build (Decision 1). Subject to the coordinator's ruling.
+  (`kit.submit`/`kit.state`, and `kit.act`/`kit.acted` for release and drop) and a new agent op (`testbox-kit`), not a
+  capture recipe, because a capture names a Claude Code build (Decision 1). Approved by the coordinator as a big call
+  (mail 67404); the spec's "the existing capture delivery copies it" is amended on the coordinator's ledger PR.
 - **D-9955** — Delivery is a new admin lane sub, `kit-pull`, the reverse of `build-copy`, and the store library gains
   `_kit_store_place`. A growth waiver for the library is added under this number only if the measured delta needs one.
   The new cap is `kit-install-v1`.
 - **D-9956** — The install record (`kit_installs`), its lane and four doors in their own file, with a hand-kept census
   list (`KIT_INSTALL_DOORS`). `kit_packages` gains the origin `install`, and an update moves the row's version (K10).
 - **D-9957** — The confirm screen. Trust is offered as a checkbox on Confirm, so trusting and installing are one
-  step-up act (Decision 6). The existing per-source trust door is unchanged.
+  step-up act, and an update of a package a layer already names takes the step-up too (Decision 6, ruling item 3). The
+  existing per-source trust door is unchanged.
 - **D-9958** — Wave 19's three carries: the template source's adapter with a failure arm, `GET /api/flows` masked, and the
   catalogue built only where a template is named or listed.
-- **D-9959** — `kit-pull` is refused inside a session by the sub itself only; the three refusal layers wait on claim
-  11450 (Decision 7, follow-up `kit-install-session-deny-1`).
+- **D-9959** — A pull of an install the operator did not confirm places nothing: the box side of `kit-pull` refuses
+  without the release marker Confirm writes (Decision 11), Decline and expiry drop the box's tar (Decision 8), the sub
+  refuses inside a session, and the classifier, the session hook and the child deny file each refuse `ccrc testbox-admin
+  kit-pull` under every name (Task 10).
