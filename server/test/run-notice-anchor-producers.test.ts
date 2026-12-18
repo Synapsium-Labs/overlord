@@ -651,5 +651,19 @@ describe('the advance refusal mail (advance-refused, send-unbound)', () => {
     await b.advance();
     expect(mails(b.coord).map((m) => m.subject)).toEqual(['wave-advance-rejected', 'wave-advance-rejected', 'wave-advance-unmeasured']);
     expect(evidenceRows(b.coord)).toHaveLength(3);
+    // The unmeasured answer dedupes like its refusal: outstanding -> no mail and no evidence; after an ack -> a new mail with its own evidence.
+    const unmeasured = mails(b.coord)[2]!.id;
+    const outstanding = countsOf(b.coord);
+    const repeat = await b.advance();
+    expect(repeat.statusCode).toBe(409);
+    expect(repeat.json()).toMatchObject({ ok: false, reject: { code: 'lineage-unmeasured' } });
+    expect(countsOf(b.coord)).toEqual(outstanding);
+    expect(unboundLines('advance-refused')).toEqual([]);
+    ack(b.coord, unmeasured);
+    await b.advance();
+    const sent = mails(b.coord);
+    expect(sent.map((m) => m.subject)).toEqual(['wave-advance-rejected', 'wave-advance-rejected', 'wave-advance-unmeasured', 'wave-advance-unmeasured']);
+    expect(evidenceRows(b.coord).map((r) => r.mailId)).toEqual(sent.map((m) => m.id));
+    expect(evidenceRows(b.coord).at(-1)).toMatchObject({ mailId: sent[3]!.id, runId: b.id, notice: 'advance-refused' });
   });
 });
