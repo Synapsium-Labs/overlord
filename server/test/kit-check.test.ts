@@ -5,7 +5,7 @@ import {
   KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, KIT_TEMPLATE_MAX, KIT_TEMPLATE_MAX_BYTES, checkKitTree, sourceNameTakenOf,
   type KitTree, type KitTreeEntry,
 } from '../../shared/kitCheck.js';
-import { readKitCheck, type KitInstallSource } from '../../shared/kitInstall.js';
+import { KIT_CHECK_LIMITS, readKitCheck, type KitInstallSource } from '../../shared/kitInstall.js';
 
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 const VERSION = 'abcdef012345';
@@ -22,6 +22,7 @@ function tree(files: Record<string, F>): KitTree {
       texts.set(path, f);
     } else if (f.link !== undefined) {
       entries.push({ path, kind: 'link', bytes: 0, exec: false, target: f.link });
+      if (f.text !== undefined) texts.set(path, f.text);
     } else {
       entries.push({ path, kind: 'file', bytes: f.bytes ?? f.text?.length ?? 0, exec: f.exec === true, target: null });
       if (f.text !== undefined) texts.set(path, f.text);
@@ -91,7 +92,7 @@ describe('checkKitTree: a plugin repository', () => {
       'run.sh': { text: '#!/bin/sh', exec: true }, 'scripts/x.txt': 'x', 'scripts/y.sh': { text: 'y', exec: true },
       'bin/tool': 'b', 'lib/plain.js': 'p', 'scripts/link': { link: 'x.txt' },
     })));
-    expect(r.packages[0]!.parts.scripts).toEqual(['bin/tool', 'run.sh', 'scripts/x.txt', 'scripts/y.sh']);
+    expect(r.packages[0]!.parts.scripts).toEqual(['bin/tool', 'run.sh', 'scripts/link', 'scripts/x.txt', 'scripts/y.sh']);
   });
 
   it('shows flows/*.json as templates, sorted', () => {
@@ -110,6 +111,22 @@ describe('checkKitTree: a plugin repository', () => {
     })));
     expect(big.packages[0]!.templates.map((t) => t.path)).toEqual(['flows/ok.json']);
     expect(big.detail).not.toBeNull();
+  });
+
+  it('takes its template caps from the check reader\'s limits, and measures text in UTF-8 bytes', () => {
+    expect(KIT_TEMPLATE_MAX).toBe(KIT_CHECK_LIMITS.templates);
+    expect(KIT_TEMPLATE_MAX_BYTES).toBe(KIT_CHECK_LIMITS.templateBytes);
+    const half = KIT_TEMPLATE_MAX_BYTES / 2;
+    const fits = 'é'.repeat(half); // 65536 bytes in 32768 characters
+    const r = accepted(checkKitTree(REPO, COMMIT, pluginTree({ 'flows/fits.json': fits, 'flows/over.json': `${fits}x` })));
+    expect(r.packages[0]!.templates.map((t) => t.path)).toEqual(['flows/fits.json']);
+    expect(r.detail).not.toBeNull();
+    // what this check shows, the reader accepts
+    const listing = `${r.packages[0]!.name}/README.md 5\n`;
+    expect(readKitCheck({
+      commit: COMMIT, source: { name: r.sourceName, location: 'owner-a/repo-a' }, packages: r.packages,
+      tarSha256: 'b'.repeat(64), tarBytes: 1, listing, listingSha256: 'c'.repeat(64),
+    })).not.toBeNull();
   });
 
   it('answers a package the check reader accepts', () => {
@@ -242,12 +259,6 @@ describe('checkKitTree: every refusal word', () => {
   ] as const)('manifest-unreadable: %s', (_n, source, t) => {
     expect(refused(checkKitTree(source, COMMIT, t)).refusal).toBe('manifest-unreadable');
   });
-  it('ignores a hooks.json and a template whose text the tree does not carry', () => {
-    const t = tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }), 'hooks/hooks.json': { bytes: 5 }, 'flows/a.json': { bytes: 5 } });
-    const r = accepted(checkKitTree(REPO, COMMIT, t));
-    expect(r.packages[0]!.parts.hookEvents).toEqual([]);
-    expect(r.packages[0]!.templates).toEqual([]);
-  });
   it.each([
     ['an object source', { source: 'github', repo: 'owner-b/other' }],
     ['a URL', 'https://example.com/pkg-a.git'],
@@ -278,15 +289,245 @@ describe('checkKitTree: every refusal word', () => {
     ['a plugin name that makes a store name past 96 characters', { ...REPO, repo: `owner-a/${'r'.repeat(30)}` }, tree({ '.claude-plugin/plugin.json': json({ name: 'a'.repeat(64) }) }), COMMIT],
     ['a commit that is no concrete version', REPO, tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }) }), 'main-branch-x'],
     ['an uppercase skill folder name', { ...REPO, path: 'skills/Skill-A' }, tree({ 'skills/Skill-A/SKILL.md': '#' }), COMMIT],
-    ['a marketplace name holding @', MARKET, marketTree([{ name: 'pkg-a', source: './p' }], { 'p/x': 'x' }, 'market@a'), COMMIT],
-    ['a marketplace name starting with a dot', MARKET, marketTree([{ name: 'pkg-a', source: './p' }], { 'p/x': 'x' }, '.market'), COMMIT],
     ['an entry directory the store cannot name', MARKET, marketTree([{ name: 'pkg-a', source: './a b' }], { 'a b/x': 'x' }), COMMIT],
   ] as const)('unholdable: %s', (_n, source, t, commit) => {
     expect(refused(checkKitTree(source, commit, t)).refusal).toBe('unholdable');
   });
+  it('unholdable: a marketplace name holding @ is the @ guard (the store grammar allows @), a leading dot the grammar guard', () => {
+    const named = (name: string) => marketTree([{ name: 'pkg-a', source: './p' }], { 'p/x': 'x' }, name);
+    const at = refused(checkKitTree(MARKET, COMMIT, named('market@a')));
+    expect(at.refusal).toBe('unholdable');
+    expect(at.detail).toMatch(/holds an @/);
+    const dot = refused(checkKitTree(MARKET, COMMIT, named('.market')));
+    expect(dot.refusal).toBe('unholdable');
+    expect(dot.detail).toMatch(/outside the store's name rules/);
+  });
   it('unholdable: a repository whose owner and name make a source name past the store grammar', () => {
     const source = { ...REPO, repo: `${'o'.repeat(39)}/${'r'.repeat(100)}` };
     expect(refused(checkKitTree(source, COMMIT, tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }) }))).refusal).toBe('unholdable');
+  });
+});
+
+// Fix round 1: the confirm screen never shows a package with fewer hooks, servers or scripts than it brings.
+describe('checkKitTree: hooks, servers and scripts are never left unshown', () => {
+  const manifest = (extra: Record<string, unknown> = {}): string => json({ name: 'pkg-a', ...extra });
+  const plugin = (extra: Record<string, F> = {}, m: string = manifest()): KitTree => tree({ '.claude-plugin/plugin.json': m, ...extra });
+  const parts = (t: KitTree, source: KitInstallSource = REPO) => accepted(checkKitTree(source, COMMIT, t)).packages[0]!.parts;
+  const unreadable = (t: KitTree, source: KitInstallSource = REPO): string => {
+    const r = refused(checkKitTree(source, COMMIT, t));
+    expect(r.refusal).toBe('manifest-unreadable');
+    return r.detail;
+  };
+
+  describe('a marketplace entry and its plugin.json (union)', () => {
+    it('keeps the entry hooks and servers when the plugin ships a plugin.json with none', () => {
+      const t = marketTree([{ name: 'pkg-a', source: './p', hooks: { Stop: [] }, mcpServers: { 'srv-e': {} } }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a' }) });
+      const p = parts(t, MARKET);
+      expect(p.hookEvents).toEqual(['Stop']);
+      expect(p.mcpServers).toEqual(['srv-e']);
+    });
+    it('takes the union of the entry and the plugin.json', () => {
+      const t = marketTree([{ name: 'pkg-a', source: './p', hooks: { Stop: [] }, mcpServers: { 'srv-e': {} } }], {
+        'p/.claude-plugin/plugin.json': json({ name: 'pkg-a', hooks: { SessionStart: [] }, mcpServers: { 'srv-m': {} } }),
+      });
+      const p = parts(t, MARKET);
+      expect(p.hookEvents).toEqual(['SessionStart', 'Stop']);
+      expect(p.mcpServers).toEqual(['srv-e', 'srv-m']);
+    });
+    it.each([['an array', '[]'], ['a string', '"x"'], ['null', 'null']])('manifest-unreadable: a marketplace plugin.json that is %s', (_n, text) => {
+      unreadable(marketTree([{ name: 'pkg-a', source: './p', hooks: { Stop: [] } }], { 'p/.claude-plugin/plugin.json': text }), MARKET);
+    });
+  });
+
+  describe('a manifest hooks or mcpServers named by path', () => {
+    const hooksFile = json({ hooks: { PreToolUse: [] } });
+    const mcpFile = json({ mcpServers: { 'srv-p': {} } });
+    it('reads one path, with or without ./', () => {
+      expect(parts(plugin({ 'config/h.json': hooksFile }, manifest({ hooks: './config/h.json' }))).hookEvents).toEqual(['PreToolUse']);
+      expect(parts(plugin({ 'config/h.json': hooksFile }, manifest({ hooks: 'config/h.json' }))).hookEvents).toEqual(['PreToolUse']);
+      expect(parts(plugin({ 'config/m.json': mcpFile }, manifest({ mcpServers: './config/m.json' }))).mcpServers).toEqual(['srv-p']);
+    });
+    it('reads a list of paths and joins them with the default file', () => {
+      const t = plugin({
+        'a/h1.json': json({ hooks: { Stop: [] } }), 'a/h2.json': json({ hooks: { SessionEnd: [] } }), 'hooks/hooks.json': json({ hooks: { PreToolUse: [] } }),
+      }, manifest({ hooks: ['./a/h1.json', 'a/h2.json'] }));
+      expect(parts(t).hookEvents).toEqual(['PreToolUse', 'SessionEnd', 'Stop']);
+    });
+    it('reads the path an entry names, resolving a . and a .. that stay inside the package', () => {
+      expect(parts(plugin({ 'config/h.json': hooksFile }, manifest({ hooks: './x/../config/./h.json' }))).hookEvents).toEqual(['PreToolUse']);
+    });
+    it.each([
+      ['a path that climbs out of the package', manifest({ hooks: '../h.json' }), { 'h.json': hooksFile }],
+      ['a path that climbs out after descending', manifest({ hooks: 'a/../../h.json' }), { 'h.json': hooksFile }],
+      ['an absolute path', manifest({ hooks: '/etc/h.json' }), {}],
+      ['a path with no file', manifest({ hooks: './' }), {}],
+      ['a named file the package does not hold', manifest({ hooks: './gone.json' }), {}],
+      ['a named file whose text the tree does not carry', manifest({ hooks: './big.json' }), { 'big.json': { bytes: 70000 } }],
+      ['a named file that is not JSON', manifest({ hooks: './h.json' }), { 'h.json': '{nope' }],
+      ['a named file that is an array', manifest({ hooks: './h.json' }), { 'h.json': '[]' }],
+      ['a named file whose hooks is not an object', manifest({ hooks: './h.json' }), { 'h.json': json({ hooks: 5 }) }],
+      ['a named file with no hooks key', manifest({ hooks: './h.json' }), { 'h.json': '{}' }],
+      ['a named servers file that holds no mcpServers', manifest({ mcpServers: './m.json' }), { 'm.json': json({ servers: {} }) }],
+      ['a path in a list that climbs out', manifest({ hooks: ['./ok.json', '../h.json'] }), { 'ok.json': hooksFile, 'h.json': hooksFile }],
+      ['a list holding a non-path', manifest({ hooks: ['./ok.json', { Stop: [] }] }), { 'ok.json': hooksFile }],
+      ['a number for hooks', manifest({ hooks: 5 }), {}],
+      ['null for hooks', manifest({ hooks: null }), {}],
+      ['a boolean for mcpServers', manifest({ mcpServers: true }), {}],
+      ['a hooks object whose event is not a list', manifest({ hooks: { Stop: { run: 'x' } } }), {}],
+      ['a servers object whose server is not an object', manifest({ mcpServers: { 'srv-a': 'x' } }), {}],
+    ])('manifest-unreadable: %s', (_n, m, extra) => {
+      unreadable(plugin(extra as Record<string, F>, m));
+    });
+    it('manifest-unreadable: a hooks.json and a .mcp.json the tree does not carry, or whose names are in an unread form', () => {
+      expect(unreadable(plugin({ 'hooks/hooks.json': { bytes: 70000 } }))).toMatch(/hooks\/hooks\.json could not be read/);
+      expect(unreadable(plugin({ '.mcp.json': { bytes: 70000 } }))).toMatch(/\.mcp\.json could not be read/);
+      unreadable(plugin({ 'hooks/hooks.json': json({ hooks: { Stop: 'x' } }) }));
+      unreadable(plugin({ 'hooks/hooks.json': json({ hooks: 5 }) }));
+      unreadable(plugin({ '.mcp.json': json({ mcpServers: { 'srv-a': 1 } }) }));
+    });
+    it('manifest-unreadable: a default hooks file that is a link', () => {
+      unreadable(plugin({ 'hooks/hooks.json': { link: '../other.json', text: json({ hooks: { Stop: [] } }) } }));
+    });
+  });
+
+  describe('frontmatter hooks in SKILL.md and agents/*.md', () => {
+    const skillWith = (fm: string): string => `---\nname: skill-a\n${fm}\n---\n# body\n`;
+    it('adds the events one level under a top-level hooks:', () => {
+      const t = plugin({
+        'skills/skill-a/SKILL.md': skillWith('hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n  Stop:\n    - hooks: []'),
+        'agents/helper.md': '---\r\nname: helper\r\nhooks:\r\n  SubagentStop:\r\n    - x: 1\r\n---\r\nbody',
+      });
+      expect(parts(t).hookEvents).toEqual(['PreToolUse', 'Stop', 'SubagentStop']);
+    });
+    it('joins them with the manifest and the hooks file, de-duplicated', () => {
+      const t = plugin({
+        'hooks/hooks.json': json({ hooks: { Stop: [] } }), 'skills/skill-a/SKILL.md': skillWith('hooks:\n  "Stop":\n    - x: 1\n  Notification: []'),
+      });
+      expect(parts(t).hookEvents).toEqual(['Notification', 'Stop']);
+    });
+    it('reads the frontmatter of a wrapped skill', () => {
+      const t = tree({ 'skills/skill-a/SKILL.md': skillWith('hooks:\n  PostToolUse:\n    - x: 1') });
+      expect(parts(t, { ...REPO, path: 'skills/skill-a' }).hookEvents).toEqual(['PostToolUse']);
+    });
+    it('ignores a hooks: key that is not top-level, and a hooks: in the body', () => {
+      const t = plugin({
+        'skills/skill-a/SKILL.md': skillWith('metadata:\n  hooks:\n    Stop: []'),
+        'agents/helper.md': '---\nname: helper\n---\nhooks:\n  Stop:\n',
+        'skills/skill-b/SKILL.md': '# no frontmatter\nhooks:\n  Stop:\n',
+      });
+      expect(parts(t).hookEvents).toEqual([]);
+    });
+    it('does not count a deeper key as an event', () => {
+      const t = plugin({ 'skills/skill-a/SKILL.md': skillWith('hooks:\n    Stop:\n      matcher: x\n      hooks: []') });
+      expect(parts(t).hookEvents).toEqual(['Stop']);
+    });
+    it.each([
+      ['a hooks: with no child', skillWith('hooks:')],
+      ['a hooks: whose children are a list', skillWith('hooks:\n  - Stop')],
+      ['a hooks: written inline', skillWith('hooks: {Stop: []}')],
+      ['a hooks: with only a comment under it', skillWith('hooks:\n  # none')],
+      ['a hooks: written inline beside indented events', skillWith('hooks: {Stop: []}\n  Notification: []')],
+      ['a frontmatter that does not close within the text', '---\nname: skill-a\nhooks:\n  Stop:\n'],
+    ])('manifest-unreadable: %s', (_n, text) => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': text }));
+      unreadable(plugin({ 'agents/helper.md': text }));
+    });
+    it('manifest-unreadable: a SKILL.md or agent whose text is not carried, or that is a link', () => {
+      expect(unreadable(plugin({ 'skills/skill-a/SKILL.md': { bytes: 5 } }))).toMatch(/SKILL\.md could not be read/);
+      expect(unreadable(plugin({ 'agents/helper.md': { bytes: 5 } }))).toMatch(/helper\.md could not be read/);
+    });
+    it.each([
+      ['a double-quoted key', '"hooks":\n  Stop:\n    - x: 1'],
+      ['a single-quoted key', "'hooks':\n  Stop:\n    - x: 1"],
+      ['a plain key with spaces before the colon', 'hooks  :\n  Stop:\n    - x: 1'],
+      ['a quoted key with a space before the colon', '"hooks" :\n  Stop:\n    - x: 1'],
+    ])('reads the events under %s', (_n, fm) => {
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) })).hookEvents).toEqual(['Stop']);
+      expect(parts(plugin({ 'agents/helper.md': skillWith(fm) })).hookEvents).toEqual(['Stop']);
+    });
+    it('reads clean a line that merely mentions the word hooks in its value', () => {
+      const fm = 'description: writes git hooks\nargument-hint: "hooks: none"\nallowed-tools: Bash';
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm), 'agents/helper.md': skillWith(fm) })).hookEvents).toEqual([]);
+    });
+    // (b): YAML spellings this check does not parse are refused, so no hook hides behind one. Measured red as a group.
+    it.each([
+      ['an explicit key', '? hooks\n: {Stop: []}'],
+      ['an indented explicit key', 'hooks:\n  Stop: []\n  ? Notification\n  : []'],
+      ['a merge key', '<<: *base\nhooks:\n  Stop: []'],
+      ['an indented merge key', 'meta:\n  <<: *base'],
+      ['an anchor as the key', '&k hooks:\n  Stop: []'],
+      ['an alias as the key', '*k :\n  Stop: []'],
+      ['a tag before the key', '!!map hooks:\n  Stop: []'],
+      ['an indented tag', 'hooks:\n  Stop: []\n  !!str Notification: []'],
+      ['a top-level flow mapping', '{hooks: {Stop: []}}'],
+      ['a top-level flow sequence', '[hooks, Stop]'],
+      ['an unquoted hooks key after other words', 'x hooks:\n  Stop: []'],
+      ['a quoted hooks key with a suffix', '"hooks" x:\n  Stop: []'],
+    ])('manifest-unreadable: frontmatter with %s', (_n, fm) => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) }));
+      unreadable(plugin({ 'agents/helper.md': skillWith(fm) }));
+      unreadable(tree({ 'SKILL.md': skillWith(fm) }), { ...REPO, path: null });
+    });
+    // (c)
+    it('manifest-unreadable: a frontmatter that never closes and mentions hooks; ignored when it does not', () => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': '---\nname: skill-a\ndescription: runs the hooks\n' }));
+      unreadable(plugin({ 'agents/helper.md': '---\nname: helper\nHOOKS-free: no\nhooks_extra: 1\n' }));
+      const quiet = parts(plugin({ 'skills/skill-a/SKILL.md': '---\nname: skill-a\ndescription: a long one\n', 'agents/helper.md': '---\nname: helper\n' }));
+      expect(quiet.hookEvents).toEqual([]);
+    });
+    it('manifest-unreadable: a SKILL.md, an agent or a plugin.json that is a link, even with text carried', () => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': { link: '../../README.md', text: '# s' } }));
+      unreadable(plugin({ 'agents/helper.md': { link: '../README.md', text: '# s' } }));
+      unreadable(tree({ '.claude-plugin/plugin.json': { link: 'real.json', text: manifest() }, 'real.json': manifest() }));
+    });
+  });
+
+  describe('links', () => {
+    it('lists a link under scripts/ or bin/ as a script', () => {
+      const t = plugin({ 'scripts/real.sh': 'r', 'scripts/alias.sh': { link: 'real.sh' }, 'bin/tool': { link: '../scripts/real.sh' }, 'lib/other': { link: '../README' } });
+      expect(parts(t).scripts).toEqual(['bin/tool', 'scripts/alias.sh', 'scripts/real.sh']);
+    });
+    it.each([
+      ['an absolute target', { link: '/etc/passwd' }, 'scripts/l'],
+      ['a target that climbs out of the package', { link: '../../outside' }, 'scripts/l'],
+      ['a target that climbs out of a top-level link', { link: '../outside' }, 'l'],
+      ['a target that climbs out after descending', { link: 'a/../../outside' }, 'l'],
+      ['an empty target', { link: '' }, 'l'],
+    ])('unholdable: a link with %s names the path', (_n, f, path) => {
+      const r = refused(checkKitTree(REPO, COMMIT, tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }), [path]: f })));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toContain(path);
+    });
+    it('accepts a link whose target stays inside, and one that climbs and descends back inside', () => {
+      const t = plugin({ 'a/b/l': { link: '../c' }, 'm/l2': { link: '../a/b/./x' } });
+      expect(accepted(checkKitTree(REPO, COMMIT, t)).packages).toHaveLength(1);
+    });
+    it('unholdable: a link in a subtree package that points at the rest of the repository', () => {
+      const t = tree({ 'pkgs/pkg-b/.claude-plugin/plugin.json': json({ name: 'pkg-b' }), 'pkgs/pkg-b/l': { link: '../../README.md' }, 'README.md': 'r' });
+      const r = refused(checkKitTree({ ...REPO, path: 'pkgs/pkg-b' }, COMMIT, t));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toContain('pkgs/pkg-b/l');
+    });
+    it('unholdable: a link in a marketplace plugin that points outside its directory, and in a wrapped skill', () => {
+      const m = marketTree([{ name: 'pkg-a', source: './p' }], { 'p/l': { link: '../q/x' }, 'q/x': 'x' });
+      expect(refused(checkKitTree(MARKET, COMMIT, m)).refusal).toBe('unholdable');
+      const w = tree({ 'skills/skill-a/SKILL.md': '# s', 'skills/skill-a/l': { link: '../skill-b/SKILL.md' }, 'skills/skill-b/SKILL.md': '# b' });
+      expect(refused(checkKitTree({ ...REPO, path: 'skills/skill-a' }, COMMIT, w)).refusal).toBe('unholdable');
+    });
+  });
+
+  describe('templates that are not shown', () => {
+    it('says so in detail for a template with no text carried, and for a path outside flows/<name>.json', () => {
+      const none = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/a.json': { bytes: 70000 }, 'flows/b.json': '{}' })));
+      expect(none.packages[0]!.templates.map((x) => x.path)).toEqual(['flows/b.json']);
+      expect(none.detail).toMatch(/templates of pkg-a@owner-a-repo-a are not shown/);
+      const odd = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/bad name.json': '{}', 'flows/ok.json': '{}' })));
+      expect(odd.packages[0]!.templates.map((x) => x.path)).toEqual(['flows/ok.json']);
+      expect(odd.detail).not.toBeNull();
+    });
+    it('has no detail when every template is shown', () => {
+      expect(accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/ok.json': '{}' }))).detail).toBeNull();
+    });
   });
 });
 
