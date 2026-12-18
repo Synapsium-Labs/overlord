@@ -9,13 +9,15 @@ import { useCallback, useState, useSyncExternalStore } from 'react';
 import { readKey, writeKey } from '../lib/storage';
 import { NO_ROLLUP_PREFS, type ActivityClass, type RollupPrefs } from './rollup';
 
-// Read and written through the one storage port (`lib/storage.ts`, D-7190).
-const KEY = 'ccrc.fleet-folded.v1';
+// Read and written through the one storage port (`lib/storage.ts`, D-7190). Exported as the key's one definition: the
+// browser suites' helper that stores the quiet group open imports it (desktop polish wave 270, K2). Its bytes never change,
+// since a renamed key loses every device's stored folds.
+export const FOLDED_STORE_KEY = 'ccrc.fleet-folded.v1';
 
 /** The collapsed project names. Empty on an absent, corrupt or unreadable store. */
 export function loadFolded(): ReadonlySet<string> {
   try {
-    const raw = readKey(KEY);
+    const raw = readKey(FOLDED_STORE_KEY);
     if (!raw) return new Set();
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -31,7 +33,7 @@ export function loadFolded(): ReadonlySet<string> {
  *  exactly as saveFleetSnapshot does. A fold that cannot be saved still folds
  *  for this session. */
 export function saveFolded(folded: ReadonlySet<string>): void {
-  writeKey(KEY, JSON.stringify([...folded]));
+  writeKey(FOLDED_STORE_KEY, JSON.stringify([...folded]));
 }
 
 /** Desktop polish wave 206: the section of projects with no sessions, kept in the set above under this key. Presence
