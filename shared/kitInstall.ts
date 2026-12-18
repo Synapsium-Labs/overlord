@@ -1,0 +1,323 @@
+// Context C12 Kit, L0 vocabulary (Kit W25, Task 2; plan docs/superpowers/plans/2026-12-18-kit-w25-install.md). The operator
+// installs a Claude Code plugin package from a GitHub repository: the test box fetches and checks it, the operator confirms, the
+// fleet box places it in the store. This file is the words both sides share: the source an install names, the two refusal
+// vocabularies (the fetch's and the delivery's), the install's states, the check the box reports and the view the console
+// reads, with the one reader of each wire shape. The four frames that carry them are read by
+// `shared/testbox.ts#readTestboxFrame` (the frame family's one reader), which calls the readers here for the two nested shapes.
+// It imports `shared/` siblings only, because the PWA bundles it: no `node:*`, so no hashing here. The listing's hash is taken
+// where `node:crypto` may be imported, and `kitListingText` builds the text that is hashed.
+
+import { KIT_STORE_NAME_RE, isKitStoreHoldable } from './kit.js';
+import { utf8Encode } from './utf8.js';
+
+// ─── The source ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** `owner/repo` of a GitHub repository: an owner of at most 39 characters (letters, digits, `-`, starting alphanumeric) and a
+ *  repository name of at most 100 characters (letters, digits, `.`, `_`, `-`). */
+export const KIT_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+/** A branch, tag or commit: 1 to 128 of `[A-Za-z0-9._/-]`, holding no `..` and no `//`, never starting with `-` (an option to
+ *  git) or `/`. */
+export const KIT_REF_RE = /^(?!-)(?!\/)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,128}$/;
+/** A path inside the repository: relative `/`-separated segments of `[A-Za-z0-9._-]`, no `.` or `..` segment, at most 256 bytes. */
+export const KIT_PATH_RE = /^(?=.{1,256}$)(?!(?:.*\/)?\.{1,2}(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+/** A plugin's name inside a marketplace: lowercase, never holding `@` (the store name is `<plugin>@<source>`). */
+export const KIT_PLUGIN_NAME_RE = /^[a-z0-9_][a-z0-9._-]{0,63}$/;
+
+/** What the operator pasted, decided once: a repository that is itself a package (`path` names a package inside it, or null for
+ *  the root), one plugin of a marketplace repository, or a whole marketplace. */
+export type KitInstallSource =
+  | { kind: 'repo'; repo: string; path: string | null; ref: string | null }
+  | { kind: 'marketplace-plugin'; repo: string; plugin: string; ref: string | null }
+  | { kind: 'marketplace'; repo: string; ref: string | null };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** True when `o` has exactly these keys: a missing key and an extra one are both refused. */
+const hasExactly = (o: Record<string, unknown>, keys: readonly string[]): boolean => {
+  const own = Object.keys(o);
+  return own.length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k));
+};
+const refOrNull = (v: unknown): boolean => v === null || (typeof v === 'string' && KIT_REF_RE.test(v));
+
+/** THE ONE READER of an install source on every side (the door's body, the frame, the stored row, the view): a value read, or
+ *  `null` for any shape it does not accept, an extra field and a field outside its grammar included. */
+export function readKitInstallSource(v: unknown): KitInstallSource | null {
+  if (!isObj(v)) return null;
+  if (v['kind'] === 'repo') {
+    if (!hasExactly(v, ['kind', 'repo', 'path', 'ref'])) return null;
+    const { repo, path, ref } = v;
+    if (typeof repo !== 'string' || !KIT_REPO_RE.test(repo)) return null;
+    if (path !== null && (typeof path !== 'string' || !KIT_PATH_RE.test(path))) return null;
+    if (!refOrNull(ref)) return null;
+    return { kind: 'repo', repo, path: path as string | null, ref: ref as string | null };
+  }
+  if (v['kind'] === 'marketplace-plugin') {
+    if (!hasExactly(v, ['kind', 'repo', 'plugin', 'ref'])) return null;
+    const { repo, plugin, ref } = v;
+    if (typeof repo !== 'string' || !KIT_REPO_RE.test(repo)) return null;
+    if (typeof plugin !== 'string' || !KIT_PLUGIN_NAME_RE.test(plugin)) return null;
+    if (!refOrNull(ref)) return null;
+    return { kind: 'marketplace-plugin', repo, plugin, ref: ref as string | null };
+  }
+  if (v['kind'] === 'marketplace') {
+    if (!hasExactly(v, ['kind', 'repo', 'ref'])) return null;
+    const { repo, ref } = v;
+    if (typeof repo !== 'string' || !KIT_REPO_RE.test(repo)) return null;
+    if (!refOrNull(ref)) return null;
+    return { kind: 'marketplace', repo, ref: ref as string | null };
+  }
+  return null;
+}
+
+// ─── The refusals ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Why a fetch and check came to no package. `interrupted` is in both vocabularies (plan Decision 12): an install a restart
+ *  found mid-way. Every member has a key in the map and a sentence in the table. */
+export type KitFetchRefusal =
+  | 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable'
+  | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready'
+  | 'interrupted';
+export const KIT_FETCH_REFUSAL_MAP: Record<KitFetchRefusal, true> = {
+  'fetch-failed': true, 'not-found': true, 'no-manifest': true, 'manifest-unreadable': true, 'over-size': true, unholdable: true,
+  'external-plugin-source': true, 'source-name-taken': true, 'box-busy': true, 'not-test-box': true, 'box-unsupported': true,
+  'fleet-not-ready': true, interrupted: true,
+};
+export const KIT_FETCH_REFUSALS: readonly KitFetchRefusal[] = Object.keys(KIT_FETCH_REFUSAL_MAP) as KitFetchRefusal[];
+export const isKitFetchRefusal = (v: unknown): v is KitFetchRefusal =>
+  typeof v === 'string' && Object.prototype.hasOwnProperty.call(KIT_FETCH_REFUSAL_MAP, v);
+/** Each fetch refusal in one plain sentence, the one the Kit page shows. */
+export const KIT_FETCH_REFUSAL_SENTENCE: Readonly<Record<KitFetchRefusal, string>> = Object.freeze({
+  'fetch-failed': 'The repository could not be fetched.',
+  'not-found': 'No repository, branch or tag was found under that name.',
+  'no-manifest': 'The repository has no plugin manifest where it was looked for.',
+  'manifest-unreadable': 'A plugin manifest in the repository could not be read.',
+  'over-size': 'The package is larger than the store takes (64 MiB or 2,000 files).',
+  unholdable: 'A package name or version in the repository is one the store cannot hold.',
+  'external-plugin-source': 'The marketplace lists a plugin whose files live in another repository, which is not installed from here.',
+  'source-name-taken': 'That source name already stands for a different repository.',
+  'box-busy': 'The test box is busy with another install. Try again in a moment.',
+  'not-test-box': 'This machine is not the test box, so it does not fetch packages.',
+  'box-unsupported': 'The test box is too old to fetch packages.',
+  'fleet-not-ready': 'The fleet box is not ready to take packages yet.',
+  interrupted: 'The fetch was interrupted before it finished.',
+});
+
+/** Why a confirmed install did not reach the store. `pull-failed` is any other admin-lane code, which rides in `detail`. */
+export type KitDeliveryRefusal =
+  | 'kit-not-released' | 'kit-tar-absent' | 'kit-hash-mismatch' | 'kit-listing-mismatch' | 'kit-member-refused'
+  | 'kit-store-differs' | 'kit-disk-low' | 'kit-disk-unmeasured' | 'kit-place-failed' | 'in-session' | 'box-unsupported'
+  | 'box-unreachable' | 'fleet-not-ready' | 'pull-failed' | 'interrupted';
+export const KIT_DELIVERY_REFUSAL_MAP: Record<KitDeliveryRefusal, true> = {
+  'kit-not-released': true, 'kit-tar-absent': true, 'kit-hash-mismatch': true, 'kit-listing-mismatch': true,
+  'kit-member-refused': true, 'kit-store-differs': true, 'kit-disk-low': true, 'kit-disk-unmeasured': true,
+  'kit-place-failed': true, 'in-session': true, 'box-unsupported': true, 'box-unreachable': true, 'fleet-not-ready': true,
+  'pull-failed': true, interrupted: true,
+};
+export const KIT_DELIVERY_REFUSALS: readonly KitDeliveryRefusal[] = Object.keys(KIT_DELIVERY_REFUSAL_MAP) as KitDeliveryRefusal[];
+export const isKitDeliveryRefusal = (v: unknown): v is KitDeliveryRefusal =>
+  typeof v === 'string' && Object.prototype.hasOwnProperty.call(KIT_DELIVERY_REFUSAL_MAP, v);
+export const KIT_DELIVERY_REFUSAL_SENTENCE: Readonly<Record<KitDeliveryRefusal, string>> = Object.freeze({
+  'kit-not-released': 'The package was not released for delivery by a confirmed install.',
+  'kit-tar-absent': 'The test box no longer holds the package it checked.',
+  'kit-hash-mismatch': 'The package the fleet box received is not the one that was checked.',
+  'kit-listing-mismatch': 'The unpacked files differ from the listing that was checked.',
+  'kit-member-refused': 'The package holds a file the store will not place.',
+  'kit-store-differs': 'The store already holds a different copy of that package version.',
+  'kit-disk-low': 'The fleet box is short of disk space for the package.',
+  'kit-disk-unmeasured': 'The free disk space on the fleet box could not be measured.',
+  'kit-place-failed': 'The package could not be placed in the store.',
+  'in-session': 'A delivery is not run from inside a session.',
+  'box-unsupported': 'The fleet box is too old to take a delivery.',
+  'box-unreachable': 'The fleet box could not be reached.',
+  'fleet-not-ready': 'The fleet box is not ready to take packages yet.',
+  'pull-failed': 'The fleet box refused the delivery for another reason.',
+  interrupted: 'The delivery was interrupted before it finished.',
+});
+
+// ─── The install's state ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Where an install is: being fetched, checked and waiting for the operator, refused, being placed, in the store, failed on
+ *  delivery (Confirm may be tried again within the TTL), declined, or expired unconfirmed. */
+export type KitInstallState = 'fetching' | 'checked' | 'refused' | 'placing' | 'stored' | 'delivery-failed' | 'declined' | 'expired';
+export const KIT_INSTALL_STATE_MAP: Record<KitInstallState, true> = {
+  fetching: true, checked: true, refused: true, placing: true, stored: true, 'delivery-failed': true, declined: true, expired: true,
+};
+export const KIT_INSTALL_STATES: readonly KitInstallState[] = Object.keys(KIT_INSTALL_STATE_MAP) as KitInstallState[];
+/** A checked install waits this long for the operator before it expires. */
+export const KIT_INSTALL_TTL_MS = 24 * 3_600_000;
+
+// ─── The check ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What a checked package carries, by name only (never a command, a URL or an argument). `scripts` are the executable files
+ *  the package ships. */
+export interface KitCheckedParts {
+  skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[];
+}
+
+/** One package the box checked. `name` is the store name `<plugin>@<source>`, `plugin` the plugin's own name. `wrapped` is true
+ *  when the repository carried no manifest and the box wrapped it as one. `templates` are the package's own text files the
+ *  console may show the operator before Confirm. */
+export interface KitCheckedPackage {
+  name: string;
+  plugin: string;
+  version: string;
+  bytes: number;
+  files: number;
+  wrapped: boolean;
+  parts: KitCheckedParts;
+  templates: { path: string; text: string }[];
+}
+
+/** The box's report of one fetch: the commit, the source name and where it came from, the packages, the tar's hash and size,
+ *  and the listing of the unpacked tree with its hash. `listing` is the sorted `<path> <bytes>` and `<path> -> <target>` lines of
+ *  the unpacked tree, prefixed by `<name>/` per package, in exactly `_kit_tree_listing`'s form (`kitListingText`);
+ *  `listingSha256` is the sha256 of exactly that text, taken on the box (this file imports no `node:crypto`). */
+export interface KitCheck {
+  commit: string;
+  source: { name: string; location: string };
+  packages: KitCheckedPackage[];
+  tarSha256: string;
+  tarBytes: number;
+  listing: string;
+  listingSha256: string;
+}
+
+/** The install as the console reads it. `layered` is the install's package names that some layer already names (an update,
+ *  plan Decision 6). */
+export interface KitInstallView {
+  id: string;
+  at: number;
+  actor: string;
+  source: KitInstallSource;
+  state: KitInstallState;
+  refusal: KitFetchRefusal | KitDeliveryRefusal | null;
+  detail: string | null;
+  check: KitCheck | null;
+  sourceTrusted: boolean | null;
+  layered: readonly string[];
+  revision: number;
+}
+
+/** The bounds a check is read within: a wider one is not a check this side trusts. */
+export const KIT_CHECK_LIMITS = {
+  packages: 64, listBytes: 4 * 1024 * 1024, partNames: 2_000, partNameChars: 256, templates: 32, templateChars: 64 * 1024,
+  fieldChars: 4096, lineChars: 4096,
+} as const;
+
+const HEX40 = /^[0-9a-f]{40}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+const isNat = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
+const oneLine = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !CONTROL.test(v);
+
+function readNames(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length > KIT_CHECK_LIMITS.partNames) return null;
+  for (const x of v) if (!oneLine(x, KIT_CHECK_LIMITS.partNameChars)) return null;
+  return v.slice() as string[];
+}
+
+function readParts(v: unknown): KitCheckedParts | null {
+  if (!isObj(v) || !hasExactly(v, ['skills', 'agents', 'commands', 'hookEvents', 'mcpServers', 'scripts'])) return null;
+  const skills = readNames(v['skills']); const agents = readNames(v['agents']); const commands = readNames(v['commands']);
+  const hookEvents = readNames(v['hookEvents']); const mcpServers = readNames(v['mcpServers']); const scripts = readNames(v['scripts']);
+  if (!skills || !agents || !commands || !hookEvents || !mcpServers || !scripts) return null;
+  return { skills, agents, commands, hookEvents, mcpServers, scripts };
+}
+
+function readCheckedPackage(v: unknown): KitCheckedPackage | null {
+  if (!isObj(v) || !hasExactly(v, ['name', 'plugin', 'version', 'bytes', 'files', 'wrapped', 'parts', 'templates'])) return null;
+  const { name, plugin, version, bytes, files, wrapped, templates } = v;
+  if (typeof name !== 'string' || typeof version !== 'string' || !isKitStoreHoldable(name, version)) return null;
+  if (typeof plugin !== 'string' || !KIT_STORE_NAME_RE.test(plugin) || !name.startsWith(`${plugin}@`)) return null;
+  if (!isNat(bytes) || !isNat(files) || typeof wrapped !== 'boolean') return null;
+  const parts = readParts(v['parts']);
+  if (parts === null) return null;
+  if (!Array.isArray(templates) || templates.length > KIT_CHECK_LIMITS.templates) return null;
+  const tpl: { path: string; text: string }[] = [];
+  for (const t of templates) {
+    if (!isObj(t) || !hasExactly(t, ['path', 'text'])) return null;
+    if (typeof t['path'] !== 'string' || !KIT_PATH_RE.test(t['path'])) return null;
+    if (typeof t['text'] !== 'string' || t['text'].length > KIT_CHECK_LIMITS.templateChars) return null;
+    tpl.push({ path: t['path'], text: t['text'] });
+  }
+  return { name, plugin, version, bytes, files, wrapped, parts, templates: tpl };
+}
+
+/** THE ONE READER of a check: a value read, or `null` for any shape it does not accept, an extra field included. The listing
+ *  must hold one line per entry, each under a listed package's `<name>/` prefix; its hash is not recomputed here (no
+ *  `node:crypto` in L0): the server compares it where it may. */
+export function readKitCheck(v: unknown): KitCheck | null {
+  if (!isObj(v) || !hasExactly(v, ['commit', 'source', 'packages', 'tarSha256', 'tarBytes', 'listing', 'listingSha256'])) return null;
+  const { commit, source, packages, tarSha256, tarBytes, listing, listingSha256 } = v;
+  if (typeof commit !== 'string' || !HEX40.test(commit)) return null;
+  if (!isObj(source) || !hasExactly(source, ['name', 'location'])) return null;
+  if (typeof source['name'] !== 'string' || !KIT_STORE_NAME_RE.test(source['name'])) return null;
+  if (!oneLine(source['location'], KIT_CHECK_LIMITS.fieldChars)) return null;
+  if (!Array.isArray(packages) || packages.length < 1 || packages.length > KIT_CHECK_LIMITS.packages) return null;
+  const pkgs: KitCheckedPackage[] = [];
+  for (const p of packages) {
+    const r = readCheckedPackage(p);
+    if (r === null || pkgs.some((q) => q.name === r.name)) return null;
+    pkgs.push(r);
+  }
+  if (typeof tarSha256 !== 'string' || !HEX64.test(tarSha256) || !isNat(tarBytes)) return null;
+  if (typeof listingSha256 !== 'string' || !HEX64.test(listingSha256)) return null;
+  if (typeof listing !== 'string' || listing.length > KIT_CHECK_LIMITS.listBytes) return null;
+  if (listing !== '') {
+    if (!listing.endsWith('\n')) return null;
+    for (const ln of listing.slice(0, -1).split('\n')) {
+      if (ln.length === 0 || ln.length > KIT_CHECK_LIMITS.lineChars || CONTROL.test(ln)) return null;
+      if (!pkgs.some((p) => ln.startsWith(`${p.name}/`))) return null;
+    }
+  }
+  return { commit, source: { name: source['name'], location: source['location'] as string }, packages: pkgs, tarSha256, tarBytes, listing, listingSha256 };
+}
+
+const compareBytes = (a: string, b: string): number => {
+  const x = utf8Encode(a); const y = utf8Encode(b);
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
+  return x.length - y.length;
+};
+
+/** THE ONE DEFINITION of the listing's text. `perPackage` is each package's name and its tree's lines, `<path> <bytes>` and
+ *  `<path> -> <target>` as `_kit_tree_listing` prints them (unprefixed). The text is each package's lines in `LC_ALL=C` order
+ *  (by UTF-8 bytes), each prefixed `<name>/`, the packages in `LC_ALL=C` order of their names, every line ending `\n`; a tree
+ *  of no lines adds nothing. The caller hashes it where `node:crypto` may be imported. */
+export function kitListingText(perPackage: readonly { name: string; lines: readonly string[] }[]): string {
+  let out = '';
+  for (const p of [...perPackage].sort((a, b) => compareBytes(a.name, b.name))) {
+    for (const ln of [...p.lines].sort(compareBytes)) out += `${p.name}/${ln}\n`;
+  }
+  return out;
+}
+
+// ─── The frames' words (read by shared/testbox.ts#readTestboxFrame) ──────────────────────────────────────────────────
+
+/** Where a fetch is: refused (never queued), waiting, running, or ended. An ended fetch carries its check or a refusal. */
+export type KitStateWord = 'refused' | 'queued' | 'running' | 'ended';
+export const KIT_STATE_WORD_MAP: Record<KitStateWord, true> = { refused: true, queued: true, running: true, ended: true };
+/** What the operator's Confirm or Decline asks the box to do with a checked install's tar (plan Decision 11). */
+export type KitAct = 'release' | 'drop';
+export const KIT_ACT_MAP: Record<KitAct, true> = { release: true, drop: true };
+/** What the box did: `done`, `absent` (the install is gone), `mismatch` (a `release` whose hash is not the tar's). */
+export type KitActOutcome = 'done' | 'absent' | 'mismatch';
+export const KIT_ACT_OUTCOME_MAP: Record<KitActOutcome, true> = { done: true, absent: true, mismatch: true };
+
+/** `kit.submit`: fetch and check one source, under a fresh install id (32 lowercase hex characters). */
+export interface KitSubmit { readonly t: 'kit.submit'; readonly installId: string; readonly source: KitInstallSource }
+/** `kit.state`: where the fetch is. `refusal` and `detail` only with a refusal; `check` only on `ended`, which carries a check
+ *  or a refusal, never both and never neither. */
+export interface KitStateFrame {
+  readonly t: 'kit.state';
+  readonly installId: string;
+  readonly state: KitStateWord;
+  readonly refusal: KitFetchRefusal | null;
+  readonly detail: string | null;
+  readonly check: KitCheck | null;
+}
+/** `kit.act`: release a checked install's tar for delivery (with its hash), or drop it (with none). */
+export interface KitActFrame { readonly t: 'kit.act'; readonly installId: string; readonly act: KitAct; readonly tarSha256: string | null }
+/** `kit.acted`: the box's answer to `kit.act`. `mismatch` only on a `release`. */
+export interface KitActedFrame { readonly t: 'kit.acted'; readonly installId: string; readonly act: KitAct; readonly outcome: KitActOutcome }

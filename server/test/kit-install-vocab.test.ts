@@ -1,0 +1,272 @@
+// Kit W25, Task 2: the install vocabulary (`shared/kitInstall.ts`), its two nested readers, the four test box frames and the
+// op's request and reply readers. One reader per wire shape: each refuses a shape it does not accept, an extra field included.
+import { describe, it, expect } from 'vitest';
+import {
+  KIT_DELIVERY_REFUSALS, KIT_DELIVERY_REFUSAL_MAP, KIT_DELIVERY_REFUSAL_SENTENCE, KIT_FETCH_REFUSALS, KIT_FETCH_REFUSAL_MAP,
+  KIT_FETCH_REFUSAL_SENTENCE, KIT_INSTALL_STATES, KIT_INSTALL_TTL_MS, kitListingText, readKitCheck, readKitInstallSource,
+  type KitCheck,
+} from '../../shared/kitInstall.js';
+import { readTestboxFrame, TESTBOX_FRAME_TYPE_MAP, TESTBOX_PROTO } from '../../shared/testbox.js';
+import {
+  TESTBOX_KIT_DEADLINE_MS, TESTBOX_KIT_OP, readTestboxKitReply, readTestboxKitReq, type TestboxKitReq,
+} from '../../shared/agent-protocol.js';
+
+const ID = 'a'.repeat(32);
+const SHA = 'b'.repeat(64);
+const COMMIT = 'c'.repeat(40);
+
+describe('readKitInstallSource', () => {
+  const repo = { kind: 'repo', repo: 'owner-a/repo-a', path: null, ref: null };
+  it('reads the three kinds', () => {
+    expect(readKitInstallSource(repo)).toEqual(repo);
+    expect(readKitInstallSource({ ...repo, path: 'pkgs/pkg-a', ref: 'v1.0.0' })).toEqual({ ...repo, path: 'pkgs/pkg-a', ref: 'v1.0.0' });
+    const mp = { kind: 'marketplace-plugin', repo: 'owner-a/market-a', plugin: 'skill-a', ref: 'main' };
+    expect(readKitInstallSource(mp)).toEqual(mp);
+    const m = { kind: 'marketplace', repo: 'owner-a/market-a', ref: null };
+    expect(readKitInstallSource(m)).toEqual(m);
+  });
+
+  it.each([
+    ['an extra field on a repo', { ...repo, extra: 1 }],
+    ['an extra field on a marketplace', { kind: 'marketplace', repo: 'owner-a/market-a', ref: null, extra: 1 }],
+    ['a missing field', { kind: 'repo', repo: 'owner-a/repo-a', path: null }],
+    ['an unknown kind', { ...repo, kind: 'url' }],
+    ['a repo with no owner', { ...repo, repo: 'repo-a' }],
+    ['an owner starting with a dash', { ...repo, repo: '-a/repo-a' }],
+    ['an owner of 40 characters', { ...repo, repo: `${'a'.repeat(40)}/repo-a` }],
+    ['a repo name with a space', { ...repo, repo: 'owner-a/repo a' }],
+    ['a repo name of 101 characters', { ...repo, repo: `owner-a/${'a'.repeat(101)}` }],
+    ['a ref holding ..', { ...repo, ref: 'a..b' }],
+    ['a ref starting with a dash', { ...repo, ref: '-x' }],
+    ['a ref starting with a slash', { ...repo, ref: '/x' }],
+    ['a ref holding //', { ...repo, ref: 'a//b' }],
+    ['a ref of 129 characters', { ...repo, ref: 'a'.repeat(129) }],
+    ['an empty ref', { ...repo, ref: '' }],
+    ['a path with a .. segment', { ...repo, path: 'a/../b' }],
+    ['a path that is ..', { ...repo, path: '..' }],
+    ['a path with a . segment', { ...repo, path: './a' }],
+    ['an absolute path', { ...repo, path: '/a' }],
+    ['a path with an empty segment', { ...repo, path: 'a//b' }],
+    ['a path of 257 bytes', { ...repo, path: 'a'.repeat(257) }],
+    ['a plugin with an @', { kind: 'marketplace-plugin', repo: 'owner-a/market-a', plugin: 'a@b', ref: null }],
+    ['an uppercase plugin', { kind: 'marketplace-plugin', repo: 'owner-a/market-a', plugin: 'Skill-a', ref: null }],
+    ['an array', []],
+    ['null', null],
+    ['a string', 'owner-a/repo-a'],
+  ])('refuses %s', (_why, v) => {
+    expect(readKitInstallSource(v)).toBeNull();
+  });
+
+  it('accepts a path of exactly 256 bytes and a dotted segment name', () => {
+    expect(readKitInstallSource({ ...repo, path: 'a'.repeat(256) })).not.toBeNull();
+    expect(readKitInstallSource({ ...repo, path: 'a/.hidden/b..c' })).not.toBeNull();
+  });
+});
+
+describe('the refusal vocabularies', () => {
+  it('every fetch refusal and every delivery refusal has a sentence, and each table is exactly its map', () => {
+    expect(Object.keys(KIT_FETCH_REFUSAL_SENTENCE).sort()).toEqual([...KIT_FETCH_REFUSALS].sort());
+    expect(Object.keys(KIT_DELIVERY_REFUSAL_SENTENCE).sort()).toEqual([...KIT_DELIVERY_REFUSALS].sort());
+    expect(KIT_FETCH_REFUSALS).toEqual(Object.keys(KIT_FETCH_REFUSAL_MAP));
+    expect(KIT_DELIVERY_REFUSALS).toEqual(Object.keys(KIT_DELIVERY_REFUSAL_MAP));
+    for (const s of [...Object.values(KIT_FETCH_REFUSAL_SENTENCE), ...Object.values(KIT_DELIVERY_REFUSAL_SENTENCE)]) {
+      expect(s).toMatch(/^[A-Z].*\.$/);
+      expect(s.length).toBeLessThan(140);
+    }
+  });
+
+  it('interrupted is in both, with a sentence of its own in each', () => {
+    expect(KIT_FETCH_REFUSALS).toContain('interrupted');
+    expect(KIT_DELIVERY_REFUSALS).toContain('interrupted');
+    expect(KIT_FETCH_REFUSAL_SENTENCE.interrupted).not.toBe(KIT_DELIVERY_REFUSAL_SENTENCE.interrupted);
+  });
+
+  it('keeps the words the plan names', () => {
+    expect(KIT_FETCH_REFUSAL_SENTENCE['over-size']).toBe('The package is larger than the store takes (64 MiB or 2,000 files).');
+    expect(KIT_FETCH_REFUSALS).toHaveLength(13);
+    expect(KIT_DELIVERY_REFUSALS).toHaveLength(15);
+    expect(KIT_INSTALL_STATES).toEqual(['fetching', 'checked', 'refused', 'placing', 'stored', 'delivery-failed', 'declined', 'expired']);
+    expect(KIT_INSTALL_TTL_MS).toBe(24 * 3_600_000);
+  });
+});
+
+describe('kitListingText', () => {
+  it('prefixes each package, sorts lines and packages by bytes, and ends every line with a newline', () => {
+    const text = kitListingText([
+      { name: 'pkg-b@market-a', lines: ['z 1', 'B 2'] },
+      { name: 'pkg-a@market-a', lines: ['b 1', 'a -> c', 'a 3'] },
+    ]);
+    expect(text).toBe('pkg-a@market-a/a -> c\npkg-a@market-a/a 3\npkg-a@market-a/b 1\npkg-b@market-a/B 2\npkg-b@market-a/z 1\n');
+  });
+  it('is empty for no lines', () => {
+    expect(kitListingText([])).toBe('');
+    expect(kitListingText([{ name: 'pkg-a@market-a', lines: [] }])).toBe('');
+  });
+});
+
+const checkOf = (): KitCheck => {
+  const lines = ['a.md 3', 'skills/skill-a/SKILL.md 10'];
+  return {
+    commit: COMMIT,
+    source: { name: 'market-a', location: 'owner-a/market-a' },
+    packages: [{
+      name: 'pkg-a@market-a', plugin: 'pkg-a', version: '1.0.0', bytes: 13, files: 2, wrapped: false,
+      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [] },
+      templates: [{ path: 'a.md', text: 'hey' }],
+    }],
+    tarSha256: SHA, tarBytes: 2048,
+    listing: kitListingText([{ name: 'pkg-a@market-a', lines }]), listingSha256: 'd'.repeat(64),
+  };
+};
+
+describe('readKitCheck', () => {
+  it('reads a check and returns an equal value', () => {
+    expect(readKitCheck(checkOf())).toEqual(checkOf());
+  });
+  it('refuses an extra field at every level', () => {
+    const c = checkOf();
+    expect(readKitCheck({ ...c, x: 1 })).toBeNull();
+    expect(readKitCheck({ ...c, source: { ...c.source, x: 1 } })).toBeNull();
+    expect(readKitCheck({ ...c, packages: [{ ...c.packages[0], x: 1 }] })).toBeNull();
+    expect(readKitCheck({ ...c, packages: [{ ...c.packages[0], parts: { ...c.packages[0]!.parts, x: [] } }] })).toBeNull();
+    expect(readKitCheck({ ...c, packages: [{ ...c.packages[0], templates: [{ path: 'a.md', text: 'x', x: 1 }] }] })).toBeNull();
+  });
+  it.each([
+    ['a short commit', (c: KitCheck) => ({ ...c, commit: 'c'.repeat(39) })],
+    ['an uppercase tar hash', (c: KitCheck) => ({ ...c, tarSha256: 'B'.repeat(64) })],
+    ['a short listing hash', (c: KitCheck) => ({ ...c, listingSha256: 'd'.repeat(63) })],
+    ['a negative size', (c: KitCheck) => ({ ...c, tarBytes: -1 })],
+    ['no packages', (c: KitCheck) => ({ ...c, packages: [] })],
+    ['a package the store cannot hold (leading dash)', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, name: '-a@market-a', plugin: '-a' }] })],
+    ['a version that is not concrete', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, version: 'main' }] })],
+    ['a name that is not plugin@source', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, plugin: 'pkg-b' }] })],
+    ['a duplicate package', (c: KitCheck) => ({ ...c, packages: [c.packages[0]!, c.packages[0]!] })],
+    ['a listing line under no package', (c: KitCheck) => ({ ...c, listing: 'other@market-a/a 1\n' })],
+    ['a listing with no final newline', (c: KitCheck) => ({ ...c, listing: 'pkg-a@market-a/a 1' })],
+    ['a template path with ..', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, templates: [{ path: '../a', text: 'x' }] }] })],
+    ['a source name off the store grammar', (c: KitCheck) => ({ ...c, source: { ...c.source, name: '-m' } })],
+    ['a part name with a control character', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, skills: ['a\nb'] } }] })],
+  ])('refuses %s', (_why, mut) => {
+    expect(readKitCheck(mut(checkOf()))).toBeNull();
+  });
+  it('refuses a non-object', () => {
+    expect(readKitCheck(null)).toBeNull();
+    expect(readKitCheck([])).toBeNull();
+  });
+});
+
+describe('the kit frames (readTestboxFrame)', () => {
+  const ok = (o: unknown): boolean => readTestboxFrame(JSON.stringify(o)).ok;
+  const source = { kind: 'repo', repo: 'owner-a/repo-a', path: null, ref: null };
+  const submit = { t: 'kit.submit', installId: ID, source };
+  const state = (o: Record<string, unknown>) => ({ t: 'kit.state', installId: ID, state: 'running', refusal: null, detail: null, check: null, ...o });
+
+  it('the four types are in the family, and the protocol is not bumped', () => {
+    for (const t of ['kit.submit', 'kit.state', 'kit.act', 'kit.acted']) expect(Object.keys(TESTBOX_FRAME_TYPE_MAP)).toContain(t);
+    expect(TESTBOX_PROTO).toBe(1);
+  });
+
+  it('kit.submit round-trips, and refuses an extra field, a bad id and a bad source', () => {
+    expect(readTestboxFrame(JSON.stringify(submit))).toEqual({ ok: true, value: submit });
+    expect(ok({ ...submit, extra: 1 })).toBe(false);
+    expect(ok({ ...submit, installId: 'A'.repeat(32) })).toBe(false);
+    expect(ok({ ...submit, installId: 'a'.repeat(31) })).toBe(false);
+    expect(ok({ ...submit, source: { ...source, extra: 1 } })).toBe(false);
+    expect(ok({ ...submit, source: { ...source, ref: '..' } })).toBe(false);
+    const { source: _s, ...none } = submit;
+    expect(ok(none)).toBe(false);
+  });
+
+  it('kit.state: queued, running, refused and ended each read; the cross-field rules hold', () => {
+    expect(ok(state({}))).toBe(true);
+    expect(ok(state({ state: 'queued' }))).toBe(true);
+    expect(ok(state({ state: 'refused', refusal: 'box-busy', detail: 'x' }))).toBe(true);
+    expect(ok(state({ state: 'refused', refusal: 'box-busy' }))).toBe(true);
+    expect(ok(state({ state: 'ended', check: checkOf() }))).toBe(true);
+    expect(ok(state({ state: 'ended', refusal: 'no-manifest', detail: 'x' }))).toBe(true);
+    expect(ok(state({ extra: 1 }))).toBe(false);
+    expect(ok(state({ state: 'refused' }))).toBe(false);
+    expect(ok(state({ state: 'running', refusal: 'box-busy' }))).toBe(false);
+    expect(ok(state({ state: 'running', check: checkOf() }))).toBe(false);
+    expect(ok(state({ state: 'ended' }))).toBe(false);
+    expect(ok(state({ state: 'ended', refusal: 'no-manifest', check: checkOf() }))).toBe(false);
+    expect(ok(state({ state: 'ended', check: checkOf(), detail: 'x' }))).toBe(false);
+    expect(ok(state({ state: 'refused', refusal: 'kit-tar-absent' }))).toBe(false);
+    expect(ok(state({ state: 'ended', check: { ...checkOf(), extra: 1 } }))).toBe(false);
+  });
+
+  it('kit.act: a release carries a hash and a drop none', () => {
+    const rel = { t: 'kit.act', installId: ID, act: 'release', tarSha256: SHA };
+    const drop = { t: 'kit.act', installId: ID, act: 'drop', tarSha256: null };
+    expect(readTestboxFrame(JSON.stringify(rel))).toEqual({ ok: true, value: rel });
+    expect(readTestboxFrame(JSON.stringify(drop))).toEqual({ ok: true, value: drop });
+    expect(ok({ ...rel, tarSha256: null })).toBe(false);
+    expect(ok({ ...rel, tarSha256: 'B'.repeat(64) })).toBe(false);
+    expect(ok({ ...drop, tarSha256: SHA })).toBe(false);
+    expect(ok({ ...rel, extra: 1 })).toBe(false);
+    expect(ok({ ...rel, act: 'confirm' })).toBe(false);
+  });
+
+  it('kit.acted: the three outcomes, mismatch only on a release', () => {
+    const base = { t: 'kit.acted', installId: ID, act: 'release', outcome: 'done' };
+    for (const outcome of ['done', 'absent', 'mismatch']) expect(ok({ ...base, outcome })).toBe(true);
+    expect(ok({ ...base, act: 'drop', outcome: 'absent' })).toBe(true);
+    expect(ok({ ...base, act: 'drop', outcome: 'mismatch' })).toBe(false);
+    expect(ok({ ...base, outcome: 'gone' })).toBe(false);
+    expect(ok({ ...base, extra: 1 })).toBe(false);
+  });
+});
+
+describe('the testbox-kit op: readTestboxKitReq and readTestboxKitReply', () => {
+  const source = { kind: 'marketplace', repo: 'owner-a/market-a', ref: null } as const;
+  const fetchReq: TestboxKitReq = { act: 'fetch', installId: ID, source };
+  const relReq: TestboxKitReq = { act: 'release', installId: ID, tarSha256: SHA };
+  const dropReq: TestboxKitReq = { act: 'drop', installId: ID };
+
+  it('names the op and its deadline', () => {
+    expect(TESTBOX_KIT_OP).toBe('testbox-kit');
+    expect(TESTBOX_KIT_DEADLINE_MS).toBe(10 * 60_000);
+  });
+
+  it('reads the three requests and refuses what it does not name', () => {
+    for (const r of [fetchReq, relReq, dropReq]) expect(readTestboxKitReq(r)).toEqual(r);
+    expect(readTestboxKitReq({ ...fetchReq, extra: 1 })).toBeNull();
+    expect(readTestboxKitReq({ ...fetchReq, source: { ...source, extra: 1 } })).toBeNull();
+    expect(readTestboxKitReq({ ...relReq, tarSha256: undefined })).toBeNull();
+    expect(readTestboxKitReq({ ...relReq, tarSha256: 'x' })).toBeNull();
+    expect(readTestboxKitReq({ ...dropReq, tarSha256: SHA })).toBeNull();
+    expect(readTestboxKitReq({ ...dropReq, installId: 'nope' })).toBeNull();
+    expect(readTestboxKitReq({ ...dropReq, act: 'confirm' })).toBeNull();
+    expect(readTestboxKitReq({ t: 'req', id: 1, op: TESTBOX_KIT_OP, ...dropReq })).toBeNull();
+    expect(readTestboxKitReq(null)).toBeNull();
+  });
+
+  const refused = { t: 'kit.state', installId: ID, state: 'refused', refusal: 'box-busy', detail: null, check: null };
+  const ended = { t: 'kit.state', installId: ID, state: 'ended', refusal: null, detail: null, check: checkOf() };
+  const acted = { t: 'kit.acted', installId: ID, act: 'release', outcome: 'done' };
+
+  it('reads a fetch answer, an act answer and a failure', () => {
+    expect(readTestboxKitReply({ t: 'res', id: 3, ok: true, reply: refused }, fetchReq)).toEqual({ ok: true, reply: refused });
+    expect(readTestboxKitReply({ reply: ended }, fetchReq)).toEqual({ ok: true, reply: ended });
+    expect(readTestboxKitReply({ reply: acted }, relReq)).toEqual({ ok: true, reply: acted });
+    expect(readTestboxKitReply({ reply: { ...acted, act: 'drop' } }, dropReq)).toEqual({ ok: true, reply: { ...acted, act: 'drop' } });
+    for (const reason of ['timeout', 'transport', 'box-unsupported']) {
+      expect(readTestboxKitReply({ reason }, fetchReq)).toEqual({ ok: false, reason });
+    }
+  });
+
+  it('refuses an answer to another request or off its shape', () => {
+    expect(readTestboxKitReply({ reply: { ...refused, state: 'running', refusal: null } }, fetchReq)).toBeNull();
+    expect(readTestboxKitReply({ reply: { ...refused, installId: 'e'.repeat(32) } }, fetchReq)).toBeNull();
+    expect(readTestboxKitReply({ reply: acted }, fetchReq)).toBeNull();
+    expect(readTestboxKitReply({ reply: refused }, relReq)).toBeNull();
+    expect(readTestboxKitReply({ reply: { ...acted, act: 'drop' } }, relReq)).toBeNull();
+    expect(readTestboxKitReply({ reply: { ...acted, extra: 1 } }, relReq)).toBeNull();
+    expect(readTestboxKitReply({ reply: ended, extra: 1 }, fetchReq)).toBeNull();
+    expect(readTestboxKitReply({ reason: 'no-op' }, fetchReq)).toBeNull();
+    expect(readTestboxKitReply({ reason: 'gone' }, fetchReq)).toBeNull();
+    expect(readTestboxKitReply({}, fetchReq)).toBeNull();
+    expect(readTestboxKitReply(null, fetchReq)).toBeNull();
+    expect(readTestboxKitReply({ reply: 'x' }, fetchReq)).toBeNull();
+  });
+});

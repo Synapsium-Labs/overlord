@@ -16,6 +16,10 @@ import { isDeliveryPart, readDeliveryCaptureResult } from './deliveryResult.js';
 import type { FleetRole } from './fleetRoles.js';
 import { isFramesPart, readFramesCaptureResult } from './framesResult.js';
 import { isClaudeVersion } from './claudeVersion.js';
+import {
+  KIT_ACT_MAP, KIT_ACT_OUTCOME_MAP, KIT_FETCH_REFUSAL_MAP, KIT_STATE_WORD_MAP, readKitCheck, readKitInstallSource,
+  type KitActedFrame, type KitActFrame, type KitStateFrame, type KitSubmit,
+} from './kitInstall.js';
 import { isOwnListsRole, readOwnListsCaptureResult } from './ownListsResult.js';
 import { utf8Bytes } from './utf8.js';
 
@@ -65,10 +69,11 @@ export const TESTBOX_SYNC_STATE_MAP: Record<TestboxSyncState, true> = { idle: tr
  *  the two capture frames, `shared/claudeBuildCapture.ts`). */
 export type TestboxFrameType =
   | 'run.submit' | 'run.log' | 'run.summary' | 'run.cancel' | 'tools.sync' | 'status' | 'probe.submit' | 'probe.state'
-  | 'capture.submit' | 'capture.state';
+  | 'capture.submit' | 'capture.state' | 'kit.submit' | 'kit.state' | 'kit.act' | 'kit.acted';
 export const TESTBOX_FRAME_TYPE_MAP: Record<TestboxFrameType, true> = {
   'run.submit': true, 'run.log': true, 'run.summary': true, 'run.cancel': true, 'tools.sync': true, status: true,
   'probe.submit': true, 'probe.state': true, 'capture.submit': true, 'capture.state': true,
+  'kit.submit': true, 'kit.state': true, 'kit.act': true, 'kit.acted': true,
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -375,7 +380,8 @@ export interface ProbeAnswer {
 }
 
 export type TestboxFrame =
-  | RunSubmit | RunLog | RunSummary | RunCancel | ToolsSync | StatusAnswer | ProbeSubmit | ProbeAnswer | CaptureSubmit | CaptureAnswer;
+  | RunSubmit | RunLog | RunSummary | RunCancel | ToolsSync | StatusAnswer | ProbeSubmit | ProbeAnswer | CaptureSubmit | CaptureAnswer
+  | KitSubmit | KitStateFrame | KitActFrame | KitActedFrame;
 
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
 
@@ -705,10 +711,56 @@ function readCaptureAnswer(o: Obj): CaptureAnswer {
   return { ...answer, delivery };
 }
 
+// The package install frames (Kit W25, plan docs/superpowers/plans/2026-12-18-kit-w25-install.md; vocabulary
+// `shared/kitInstall.ts`). Additive: no `TESTBOX_PROTO` bump, and a box that predates them closes on the frame.
+
+const hex64 = (v: unknown, at: string): string => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : refuse(at, 'not 64 lowercase hex characters'));
+
+function readKitSubmit(o: Obj): KitSubmit {
+  const f = exact(o, 'kit.submit', ['t', 'installId', 'source']);
+  const source = readKitInstallSource(f.source);
+  if (source === null) return refuse('source', 'not an install source');
+  return { t: 'kit.submit', installId: runId(f.installId, 'installId'), source };
+}
+
+/** `refusal` and `detail` ride only together (a refused or an ended-without-a-check fetch); `check` rides only on `ended`,
+ *  which carries exactly one of a check and a refusal; a `refused` frame names its refusal; a queued or running one names
+ *  nothing. */
+function readKitState(o: Obj): KitStateFrame {
+  const f = exact(o, 'kit.state', ['t', 'installId', 'state', 'refusal', 'detail', 'check']);
+  const state = word(KIT_STATE_WORD_MAP, f.state, 'state');
+  const refusal = f.refusal === null ? null : word(KIT_FETCH_REFUSAL_MAP, f.refusal, 'refusal');
+  const detail = textOrNull(f.detail, 'detail');
+  const check = f.check === null ? null : (readKitCheck(f.check) ?? refuse('check', 'not a check'));
+  if (state === 'refused' && refusal === null) refuse('refusal', 'missing on a refused fetch');
+  if ((state === 'queued' || state === 'running') && refusal !== null) refuse('refusal', `present on a ${state} fetch`);
+  if (state !== 'ended' && check !== null) refuse('check', `present on a ${state} fetch`);
+  if (state === 'ended' && (refusal === null) === (check === null)) refuse('check', 'an ended fetch carries exactly one of a check and a refusal');
+  if (refusal === null && detail !== null) refuse('detail', 'present with no refusal');
+  return { t: 'kit.state', installId: runId(f.installId, 'installId'), state, refusal, detail, check };
+}
+
+function readKitAct(o: Obj): KitActFrame {
+  const f = exact(o, 'kit.act', ['t', 'installId', 'act', 'tarSha256']);
+  const act = word(KIT_ACT_MAP, f.act, 'act');
+  if (act === 'drop' && f.tarSha256 !== null) refuse('tarSha256', 'present on a drop');
+  const tarSha256 = act === 'release' ? hex64(f.tarSha256, 'tarSha256') : null;
+  return { t: 'kit.act', installId: runId(f.installId, 'installId'), act, tarSha256 };
+}
+
+function readKitActed(o: Obj): KitActedFrame {
+  const f = exact(o, 'kit.acted', ['t', 'installId', 'act', 'outcome']);
+  const act = word(KIT_ACT_MAP, f.act, 'act');
+  const outcome = word(KIT_ACT_OUTCOME_MAP, f.outcome, 'outcome');
+  if (act === 'drop' && outcome === 'mismatch') refuse('outcome', 'a drop has no hash to mismatch');
+  return { t: 'kit.acted', installId: runId(f.installId, 'installId'), act, outcome };
+}
+
 const FRAME_READERS: { readonly [K in TestboxFrameType]: (o: Obj) => TestboxFrame } = {
   'run.submit': readRunSubmit, 'run.log': readRunLog, 'run.summary': readRunSummary, 'run.cancel': readRunCancel,
   'tools.sync': readToolsSync, status: readStatusAnswer, 'probe.submit': readProbeSubmit, 'probe.state': readProbeAnswer,
   'capture.submit': readCaptureSubmit, 'capture.state': readCaptureAnswer,
+  'kit.submit': readKitSubmit, 'kit.state': readKitState, 'kit.act': readKitAct, 'kit.acted': readKitActed,
 };
 
 /** The frames' ONE reader: a frame's JSON text to its typed frame, or the reason it is refused. Every field is checked
