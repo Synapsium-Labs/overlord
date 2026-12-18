@@ -192,19 +192,20 @@ describe('bounded cost (D-5299)', () => {
   // literals never reaches their regexes. These lines name all four, so each row runs past its gate: the lead shapes
   // (`sudo `, `>a `, `a=b `, the program and its flags, `sizing` and its flags) repeated to 256 KB, then the verb tails, and
   // a run of quote pairs behind the literals.
-  it('the setup and sizing rows are linear past their literal gate: 256 KB lines naming all four literals are matched in under 250 ms', () => {
+  // Settings S5 (task 2): the settings row joins the same reading, so its literal and its tails are measured here too.
+  it('the setup, sizing and settings rows are linear past their literal gate: 256 KB lines naming all five literals are matched in under 250 ms', () => {
     const big = (unit: string): string => unit.repeat(Math.floor((256 * 1024) / unit.length));
-    const lits = 'setup sizing ccrc-setup ccrc-sizing';
+    const lits = 'setup sizing settings ccrc-setup ccrc-sizing';
     const lines: string[] = [];
-    for (const u of ['sudo ', '>a ', 'a=b ', 'ccrc -a ', 'ccrc sizing -a ', 'ccrc-sizing -a ', 'bash -x ', '2>&1 ', 'eval ', '> ', 'ccrc >/x ', 'ccrc sizing >/x ', 'bash 2>/x ', 'bash < ', 'source <(', '. ', 'sh ']) {
-      for (const tail of ['', ' ccrc setup', ' ccrc sizing apply', ' ccrc-sizing apply', ' ccrc-setup']) lines.push(`${lits} ${big(u)}${tail}`);
+    for (const u of ['sudo ', '>a ', 'a=b ', 'ccrc -a ', 'ccrc sizing -a ', 'ccrc settings -a ', 'ccrc-sizing -a ', 'bash -x ', '2>&1 ', 'eval ', '> ', 'ccrc >/x ', 'ccrc sizing >/x ', 'ccrc settings >/x ', 'bash 2>/x ', 'bash < ', 'source <(', '. ', 'sh ']) {
+      for (const tail of ['', ' ccrc setup', ' ccrc sizing apply', ' ccrc settings set', ' ccrc settings apply', ' ccrc-sizing apply', ' ccrc-setup']) lines.push(`${lits} ${big(u)}${tail}`);
     }
     lines.push(`${lits} ${big('\'"')}`, `${lits} ${big('\\x')}`, `${lits} ${big('bash <<< ')}`, `${lits} ${big('bash -x ')}`, `${lits} ${big('echo x | ')}bash`);
     // final fix 2: the pipe-fed arm reads each segment after a `|` once (a run with no blank between pipes is one long word per
     // segment), and the glued and separate-word redirection forms and `<<<` glued to a shell word are bounded runs too.
     lines.push(...['|a', '| bash ', '|& ', '|a ', 'bash<<<', 'bash> x ', 'ccrc > ', 'echo x | bash > ', 'x |\n', '| bash\n'].flatMap((u) => [`${lits} ${big(u)}`, `${lits} ${big(u)} ccrc setup`]));
-    const rows = FORBIDDEN_PATTERNS.filter((p) => /setup|sizing/.test(p.why));
-    expect(rows.length, 'the four rows of the command-position reading').toBe(4);
+    const rows = FORBIDDEN_PATTERNS.filter((p) => /setup|sizing|ccrc settings/.test(p.why));
+    expect(rows.length, 'the five rows of the command-position reading').toBe(5);
     for (const p of rows) {
       for (const line of lines) {
         const t0 = performance.now();
@@ -372,6 +373,47 @@ describe('the sizing verb: apply is the operator\'s, the read is anyone\'s (effo
       'grep apply ccd/ccrc-sizing', 'ccrc settings --json']) {
       expect(bash(c), c).not.toBe('forbidden');
     }
+  });
+});
+
+// Settings S5 (task 2): `settings set` and `settings apply` write the box's ccrc.env, so they are the operator's like
+// `sizing apply`; bare `settings`, its flags and `settings export` only read. One row, read at the command position by
+// `runsAtCommand('settings', SETTINGS_VERB_RUN, SETTINGS_ANY)`, beside the sizing row; the hook's `SETV` is its twin.
+describe('the settings verbs: set and apply are the operator\'s, the reads are anyone\'s (settings S5)', () => {
+  it('approval guard: settings set and settings apply under both names, in every form the reading takes, are forbidden', () => {
+    for (const c of [
+      'ccrc settings set K V', 'overlord settings set K V', 'ccrc settings apply f.json', 'overlord settings apply f.json',
+      '~/.local/bin/ccrc settings set K V', '"$HOME/.local/bin/overlord" settings apply f.json',
+      'cd x && ccrc settings set K V', 'true; overlord settings apply f.json', 'true; ccrc settings set K V',
+      "bash -c 'ccrc settings set K V'", "bash -c 'overlord settings apply f.json'", 'env FOO=1 ccrc settings set K V',
+      'ccrc settings --json set K V', 'ccrc settings --json apply f.json', "'ccrc' settings set K V", "ccrc 'settings' 'set' K V",
+      'ccrc settings "set" K V', 'timeout 30 ccrc settings set K V', 'sudo overlord settings apply f.json',
+      'bash ccd/ccrc settings set K V', 'bash /opt/x/ccd/ccrc settings apply f.json', './ccd/ccrc settings set K V',
+      'ccrc settings apply f.json --box-only', 'ccrc settings set K --unset', 'ccrc settings set K V --expect old --from console',
+      'ccrc settings set', 'ccrc settings apply',
+      "echo 'ccrc settings set K V' | bash", "echo 'overlord settings apply f.json' | sh", "bash <<< 'ccrc settings set K V'",
+      'ccrc settings $X', 'ccrc settings --json $X', 'ccrc settings --from $R', '$(echo x) ; ccrc settings set K V',
+      'echo $(ccrc settings set K V)', '2>&1 ccrc settings set K V', 'ccrc settings 2>&1 set K V',
+    ]) {
+      expect(bash(c), c).toBe('forbidden');
+    }
+  });
+  it('approval guard: the settings reads, the export and prose that names the verb are not forbidden', () => {
+    for (const c of [
+      'ccrc settings', 'overlord settings', 'ccrc settings --json', 'overlord settings --json', 'ccrc settings --write --json --from timer',
+      'ccrc settings --from timer', 'overlord settings --from timer', 'ccrc settings --write', 'ccrc settings export', 'overlord settings export',
+      'ccrc settings export --json', 'ccrc settings --json export', '~/.local/bin/ccrc settings --json',
+      "git commit -m 'adds ccrc settings set'", "grep 'settings set' ccd/ccrc", "echo 'ccrc settings apply f.json' > notes.txt",
+      'cat ccd/ccrc', 'ccrc settings-check', 'ccrc settingsx set K V',
+    ]) {
+      expect(bash(c), c).not.toBe('forbidden');
+    }
+  });
+  it('approval guard: the settings row is one row, why \'ccrc settings set or apply\', and no sizing row refuses it', () => {
+    const why = (c: string): string[] => FORBIDDEN_PATTERNS.filter((p) => p.test(c)).map((p) => p.why);
+    expect(why('ccrc settings set K V')).toEqual(['ccrc settings set or apply']);
+    expect(why('overlord settings apply f.json')).toEqual(['ccrc settings set or apply']);
+    expect(why('ccrc sizing apply')).toEqual(['ccrc sizing apply']);
   });
 });
 
