@@ -6,7 +6,7 @@ import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import {
   captureAgainPlan, isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsServedOf, ownListsToStore, ownListsTryIsFault, ownListsTryOutcome,
-  ownListsViewsOf, OWN_LISTS_LANE_ROLE,
+  ownListsViewsOf, OWN_LISTS_LANE_ROLE, OWN_LISTS_TRY_OUTCOMES,
   type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
 import { OWN_LISTS_CHECKS, OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
@@ -174,6 +174,9 @@ describe('nextOwnListsJob', () => {
       for (const a of [{ kind: 'answered' }, { kind: 'unavailable', why: 'busy' }, { kind: 'unavailable', why: 'recipe-not-run' }, { kind: 'unavailable' }]) {
         expect(ownListsTryOutcome(a), JSON.stringify(a)).toBe('none');
       }
+      // Every word of the type is some answer's word, and no answer has another.
+      const answers = [{ kind: 'unavailable', why: 'unanswered' }, { kind: 'unread' }, { kind: 'answered' }, { kind: 'unavailable', why: 'busy' }];
+      expect([...new Set(answers.map(ownListsTryOutcome))].sort()).toEqual([...OWN_LISTS_TRY_OUTCOMES].sort());
       // The fault test is written once: the word is `fault` exactly when the fault predicate says so.
       for (const a of [{ kind: 'unavailable', why: 'unanswered' }, { kind: 'unread' }, { kind: 'answered' }, { kind: 'unavailable', why: 'busy' }]) {
         expect(ownListsTryOutcome(a) === 'fault', JSON.stringify(a)).toBe(ownListsTryIsFault(a));

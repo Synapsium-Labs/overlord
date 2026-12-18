@@ -122,6 +122,9 @@ export function ownListsTryIsFault(answer: { readonly kind: string; readonly why
  *  `none` (a stored result, release skew, an answer that is not an own-lists result). The lane passes the word to the store's
  *  writer and decides nothing; the store applies it to a sent try only. */
 export type OwnListsTryOutcome = 'fault' | 'unread' | 'none';
+const OWN_LISTS_TRY_OUTCOME_MAP: Record<OwnListsTryOutcome, true> = { fault: true, unread: true, none: true };
+/** D-6048 (ARCH-12): the runtime list, derived from the type (`SESSION_ROLE_MAP`'s idiom). */
+export const OWN_LISTS_TRY_OUTCOMES: readonly OwnListsTryOutcome[] = Object.keys(OWN_LISTS_TRY_OUTCOME_MAP) as OwnListsTryOutcome[];
 
 /** THE ONE WORD for a sent try (review 6176 F2): `fault` exactly when {@link ownListsTryIsFault} says so (the fault test is written
  *  there once), `unread` for an answer whose result this side's reader refused (the transport's `unread` answer), and `none` for
