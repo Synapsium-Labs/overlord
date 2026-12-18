@@ -91,7 +91,20 @@ function flush(r: Rig, lane: Lane): void {
 
 interface Out { code: number | null; out: string; err: string; lines: string[] }
 
-function bash(r: Rig, body: string, pathFirst = '', extraEnv: { [k: string]: string } = {}): Out {
+/** A `df` that answers `df -Pk` with one filesystem line and `avail` free KiB, whatever the box's disk holds. */
+const dfAvail = (avail: number): string => `#!/bin/bash\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfixture 1000000000 1 ${avail} 1%% /\\n'\n`;
+
+/** A directory holding a `df` of the given script. */
+function dfDir(script: string): string {
+  const dir = mkTmp('kit-df-');
+  fs.writeFileSync(path.join(dir, 'df'), script, { mode: 0o755 });
+  return dir;
+}
+
+function bash(r: Rig, body: string, pathFirst = '', extraEnv: { [k: string]: string } = {}, realDf = false): Out {
+  // the free-space floor reads `df`: unless a case puts its own first on the PATH (or asks for the real one), a fixture `df` reports
+  // a large free figure, so no case depends on the test box's disk
+  const withDf = `${pathFirst}${pathFirst === '' ? '' : ':'}${realDf ? '' : `${dfDir(dfAvail(999_999_999))}:`}`;
   const script = [
     fnText(CCRC_TEXT, '_plat_sha256'),
     fnText(CCRC_TEXT, '_plat_mv_notdir'),
@@ -102,7 +115,7 @@ function bash(r: Rig, body: string, pathFirst = '', extraEnv: { [k: string]: str
   ].join('\n');
   const p = spawnSyncGroup('bash', ['-c', script], {
     encoding: 'utf8',
-    env: { PATH: `${pathFirst}${pathFirst === '' ? '' : ':'}${process.env.PATH ?? ''}`, HOME: r.home, TMPDIR: r.home, ...extraEnv },
+    env: { PATH: `${withDf}${process.env.PATH ?? ''}`, HOME: r.home, TMPDIR: r.home, ...extraEnv },
     timeout: 120_000,
   });
   return { code: p.status, out: p.stdout, err: p.stderr, lines: p.stdout.split('\n').filter((l) => l !== '') };
@@ -227,6 +240,21 @@ describe('the store and what it stages', () => {
       expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(false);
       expect(has(o, say('pkga@src-a@1.0.0', 'staged$'))).toBe(true);
       expect(fs.existsSync(path.join(r.store, 'pkg-a@src-a', '1.0.0'))).toBe(false);
+    },
+  );
+
+  it.skipIf(EN_US_LOCALE === undefined)(
+    'the listing and digest sorts in the C locale: a version staged by a run in the default locale is kept by a run under an en_US locale (skips without such a locale), for two file names that collate differently',
+    () => {
+      const r = rig();
+      // C puts `a-c` before `ab`, en_US puts `ab` first: a sort that follows the run's locale lists and digests the two differently
+      plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: { ab: 'one\n', 'a-c': 'two\n' } });
+      const first = stage(r);
+      expect(has(first, say('pkg-a@src-a@1.0.0', 'staged$')), first.out).toBe(true);
+      const o = stage(r, '', '', { LANG: EN_US_LOCALE as string });
+      expect(o.code, o.err).toBe(0);
+      expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$')), o.out).toBe(true);
+      expect(has(o, /store-differs/)).toBe(false);
     },
   );
 
@@ -550,6 +578,98 @@ describe('_inst_kit_store', () => {
       expect(noWorkLeft(r)).toBe(true);
       const o = step(r, 'fleet', '', stub);
       expect(o.out).toContain('rc=0 degraded=[kit-store]');
+    });
+  });
+
+  describe('a full or low disk stops staging (fix round 4, F1)', () => {
+    const FILES = { 'a.txt': 'alpha\n', 'b.txt': 'beta\n', 'c.txt': 'gamma\n', 'hooks/hooks.json': '{"hooks":{}}\n' };
+    /** A `cp` that counts its calls in a file and fails, as a full disk does, on its `failOn`th call (0: never). */
+    function cpCounting(r: Rig, failOn: number): { stub: string; calls: () => number } {
+      const count = path.join(r.home, 'cp-calls');
+      fs.rmSync(count, { force: true });
+      const stub = stubDir('cp', [
+        `n=$(cat ${JSON.stringify(count)} 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > ${JSON.stringify(count)}`,
+        `[ "$n" != ${failOn} ] || { echo 'cp: error writing: No space left on device' >&2; exit 1; }`,
+      ].join('\n'));
+      return { stub, calls: () => (fs.existsSync(count) ? Number(fs.readFileSync(count, 'utf8')) : 0) };
+    }
+    const noStageLeft = (r: Rig): boolean => fs.readdirSync(r.store).every((n) => n.startsWith('.') || fs.readdirSync(path.join(r.store, n)).every((e) => !e.startsWith('.stage.')));
+    const plantTwo = (r: Rig): void => {
+      plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: FILES });
+      plant(r, 'lane-a', 'pkg-b@src-b', '1.0.0', { files: FILES });
+    };
+
+    it('a copy that fails stops that version and every later one: no more copies, no stage left, rc 4, and the install step is degraded once, never stopped', () => {
+      const r = rig();
+      // a version already in the store and a version still to stage: both come after the failure in name order
+      plant(r, 'lane-a', 'pkg-c@src-c', '1.0.0', { files: FILES });
+      expect(stage(r).code).toBe(0);
+      plantTwo(r);
+      const cp = cpCounting(r, 2);
+      const o = stage(r, 'echo "rc=$?"', cp.stub);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} copy-failed$`)), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} disk-full$`)), o.out).toBe(true);
+      expect(has(o, say('pkg-c@src-c@1.0.0', `not staged ${DASH} disk-full$`)), o.out).toBe(true);
+      expect(has(o, /: (staged|kept)$/)).toBe(false);
+      expect(cp.calls()).toBe(2);
+      expect(o.lines.at(-2)).toMatch(/^install: kit store: 0 staged \(0 bytes\), 0 kept, 3 not staged at /);
+      expect(o.out).toContain('rc=4');
+      expect(noStageLeft(r)).toBe(true);
+      expect(fs.existsSync(path.join(r.store, 'pkg-a@src-a', '1.0.0'))).toBe(false);
+      expect(fs.existsSync(path.join(r.store, 'pkg-b@src-b'))).toBe(false);
+      const viaStep = step(r, 'fleet', '', cpCounting(r, 2).stub);
+      expect(viaStep.out).toContain('rc=0 degraded=[kit-store]');
+      expect(has(viaStep, say('pkg-b@src-b@1.0.0', `not staged ${DASH} disk-full$`))).toBe(true);
+    });
+
+    it('a free figure below the floor stops staging before any copy: every version not staged, disk-low, rc 4', () => {
+      const r = rig();
+      plantTwo(r);
+      const cp = cpCounting(r, 0);
+      const o = stage(r, 'echo "rc=$?"', `${cp.stub}:${dfDir(dfAvail(1000))}`);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-low$`)), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} disk-low$`)), o.out).toBe(true);
+      expect(cp.calls()).toBe(0);
+      expect(o.out).toContain('rc=4');
+      expect(fs.readdirSync(r.store).filter((n) => !n.startsWith('.'))).toEqual([]);
+    });
+
+    it('the floor is the listing\'s bytes in KiB, rounded up, plus the headroom: one KiB under it is disk-low, the figure itself stages', () => {
+      const r0 = rig();
+      plant(r0, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: FILES });
+      expect(stage(r0).code).toBe(0);
+      const bytes = fs.readFileSync(sidecar(r0, 'pkg-a@src-a', '1.0.0', 'list'), 'utf8').split('\n').filter(Boolean)
+        .reduce((n, l) => n + Number(l.split(' ').pop()), 0);
+      const headroom = Number(/^KIT_STORE_HEADROOM_KB=(\d+)/m.exec(fs.readFileSync(LIB, 'utf8'))?.[1]);
+      expect(headroom).toBe(2097152);
+      const need = Math.ceil(bytes / 1024) + headroom;
+      const under = rig();
+      plant(under, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: FILES });
+      expect(has(stage(under, '', dfDir(dfAvail(need - 1))), say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-low$`))).toBe(true);
+      const at = rig();
+      plant(at, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: FILES });
+      expect(has(stage(at, '', dfDir(dfAvail(need))), say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(true);
+    });
+
+    it.each([
+      ['exits 1 with no output', '#!/bin/bash\nexit 1\n'],
+      ['answers a header and a line whose available field is not digits', "#!/bin/bash\nprintf 'Filesystem 1K-blocks Used Available Capacity Mounted on\\nfixture 1 1 - 1%% /\\n'\n"],
+      ['answers only a header', "#!/bin/bash\nprintf 'Filesystem 1K-blocks Used Available Capacity Mounted on\\n'\n"],
+    ])('a df that %s is never room: every version not staged, disk-unmeasured, no copy, rc 4', (_label, script) => {
+      const r = rig();
+      plantTwo(r);
+      const cp = cpCounting(r, 0);
+      const o = stage(r, 'echo "rc=$?"', `${cp.stub}:${dfDir(script)}`);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
+      expect(cp.calls()).toBe(0);
+      expect(o.out).toContain('rc=4');
+    });
+
+    it('the free-space helper answers digits for the real df on the fixture store, and rc 1 for a path df cannot read', () => {
+      const r = rig();
+      const o = bash(r, 'mkdir -p "$HOME/.ccrc/kit"; _KS_STORE="$HOME/.ccrc/kit"; _kit_store_free_kb; echo "rc=$?"; _KS_STORE="$HOME/no/such/dir"; _kit_store_free_kb; echo "rc=$?"', '', {}, true);
+      expect(o.lines).toEqual([expect.stringMatching(/^\d+$/), 'rc=0', 'rc=1']);
     });
   });
 
