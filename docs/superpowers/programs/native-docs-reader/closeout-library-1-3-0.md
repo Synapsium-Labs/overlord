@@ -83,7 +83,8 @@ address is found by its decoded id, and flashed by it"; "no script in the html r
 anchor and sends no goto" (review 5001 G1), since no grammar reaches an opening now. What pins it now: the landing and the mark
 are the library's, pinned in the wave's browser file (`pwa/browser/docs-fragment-mark.browser.test.ts`: a heading id, an anchor
 under a heading, a lone anchor, the drawer, reduced motion, a same-page link); the console's side, that every frame opens at the
-hash as handed and is sent no `goto` at `ready`, is pinned by the frame file's twelve cases on the real bridge; decoding once
+hash as handed and is sent no `goto` at `ready`, is pinned by the frame file's cases on the real bridge (ten of its twelve; two
+mount a stub handle); decoding once
 stays pinned by "the one decoder" and the frame file's body cases.
 
 **Changed cases.** The frame file's cases now expect the hash as handed (`g-2`, never `goal-two`) and no `goto` at any `ready`; "a
@@ -96,7 +97,9 @@ document's end, which the case pins), and at 650 px an arrival leaves the frame'
 handed to it), M20, M22, M23, M25, M34 and M35 (the console's flash at `ready`, held until `ready`, riding a swap, before a held
 command, and on both arms of a swap that does not mount). What pins each behaviour now: M4 and M5, the library (the browser file's
 anchor and heading cases) and, for the console, the frame file's first case; M6, reversed by 1.3.0, the browser file's lone-anchor
-case; M20, M22, M23, M25, M34 and M35, the frame file's "no `goto` at `ready`" cases, with the held-Back pair. Changed and still
+case; M20, M22, M23, M25, M34 and M35, the frame file's "no `goto` at `ready`" cases, with the held-Back pair; M7, M8, M9 and
+M33, nothing in the console, which reads no html and hands no grammar now: the library's own opening decides (its tests), and the
+browser file's CONTROL `#no-such-place` pins that nothing is marked. Changed and still
 meaningful: M21, M24, M26, M27, M28. Two new mutants of the bridge, each measured on the frame file and restored from git: a
 `goto` of the opening's hash sent at `ready` with nothing held, red, 7 failed of 12; the first frame opened at the heading's id
 for an anchor (`goal-two` for `g-2`), red, 3 failed of 12. Against the old bridge and fragment mark the new frame file fails 9 of
@@ -153,7 +156,9 @@ among them, and the `elk` page still gets the build's own error, word for word. 
 drawn as mindmap nodes, with none of the dagre graph's groups) while the site configuration says `dagre`; a swimlane-beta keeps its
 own swimlane layout (a swimlane cluster drawn); the page's options win (a flowchart that names `swimlane` is drawn with it, one that
 names `dagre` keeps it). The mindmap and swimlane cases fail against the console's old text, which put `dagre` into the page's own
-options and so overrode their layouts; the page-wins case passes on both and pins the library's behaviour.
+options and so overrode their layouts: with the old text put back, 2 of the file's 24 cases fail (the mindmap and the
+swimlane-beta cases), and the page-wins case and the five existing cases pass on both texts. The page-wins case passes on both and
+pins the library's behaviour, not this change.
 
 No cap charges the module's length beyond the build's charge for each write: `frameCap.ts` carries no listed term since D-9485.
 
@@ -181,6 +186,20 @@ assets.
 - No size check bounds the console's main bundle; point 6 adds 996 bytes to it. None was added.
 - `pwa/src/lib/printAllow.ts` names 1.2.0 as the source of the print vocabulary it copies. Left as it is: that is still where it
   came from, the file is outside this wave, and 1.3.0 did not move `print.css`.
+- Outside this wave's bounds, each left as it is and each now stale in one sentence:
+  - `docs/superpowers/specs/2026-11-20-native-docs-reader-mode-design.md`, "The default layout, always": it says the frame
+    "opens where that frame was going, the arrival's flash with it" (amended 2026-12-04; wave 97). The hash travels now and the
+    console sends no flash (D-9950).
+  - `docs/superpowers/specs/2026-11-03-reader-lab-design.md`, row A17: it says the lab's files sit "under `docs/reader/` because
+    that is `./frame`'s one home (M8.10)". D-9952 adds a home outside `docs/reader/`, `docs/mockup/modules.ts`.
+  - `docs/superpowers/plans/2026-10-31-native-docs-reader-w8a-reader-frame-core.md`, the "Library imports" constraint
+    ("`/frame` only under `docs/reader/`"): D-9952 names the departure there, but this list did not.
+  - `pwa/browser/reader-mode.browser.test.ts`: its header and its describe ("screen pages, on the real 1.2.0 release (XR2.3)")
+    name 1.2.0 as the release the cases run on; they run on 1.3.0 now.
+  - `pwa/browser/reader-mode-lab.browser.test.ts`: a describe titled "... on the 1.2.0 release" is a historical Step 0 title and
+    can stay.
+  - `pwa/browser/reader-attempts.ts` and `pwa/test/reader-attempts.test.ts` describe "pinax-lib 1.2.0"'s font wait. That is
+    history, and its text was not re-checked at 1.3.0, whose bootstrap and enhance bundles moved.
 - The package declares the frame entry's appearance module as having side effects, and the bundler still leaves it out of a chunk
   that imports only `mermaidPageModule`; the narrower entry the coordinator filed (`lib-fu-mermaid-page-subpath`) would remove the
   question.

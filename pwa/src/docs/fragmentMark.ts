@@ -2,7 +2,8 @@
 // `docs/superpowers/plans/2026-12-04-docs-fragment-arrival-mark.md` §2 and §3). Ring L1: pure decisions over a document
 // tree, no I/O, no timer and no React. `DocsLeaf.tsx` acts on the plain view's answer (the mark and its deadline). The reader
 // frame's arrival is the library's own since 1.3.0 (native Docs reader wave 130, D-9950): the bridge opens the frame at the
-// fragment as written, so this file keeps only the decoder the opening hash goes through.
+// fragment as written, so, for the frame, this file keeps only the decoder the opening hash goes through (the plain view's
+// target and mark constants stay).
 //
 // Ids are compared as strings: no selector is ever built from document text, and no document text reaches a class name or a
 // style value (the mark is the fixed attribute `ARRIVAL_MARK_ATTR`).

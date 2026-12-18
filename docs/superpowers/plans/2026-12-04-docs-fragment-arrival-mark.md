@@ -279,7 +279,7 @@ task note is `docs/superpowers/programs/native-docs-reader/closeout-library-1-3-
   M25, M34 and M35 (the console's flash at `ready`), and M33 (the grammar handed to the arrival). Changed and still meaningful: M21
   (the first frame opens at the input's hash as handed), M24 (a frame replaced before its `ready` hands its hash on), M26 (the
   opening is spent at `ready`), M27 (a same-page reopening opens at the id as handed) and M28 (no `onPlace`, no `goto`). The note
-  lists what pins each now and the two new mutants measured red. M1 to M3 and M10 to M14 and M30 to M32 (the plain view) stand.
+  lists what pins each now and the two new mutants measured red. M1 to M3, M10 to M19 and M29 to M32 (the plain view's rows, its leaf rows M15 to M19 among them, and the reduced-motion pin M29) stand.
 
 ## Deviations found
 

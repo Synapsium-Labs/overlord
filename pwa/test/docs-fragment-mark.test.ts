@@ -1,6 +1,6 @@
 // Wave 97 (run 4918): the element a plain view's arrival marks, decided in `src/docs/fragmentMark.ts` (plan
 // 2026-12-04-docs-fragment-arrival-mark §2). The reader frame's arrival is the library's own since 1.3.0 (wave 130, D-9950): its
-// cases moved to the frame's own file, `docs-fragment-mark-frame.test.tsx`, which pins what the bridge hands the frame. Every case
+// cases were deleted with `frameArrival`; the frame's own file, `docs-fragment-mark-frame.test.tsx`, pins what the bridge hands the frame. Every case
 // here reads the html the shared library itself renders, so an element's place is the renderer's, not a hand-written copy.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';

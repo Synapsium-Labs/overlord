@@ -491,7 +491,8 @@ export async function mountReader(el: HTMLElement, input: ReaderMountInput, deps
 
   const mountFrame = deps.mount ?? mountDocFrame;
   let destroyed = false;
-  /** Runs `h` on the live frame; `false` when the frame refused it (warned about, nothing moved). */
+  /** Runs `h` on the live frame; `false` when the frame refused it (warned about, nothing moved). No caller reads the result now
+   *  (`readyOf` and `send` ignore it, since `readyOf` stopped checking whether the held command moved); the warning is its effect. */
   const deliver = (h: Held): boolean => {
     try {
       h.run(frame);
