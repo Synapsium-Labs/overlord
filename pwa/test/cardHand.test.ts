@@ -50,6 +50,22 @@ describe('the card hand model', () => {
     expect(clickedPress(s, { pointerId: 3, detail: 1 })).toBe(3);
     expect(clickedPress(s, { pointerId: -1, detail: 0 })).toBeNull();
     expect(clickedPress(s, { pointerId: 9, detail: 1 })).toBeNull();
+    expect(clickedPress(s, { pointerId: -1, detail: 1 })).toBeNull();
+  });
+
+  it('a landing or release of a pointer with no press down changes nothing', () => {
+    const s = run(press(2, 'project-z'));
+    expect(handStep(s, { kind: 'landed', pointerId: 7 })).toEqual(s);
+    expect(handStep(s, { kind: 'unclicked', pointerId: 7 })).toEqual(s);
+  });
+
+  it('a press that ends with nothing said keeps the hand', () => {
+    const down = run({ kind: 'read', said: 'project-a' }, { kind: 'press', pointerId: 2, card: 'project-z', said: undefined });
+    for (const kind of ['unclicked', 'landed'] as const) {
+      const s = handStep(down, { kind, pointerId: 2 });
+      expect(s.hand).toBe('project-a');
+      expect(s.presses.size).toBe(0);
+    }
   });
 
   it('a click with no pointer id lands the newest press when it is a pointer\'s, none when it is a keyboard\'s', () => {
