@@ -130,6 +130,7 @@ Every constant is read when it is used, so the test driver's `consts` reach it.
 """
 
 import errno
+import hashlib
 import hmac
 import http.client
 import http.server
@@ -679,6 +680,78 @@ class _Flight:
 
 
 # ── one request ──────────────────────────────────────────────────────────────────────────────────────────────────
+class PrefixProbe:
+    """Correlate reported removals with earlier wire inputs without logging content or item IDs.
+
+    Only leading reasoning items have a known original prefix: later items can follow output the bridge
+    has to reconstruct. Keep bounded, process-keyed fingerprints of the former. Compare a replay before
+    adding it to the running history digest. No reconstruction or filtering on the request path.
+    """
+
+    LIMIT = 4096
+
+    def __init__(self) -> None:
+        self._salt = os.urandom(32)
+        self._lock = threading.Lock()
+        self._origins = {}  # type: Dict[bytes, Tuple[bytes, ...]]
+
+    def _digest(self, value: object) -> bytes:
+        return hashlib.blake2b(backend.encode_body({"v": value}), key=self._salt, digest_size=16).digest()
+
+    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None]) -> None:
+        changes = response.get("input_transformations")
+        removed = set()
+        for entry in changes if isinstance(changes, list) else []:
+            if reducer.transformation_key(entry) != "reasoning:removed:prefix_mismatch":
+                continue
+            rid = entry.get("id")
+            if isinstance(rid, str) and rid:
+                removed.add(rid)
+            else:
+                tally("prefix-probe:unlinked")
+
+        def key(item: dict) -> bytes:
+            return self._digest([body["prompt_cache_key"], body["model"], item["id"], item["encrypted_content"]])
+
+        def identifiable(item: dict) -> bool:
+            return all(isinstance(item.get(k), str) and item[k] for k in ("id", "encrypted_content"))
+
+        items = body["input"]
+        developer = items[0] if items and items[0].get("role") == "developer" else None
+        fixed = (self._digest([body.get("instructions"), developer]),
+                 self._digest([body["tools"], body["tool_choice"], body["parallel_tool_calls"]]))
+        history = hashlib.blake2b(key=self._salt, digest_size=16)
+        full = history.copy()
+        for item in items:
+            if item is developer:
+                continue
+            reasoning = item.get("type") == "reasoning"
+            if reasoning and identifiable(item) and isinstance(changes, list):
+                token = key(item)
+                with self._lock:
+                    original = self._origins.get(token)
+                reported = item["id"] in removed
+                removed.discard(item["id"])
+                reason = "unknown"
+                if original is not None:
+                    current = fixed + (history.digest(), full.digest())
+                    fields = ("instructions", "tools", "history", "reasoning")
+                    reason = next((name for name, a, b in zip(fields, original, current) if a != b), "stable")
+                tally(("prefix-probe:" if reported else "prefix-control:") + reason)
+            digest = self._digest(item)
+            if not reasoning:
+                history.update(digest)
+            full.update(digest)
+        for _ in removed:
+            tally("prefix-probe:unlinked")
+        if output and output[0].get("type") == "reasoning" and identifiable(output[0]):
+            token = key(output[0])
+            with self._lock:
+                self._origins[token] = fixed + (history.digest(), full.digest())
+                if len(self._origins) > self.LIMIT:
+                    del self._origins[next(iter(self._origins))]
+
+
 class TurnStates:
     """D-8623: each Claude Code turn's captured `x-codex-turn-state`, in memory only, keyed by `inbound.turn_key`'s
     hash: at most TURN_STATES_MAX turns, the least recently used dropped first, and cleared whenever the credential
@@ -761,6 +834,7 @@ class _State(NamedTuple):
     turns: TurnStates  # D-8623
     idle: _IdleFlush  # D-8624
     record: reqrecord.RequestRecord  # D-8619
+    prefixes: PrefixProbe
 
 
 def _json_answer(status: int, payload: object, headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str],
@@ -820,6 +894,7 @@ class _Request:
         self.history = None  # type: object
         self.cache_key = ""
         self._turn = None  # type: Optional[Tuple[Optional[str]]]
+        self.probe_body = None  # type: Optional[dict]
         self.fell_back = False
         self.marks = frozenset()  # type: frozenset
         self.carried = ()  # type: Tuple[str, ...]
@@ -1062,6 +1137,7 @@ class _Request:
         body = backend.build_body(turn, instructions_form=backend.instructions_form(st.cfg.lane_dir),
                                   reasoning_context=add.reasoning_context, verbosity=add.verbosity,
                                   service_tier=add.service_tier)
+        self.probe_body = body if os.path.isfile(os.path.join(st.cfg.lane_dir, "bridge-prefix-probe")) else None
         echo = None  # D-8623: the turn's captured state, only with the marker
         if backend.TURN_STATE_MARKER in marks and self.turn_key() is not None:
             echo = st.turns.get(self.turn_key(), getattr(reading, "account_id", None))
@@ -1289,6 +1365,7 @@ class _Request:
         first_at = end_at = None  # type: Optional[float]  (D-8618: the first output released, the terminal seen)
         reasoning_at = None  # type: Optional[float]  (D-8633: the reducer's reasoning_lead last grew)
         lead = 0
+        terminal_response = None
         try:
             while True:
                 now = time.monotonic()
@@ -1303,6 +1380,8 @@ class _Request:
                     last_event = now
                     red.feed(ev)
                     if red.terminal is not None:
+                        if self.probe_body is not None and ev.data is not None:
+                            terminal_response = ev.data.get("response")
                         break
                 if red.terminal is not None and end_at is None:
                     end_at = now
@@ -1335,6 +1414,11 @@ class _Request:
                 st.stats.outcome("feed-half-full")
             self._observe(turn, red, ans, first_at, end_at, reasoning_at)  # every return, the errors too (D-8618)
         term = red.finish()
+        if self.probe_body is not None and red.diagnostics is not None and isinstance(terminal_response, dict):
+            try:
+                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome)
+            except Exception:
+                st.stats.outcome("prefix-probe:error")
         released = red.release()
         if released:
             out.blocks(released)
@@ -1495,7 +1579,7 @@ def serve(cfg: BridgeConfig, hooks: Hooks) -> int:
     idle = _IdleFlush(st)
     requests = reqrecord.RequestRecord(cfg.lane_dir, cfg.requests_path, st.outcome, log_line)  # D-8619
     state = _State(cfg, hooks, st, rs, flight, auth, backend.user_agent(cfg.ccrc_version), TurnStates(), idle,
-                   requests)
+                   requests, PrefixProbe())
     try:
         httpd = _make_server_class(hooks.server_class)(("127.0.0.1", cfg.port), _make_handler(state))
     except OSError as e:

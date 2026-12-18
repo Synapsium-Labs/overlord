@@ -28,6 +28,35 @@ upstream responses where the reader waited for space. `feed-half-full` counts
 responses that reached half capacity without waiting. These bounds apply to the
 queue alone. A large individual event or buffered response can still need more memory.
 
+## Investigating reasoning removals
+
+The optional `bridge-prefix-probe` marker in a direct lane directory enables
+an observation for each POST that starts while the marker exists. The bridge
+compares the inputs before a replayed reasoning item with the request that
+originally produced it. Only the first output item can establish a baseline,
+and only if it is encrypted reasoning with an ID. The bridge keeps up to 4,096
+keyed fingerprints in memory. They are scoped by cache key and model. No
+fingerprint, prompt, item ID or response body is written by the probe.
+
+Each comparison counts the first difference in this order.
+
+1. **Instructions** covers the developer message and top-level instructions.
+2. **Tools** covers definitions, tool choice and parallel calling.
+3. **History** covers earlier messages, tool calls and results in wire order.
+4. **Reasoning** means earlier reasoning content or its position changed.
+5. **Stable** means these inputs matched. Other backend inputs can still differ.
+
+**Unknown** means the original fingerprint was unavailable. **Unlinked**
+means a reported removal could not be matched by item ID. A missing
+transformation array supplies no comparisons. For each group the viewer shows
+items reported removed for prefix mismatch over all comparable items in that
+group. Other removal reasons can occur in the denominator. These are repeated
+observations of items, not independent trials or evidence of causality.
+
+The probe adds a pass over input items and CPU cost for hashing. Removing
+the marker stops new observations. Existing fingerprints expire on eviction
+or process exit. Compare counter deltas for the observation window.
+
 ## Context experiment
 
 The estimator compares observed input with the pre-update prediction. It skips
@@ -76,5 +105,8 @@ total cost. Missing usage and unverified lane settings limit interpretation.
 
 The report is descriptive. It cannot certify parity. For live runs follow the
 [approved evaluation design](../superpowers/specs/2026-11-13-gpt-lane-parity-eval-design.md),
-including account isolation, signed window, spend limits and stop rules.
-A working production lane alone does not establish these controls.
+including the signed window, spend limits and stop rules. Section 3.5 allows
+the small supervised pilot on an existing lane with a separate native sign-in,
+fresh worktrees, source restricted to server/src and agent/src, and session
+and time filtering of shared traffic. A full evaluation requires isolation
+under section 3.4. This offline tool expects prefiltered exports.

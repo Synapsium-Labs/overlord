@@ -16,6 +16,23 @@ function rate(n: number, total: number) {
   return total ? (100 * n / total).toFixed(1) + '%' : 'unmeasured';
 }
 
+// A comparison is meaningful only when the backend returned an input transformation list.
+function prefixRows(outcomes: Record<string, unknown>): [string, string][] {
+  const rows: [string, string][] = [];
+  for (const field of ['instructions', 'tools', 'history', 'reasoning', 'stable', 'unknown']) {
+    const removed = count(outcomes['prefix-probe:' + field]);
+    const other = count(outcomes['prefix-control:' + field]);
+    if (removed + other > 0) {
+      rows.push(['Prefix removals · ' + field, removed + ' of ' + (removed + other)]);
+    }
+  }
+  const unlinked = count(outcomes['prefix-probe:unlinked']);
+  if (unlinked) rows.push(['Prefix removals without a matching item', String(unlinked)]);
+  const errors = count(outcomes['prefix-probe:error']);
+  if (errors) rows.push(['Prefix diagnostic errors', String(errors)]);
+  return rows;
+}
+
 // Project only known aggregate fields. No file contents go into the store or onto the network.
 export function bridgeSummary(raw: string, lane: string) {
   const doc = record(JSON.parse(raw));
@@ -50,6 +67,7 @@ export function bridgeSummary(raw: string, lane: string) {
     ['Responses with input changes', rate(transformed, responses)],
     ['Reasoning removals · prefix mismatch', prefix],
     ['Reasoning removals · model mismatch', model],
+    ...prefixRows(o),
     ['Reported service tier · priority / default', [priority, standard].join(' / ')],
     ['Successful compactions', count(o.compactionRequests)],
     ['Unfinished turns at continuation limit', count(o['continuation-cap'])],

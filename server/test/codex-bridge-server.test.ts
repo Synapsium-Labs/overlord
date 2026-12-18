@@ -1642,6 +1642,41 @@ describe.skipIf(!PY)('the parity section, measured per response (D-8618)', () =>
     });
   });
 
+  it('attributes a prefix removal to the matching replay without persisting identifiers', async () => {
+    const first = created()
+      + done(0, { type: 'reasoning', id: 'rs_fx9', summary: [], encrypted_content: 'ENC-PRIVATE' })
+      + done(1, msgItem('msg_fx1', 'Hello')) + completed();
+    const changed = created() + done(0, msgItem('msg_fx2', 'Later'))
+      + completed({}, { input_transformations: [removed('prefix_mismatch')] });
+    const answers = [first, changed, changed, changed, changed, changed, changed].map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      const marker = join(lane.laneDir, 'bridge-prefix-probe');
+      writeFileSync(marker, '');
+      const send = async (body: Json) => {
+        const reply = await call(bridge, '/v1/messages', { body, headers: session });
+        expect(reply.status, reply.text).toBe(200);
+      };
+      const base = messages();
+      await send(base);
+      const follow = { ...base, messages: [...base.messages,
+        { role: 'assistant', content: 'Hello' }, { role: 'user', content: 'next' }] };
+      await send(follow);
+      await send({ ...follow, system: 'a different instruction' });
+      await send({ ...follow, tools: [READ_TOOL] });
+      await send({ ...follow, messages: [{ role: 'user', content: 'different history' }, ...follow.messages.slice(1)] });
+      await send(base);
+      rmSync(marker);
+      await send(follow);
+      expect(up.requests[1].body).toEqual(up.requests[6].body);
+      await bridge.stop();
+      const doc = readStats(lane);
+      for (const reason of ['stable', 'instructions', 'tools', 'history', 'unlinked']) {
+        expect(doc.outcomes['prefix-probe:' + reason], reason).toBe(1);
+      }
+      expect(JSON.stringify(doc)).not.toMatch(/rs_fx9|ENC-PRIVATE|different history/);
+    });
+  });
+
   it('a request whose history replays stored reasoning counts what each lookup found', async () => {
     const first = created()
       + done(0, { type: 'reasoning', id: 'rs_fx1', summary: [], encrypted_content: 'ENC-1' })

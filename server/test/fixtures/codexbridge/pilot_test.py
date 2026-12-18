@@ -53,6 +53,32 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(names, ["event"] * 10000 + ["last"])
 
 
+class ProbeTest(unittest.TestCase):
+    def test_controls_isolation_and_eviction(self):
+        probe = server.PrefixProbe()
+        probe.LIMIT = 1
+        body = dict(model="m", prompt_cache_key="one", input=[], tools=[], tool_choice="auto", parallel_tool_calls=True)
+        item = dict(type="reasoning", encrypted_content="private", id="r")
+        changed = dict(item, id="other")
+        outcomes = []
+        def observe(inputs, output, response, **options):
+            probe.observe(dict(body, input=inputs, **options), output, response, outcomes.append)
+        observe([], [item], {})
+        observe([item], [], {})  # absent array cannot establish a control
+        controls = dict(input_transformations=[])
+        observe([item], [], controls)
+        observe([item], [], controls, prompt_cache_key="two")
+        observe([item], [], controls, model="other")
+        observe([changed, item], [], controls)
+        observe([], [changed], {})
+        observe([item], [], controls)
+        self.assertEqual(outcomes, ["prefix-control:" + x for x in
+                                    ("stable", "unknown", "unknown", "unknown", "reasoning", "unknown")])
+        self.assertEqual(len(probe._origins), 1)
+        self.assertTrue(all(isinstance(d, bytes) and len(d) == 16
+                            for key, values in probe._origins.items() for d in (key,) + values))
+
+
 class PilotTest(unittest.TestCase):
     def setUp(self):
         manifest = dict(tasks=["abc", "xyz"], model="model-a", wrapper="fixture", seed=1, effort="high", guidance=True)
