@@ -2772,6 +2772,9 @@ it, set `exec.upstream` back to `backend` (or remove it) in `~/.ccrc/accounts.js
 (it re-renders `lane.json` from the roster: `start` reads the upstream from `lane.json`, which a roster edit alone
 does not change), then re-run.
 
+See [GPT lane diagnostics and offline comparisons](gpt-pilot.md) for the snapshot viewer, continuation failures,
+context margin experiment and paired pilot.
+
 **What a `direct` lane writes.** Beside `lane.json`, whose `bridgeFiles` names them, the bridge keeps two files in the
 lane directory, each 0600: `bridge.stats.json`, its one non-secret output, and `reasoning.sqlite`, the reasoning store
 (and, only behind its marker, the per-request record below).

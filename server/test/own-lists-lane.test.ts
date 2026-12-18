@@ -162,7 +162,9 @@ describe('nextOwnListsJob', () => {
       expect(nextOwnListsJob(both, [head], AT, CURRENT, BOTH)?.build).toBe('2.1.310');
       expect(nextOwnListsJob(both, [{ ...head, lastAttemptAt: AT - 2 * H }], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
     });
-    it('with no current digest or nothing trusted the bound changes nothing', () => {
+    // A control on the two early exits only: both answer null before the unread count is read, so this case cannot go red for the
+    // bound. The cases around it are the ones that pin it.
+    it('the early exits (no current digest, nothing trusted) answer null whatever a head\'s unread count', () => {
       const head = unreadHead(BUILD_CAPTURE_FAIL_CEILING, 0);
       expect(nextOwnListsJob(both, [head], AT, { digests: {}, version: V1 }, BOTH)).toBeNull();
       expect(nextOwnListsJob([], [head], AT, CURRENT, BOTH)).toBeNull();

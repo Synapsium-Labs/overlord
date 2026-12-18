@@ -8,11 +8,12 @@
 // shadow, so doubt never arms a lane.
 import {
   LANE_ARM_CONFIRM_MAX, LANE_ARM_LANES, LANE_ARM_MARKER, LANE_ARM_RECORD_MIN, LANE_ARM_SHADOW_LOGS, LANE_ARM_TEXT, ROSTER_CARD_LANE, isLaneArmChoice, isLaneArmImport, isLaneArmLane,
-  laneArmGate, laneArmLive,
+  kitLaunchRoleOfLane, laneArmGate, laneArmLive,
   type LaneArmChoice, type LaneArmConfirmRequired, type LaneArmImport, type LaneArmLane, type LaneArmQuizPending, type LaneArmQuizTick, type LaneArmQuizView,
   type LaneArmRequest, type LaneArmRowView, type LaneArmView,
 } from '../../../shared/lane-arm.js';
 import { isW1aArmRow } from '../continuity/quiz.js';
+import { kitArmWordsOf, type KitArmGap, type KitArmVerdict } from '../kit/kitArm.js';
 
 /** One row as the store read it (`CoordStore.laneArmSetting`), declared here by its consumer: the raw stored token, its
  *  write time and the import's columns, a lost row, or a read that failed. */
@@ -116,11 +117,20 @@ export type LaneArmRecordCount =
   | { readonly ok: true; readonly value: number; readonly digests?: { readonly spanShort: string | null } }
   | { readonly ok: false; readonly detail: string };
 
+/** What a Live request on a Kit launch row learned of the fleet box's package store (Kit W24, `kitArmRead.ts#kitArmReadFor`),
+ *  declared here by its consumer: `not-asked` for a caller that did not measure it (a Shadow choice, a row that is no Kit launch
+ *  row, or a door that admits no Kit row), else the verdict of the measurement. The two are never one value: a Kit launch row's
+ *  Live over `not-asked` is refused, so a door that forgot to measure arms nothing. */
+export type LaneArmKitRead =
+  | { readonly kind: 'not-asked' }
+  | { readonly kind: 'read'; readonly verdict: KitArmVerdict };
+
 /** The POST's verdict, in the collector door's order, after one of its own: Live is refused while the row's gate stands
  *  (review 2003 F3: the lane cannot go live yet, whoever asks); Live is refused while sign-in is dark (arming needs a
  *  signed-in operator); an unreadable row is refused (nothing is written over a read that failed); Live on a W1a row
  *  (`W1A_ARM_ROWS`) is refused until the replay quiz's baseline exists (W0-28, slug arming-waits-for-the-baseline), and
- *  refused as unreadable when that could not be read; a Live whose key is missing or no longer matches the row answers 409
+ *  refused as unreadable when that could not be read; Live on a Kit launch row is refused `kit-store` while the package store
+ *  lacks a package it composes (`laneArmRowRefusal`); a Live whose key is missing or no longer matches the row answers 409
  *  with the facts; anything else is written. Shadow never asks. */
 export type LaneArmPostVerdict =
   | { readonly kind: 'gated'; readonly reason: string }
@@ -128,6 +138,7 @@ export type LaneArmPostVerdict =
   | { readonly kind: 'unreadable'; readonly detail: string }
   | { readonly kind: 'baseline-missing' }
   | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string }
+  | LaneArmKitStoreRefusal
   | { readonly kind: 'confirm'; readonly body: LaneArmConfirmRequired }
   | { readonly kind: 'write'; readonly lane: LaneArmLane; readonly choice: LaneArmChoice };
 
@@ -141,10 +152,35 @@ export type LaneArmPostVerdict =
  *  THE RECORD FLOOR (Kit wave 15, Decision 4; review 4868 N3): Live on a row `LANE_ARM_RECORD_MIN` names is refused
  *  `shadow-record-short` while its shadow record holds fewer than that floor, and as unreadable when the count could not be
  *  read. The kind is the refusal word itself, as `baseline-missing` is, so `coord/` names no second word for it.
- *  `recorded` is REQUIRED here, and so in every decider over this rule, so no door can reach Live without the count. */
-export function laneArmRowRefusal(lane: LaneArmLane, row: LaneArmRowView, live: boolean, baseline: LaneArmBaseline, recorded: LaneArmRecordCount):
+ *  `recorded` is REQUIRED here, and so in every decider over this rule, so no door can reach Live without the count.
+ *
+ *  THE PACKAGE STORE (Kit W24, D-9906): Live on a Kit launch row (`KIT_ROLE_LANES`) is refused while the fleet box's package store
+ *  lacks a package that row's launches compose, `kit-store` with each package and why. `kit` is REQUIRED too: `not-asked` on a Kit
+ *  launch row refuses as unreadable, never as a pass. Last in the order, so every other fact of the row answers first. */
+export function laneArmRowRefusal(lane: LaneArmLane, row: LaneArmRowView, live: boolean, baseline: LaneArmBaseline, recorded: LaneArmRecordCount,
+  kit: LaneArmKitRead): LaneArmRowRefusal | null {
+  const base = laneArmBaseRefusal(lane, row, live, baseline, recorded);
+  if (base !== null) return base;
+  if (!live || kitLaunchRoleOfLane(lane) === null) return null;
+  if (kit.kind === 'not-asked') return { kind: 'unreadable', detail: LANE_ARM_TEXT.kitStoreNotMeasured };
+  if (kit.verdict.kind === 'ok') return null;
+  return { kind: 'kit-store', detail: kitArmWordsOf(kit.verdict), gaps: kit.verdict.kind === 'gaps' ? kit.verdict.gaps : [] };
+}
+
+/** Why Live on a Kit launch row is refused over the package store: the words, and each gap (none for a store not measured). */
+export type LaneArmKitStoreRefusal = { readonly kind: 'kit-store'; readonly detail: string; readonly gaps: readonly KitArmGap[] };
+
+type LaneArmBaseRefusal =
   | { readonly kind: 'unreadable'; readonly detail: string } | { readonly kind: 'baseline-missing' }
-  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string } | null {
+  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string };
+export type LaneArmRowRefusal = LaneArmBaseRefusal | LaneArmKitStoreRefusal;
+
+/** The shared rule's first three arms, which no Kit launch row reaches differently: the unreadable row, the W1a baseline and the
+ *  record floor. The two doors that admit W1a rows only (the coordinator's Live, the Overlord's start lane) ask this directly,
+ *  after their own `not-w1a` answer, because no row they admit is a Kit launch row; every door that can carry one asks
+ *  `laneArmRowRefusal`, which adds the package store. */
+export function laneArmBaseRefusal(lane: LaneArmLane, row: LaneArmRowView, live: boolean, baseline: LaneArmBaseline, recorded: LaneArmRecordCount):
+  LaneArmBaseRefusal | null {
   if (row.stored === 'unreadable') return { kind: 'unreadable', detail: row.detail ?? LANE_ARM_UNREADABLE_DETAIL };
   if (live && isW1aArmRow(lane)) {
     if (!baseline.ok) return { kind: 'unreadable', detail: `${LANE_ARM_TEXT.baselineUnreadable}: ${baseline.detail}` };
@@ -167,13 +203,15 @@ export function decideLaneArmPost(i: {
   readonly request: LaneArmRequest; readonly row: LaneArmRowView; readonly signedIn: boolean; readonly baseline: LaneArmBaseline;
   /** The floored rows' shadow record (`laneArmRowRefusal`'s record floor), required. */
   readonly recorded: LaneArmRecordCount;
+  /** What the caller learned of the fleet box's package store for a Kit launch row's Live (`laneArmRowRefusal`), required. */
+  readonly kit: LaneArmKitRead;
   readonly gate?: string | null;
 }): LaneArmPostVerdict {
   const { request, row } = i;
   const gate = i.gate === undefined ? laneArmGate(request.lane) : i.gate;
   if (request.choice === 'live' && gate !== null) return { kind: 'gated', reason: gate };
   if (request.choice === 'live' && !i.signedIn) return { kind: 'sign-in-unarmed' };
-  const refused = laneArmRowRefusal(request.lane, row, request.choice === 'live', i.baseline, i.recorded);
+  const refused = laneArmRowRefusal(request.lane, row, request.choice === 'live', i.baseline, i.recorded, i.kit);
   if (refused !== null) return refused;
   if (request.choice === 'live') {
     const key = laneArmConfirmKey(row);
@@ -192,14 +230,18 @@ export function decideLaneArmPost(i: {
  *  readers of the verdict, the door's reply (`laneArmAnswer.ts#sendLaneArmRefusal`) and the settings writer's check
  *  (`coordSettingActs.ts`, settings plan 2026-12-13, wave S3), so a refusal says the same thing on both. */
 export interface LaneArmRefusalWords {
-  readonly word: 'lane-gated' | 'baseline-missing' | 'shadow-record-short' | 'sign-in-unarmed' | 'state-unreadable';
+  readonly word: 'lane-gated' | 'baseline-missing' | 'shadow-record-short' | 'kit-store' | 'sign-in-unarmed' | 'state-unreadable';
   readonly detail: string | null;
+  /** `kit-store` only: each package the store lacks and why, which the door's body carries beside the detail (empty when the
+   *  store itself was not measured). */
+  readonly gaps?: readonly KitArmGap[];
 }
 export function laneArmRefusalOf(verdict: Exclude<LaneArmPostVerdict, { readonly kind: 'write' | 'confirm' }>): LaneArmRefusalWords {
   switch (verdict.kind) {
     case 'gated': return { word: 'lane-gated', detail: verdict.reason };
     case 'baseline-missing': return { word: 'baseline-missing', detail: LANE_ARM_TEXT.baselineMissing };
     case 'shadow-record-short': return { word: 'shadow-record-short', detail: verdict.detail ?? LANE_ARM_TEXT.recordShort(verdict.count, verdict.min) };
+    case 'kit-store': return { word: 'kit-store', detail: verdict.detail, gaps: verdict.gaps };
     case 'sign-in-unarmed': return { word: 'sign-in-unarmed', detail: null };
     case 'unreadable': return { word: 'state-unreadable', detail: verdict.detail };
   }
@@ -219,7 +261,8 @@ export type LaneArmCoordLiveVerdict =
   | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string }
   | { readonly kind: 'write'; readonly lane: LaneArmLane };
 /** `recorded` is required though this door admits only W1a rows, none of them floored today: a row it ever admits cannot
- *  skip the record floor (review 4868 N3). */
+ *  skip the record floor (review 4868 N3). It takes no package store read: a W1a row is no Kit launch row (`not-w1a` answers
+ *  first), so it asks `laneArmBaseRefusal`, the shared rule less the Kit arm. */
 export function decideLaneArmCoordLive(i: {
   readonly lane: LaneArmLane; readonly row: LaneArmRowView; readonly baseline: LaneArmBaseline;
   readonly recorded: LaneArmRecordCount; readonly gate?: string | null;
@@ -227,7 +270,7 @@ export function decideLaneArmCoordLive(i: {
   if (!isW1aArmRow(i.lane)) return { kind: 'not-w1a' };
   const gate = i.gate === undefined ? laneArmGate(i.lane) : i.gate;
   if (gate !== null) return { kind: 'gated', reason: gate };
-  return laneArmRowRefusal(i.lane, i.row, true, i.baseline, i.recorded) ?? { kind: 'write', lane: i.lane };
+  return laneArmBaseRefusal(i.lane, i.row, true, i.baseline, i.recorded) ?? { kind: 'write', lane: i.lane };
 }
 
 /** The feed row's body for a change, or null when the stored choice did not move. */

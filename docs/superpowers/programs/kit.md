@@ -71,9 +71,9 @@ this choice.
 | 21 | Flows W8: managed flows | — | planned (after wave 20: its copy rule reads wave 20's policy hook) | flows-reach |
 | 22 | W5a.0: measure Atlassian's `twg` CLI for the gateway's CLI arm (the operator's steer of 2026-12-04) | #4252 | done (merged 2026-12-06) | gateway |
 | 23 | W5a: the gateway's `twg` arm (K17, §5.1) | — | planned | gateway |
-| 24 | The package store: install creates the store under the ccrc home and stages every package a live layer names; a layer naming a package the store cannot hold is refused at the seed or at arming | — | running (run 6272, opened 2026-12-17) | open-install |
+| 24 | The package store: install creates the store under the ccrc home and stages every package a live layer names; a layer naming a package the store cannot hold is refused at the seed or at arming | #5230 | done (merged 2026-12-18) | open-install |
 | B | The binding fix (spec `2026-12-08-kit-open-install-design.md` §2): a renewed coordinator keeps its programme, a same-id hand-over takes the current conversation, and a Hand over button | #4554, #4636 | done (merged 2026-12-09; a plain PR built by the coordinator's subagent, the operator's go-ahead of 2026-12-08) | unblock |
-| 25 | Install a package: the door, the test box fetch and check, the confirm screen (that spec §3) | — | planned (waits on 24) | open-install |
+| 25 | Install a package: the door, the test box fetch and check, the confirm screen (that spec §3) | — | running (run 6384, opened 2026-12-18) | open-install |
 | 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | — | planned (waits on 25) | open-install |
 | 27 | The Overlord's kit acts: the entrusted layer acts, and the command's kit rows built here to the Overlord design's H8, passkey-confirmed (§5) | — | planned (waits on 26) | open-install |
 | 28 | Projects P2's checks: the plan verbs' text check reads every team key that speaks for a ticket; dispatch passes a run's project only when it holds the run's repository, and ccd's pool reader checks the same | #5190 | done (merged 2026-12-17) | projects-checks |
@@ -367,21 +367,41 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
   main) and does not build it. Call 6202 (big) runs wave 24 next and keeps run 6271 planned for wave 20. Item 1301 asks
   the operator whether waves 20 and 21 stay in kit waiting on the seam (recommended) or leave it. Neither is in the
   definition of done.
-- 2026-12-17, wave 24 (run 6272, ticket `kit-w24-package-store`, an eight-number deviation block issued at dispatch and named once its plan lands) was dispatched with
+- 2026-12-17, wave 24 (run 6272, ticket `kit-w24-package-store`, D-9903 to D-9910) was dispatched with
   `kit-flow-budget-1` in its scope, routed one step up (Opus xhigh): it spans install, ccd, the seed, the arming door
   and the Flows doors.
 - The Overlord's session ruled items 1217, 842 and 1297 (a) on 2026-12-17 under the operator's delegation; each still
   needs the operator's own act in the console (ratify, the two Shadow lanes steps, adding repositories to projects).
-- Asked of the operator and not yet answered: whether the plain kit row reading `live` is intended, since this ledger
-  holds every Kit launch row in shadow until wave 24.
+- 2026-12-18, wave 24 (run 6272, task note `kit/kit-w24-package-store.md`, D-9903 to D-9910, D-9910 spare) landed as #5230 at
+  `02b9037df5` (merge `f60bc82e56`), through the merge queue. It carries `kit-flow-budget-1` (D-9908).
+  - Calls on its plan: 6209 (big: install stages every installed plugin version it can prove, not only those a layer
+    names; the server measures the store through an optional field of the existing kit homes census, absent reading as
+    unmeasured and refusing arming; the store stays out of update backups) and 6232 (the growth waiver D-9909 for the new
+    store library, `ccd/lib/ccrc-kit-store.sh`). Call 6476 let the effortless-install programme's settings wave edit
+    `ccd/ccrc` beside it, on agreed terms.
+  - Review 6339 (round 1): call 6369 required one test for condition A; call 6370 recorded the bytecode limit as
+    `kit-store-pycache-1`; call 6371 (big) left doctor's `--fix` arm for the store reachable by a session, since it stages
+    only bytes every lane already holds. Review 6346 (round 2): call 6383 required a case for each half of the probe.
+  - Review 6352 (round 3) found one important live-fleet defect: staging could fill a live box's disk. Call 6391 (big)
+    raised the review-round cap from 3 to 6 by the coordinator's lift; call 6392 fixed it with both a stop at the first copy
+    failure and a free-space floor; call 6393 required a C-locale case for the census.
+  - Review 6355 (round 4): calls 6411 to 6413 required a type-aware size read, one free-space reader (`_set_df`), and the
+    false note and plan sentences corrected.
+  - Review 6367 (round 5) found no important finding and nine minor ones. Call 6494 landed the head as reviewed; the
+    minors ride wave 25's first task (`kit-store-r5-carries-1`), and the note's wording was corrected on this ledger PR.
+  - Approvals 18, 20 and 21 from the wave's children were denied: each was an escalate class, which a coordinator never
+    allows.
+- 2026-12-17, the Overlord ruled item 1301 (a) in the operator's delegation: waves 20 and 21 wait on #274; waves 24 to 27
+  and 23 run first, and the question is raised again if #274 has not landed by then (call 6255).
+- Asked of the operator and not yet answered: whether the plain kit row reading `live` is intended. Wave 24 has landed,
+  so the store exists after the next install; items 958, 959 and 979 still come before arming any Kit launch row.
 
 ## Carried constraints
 
 - `projects-d9890` (wave 28's known limit, D-9890): a session row with a `.product` and no `.project` gives
   `_product_pool_source` an empty repository, which reads `untagged` where it should read unmeasured. The fix is a ccd
   change (an empty repository read as unmeasured) past `ccd/lib/pool-set.sh`'s growth waiver, owed in a later wave.
-- `kit-flow-budget-1` rides wave 24 and is owed before any Kit launch row goes Live: Publish, the default door and a move
-  refuse a version whose flow layer alone cannot fit `KIT_ROUTE_MAX_BYTES` (wave 19's note, §7).
+- `kit-store-r5-carries-1` rides wave 25's first task: review 6367's minors F1 to F5 and F9 (wave 24's note, §6).
 - Wave 25 owes, from wave 19's note §7: the package template source's adapter, with a failure arm (an unreadable
   package tree never reads as "no packages"); `GET /api/flows` joins the answer hook's masked routes once template text
   and skip reasons are package-written; and the catalogue built only where a template is named.
@@ -449,21 +469,22 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
 
 ## Next-wave brief
 
-Wave 24 (the package store). Ticket `kit-w24-package-store`, epic `open-install`. Opened 2026-12-17 as run 6272 and
-dispatched the same day, with an eight-number deviation block (named once its plan lands). Waves left after it: 6 to 8 (23, 25, 26 and 27; 20 and 21
-wait on the harness adapter seam).
-- **Plan first.** The worker reads this ledger's 2026-12-07 entries, the Kit design (the store, the pin, K10, K14) and
-  the open-install spec §1, §3 and §9, writes a new dated plan and mails it for the coordinator's yes before any code.
-- **Install creates the store** on every box role that composes kits; an absent store after install is a doctor finding.
-- **Install stages what a live layer names**, from what the fleet box already holds, never a download, proving the bytes
-  are the version named; a package it cannot stage is reported by name and the rest go on.
-- **A layer naming a package the store cannot hold is refused at the seed and at arming**, never at every spawn; a version
-  that is not concrete is refused; arming a Kit launch row Live is refused while a layer it composes names a package the
-  store lacks; `absent` and `unreadable` stay apart.
-- **`kit-flow-budget-1`:** Publish, the default door and a move refuse a flow version whose flow layer alone cannot fit
-  `KIT_ROUTE_MAX_BYTES`, through one decider.
-- **Out of scope:** the install door, the test box fetch, the confirm screen (wave 25); arming any row Live.
+Wave 25 (install a package). Ticket `kit-w25-install`, epic `open-install`. Opened 2026-12-18 as run 6384 and dispatched
+the same day, with an eight-number deviation block (named once its plan lands). Waves left after it: 4 to 6 (26, 27 and 23; 20 and 21 wait on the harness
+adapter seam).
+- **Plan first.** The worker reads the open-install spec §3, §8 (K19) and §9, the Kit design (the store, K10, K14, K15)
+  and wave 24's plan and note, writes a new dated plan and mails it for the coordinator's yes before any code.
+- **The install door:** one operator door, session-gated behind the account gate, takes a repository (with an optional
+  skill path), a marketplace plugin or a whole marketplace; every package is pinned to a commit.
+- **The test box fetches and checks** it (manifest; skills, agents, hooks, MCP servers, scripts; size), with each failure
+  kept distinct, through wave 24's one holdability decider.
+- **Confirm before store:** the confirm screen shows what the package brings, warns on a hook and offers K15's trust step
+  for a new source; nothing reaches the fleet box's store before the operator confirms. The checked package reaches the
+  store through the capture delivery, never a fleet box download.
+- **Owed carries:** `kit-store-r5-carries-1` first, and the three items wave 19's note §7 owes wave 25 (Carried
+  constraints above).
+- **Out of scope:** the kit as JSON (wave 26); the Overlord's kit acts (wave 27); giving a package to a role; arming a row.
 - **Guards:** SAFETY (fixture HOMEs only; no session writes the live store); R7; no new ccd verb for coordination; the
-  growth check's waiver procedure.
+  growth check's waiver procedure; no network in tests.
 - **Routing:** the spec'd-plan worker row raised one step: Opus xhigh; Sonnet subagents at high effort; Haiku scouts;
   workflow mode off; compact 40.

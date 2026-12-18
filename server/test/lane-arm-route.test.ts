@@ -21,6 +21,9 @@ import {
 } from '../../shared/lane-arm.js';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
 import { COORDINATOR_ROSTER_CARD_LIVE_MARKER } from '../../shared/switches.js';
+import { KIT_HOMES_CAP, type CcdArgv } from '../src/ccdargv.js';
+import type { RunCcd } from '../src/coord/ports.js';
+import { applySeed, setLayer } from '../src/kit/kitStore.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -32,21 +35,35 @@ afterEach(async () => {
 
 const SIGNED_IN: GateDecision = { allow: true, verdict: 'ok', reason: 'session', device: null };
 
-const setup = async (o: { coord?: boolean; auth?: boolean; session?: GateDecision; feedLog?: boolean } = {}) => {
+/** A stub ccd for the census a Kit launch row's Live asks (Kit W24): `store` is the package store it reports, `ccrc` the built-in
+ *  package's state. `calls` counts every ccd run, so a case can say the census was never read. */
+const stubCcd = (store: { name: string; versions: string[] }[] = [], ccrc: unknown = { state: 'read', version: '0123456789ab', skills: [] }) => {
+  const calls: CcdArgv[] = [];
+  const runCcd: RunCcd = async (argv) => {
+    calls.push(argv);
+    return { ran: true, ok: true, killed: false, signal: null, stderr: '',
+      stdout: JSON.stringify({ v: 1, verb: 'kit-homes', ok: true, homes: [], ccrcPackage: ccrc, packageStore: { state: 'read', packages: store } }) };
+  };
+  return { calls, runCcd };
+};
+
+const setup = async (o: { coord?: boolean; auth?: boolean; session?: GateDecision; feedLog?: boolean; ccd?: ReturnType<typeof stubCcd> } = {}) => {
   const home = mkTmp('ccrc-lane-arm-route-');
   const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
   const notifyLog = new NotifyLog(path.join(home, '.ccrc', 'notify.json'));
   await notifyLog.load();
   const base = testDeps(home);
+  const ccd = o.ccd ?? stubCcd();
   const deps: Deps = {
     ...base, ...(o.feedLog === false ? {} : { notifyLog }), cfg: { ...base.cfg, authEnabled: o.auth ?? true },
-    ...(o.coord === false ? {} : { coord }),
+    ...(o.coord === false ? {} : { coord }), runCcd: ccd.runCcd,
+    fleetState: { connected: true, downSince: null, ccdVerbs: ['caps', KIT_HOMES_CAP], rosterFp: null, build: null },
   };
   const session = o.session ?? SIGNED_IN;
   const app = Fastify();
   registerCoordRoutes(app, deps, new Bus(), () => session, { tmux: deps.tmux, queue: deps.queue, readAsk: async () => null });
   apps.push(app);
-  return { app, coord, notifyLog };
+  return { app, coord, notifyLog, ccd };
 };
 const get = (app: FastifyInstance) => app.inject({ method: 'GET', url: '/api/coord/lane-arm' });
 const post = (app: FastifyInstance, payload: unknown) =>
@@ -310,6 +327,67 @@ describe('GET/POST /api/coord/lane-arm (D-8274)', () => {
       expect(coord.laneArmSetting(lane)).toMatchObject({ choice: 'live' });
     });
 
+  // Kit W24 (D-9906): Live on a Kit launch row asks the fleet box's package store, awaited at the door before the verdict.
+  describe('Live on a Kit launch row asks the package store', () => {
+    const KEY = 'kit-launch-worker:shadow:0';
+    /** A catalogue that holds `pkg-a@src-a` at 1.0.0, and a worker layer that names it. */
+    const seeded = async (store: { name: string; versions: string[] }[], ccrc?: unknown) => {
+      const ccd = stubCcd(store, ccrc);
+      const t = await setup({ ccd });
+      applySeed(t.coord.db, {
+        homesRead: 1, homesUnread: [], majority: [], leftOut: [], roleLayers: [],
+        packages: [{ name: 'pkg-a@src-a', version: '1.0.0', source: 'src-a', kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] } }],
+        sources: [{ name: 'src-a', kind: 'github', location: 'org-a/src-a', trusted: true }],
+      }, 'test', 1);
+      setLayer(t.coord.db, { scope: 'role', key: 'worker', packages: ['pkg-a@src-a'] }, 'test', 2);
+      return t;
+    };
+
+    it('a store lacking a package the row composes: 409 kit-store naming it, the gap in the body, nothing stored, even with the key', async () => {
+      const { app, coord, ccd } = await seeded([]);
+      for (const payload of [{ lane: 'kit-launch-worker', choice: 'live' }, { lane: 'kit-launch-worker', choice: 'live', confirm: KEY }]) {
+        const res = await post(app, payload);
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toEqual({ ok: false, error: 'kit-store', detail: expect.stringContaining('pkg-a@src-a'),
+          gaps: [{ name: 'pkg-a@src-a', version: '1.0.0', reason: 'not-staged' }] });
+      }
+      expect(coord.laneArmSetting('kit-launch-worker')).toMatchObject({ choice: 'shadow', updatedAt: 0 });
+      expect(ccd.calls).toHaveLength(2);
+      expect(LANE_ARM_REFUSALS).toContain('kit-store');
+      expect(REFUSAL_STATUS['kit-store']).toBe(409);
+    });
+
+    it('a store holding it: the confirm path runs as before, then the row is written', async () => {
+      const { app, coord } = await seeded([{ name: 'pkg-a@src-a', versions: ['1.0.0'] }]);
+      const ask = await post(app, { lane: 'kit-launch-worker', choice: 'live' });
+      expect(ask.json()).toMatchObject({ ok: false, error: 'confirm-required', confirmKey: KEY });
+      const res = await post(app, { lane: 'kit-launch-worker', choice: 'live', confirm: KEY });
+      expect(res.statusCode).toBe(200);
+      expect(coord.laneArmSetting('kit-launch-worker')).toMatchObject({ choice: 'live' });
+    });
+
+    it('a census that cannot be read refuses the same word with no gaps, and a ccrc package not staged does too', async () => {
+      const ccd = stubCcd([{ name: 'pkg-a@src-a', versions: ['1.0.0'] }], { state: 'absent' });
+      const { app, coord } = await setup({ ccd });
+      const absent = await post(app, { lane: 'kit-launch', choice: 'live', confirm: 'kit-launch:shadow:0' });
+      expect(absent.statusCode).toBe(409);
+      expect(absent.json()).toMatchObject({ ok: false, error: 'kit-store', detail: expect.stringContaining('ccrc'), gaps: [] });
+      expect(coord.laneArmSetting('kit-launch')).toMatchObject({ choice: 'shadow', updatedAt: 0 });
+      const broken = await setup({ ccd: { calls: [], runCcd: async () => ({ ran: true, ok: false, killed: false, signal: null, stdout: '', stderr: 'ccd: exploded' }) } });
+      const res = await post(broken.app, { lane: 'kit-launch', choice: 'live', confirm: 'kit-launch:shadow:0' });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ ok: false, error: 'kit-store', detail: expect.stringContaining('exploded'), gaps: [] });
+    });
+
+    it('Shadow on a Kit row never reads the census, and Live on a row that is no Kit launch row never reads it either', async () => {
+      const { app, ccd } = await seeded([]);
+      expect((await post(app, { lane: 'kit-launch-worker', choice: 'shadow' })).statusCode).toBe(200);
+      expect((await post(app, { lane: 'roster-card', choice: 'live', confirm: 'roster-card:shadow:0' })).statusCode).toBe(200);
+      expect((await post(app, { lane: 'kit-gateway', choice: 'live', confirm: 'kit-gateway:shadow:0' })).statusCode).toBe(200);
+      expect(ccd.calls).toEqual([]);
+    });
+  });
+
   it('the confirm\'s shadow record is the one table\'s: for every lane laneArmShadowLog is LANE_ARM_SHADOW_LOGS (Kit W2 PR B, review 4427)', () => {
     for (const lane of LANE_ARM_LANES) expect(laneArmShadowLog(lane), lane).toBe(LANE_ARM_SHADOW_LOGS[lane]);
     expect(LANE_ARM_SHADOW_LOGS['roster-card']).toBe(ROSTER_CARD_SHADOW_LOG);
@@ -395,7 +473,7 @@ describe('arming a W1a lane waits for the quiz baseline (W0-28)', () => {
   const decide = (lane: LaneArmLane, choice: 'live' | 'shadow', baseline: { ok: true; exists: boolean } | { ok: false; detail: string },
     confirm?: string) => decideLaneArmPost({
     request: { lane, choice, ...(confirm === undefined ? {} : { confirm }) }, row: view(lane), signedIn: true, baseline,
-    recorded: { ok: true, value: 0 }, gate: null,
+    recorded: { ok: true, value: 0 }, kit: { kind: 'not-asked' }, gate: null,   // no lane here is a Kit launch row (Kit W24)
   });
   const MISSING = { ok: true, exists: false } as const;
   const EXISTS = { ok: true, exists: true } as const;
@@ -436,7 +514,7 @@ describe('arming a W1a lane waits for the quiz baseline (W0-28)', () => {
 
   it('a standing gate still answers first: the baseline is asked of a row that can go live', () => {
     expect(decideLaneArmPost({ request: { lane: 'continuity', choice: 'live' }, row: view('continuity'), signedIn: true, baseline: MISSING,
-      recorded: { ok: true, value: 0 }, gate: 'g' }))
+      recorded: { ok: true, value: 0 }, kit: { kind: 'not-asked' }, gate: 'g' }))
       .toEqual({ kind: 'gated', reason: 'g' });
   });
 

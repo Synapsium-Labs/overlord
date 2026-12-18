@@ -53,6 +53,7 @@ import type { AccountStateAnswer } from '../../../shared/accounts';
 import type { AccountPoolWire } from '../../../shared/poolrule';
 import { Button, PageScaffold, Skeleton, toast, useDesk, useNow } from '@overlord/ui';
 import { AddAccountDoor, ConnectSheet, DoorReason, type DoorAnswer } from '../accounts/ConnectSheet';
+import { BridgeSnapshot } from '../accounts/BridgeSnapshot';
 import { ModelsSheet } from '../accounts/ModelsSheet';
 import { MODELS_ACT, modelsActOffered, modelsSheetAnthropic } from '../accounts/modelsSheetWords';
 import { RemoveSheet } from '../accounts/RemoveSheet';
@@ -777,6 +778,8 @@ export function AccountsScreen(): ReactNode {
                   </Button>
                 </div>
               )}
+
+              {managedCodex(entry) && <BridgeSnapshot key={wrapper} lane={wrapper} />}
 
               {onAccount.length > 0 && (
                 <ul className="accounts-sessions">

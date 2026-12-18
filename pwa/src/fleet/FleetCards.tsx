@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { BareRow } from '@overlord/ui';
+import { clickedPress, handCards, handStep, HAND_AT_REST, menuPresses, type HandEvent, type HandState } from './cardHand';
 import { fleetTree, type FleetTreeGroup } from './fleetTree';
 import { ProjectCard } from './ProjectCard';
 import { isRunClosed } from './runWords';
@@ -443,11 +444,12 @@ const TAP_CLICK_WAIT_MS = 500;
  *  card the sheet was opened from; focus or a tap anywhere else, with no sheet open, ends it. A card is named by its
  *  head's project name (`ProjectCardHead`'s `.proj-card-name`, the card's project verbatim), so the card's markup is
  *  unchanged. A focus that leaves for nowhere (a blur to the page) is read once the browser has settled where it went.
- *  Review 4384 P1: while a press is down nothing changes the hand; what the press and any focus it moved say is applied
- *  once its click has landed, so a held card moves on the first draw after the tap, never under the pointer between
- *  the press and its click. Review 4387 F2: the card the press is down on is held beside the hand from the press until
- *  the tap lands or the press ends, so a fleet frame that changes its sources meanwhile does not move it from under the
- *  pointer either.
+ *  Review 4384 P1: no press changes the hand until its own tap lands, except that a primary touch or pen press first
+ *  ends the stale presses of its type (with one press per pointer, another pointer's tap meanwhile lands and moves the
+ *  hand); what the press and any focus it moved say is applied once its click has landed, so a held card moves on the
+ *  first draw after the tap, never under the pointer between the press and its click.
+ *  Review 4387 F2: the card the press is down on is held beside the hand from the press until the tap lands or the press
+ *  ends, so a fleet frame that changes its sources meanwhile does not move it from under the pointer either.
  *  Review 4387 F1: only the primary button's press can end in a click, so only it counts; a right, middle or other
  *  button's press is no press here, and focus it moves acts at once. A press that ends with no click (the browser
  *  cancels it for a touch scroll, a context menu opens, the window loses focus, or it is released and no click follows:
@@ -458,10 +460,17 @@ const TAP_CLICK_WAIT_MS = 500;
  *  target's own handler, and a card that draw remounted would drop the click. That needs the tapped card to move when the
  *  hand applies: the hand off it (a focus that settled outside every card during the press) while a fleet frame during
  *  the press changed its sources. No case reaches it, so none tells the timeout from a hand applied in the listener; the
- *  timeout keeps the hand's draw after every handler of the click. */
+ *  timeout keeps the hand's draw after every handler of the click.
+ *  Review 4409 E1, E2 (desktop polish wave 271): each pointer's press is its own, and a click lands only its own
+ *  pointer's press. A second finger's press no longer takes the first's, one pointer's release, cancel or tap no longer
+ *  ends another's, and a keyboard's click (pointer id -1, no detail) lands no press. What each event does to the hand and
+ *  to the presses is decided by `handStep` (`cardHand.ts`, pure); this hook owns the listeners and the timers, one click
+ *  wait and one landing a pointer, and sets the returned set only when its members change. A primary touch or pen press
+ *  ends the other held presses of its own pointer type: a press whose release was lost, and also a tap released and
+ *  still waiting for its click or its landing, which the model cannot tell from it (review 6340 F1; main lost such a
+ *  tap the same way). The model decides; the hook passes the press's pointer type and whether it is primary. */
 function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
-  const [hand, setHand] = useState<string | null>(null);
-  const [pressed, setPressed] = useState<string | null>(null);
+  const [cards, setCards] = useState<ReadonlySet<string>>(NO_HAND);
   useEffect(() => {
     const cardOf = (el: EventTarget | null): string | null => {
       const root = list.current;
@@ -474,76 +483,110 @@ function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
       if (card !== null) return card;
       return document.querySelector('[role="dialog"][data-state="open"]') === null ? null : undefined;
     };
-    /** The press that is down: what it and any focus it moved say so far (`next`, applied when its tap lands), and what
-     *  focus alone said (`focus`, applied when it ends with no click). `undefined`: nothing said. */
-    let press: { next: string | null | undefined; focus: string | null | undefined } | null = null;
-    const read = (el: EventTarget | null): void => {
-      const next = readOf(el);
-      if (next === undefined) return;
-      if (press === null) setHand(next);
-      else { press.next = next; press.focus = next; }
+    /** The hand and the presses that are down, by pointer id (`cardHand.ts`). */
+    let state: HandState = HAND_AT_REST;
+    /** The set last handed to React: kept while its members are unchanged. */
+    let shown: ReadonlySet<string> = NO_HAND;
+    const apply = (e: HandEvent): void => {
+      state = handStep(state, e);
+      const held = handCards(state);
+      if (held.size === shown.size && [...held].every((c) => shown.has(c))) return;
+      shown = held.size === 0 ? NO_HAND : held;
+      setCards(shown);
+    };
+    /** A pointer event's own id: one that is no number is read as pointer 0. */
+    const pointerOf = (e: Event): number => {
+      const id = (e as PointerEvent).pointerId;
+      return typeof id === 'number' ? id : 0;
+    };
+    /** A click's or a context menu's id: one that is no number names no pointer. */
+    const namedPointer = (e: Event): number | undefined => {
+      const id = (e as PointerEvent).pointerId;
+      return typeof id === 'number' ? id : undefined;
     };
     let settle: ReturnType<typeof setTimeout> | undefined;
-    let landed: ReturnType<typeof setTimeout> | undefined;
-    let unclicked: ReturnType<typeof setTimeout> | undefined;
-    /** The press is over: the hand takes `next` (`undefined`: stays), and the pressed card is no longer held. */
-    const end = (next: string | null | undefined): void => {
-      clearTimeout(unclicked);
-      press = null;
-      setPressed(null);
-      if (next !== undefined) setHand(next);
+    /** Each pointer's click wait (a release's click, if one comes) and landing (a tap's, after its click's handlers). */
+    const clickWaits = new Map<number, ReturnType<typeof setTimeout>>();
+    const landings = new Map<number, ReturnType<typeof setTimeout>>();
+    const clearTimer = (timers: Map<number, ReturnType<typeof setTimeout>>, id: number): void => {
+      clearTimeout(timers.get(id));
+      timers.delete(id);
     };
-    const onFocusIn = (e: FocusEvent): void => { read(e.target); };
+    const clearAll = (): void => {
+      for (const t of clickWaits.values()) clearTimeout(t);
+      for (const t of landings.values()) clearTimeout(t);
+      clickWaits.clear();
+      landings.clear();
+    };
+    const onFocusIn = (e: FocusEvent): void => { apply({ kind: 'read', said: readOf(e.target) }); };
     const onFocusOut = (): void => {
       clearTimeout(settle);
-      settle = setTimeout(() => { read(document.activeElement); }, 0);
+      settle = setTimeout(() => { apply({ kind: 'read', said: readOf(document.activeElement) }); }, 0);
     };
     const onPress = (e: PointerEvent): void => {
       if (e.button !== 0) return;
-      clearTimeout(landed);
-      clearTimeout(unclicked);
-      press = { next: readOf(e.target), focus: undefined };
-      setPressed(cardOf(e.target));
+      const pointerId = pointerOf(e);
+      clearTimer(landings, pointerId);
+      clearTimer(clickWaits, pointerId);
+      // A press the model ends here (a primary touch or pen press ends the stale ones of its type) may leave a timer:
+      // it acts on a pointer with no press down, which the model ignores, and a new press of that id clears it above.
+      apply({
+        kind: 'press', pointerId, pointerType: typeof e.pointerType === 'string' ? e.pointerType : '',
+        primary: e.isPrimary === true, card: cardOf(e.target), said: readOf(e.target),
+      });
     };
     /** A press that ends with no click: as if there had been none. */
-    const onUnclicked = (): void => { if (press !== null) end(press.focus); };
+    const unclick = (pointerId: number): void => {
+      clearTimer(clickWaits, pointerId);
+      apply({ kind: 'unclicked', pointerId });
+    };
     // Released: its click, if one comes, follows (a mouse's in this task, a tap gesture's soon after); if none does, the
     // press ended with none.
     const onRelease = (e: PointerEvent): void => {
-      if (press === null || e.button !== 0) return;
-      clearTimeout(unclicked);
-      unclicked = setTimeout(onUnclicked, e.pointerType === 'mouse' ? 0 : TAP_CLICK_WAIT_MS);
+      const pointerId = pointerOf(e);
+      if (e.button !== 0 || !state.presses.has(pointerId)) return;
+      clearTimer(clickWaits, pointerId);
+      clickWaits.set(pointerId, setTimeout(() => { unclick(pointerId); }, e.pointerType === 'mouse' ? 0 : TAP_CLICK_WAIT_MS));
     };
-    // After the click's own handlers have run: the tap has landed where it was aimed.
-    const onClick = (): void => {
-      if (press === null) return;
-      clearTimeout(unclicked);
-      clearTimeout(landed);
-      landed = setTimeout(() => { if (press !== null) end(press.next); }, 0);
+    const onCancel = (e: PointerEvent): void => { unclick(pointerOf(e)); };
+    const onContextMenu = (e: MouseEvent): void => { for (const id of menuPresses(state, namedPointer(e))) unclick(id); };
+    // After the click's own handlers have run: the tap has landed where it was aimed. A click lands only its own pointer's
+    // press.
+    const onClick = (e: MouseEvent): void => {
+      const pointerId = clickedPress(state, { pointerId: namedPointer(e), detail: e.detail });
+      if (pointerId === null) return;
+      clearTimer(clickWaits, pointerId);
+      clearTimer(landings, pointerId);
+      landings.set(pointerId, setTimeout(() => {
+        landings.delete(pointerId);
+        apply({ kind: 'landed', pointerId });
+      }, 0));
+    };
+    // The window losing focus: an element's blur does not bubble, so this listener hears the window's own blur alone.
+    const onBlur = (): void => {
+      clearAll();
+      apply({ kind: 'unclicked-all' });
     };
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('pointerup', onRelease, true);
-    document.addEventListener('pointercancel', onUnclicked, true);
-    document.addEventListener('contextmenu', onUnclicked, true);
+    document.addEventListener('pointercancel', onCancel, true);
+    document.addEventListener('contextmenu', onContextMenu, true);
     document.addEventListener('click', onClick, true);
-    // The window losing focus: an element's blur does not bubble, so this listener hears the window's own blur alone.
-    window.addEventListener('blur', onUnclicked);
+    window.addEventListener('blur', onBlur);
     return () => {
       clearTimeout(settle);
-      clearTimeout(landed);
-      clearTimeout(unclicked);
+      clearAll();
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
       document.removeEventListener('pointerdown', onPress, true);
       document.removeEventListener('pointerup', onRelease, true);
-      document.removeEventListener('pointercancel', onUnclicked, true);
-      document.removeEventListener('contextmenu', onUnclicked, true);
+      document.removeEventListener('pointercancel', onCancel, true);
+      document.removeEventListener('contextmenu', onContextMenu, true);
       document.removeEventListener('click', onClick, true);
-      window.removeEventListener('blur', onUnclicked);
+      window.removeEventListener('blur', onBlur);
     };
   }, [list]);
-  return useMemo(() => (hand === null && pressed === null ? NO_HAND
-    : new Set([hand, pressed].filter((p): p is string => p !== null))), [hand, pressed]);
+  return cards;
 }

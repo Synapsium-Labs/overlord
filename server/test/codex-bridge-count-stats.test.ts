@@ -69,6 +69,19 @@ describe.skipIf(!PY)('D24, the count estimator (codex-bridge spec §2.7, D24)', 
     expect(ratio.result).toBe(3.5);
   });
 
+  it('the context guard has a cold start, stays model-local and caps the margin at 25%', async () => {
+    const { home, file } = lane('cb-count-guard-');
+    const sample = call('usage', ['backend', MODEL, 10_000, 10_000], { image_count: 0 });
+    const guarded = call('estimate_ratio', ['backend', MODEL, true]);
+    const rows = await run(home, [
+      open(file), ...Array(7).fill(sample), guarded, call('ratio', ['backend', MODEL]), sample,
+      guarded, call('estimate_ratio', ['backend', MODEL, false]), call('estimate_ratio', ['backend', 'other', true]),
+    ]);
+    expect(rows[8].result).toBe(rows[9].result);
+    expect(rows[11].result).toBeCloseTo(rows[12].result / 1.25);
+    expect(rows[13].result).toBe(3.5);
+  });
+
   it('the ratio follows measured usage and stays clamped', async () => {
     const { home, file } = lane('cb-count-ratio-');
     const [c, , , ratio] = await run(home, [
@@ -444,7 +457,7 @@ describe.skipIf(!PY)('the stats file (codex-bridge spec §2.7, §2.9 D3; D-6418)
     expect(doc.routes[ROUTE_KEY]).toMatchObject({ requests: 1, promptTokensMax: 10_000 });
     expect(doc.routes[ROUTE_KEY].bytesPerToken).toBeCloseTo(3.6, 12);
     expect(ratio.result).toBeCloseTo(3.6, 12);
-    expect(doc.outcomes).toEqual({ '2xx': 1 });
+    expect(doc.outcomes).toEqual({ '2xx': 1, 'estimate-high-5pct': 1 });
     expect(doc.names).toEqual(before.names);
     expect(doc.unexplained).toEqual({ eventType: ['response.fx_new_event'] });
     // Nothing the load changed, so the file is the first process's until a flush.

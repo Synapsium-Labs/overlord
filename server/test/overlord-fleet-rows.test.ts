@@ -164,7 +164,8 @@ const fact = (live: string | null, pending: string | null, stopsOwed: readonly s
 describe('fleetListed: the rows the console lists', () => {
   const rows = [row(BOUND), row(PENDING), row(PAST), ...FAILED.map((id) => row(id)), row(COORD, { project: 'demo', workspace: null, title: null })];
 
-  it('an Overlord body is listed only while the designation binds it or waits on it', () => {
+  // The three facts here owe no stop (`fact()` defaults to none); once a stop is owed the body keeps its row (the case below).
+  it('with no stop owed, an Overlord body is listed only while the designation binds it or waits on it', () => {
     expect(ids(fleetListed(rows, fact(BOUND, null)))).toEqual([BOUND, COORD].sort());
     expect(ids(fleetListed(rows, fact(null, PENDING)))).toEqual([PENDING, COORD].sort());
     expect(ids(fleetListed(rows, fact(BOUND, PENDING)))).toEqual([BOUND, PENDING, COORD].sort());
@@ -228,9 +229,12 @@ describe('the console\'s list: GET /api/fleet and /ws/fleet list the Overlord on
     expect(rowOf(sessions, BOUND).role).toBe('overlord');
   });
 
-  // Overlord wave 397 (review 6204 F1): a running body the designation does not hold, whose stop is still owed, is listed by
-  // both the HTTP answer and the frame until the stop is done. Red on `main`.
-  it('a running, unheld body with its stop owed is listed by GET /api/fleet and /ws/fleet; the bodies owed nothing are not', async () => {
+  // Overlord wave 397 (review 6204 F1): a body the designation does not hold, whose stop is still owed, is listed by both the
+  // HTTP answer and the frame until the stop is done, whatever its status: the list reads no liveness. Red on `main`. The two
+  // arms read different statuses here, which is the point: the HTTP answer is assembled over `testDeps`' default runner, where
+  // every exec fails and every row reads dead; the frame is the broadcast of `whole`, assembled over a live Tmux stub, where
+  // the owed body reads running.
+  it('a body with its stop owed is listed by GET /api/fleet (read dead) and /ws/fleet (read running); the bodies owed nothing are not', async () => {
     const h = fleetHome();
     const coord = mkCoord(h);
     designation(coord, { bound: BOUND, pastIds: [PAST], lastFailed: FAILED[0], stopsOwed: [FAILED[0]!] });
@@ -244,7 +248,9 @@ describe('the console\'s list: GET /api/fleet and /ws/fleet list the Overlord on
     app = await buildServer({ ...testDeps(h), coord }, bus);
     const res = await app.inject({ method: 'GET', url: '/api/fleet' });
     expect(res.statusCode).toBe(200);
-    expect(ids((res.json() as { sessions: FleetSession[] }).sessions)).toEqual([BOUND, FAILED[0]!, COORD].sort());
+    const answered = (res.json() as { sessions: FleetSession[] }).sessions;
+    expect(ids(answered)).toEqual([BOUND, FAILED[0]!, COORD].sort());
+    expect(rowOf(answered, FAILED[0]!).status).toBe('dead');
     await app.listen({ host: '127.0.0.1', port: 0 });
     const addr = app.server.address();
     const port = typeof addr === 'object' && addr !== null ? addr.port : 0;
@@ -253,13 +259,16 @@ describe('the console\'s list: GET /api/fleet and /ws/fleet list the Overlord on
       const t = setTimeout(() => reject(new Error('timed out waiting for a fleet frame')), 5000);
       ws.on('message', (d) => {
         const m = JSON.parse(String(d)) as { type?: string; sessions?: FleetSession[] };
-        if (m.type === 'fleet' && m.sessions !== undefined) { clearTimeout(t); resolve(m.sessions); }
+        // The socket's cold frame is assembled over the default (dead) runner; the frame this case reads is the broadcast of `whole`.
+        if (m.type === 'fleet' && m.sessions !== undefined && m.sessions.some((x) => x.id === FAILED[0] && x.status !== 'dead')) { clearTimeout(t); resolve(m.sessions); }
       });
       ws.on('error', reject);
     });
     const pushed = (async () => { await new Promise<void>((r) => ws.on('open', () => r())); bus.emit('fleet', whole); })();
     await pushed;
-    expect(ids(await frame)).toEqual([BOUND, FAILED[0]!, COORD].sort());
+    const framed = await frame;
+    expect(ids(framed)).toEqual([BOUND, FAILED[0]!, COORD].sort());
+    expect(rowOf(framed, FAILED[0]!).status).not.toBe('dead');
     ws.close();
   });
 
