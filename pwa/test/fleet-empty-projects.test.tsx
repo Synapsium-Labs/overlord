@@ -245,7 +245,7 @@ describe('the selected row (D-6090) and the view-hold key', () => {
   const tap = async (el: HTMLElement): Promise<void> => {
     fireEvent.pointerDown(el);
     fireEvent.pointerUp(el);
-    fireEvent.click(el);
+    fireEvent.click(el, { detail: 1 });
     await settled();
   };
   /** `project`'s card head toggle, wherever the card is drawn. */
@@ -374,7 +374,7 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     expect(listedNames()).toContain('project-y');
     expect(row.isConnected).toBe(true);
     fireEvent.pointerUp(row);
-    fireEvent.click(row);
+    fireEvent.click(row, { detail: 1 });
     expect(opened).toEqual(['y-one', 'x-one']);
     await settled();
     expect(listedNames()).not.toContain('project-y');
@@ -394,7 +394,7 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     fireEvent.pointerDown(row);
     expect(listedNames()).toContain('project-y');
     fireEvent.pointerUp(row);
-    fireEvent.click(row);
+    fireEvent.click(row, { detail: 1 });
     expect(opened).toEqual(['y-one', 'x-one']);
     await settled();
     expect(listedNames()).not.toContain('project-y');
@@ -415,7 +415,7 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     expect(listedNames()).toEqual(['project-y', 'project-x']);
     expect(row.isConnected).toBe(true);
     fireEvent.pointerUp(row);
-    fireEvent.click(row);
+    fireEvent.click(row, { detail: 1 });
     expect(opened).toEqual(['y-one', 'x-one']);
     await settled();
     expect(listedNames()).toEqual(['project-x']);
@@ -450,11 +450,81 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     expect([listedNames(), sectionNames()]).toEqual([['project-y'], ['project-z']]);
     expect(head.isConnected).toBe(true);
     fireEvent.pointerUp(head);
-    fireEvent.click(head);
+    fireEvent.click(head, { detail: 1 });
     await settled();
     // The tap landed: the hand is on project-z alone, and project-y goes by its sources.
     expect(listedNames()).toEqual([]);
     expect(sectionNames().sort()).toEqual(['project-y', 'project-z']);
+  });
+
+  // Review 4409 E1, E2 (desktop polish wave 271): each pointer's press is its own, and a click lands only its own
+  // pointer's press. The presses are sent as Chrome sends them: a touch's pointer id and primary flag on its events, a
+  // pointer's click a PointerEvent carrying that id and a detail, a keyboard's click id -1 with no detail.
+  const finger = (pointerId: number, isPrimary: boolean) => ({ pointerType: 'touch', pointerId, isPrimary }) as const;
+  const clickOf = (el: HTMLElement, pointerId: number, pointerType: string, detail: number): void => {
+    fireEvent(el, new PointerEvent('click', { bubbles: true, cancelable: true, pointerId, pointerType, detail }));
+  };
+  const BUSY_Z = sess('z-two', 'project-z', BUSY);
+
+  it('E1: a second finger down on another card does not take the first finger\'s press: a session starting under the first moves nothing', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(2, true));
+    fireEvent.pointerDown(headOf('project-a'), finger(3, false));
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).toEqual(['project-z']);
+    expect(head.isConnected).toBe(true);
+  });
+
+  it('E1: one finger\'s release does not end the other\'s press', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    fireEvent.pointerDown(headOf('project-a'), finger(2, true));
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(3, false));
+    fireEvent.pointerUp(headOf('project-a'), finger(2, true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).toEqual(['project-z']);
+    expect(head.isConnected).toBe(true);
+  });
+
+  it('E1: a mouse tap on another card while a finger is held lands the mouse\'s tap only', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(2, true));
+    const mouse = headOf('project-a');
+    fireEvent.pointerDown(mouse, { pointerType: 'mouse', pointerId: 1, isPrimary: true });
+    fireEvent.pointerUp(mouse, { pointerType: 'mouse', pointerId: 1, isPrimary: true });
+    clickOf(mouse, 1, 'mouse', 1);
+    await settled();
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    // The finger's press is still down on project-z: the mouse's tap did not end it.
+    expect(sectionNames()).toEqual(['project-z']);
+    expect(head.isConnected).toBe(true);
+    fireEvent.pointerUp(head, finger(2, true));
+    clickOf(head, 2, 'touch', 1);
+    await settled();
+    // The finger's tap landed where it was aimed: the hand is on project-z, which stays.
+    expect(sectionNames()).toEqual(['project-z']);
+  });
+
+  it('E2: a keyboard click while a finger is held lands no press: the focused card keeps the hand', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    const head = headOf('project-z');
+    act(() => { head.focus(); });
+    fireEvent.pointerDown(headOf('project-a'), finger(2, true));
+    // Chrome's keyboard click: a PointerEvent with pointer id -1, no pointer type and no detail.
+    fireEvent.keyDown(head, { key: 'Enter' });
+    clickOf(head, -1, '', 0);
+    fireEvent.keyUp(head, { key: 'Enter' });
+    await settled();
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).toEqual(['project-z']);
+    expect(document.activeElement).toBe(head);
   });
 
   it('withdrawing the last landing entry of a listed project with no sessions: the sheet\'s answer and its focus survive', async () => {
