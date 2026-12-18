@@ -239,7 +239,7 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
 
 **Interfaces:**
 - Consumes: Task 2's types, `isKitStoreHoldable`.
-- Produces: `interface KitTreeEntry { path: string; kind: 'file' | 'link' | 'dir' | 'other'; bytes: number; exec: boolean; target: string | null }`; `interface KitTree { entries: KitTreeEntry[]; texts: ReadonlyMap<string, string> }` (texts of the files the check asks for: every `.claude-plugin/*.json`, `hooks/hooks.json`, `.mcp.json`, every `SKILL.md`'s first 4 KiB, `flows/*.json`); `checkKitTree(source: KitInstallSource, commit: string, tree: KitTree, sources: readonly { name: string; location: string }[]): { ok: true; packages: KitCheckedPackage[]; sourceName: string } | { ok: false; refusal: KitFetchRefusal; detail: string }`; `KIT_INSTALL_MAX_BYTES = 64 * 1024 * 1024`; `KIT_INSTALL_MAX_FILES = 2000`; `KIT_TEMPLATE_MAX = 16`; `KIT_TEMPLATE_MAX_BYTES = 65536`.
+- Produces: `interface KitTreeEntry { path: string; kind: 'file' | 'link' | 'dir' | 'other'; bytes: number; exec: boolean; target: string | null }`; `interface KitTree { entries: KitTreeEntry[]; texts: ReadonlyMap<string, string> }` (texts of the files the check asks for: every `.claude-plugin/*.json`, `hooks/hooks.json`, `.mcp.json`, every `SKILL.md`'s first 4 KiB, `flows/*.json`); `checkKitTree(source: KitInstallSource, commit: string, tree: KitTree): { ok: true; packages: KitCheckedPackage[]; sourceName: string } | { ok: false; refusal: KitFetchRefusal; detail: string }`; `sourceNameTakenOf(check: { source: { name: string; location: string } }, sources: readonly { name: string; location: string }[]): boolean` (the box cannot see the catalogue, so Task 7's lane applies this rule when a check arrives, and the install is then `refused` `source-name-taken`); `KIT_INSTALL_MAX_BYTES = 64 * 1024 * 1024`; `KIT_INSTALL_MAX_FILES = 2000`; `KIT_TEMPLATE_MAX = 16`; `KIT_TEMPLATE_MAX_BYTES = 65536`.
 
 Rules, in this order: the size caps (`over-size`). Then the source kind: a `marketplace` or `marketplace-plugin` needs
 `.claude-plugin/marketplace.json` (absent is `no-manifest`; not JSON or not `{name, plugins: [{name, source}]}` is
@@ -248,7 +248,7 @@ Rules, in this order: the size caps (`over-size`). Then the source kind: a `mark
 the subtree at `path` (absent is `not-found`). There, `.claude-plugin/plugin.json` makes a plugin, a `SKILL.md` makes a
 wrapped skill (Decision 4), and neither is `no-manifest`. Each package's name is `<plugin>@<source name>` and its version
 is `commit.slice(0, 12)`, and both must pass `isKitStoreHoldable` (`unholdable`). A source name another source holds at
-another location is `source-name-taken`. Parts: skill directories (with `SKILL.md`), `agents/*.md`, `commands/*.md`,
+another location is `source-name-taken`, decided by `sourceNameTakenOf` on the server (Task 7). Parts: skill directories (with `SKILL.md`), `agents/*.md`, `commands/*.md`,
 the hook events in `hooks/hooks.json` (or the manifest's inline `hooks`), the server names in `.mcp.json` (or the
 manifest's `mcpServers`), and scripts (regular files with the exec bit, plus anything under `scripts/` or `bin/`).
 Templates are `flows/*.json` up to the caps; past a cap the package still checks, and its `templates` is truncated with
@@ -272,7 +272,7 @@ Templates are `flows/*.json` up to the caps; past a cap the package still checks
 
 **Interfaces:**
 - Consumes: Tasks 2 and 3.
-- Produces: `class KitDesk { submit(f: KitSubmit, send: (s: KitState) => void): void; act(f: KitAct): Promise<KitActed>; reap(now: number): void }`; `runKitFetch(deps: { git: Git; remoteUrlOf: (repo: string) => string; root: string; tar: Exec; now: () => number; maxFileBytes: number }, installId: string, source: KitInstallSource, sources: ...): Promise<KitState>`; `KIT_BOX_KEEP_MS = 26 * 3_600_000`; `KIT_FETCH_MAX_FILE_BYTES = 256 * 1024 * 1024`; `KIT_REAP_EVERY_MS = 60_000`.
+- Produces: `class KitDesk { submit(f: KitSubmit, send: (s: KitState) => void): void; act(f: KitAct): Promise<KitActed>; reap(now: number): void }`; `runKitFetch(deps: { git: Git; remoteUrlOf: (repo: string) => string; root: string; tar: Exec; now: () => number; maxFileBytes: number }, installId: string, source: KitInstallSource): Promise<KitState>`; `KIT_BOX_KEEP_MS = 26 * 3_600_000`; `KIT_FETCH_MAX_FILE_BYTES = 256 * 1024 * 1024`; `KIT_REAP_EVERY_MS = 60_000`.
 
 The runner works in `<root>/captures/kit/<installId>/` and records the check's time there (`checked-at`). It runs
 `git init --template=` (no hooks), then resolves the ref: a 40-hex ref is taken as given, and anything else goes through
@@ -294,7 +294,7 @@ check with `tarSha256`, `tarBytes` and the `listing` of `pkg/`. The work tree is
 The URL is `https://github.com/<repo>.git` from `remoteUrlOf`, and tests pass a `file://` fixture. The whole run is
 bounded by `TESTBOX_KIT_DEADLINE_MS`. The desk refuses a second submit while one runs (`box-busy`) and refuses on a node
 whose config is not the test box's (`not-test-box`). `act` serves `kit.act` (Decision 11): `release` hashes the install's
-`package.tar` and writes `released` holding the hash when it equals `tarSha256` (`mismatch` otherwise); `drop` removes the
+`package.tar` and writes `released` holding the hash (64 hex and one newline, the exact bytes Task 6 compares) when it equals `tarSha256` (`mismatch` otherwise); `drop` removes the
 install's directory; either answers `absent` when the directory is gone. The service calls `reap` every
 `KIT_REAP_EVERY_MS`: it removes an unreleased install `KIT_INSTALL_TTL_MS` after its `checked-at`, a released one after
 `KIT_BOX_KEEP_MS`, and a directory with no readable `checked-at` after `KIT_BOX_KEEP_MS` by its mtime. Every removal is by
@@ -384,8 +384,8 @@ per package. `.work.<pid>` is removed on every exit and swept by `_kit_store_swe
 - [ ] **Step 1b: Measure the lane collision (Decision 14, ruling item 4).** In one fixture HOME: a fixture git repository
   holds a marketplace `market-a` with plugin `pkg-a` and no manifest version; a "lane copy" is a `git clone` of it whose
   plugin directory at the commit is copied into a fixture lane's `plugins/cache/market-a/pkg-a/<12 hex>/`, with its
-  `installed_plugins.json` record, and staged by `_kit_store_stage` (wave 24's path). Then the box runner's tar of the
-  same commit (Task 4's `runKitFetch` output, made by the test) is pulled. Assert `kept`, the store's tree hash unchanged,
+  `installed_plugins.json` record, and staged by `_kit_store_stage` (wave 24's path). Then a tar of the same commit, built
+  in the test exactly as Task 4's runner builds one (its `pkg/<name>/` layout and its tar flags), is pulled. Assert `kept`, the store's tree hash unchanged,
   and record the measurement in the task report. A second case adds an untracked file to the lane copy before staging and
   asserts `kit-store-differs`, with the store unchanged. The limit, said in the note: the fixture's lane copy is made as
   this test makes it, not by Claude Code, so it measures this wave's side of the comparison, not Claude Code's copy.
