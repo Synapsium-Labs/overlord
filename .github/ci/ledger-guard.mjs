@@ -15,7 +15,8 @@
 // THE LAYOUT ARM (D-8719): the in-repo mirror of the repo's review judge's layout rule (its format F1), so CI names a
 // misplaced file before the judge does. A file ADDED or COPIED, or the TARGET of a rename, under
 // docs/superpowers/specs/ must be `YYYY-MM-DD-<slug>-design.md` or `YYYY-MM-DD-<slug>-design.promise-ids.json`, and
-// under docs/superpowers/plans/ must be `YYYY-MM-DD-<slug>.md`, each directly in that directory (new specs are
+// under docs/superpowers/plans/ must be `YYYY-MM-DD-<slug>.md` or `YYYY-MM-DD-<slug>--<slice>.delta.md`,
+// each directly in that directory (new specs are
 // markdown: the judge's settings for this repo name that format). `<slug>` is `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at
 // most 40 characters. It holds on EVERY branch, ledger branches included, and no trailer escapes it, because the
 // judge has no escape. An existing file, an edit to one and a deletion are never a layout violation. A path git
@@ -80,15 +81,16 @@ const DATE = '[0-9]{4}-[0-9]{2}-[0-9]{2}';
 const SLUG_MAX = 40;
 const SPEC_NAME = new RegExp(`^${DATE}-(${SLUG})-design(?:\\.md|\\.promise-ids\\.json)$`);
 const PLAN_NAME = new RegExp(`^${DATE}-(${SLUG})\\.md$`);
+const SLICE_NAME = new RegExp(`^${DATE}-(${SLUG})--(${SLUG})\\.delta\\.md$`);
 const NOTE_ROUTE = 'docs/superpowers/programs/<programme>/<task-or-pr>.md';
 const SPEC_SHAPE = `${SPECS_DIR}YYYY-MM-DD-<slug>-design.md (or its -design.promise-ids.json), directly in ${SPECS_DIR}; `
   + 'a spec\'s images, mockup pages and other non-spec files go under docs/design/<spec file name without its extension>/';
-const PLAN_SHAPE = `${PLANS_DIR}YYYY-MM-DD-<slug>.md, directly in ${PLANS_DIR}; a task note goes to ${NOTE_ROUTE}`;
+const PLAN_SHAPE = `${PLANS_DIR}YYYY-MM-DD-<slug>.md or YYYY-MM-DD-<slug>--<slice>.delta.md, directly in ${PLANS_DIR}; a task note goes to ${NOTE_ROUTE}`;
 
-/** True when a file name in one layout directory takes that directory's shape with a slug of at most SLUG_MAX characters. */
+/** True when a file name in one layout directory takes that directory's shape with each slug of at most SLUG_MAX characters. */
 const layoutFits = (name, re) => {
   const m = re.exec(name);
-  return m !== null && m[1].length <= SLUG_MAX;
+  return m !== null && m.slice(1).every((slug) => slug.length <= SLUG_MAX);
 };
 
 /**
@@ -118,7 +120,7 @@ export function layoutViolations(lines) {
       if (target !== bare || !layoutFits(name, SPEC_NAME)) out.push({ path: target, shape: SPEC_SHAPE });
     } else if (bare.startsWith(PLANS_DIR)) {
       const name = bare.slice(PLANS_DIR.length);
-      if (target !== bare || !layoutFits(name, PLAN_NAME)) out.push({ path: target, shape: PLAN_SHAPE });
+      if (target !== bare || (!layoutFits(name, PLAN_NAME) && !layoutFits(name, SLICE_NAME))) out.push({ path: target, shape: PLAN_SHAPE });
     }
   }
   return out;
