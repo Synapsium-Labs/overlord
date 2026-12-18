@@ -31,9 +31,10 @@ behave, and the mutants that hold each new guard.
   after the pin and before the result, cannot be proved unrun, so it stays spent, as before.
 - **Task 5, done.** `quiz-pilot-checks.md` now says, at its top and in the places that described them, which of its
   sentences run 4809 and this wave superseded.
-- **What held.** The week's one budget (two attempts), the cap of three pilot keys and never two pilots on one release or
-  key are each pinned in every window below. A damaged `pilots` list still keeps a closed week closed. No gate-code file,
-  no `ccd` verb or flag, nothing on the SAFETY list.
+- **What held.** The week's one budget (two attempts) and never two pilots on one release or key are each pinned in every
+  window below. The windows reach two pilot keys, never three: the cap of three is pinned by `reopenOf`'s table, and three
+  keys are reachable only through run 4937 placements (§9; review 6392 F2, folded on the ledger pull request). A damaged
+  `pilots` list still keeps a closed week closed. No gate-code file, no `ccd` verb or flag, nothing on the SAFETY list.
 
 ## 1. The measure: each limit against `main` (`3b0df90394`)
 
@@ -58,7 +59,7 @@ behave, and the mutants that hold each new guard.
 | `--pilot-release` and `--pilot-key-sha256` on `arms` (the key flag must be 64 lowercase hex, else `args-invalid`); `countedPilotMovedOf`, pure; the check in `armsCommand`, only while no pin stands, before `repilotPrepare` and the pin | `deploy/history-quiz-single.mjs` |
 | `countPilotOf`, pure: what is counted before a spawn on a directory with no pin, and the flags; `filledPilotsOf`, pure: the key a keyless count takes from its pin when the week closes; `bindPilot`, the reads and the one save before the spawn; `weekPilotKey` given the act's account | `deploy/history-quiz-unattended.mjs` |
 | Six existing cases' pins moved by task 2, in five hunks (one hunk sits in a loop that makes two cases): a first pilot's entry now names its directory, and a confirmed week carries its `pilots`; eleven new cases (the eleventh in fix round 1); the stub driver's `stateAtSpawn`, which keeps the state file as a spawn finds it on disk | `server/test/history-quiz-unattended.test.ts` |
-| Fix round 2: the fixture home (`mkBox`) carries a release stamp (`v0.0.0`; `release: null` leaves none), as an installed box does, since the runner now spawns no pilot on a stamp it cannot read (without it 99 cases that reach `arms` stopped there, none of them about the stamp); the first full run's case passes `--pilot-release v0.0.0` and counts its pilot on it; the pure table's unreadable and empty release rows answer `release-unread`, with two rows more, and a third row for `key-taken` on an entry counted with no release (no release flag passed, for U16); three new cases, (a), (b) and (c) of the ruling | `server/test/history-quiz-unattended.test.ts` |
+| Fix round 2: the fixture home (`mkBox`) carries a release stamp (`v0.0.0`; `release: null` leaves none), as an installed box does, since the runner now spawns no pilot on a stamp it cannot read (without it 99 cases that reach `arms` stopped there, none of them about the stamp, and the runbook case, whose expectation names the stamp: 100 of 366 over the whole file, review 6392 F5); the first full run's case passes `--pilot-release v0.0.0` and counts its pilot on it; the pure table's unreadable and empty release rows answer `release-unread`, with two rows more, and a third row for `key-taken` on an entry counted with no release (no release flag passed, for U16); three new cases, (a), (b) and (c) of the ruling | `server/test/history-quiz-unattended.test.ts` |
 | `RELEASE_UNREAD` (`release-unread`), one of the runner's `OWN_WORDS`: an `arms` act not spawned on an unread stamp, outcome `waiting`; `countPilotOf` asks it first; `bindPilot` answers `unread`, and the act stops the tick on it with the week untouched | `deploy/history-quiz-unattended.mjs` |
 | `weekPilotKey` exported, for the case that pins its account arm | `deploy/history-quiz-unattended.mjs` |
 | Six new cases for the driver's check | `server/test/history-quiz-single.test.ts` |
@@ -125,8 +126,8 @@ commits after it change only this note and `quiz-pilot-checks.md`), each over th
 count is the failed cases of that run. The U-rows fail only in the runner's file and the S-rows and P1 only in the driver's.
 These runs use the fixture home's new release stamp: `mkBox` now writes `v0.0.0` into the box's build stamp, as an installed
 box has one, because since fix round 2 the runner spawns no pilot on a stamp it cannot read, and a fixture with no stamp
-stopped every case that reaches `arms` before its pilot (99 red, none of them about the stamp; the coordinator ruled the
-default stamp in). The cases about an unread stamp ask for none by name (`release: null`).
+stopped every case that reaches `arms` before its pilot (99 red, none of them about the stamp, and the runbook case, whose
+expectation names the stamp: 100 of 366 over the whole file, review 6392 F5; the coordinator ruled the default stamp in). The cases about an unread stamp ask for none by name (`release: null`).
 
 All twenty-four live mutants are killed (25 rows, U17's retired). U17 is retired: fix round 2's guard at the top of `countPilotOf` (U18) stops an
 unread release before `release-taken` is asked, so U17's null clause was dead code and was removed with its mutant. U16 first
@@ -162,6 +163,10 @@ three cases.
 | S4 | the key half | the key mismatch case and the pure table (2 red) |
 | S5 | the key flag's form check | the `args-invalid` case (1 red) |
 | P1 | `pilotKeySha256Of`'s null for anything that is no key | the driver's pure table (a damaged key never matches) (1 red) |
+
+Two guards have no row, and no mutant of them was measured (review 6392 F4): `actWeek`'s `bound.refused` branch, the
+`release-moved` close with no spawn (U12 mutates only `countPilotOf`'s rule), and `filledPilotsOf`'s `Object.hasOwn` and
+`Array.isArray` clauses.
 
 ## 6. Measurements
 
@@ -227,7 +232,9 @@ the suites that read the gate's code. The pull request's required checks (`build
 
 ## 8. For the ledger fold
 
-- Wave 401 (run 6344): every pilot of the weekly quiz is counted, and its row saved, before its `arms` spawn; the driver is
+- Wave 401 (run 6344): every first and fresh-attempt pilot of the weekly quiz is counted, and its row saved, before its
+  `arms` spawn (a run 4937 placement, and a first pilot an older runner spawned, are still counted at their closure, §9;
+  review 6392 F3); the driver is
   held to the counted release and key until its first pin (`release-moved` otherwise); window (a) is recovered where no
   pin proves the pilot unrun, and stays spent (fail closed) where the key moved to one already piloted, or, for a pilot
   counted with no key, where the release read now is one already piloted (fix round 1, review 6349 F1: `release-taken`,
@@ -257,6 +264,15 @@ the suites that read the gate's code. The pull request's required checks (`build
 - **A reopening on an unread stamp still opens the fresh attempt** (`reopenWeek` decides on the key, not the release), and
   counts its entry with release null. Nothing is spawned on it: its first `arms` act waits `release-unread` until the stamp
   reads, and the entry then takes the release read. The attempt is one of the week's two either way.
+- **The `release-unread` wait is quiet** (review 6392 F1). Before fix round 2 a stamp the runner could not read reached
+  the driver, which refused `tree-unmeasured`; the week closed and the server mailed its coordinator. Now nothing is
+  spawned and the tick posts outcome `waiting` with the word `release-unread`, which is in neither
+  `QUIZ_STATUS_MAIL_WAITING_WORDS` nor `QUIZ_BLOCKED_WORDS` (`server/src/continuity/quiz.ts`), so the week it starts in
+  raises no stop mail and no operator item. The operator sees the last record on the Shadow lanes card; the waiting-streak
+  mail (`quizWaitingStreakOf`) comes once the waiting ticks span two ISO weeks, and its text points at account room, the
+  wrong remedy for a stamp; and the doctor's quiz check warns on `refused` and `failed` only, so it reads PASS. The attempt
+  cannot wait past its week: the week-end tick closes it. The mail and doctor word for `release-unread` goes to the doctor
+  follow-up (`quiz-doctor-run-age`).
 - **A first pilot the runner spawned before this change** (a running row with no `pilots`) is still counted at its closure.
   It meets only a week in flight across the update.
 - **A damaged own entry** (a key in a wrong form on a running row) is passed no binding; reopenOf reads it as unmeasured once
