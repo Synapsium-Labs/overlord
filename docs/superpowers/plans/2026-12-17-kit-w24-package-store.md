@@ -24,11 +24,11 @@ spec `docs/superpowers/specs/2026-12-08-kit-open-install-design.md` §1, §3 and
 
 | What | Where it is decided | Where it acts |
 |---|---|---|
-| The store exists, mode 0700 | install's `_inst_kit_store` (new library) | `ccrc install`, `ccrc update`, `overlord doctor --fix` |
+| The store exists, mode 0700 | install's `_inst_kit_store` (ccd/ccrc), which calls the new library's `_kit_store_create` | `ccrc install`, `ccrc update`, `overlord doctor --fix` |
 | What is staged | `_kit_store_stage` (new library): every installed plugin version whose bytes prove its version | install, after the ccrc package |
 | What the store holds | ccd's census, field `packageStore` | read by `readHomeCensus` |
 | A concrete version | `isConcreteKitVersion` (shared/kit.ts) and its bash twin, held equal | seed, layer write, arming |
-| Arming a Kit row Live | `kitArmVerdictOf` (new `server/src/kit/kitArm.ts`), inside `laneArmRowRefusal` | the card door, the switch item act, the settings writer |
+| Arming a Kit row Live | `kitArmVerdictOf` (new `server/src/kit/kitArm.ts`), inside `laneArmRowRefusal` | the card door and the switch item act; the settings writer passes `not-asked`, which refuses a Kit row's Live line without reading the store (D-9906) |
 | The flow budget | `flowLayerBudgetOf` (`kitRoute.ts`), inside `needsRefusalOf` | Publish, the default door, Move |
 
 ## Measured on the fleet box (2026-12-17, read only, names withheld)
@@ -86,7 +86,7 @@ not staged.
 Decisions 1 to 5 are approved as written; the store path stays `~/.ccrc/kit`. Two conditions:
 
 - **A. Staging is idempotent.** A second install or update copies nothing for a `name@version` the store holds, and
-  reads no file's content to prove it unchanged (rule 6 of Task 3 compares a size listing). Install and update print
+  reads no file's content to prove it unchanged (rule 5 of Task 3 compares a size listing). Install and update print
   how many packages and bytes they staged this run and how many they kept. Task 3 tests that a second install copies
   nothing and reads no kept copy's content.
 - **B. The backups stay small.** Measured above: no backup copies the store, and Task 3 pins it.
@@ -452,6 +452,9 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
   Departs from Task 3's rule order (review 6346 F4): a version the store already holds goes to `_kit_store_have` (rule 5)
   before rules 3 and 4. Skipping the manifest check there is what condition A needs, but the commit check reads only the
   record, so a kept version never reports `commit-mismatch`. Follow-up `kit-store-kept-commit-1`.
+  Added in fix round 4 (review 6352 F1, call 6392): staging stops at the first failed copy (`disk-full`) and before any copy
+  that would leave the store's filesystem under the copy's bytes plus 2 GiB free (`disk-low`, or `disk-unmeasured` when
+  `df` cannot be read); every remaining version then reads not staged with that word, and the step returns 4 (degraded).
 - **D-9904** — The server measures the store through `ccd kit-homes --all`'s new optional `packageStore` field; absent is
   `unmeasured`, never empty (Decision 2).
 - **D-9905** — A concrete version is an allow grammar (`KIT_CONCRETE_VERSION_RE`), refused at the seed and at a layer
@@ -465,6 +468,6 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
 - **D-9907** — A layer write that adds a package a Live row composes is checked against the store (Decision 4).
 - **D-9908** — `kit-flow-budget-1`: one budget decider in `needsRefusalOf`, read by Publish, the default and Move.
 - **D-9909** — A growth waiver for the new `ccd/lib/ccrc-kit-store.sh` (Task 3, Decision 6): the staging rules live in the
-  library, which is all new code (+180 net code lines after Task 4 and the final review's link refusal grew it, +185 after fix round 2's records-unwritable check; the waiver's `maxDelta` is 185), so that
+  library, which is all new code (+180 net code lines after Task 4 and the final review's link refusal grew it, +185 after fix round 2's records-unwritable check, +203 after fix round 4's full-disk stop and free-space floor; the waiver's `maxDelta` is 203, within the 215 allowed by call 6392), so that
   ccd/ccrc stays under its limit.
 - The block's eighth number was not used: it is left undefined, and this plan does not write it.

@@ -25,7 +25,9 @@ No new ccd verb, no new server door and no capability token. A server newer than
    `<r> not staged` count matters most before arming: read each `install: kit store: <name>@<version> not staged —
    <reason>` line above it. A version refused `copies-differ` or `store-differs` because its lanes hold different
    `__pycache__` bytecode is refused again by every update until follow-up `kit-store-pycache-1` lands, so "stage it with
-   an update" will not help for it: remove it from the layer instead (step 3).
+   an update" will not help for it: remove it from the layer instead (step 3). Lines that read `not staged — disk-full`,
+   `disk-low` or `disk-unmeasured` mean staging stopped (section 5): free space on the fleet box (at least the package
+   bytes plus 2 GiB) and update again.
 2. Open Settings, then Debug, then Shadow lanes, and press Live on the row.
 3. If the row answers that packages are missing, open the Kit page. Then, for each package it names:
    - remove the package from the layer that names it; or
@@ -41,7 +43,14 @@ No new ccd verb, no new server door and no capability token. A server newer than
      searched. Fix its mode (0700) and press Live again.
    - The built-in ccrc package is not staged, could not be read, or was not reported: update the fleet box (step 1),
      which stages it, and press Live again.
-   - The census could not be read: a passing failure to read the fleet box. Press Live again.
+   - "the census could not be read: <cause>". Press Live again once; if it repeats, the cause lasts until something
+     changes: `caps-unmeasured` (the server has not yet measured the fleet box's ccd: wait for the agent link to report
+     and press again), `ccd-not-run` or `ccd-failed` (ccd on the fleet box could not run the census: run `overlord
+     doctor` there), `empty-output`, `not-json` or a line that fails the shape check (`shape: …`, often a hand-made
+     directory under `~/.ccrc/kit` the census cannot list: remove it).
+   - "the kit catalogue could not be read" or "the pinned flows could not be read": the server's own Kit records could
+     not be read. Open the Kit page and the Flows page; if either fails to load, that is the fault to fix first, then
+     press Live again.
 
 ## 1. What changed, decision by decision
 
@@ -50,10 +59,10 @@ No new ccd verb, no new server door and no capability token. A server newer than
 | D-9903 | Install and update create `~/.ccrc/kit` (0700) and stage every installed plugin version they can prove, not only what a layer names (Decision 1). A new ccrc-only library, `ccd/lib/ccrc-kit-store.sh`, holds the staging rules; `ccd/ccrc` gains a source line and the install step `_inst_kit_store`. Doctor's `kit-store` check FAILs on an absent store, and `overlord doctor --fix` creates and fills it. A server-role box skips all of it. |
 | D-9904 | `ccd kit-homes --all` gains an optional `packageStore` field: `read` with the names and versions, `absent`, or `unreadable`. The server reads it through `packageStoreOf`. A census with no such field reads as `unmeasured`, which is its own word. It is never taken for an empty store (Decision 2). |
 | D-9905 | A concrete version is an allow grammar, `KIT_CONCRETE_VERSION_RE` (a dotted number with an optional `-` or `+` suffix, or 7 to 40 lowercase hex), with a bash twin held equal by a parity test. The seed records only a concrete version and lists any other package as left out, and a layer write that carries one is refused `version-not-concrete` (Decision 5). |
-| D-9906 | Live on a Kit launch row is refused `kit-store` while a layer the row composes names a package the store does not hold. It checks the role layer, every project layer and, for the reviewer and worker rows, the met packages of every pinned flow version. The decider is `kitArmVerdictOf`, inside `laneArmRowRefusal`, with a required kit read. The card door, the switch item act and the settings writer all ask it. A store that cannot be read refuses as unreadable, never as a pass (Decision 3). |
+| D-9906 | Live on a Kit launch row is refused `kit-store` while a layer the row composes names a package the store does not hold. It checks the role layer, every project layer and, for the reviewer and worker rows, the met packages of every pinned flow version. The decider is `kitArmVerdictOf`, inside `laneArmRowRefusal`, with a required kit read. The card door and the switch item act ask it. The settings writer passes `not-asked`, which refuses a Kit row's Live line as unreadable without reading the store. A store that cannot be read refuses as unreadable, never as a pass (Decision 3). |
 | D-9907 | A layer write that adds a package a Live row composes is checked against the store with the same decider, so a later edit cannot bring back the spawn refusal the arming check prevents. A row whose state cannot be read counts as Live for this check. A narrowing write is never refused for the store (Decision 4). |
 | D-9908 | `kit-flow-budget-1`: Publish, the default door and Move refuse a flow version whose packages alone make a route over 1024 bytes (`flow-too-large`). One decider, `flowLayerBudgetOf`, measures it through the same route assembly as `encodeKitRoute`; `needsRefusalOf` reads it. |
-| D-9909 | A growth waiver for the new library (Decision 6). The staging rules are all new code, so the library measures +185 net code lines (+180 before fix round 2's records-unwritable check; the waiver's `maxDelta` is 185) while `ccd/ccrc` stays under its limit. |
+| D-9909 | A growth waiver for the new library (Decision 6). The staging rules are all new code, so the library measures +203 net code lines (+180 before fix round 2's records-unwritable check, +185 before fix round 4's full-disk stop and free-space floor; the waiver's `maxDelta` is 203, under the 215 the coordinator allowed in call 6392) while `ccd/ccrc` stays under its limit. |
 
 ## 2. The guards, and what went red
 
@@ -75,7 +84,13 @@ Each guard shipped with a test that goes red when the guard is removed, measured
 | fix 2 (F1) | No kept STAGED copy is read | With `_kit_tree_digest` of the staged version inserted at the top of `_kit_store_have`, the staged-copy mode-000 case fails on its digest-call count (the mutant hides its own stderr, so the count is what catches it). Measured red, then green with the mutant reverted. |
 | fix 2 (F2) | A version directory ccd cannot read and search makes the store unreadable | The mode-000 version-directory case in the census suite fails: the version read as held. |
 | fix 3 (F2) | Each half of that probe | With the `-r` half removed, the mode-0311 case (searchable, not readable) fails; with the `-x` half removed, the mode-0644 case (readable, not searchable) fails. Measured red, then green with the probe restored. |
-| fix 3 (F1) | The records sort runs in the C locale (`LC_ALL=C sort`; a bash `local LC_ALL` is not exported to a child) | The case "the records sort in the C locale: under an en_US locale (skips without such a locale) two names that differ only in punctuation still group by their own copies" fails without the prefix: `pkga` sorts between the two lanes' `pkg-a` records, the group splits, and lane-a's `pkg-a` copy is staged alone instead of `copies-differ`. Measured red, then green with the prefix. |
+| fix 4 (F1a) | A copy that fails stops that version's copying (`break`) | "a copy that fails stops that version and every later one: no more copies, no stage left, rc 4, and the install step is degraded once, never stopped" fails on the copy count (`expected 5 to be 2`). |
+| fix 4 (F1a) | After a stop, nothing else is staged or checked (`_KS_STOP` in `_kit_store_group`) | The same case fails: pkg-b reads `staged` instead of `not staged — disk-full`. The low and unmeasured cases stay green with this mutant, because `_kit_store_new` measures `df` again and stops again; the copy-failure case is this guard's test. |
+| fix 4 (F1b) | The free-space floor | With the comparison made always true, "a free figure below the floor stops staging before any copy: every version not staged, disk-low, rc 4" and "the floor is the listing's bytes in KiB, rounded up, plus the headroom: one KiB under it is disk-low, the figure itself stages" fail (`staged`, and the one-KiB-under assertion). |
+| fix 4 (F1b) | A `df` that cannot be read is never room | With an unreadable `df` read as room, the three cases of "a df that exits 1 with no output / answers a header and a line whose available field is not digits / answers only a header is never room" fail (`staged`). |
+| fix 4 (F2) | The census matches the grammar in the C locale (`local LC_ALL=C` in `_kit_store_list`) | "under an en_US locale (skips without such a locale) a non-ASCII package name is refused, not listed, and the census line still reads" fails without the line: `pkgé@src-a` and the version `2.0é` are listed. |
+| fix 4 (F3) | The listing and digest sorts run in the C locale (`LC_ALL=C` on both) | With both prefixes removed, "the listing and digest sorts in the C locale: a version staged by a run in the default locale is kept by a run under an en_US locale (skips without such a locale), for two file names that collate differently" fails: `not staged — store-differs (lane-a)` for files `ab` and `a-c`. |
+| fix 3 (F1) | The records sort runs in the C locale (`LC_ALL=C sort`; a bash `local LC_ALL=C` reaches a child only when `LC_ALL` was already exported, so under a `LANG`-only locale the sort used `LANG`) | The case "the records sort in the C locale: under an en_US locale (skips without such a locale) two names that differ only in punctuation still group by their own copies" fails without the prefix: `pkga` sorts between the two lanes' `pkg-a` records, the group splits, and lane-a's `pkg-a` copy is staged alone instead of `copies-differ`. Measured red, then green with the prefix. |
 | fix 2 (F8) | An unwritable records file is `records-unwritable`, rc 3, degraded | Both cases fail: a failing `sort` read as `0 staged`, and an unwritable work directory read as `lane-unreadable`. |
 | 3 | Condition B, no backup row names the store | Each of three added rows (the store, `~/.ccrc` whole, a whole-tree copy) gives one violation in the test. |
 | 4 | Name and version stricter than the route grammar | The `..@..`, `-x@src-a` and `1.0-..` records fail. |
@@ -175,6 +190,21 @@ homes.
   lanes with different targets differ, but a target outside the version directory (absolute, or climbing with `..`) can
   still change after staging, and a launch reads through it. "A version directory is never rewritten" is true of the
   directory, not of what such a link points to. It is the same UNIX user, so no boundary is crossed (review 6339 F5).
+- **Staging stops at a full or low disk (fix round 4, review 6352 F1, call 6392).** The first staging copies about 100 MiB
+  on the measured fleet box while live sessions write, so a full disk must not be filled again and again. Two guards:
+  - The first `cp` that fails stops that version's copying, removes its stage and reports it `not staged — copy-failed`.
+    Any copy failure is read as a full disk (the likely cause; it fails safe), so the run's stop word is `disk-full`.
+  - Before each version's copy, `df -Pk` (C locale) of the store's filesystem must show at least the copy's listed bytes,
+    in KiB rounded up, plus `KIT_STORE_HEADROOM_KB` = 2097152 (2 GiB). Below it the stop word is `disk-low`, and a `df`
+    that cannot be read is `disk-unmeasured`, never room. 2 GiB is doctor's disk FAIL line ("under 2 GiB free"), the
+    point at which the next spawn or clone fails, so staging never takes the store's filesystem below it.
+  After a stop, every remaining `name@version`, including a version the store already holds, prints `not staged — <stop
+  word>`, and nothing else is copied or checked that run; a held version stays in the store and in the census. The stage
+  step returns 4, so the install marks `kit-store` degraded and still exits as before. Free space, then update again.
+  Doctor's `--fix` arm reads rc 4 as "staging could not run, see its line above", which points at the stop lines. The
+  test rig puts a `df` stub reporting ample space first on PATH, so the suite does not depend on the test box's disk; one
+  case runs the real `df` through the helper and expects digits. The doctor `kit-store` cases use the real `df`, so on a
+  test box with under about 2 GiB free they would stage nothing.
 - **A failed append to the records file reads as `lane-unreadable`.** Fix round 2 checks the records file's truncate and
   its sort, which answer `records-unwritable`, return 3 and mark the run degraded. An append that fails inside the lane
   loop (a disk that fills mid-run) still reads as that lane's `lane-unreadable`: it fails closed, nothing is staged
@@ -194,6 +224,9 @@ homes.
 | `kit-store-lock-1` | Section 7, review 6346 F10. |
 | `kit-store-doctor-census-1` | Section 7, review 6346 F11. |
 | `kit-store-installpath-1` | Section 7, review 6346 F12. |
+| `kit-store-silent-lane-1` | Section 7, review 6352 F5. |
+| `kit-store-lane-fifo-1` | Section 7, review 6352 F6. |
+| `kit-arm-census-order-1` | Section 7, review 6352 F8. |
 
 ## 7. Deferred minors for the review
 
@@ -228,6 +261,16 @@ From the per-task reviews, one line each. None blocks a merge.
 - Review 6346 F12, `kit-store-installpath-1`: an `installPath` that does not exist or cannot be searched, and an
   unreadable `plugins/cache`, all print `install-path-mismatch`, so a lane copy that cannot be searched is never named
   `copy-unreadable`.
+- Review 6352 F5, `kit-store-silent-lane-1`: a lane whose config directory or `plugins` directory cannot be searched reads
+  as having no `installed_plugins.json` and is skipped with no line, and a rostered lane whose config directory cannot be
+  resolved is dropped from the roster silently; only an empty roster is reported. It fails safe (nothing staged from it),
+  but the summary reads as complete.
+- Review 6352 F6, `kit-store-lane-fifo-1`: reads of a lane's `installed_plugins.json` and a plugin manifest admit a path
+  by `-e || -L`, with no regular-file check and no time bound, so a FIFO (or a link to one) planted by hand blocks `jq`
+  while the update holds its lock.
+- Review 6352 F8, `kit-arm-census-order-1`: the Shadow lanes door awaits the Kit census before the gate and sign-in arms
+  are decided, so a Live press while sign-in is dark or the gate stands still runs a census whose answer is thrown away.
+  The verdict is still right; the switch item act awaits only after its gate.
 - A package whose versions are all outside the grammar is left out of the store listing (it was `versions: []` once).
 - The `store-unreadable` console word covers two causes on the seed doors; the door's detail tells them apart.
 - `seedLeftOutLines`' doc comment and a dead `?? 'it was left out'` fallback in the PWA words.
@@ -237,8 +280,9 @@ From the per-task reviews, one line each. None blocks a merge.
 - On a Kit Live request the census is read before the sign-in refusal, and the comment "before any read" is stale.
 - `kitArmReadFor` has no try/catch, so a throw is a 500 (fail closed).
 - The settings writer answers `state-unreadable` for a Kit Live line, with the wording `kitStoreNotMeasured`.
-- The layer door computes the before layer, whether the write widens, and the step-up before it awaits the census, so a
-  concurrent layer write could make them stale. A widening could then miss its step-up.
+- The layer door reads the before layer and the Kit rows' states before it awaits the census; whether the write widens and
+  the step-up are decided after the await, from that same `before`. A concurrent layer write during the await can make
+  `before` stale, so a widening could then miss its step-up.
 - `layerStoreWordOf` has an unreachable `ccrc-package-absent` arm.
 - No route test pins that a keep-list write with a Live row reads no census, nor that an absent row reads none.
 - The `version-not-concrete` words did not name the package, and told the operator to update, which cannot fix it; the final
