@@ -102,6 +102,7 @@ import { renewalSettingWriters } from './continuity/renewalSettings.js';
 import { updateIntentWriters } from './update/updateIntentSetting.js';
 import { authorityFold } from './coord/overlordAuthority.js';
 import { boxSourceOf, gatherReadings } from './settings/readings.js';
+import { projectsListingVerdict } from './settings/projectsListing.js';
 import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
@@ -3372,12 +3373,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
       watcher === undefined ? undefined : () => watcher.hostMachine(),
       watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord),
-    // Settings S4: the projects the console lists (the walk `GET /api/projects` reads, measured and with the registry listed,
-    // else the section is unreadable), each with its pool tag from one bounded `readProjectPools`.
+    // Settings S4: the projects the console lists (the walk `GET /api/projects` reads), each with its pool tag from one bounded
+    // `readProjectPools`. Whether that walk can stand as the section is `projectsListingVerdict`'s (review 6268's F1): a walk
+    // that left the registry unlisted, a slot unmeasured or a project folder unread is an unreadable section.
     projects: { list: async () => {
       const listed = await listProjectsWalked(deps.io, deps.cfg,
         fleetRowsUsable(watcher?.currentFleetListing() ?? null, Date.now(), FLEET_ROWS_MAX_AGE_MS) ?? undefined, projectWalk);
-      if (listed.registry !== 'listed' || listed.walk !== 'measured') return { ok: false, why: 'the projects could not all be listed' };
+      const verdict = projectsListingVerdict(listed);
+      if (!verdict.readable) return { ok: false, why: verdict.why };
       const pools = await settingsPoolsRead();
       return { ok: true, projects: listed.projects.map((p) => ({ name: p.name, pool: poolFor(pools, p.name) })) };
     } } });
