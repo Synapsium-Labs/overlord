@@ -363,3 +363,26 @@ describe('queueRunlessNoticeTx with a binding', () => {
     expect(typeof heldOf).toBe('function');
   });
 });
+
+describe('flow entry without run notice binding', () => {
+  it('a real flow step mail and a runless raised item write no run notice evidence', () => {
+    const s = store();
+    const run = workingRun(s);
+    const row = { program: 'prog-a', flowId: 1, version: 1, blockId: 'report', outcome: 'work', nextBlock: 'next-work',
+      wouldSend: 'send worker', byId: 'lane-a', at: 5, evidence: null, clientKey: 'flow-send' };
+    const sent = s.recordFlowEntry(row, { kind: 'send', role: 'worker', toId: WORKER, runId: run,
+      run: { program: 'prog-a', wave: 1, waveOf: 1 }, subject: 'flow-step', body: 'continue' });
+    expect(sent).toMatchObject({ kind: 'written', mailId: expect.any(Number) });
+    if (sent.kind !== 'written' || sent.mailId === null) throw new Error('flow mail not written');
+    expect(evidenceOf(s, sent.mailId)).toEqual([]);
+    expect(countsOf(s)).toMatchObject({ mails: 1, deliveries: 1, evidence: 0 });
+    const raised = s.recordFlowEntry({ ...row, clientKey: 'flow-raise' }, { kind: 'raise', item: {
+      program: 'prog-a', runId: null, raisedBy: 'ccrc', kind: 'decide', title: 'Choose a path', why: 'The flow asks.',
+      how: ['one: first', 'two: second'], options: ['one', 'two'], neededBy: 'soon', soonLabel: null, secretSlot: null,
+      recommended: 0, recommendedWhy: 'Listed first.', operatorClass: 'O8', classProof: 'flow 1 v1 step gate-a',
+    } });
+    expect(raised.kind).toBe('written');
+    expect(s.db.prepare('SELECT runId FROM operator_items').all()).toEqual([{ runId: null }]);
+    expect(evidenceRows(s)).toEqual([]);
+  });
+});

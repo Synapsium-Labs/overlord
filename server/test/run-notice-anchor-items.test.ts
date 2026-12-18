@@ -14,7 +14,7 @@ import { RUNS_EXPIRE_NEVER_STARTED_MARKER } from '../../shared/switches.js';
 import type { CoordStore } from '../src/coord/store.js';
 import type { ChildReclaimSweepVerdict } from '../src/childReclaimSweep.js';
 import { ASK_GRACE_MS } from '../src/askwindow.js';
-import { COORD, WORKER, countsOf, evidenceRows, newStore, plannedRun, wrapAnchor, wrapStore, workingRun, type AnchorRead } from './runNoticeFixture.js';
+import { COORD, WORKER, countsOf, evidenceRows, newStore, plannedRun, readerSnapshot, wrapAnchor, wrapStore, workingRun, type AnchorRead } from './runNoticeFixture.js';
 
 let warn: { mock: { calls: unknown[][] } };
 beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
@@ -63,7 +63,9 @@ describe('the end request ask', () => {
   it('bound: the item, the mail (runId null) and one evidence row commit together', () => {
     const s = newStore();
     const run = workingRun(s);
+    const before = readerSnapshot(s, run);
     const out = ask(s, run);
+    expect(readerSnapshot(s, run)).toStrictEqual(before);
     expect(out.ok).toBe(true);
     expect(items(s)).toBe(1);
     const mails = mailOf(s);
@@ -143,7 +145,9 @@ describe('the review kept ask', () => {
   it('bound: the item, the mail (runId null) and one evidence row commit together', () => {
     const s = newStore();
     const f = reviewFixture(s);
+    const before = readerSnapshot(s, f.work);
     const out = routeReviewReleases({ coord: s }, [f.sighting], f.judged, T);
+    expect(readerSnapshot(s, f.work)).toStrictEqual(before);
     expect(out.raised).toHaveLength(1);
     const mails = mailOf(s);
     expect(mails).toHaveLength(1);
@@ -204,7 +208,9 @@ describe('the close refused ask', () => {
   it('bound: the held item, the mail (runId null) and one evidence row commit together', () => {
     const s = newStore();
     const run = workingRun(s);
+    const before = readerSnapshot(s, run);
     const out = route(s, [refused(s, run)]);
+    expect(readerSnapshot(s, run)).toStrictEqual(before);
     expect(out.raised).toHaveLength(1);
     expect(out.told).toEqual([run]);
     const mails = mailOf(s);

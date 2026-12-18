@@ -9,6 +9,7 @@ import { openCoordDb } from '../src/coord/db.js';
 import type { LandingControlRead } from '../src/coord/radar.js';
 import type { LandingAdvance } from '../src/coord/landingEntry.js';
 import { CoordStore } from '../src/coord/store.js';
+import { idleNudgeOpenRunOf } from '../src/coord/coordBallLane.js';
 import { CONTROL_BASE_SHA, CONTROL_HEAD_SHA, CONTROL_NOW, controlRead, landingStoreOver } from './landingFixture.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -65,6 +66,48 @@ export interface Counts { events: number; mails: number; deliveries: number; evi
 export const countsOf = (s: CoordStore): Counts => ({
   events: countOf(s, 'run_events'), mails: countOf(s, 'mail'), deliveries: countOf(s, 'mail_deliveries'), evidence: countOf(s, 'admission_wake_mail'),
 });
+
+/** Keep a separate active run so the idle-nudge reader has a timestamp even while the noticed run is terminal. */
+export function readerOpenRun(s: CoordStore): void {
+  const r = s.openRun({ program: 'prog-a', title: 'reader', project: 'project-a', wave: 9, waveOf: null, claimedBy: COORD });
+  if (!('id' in r)) throw new Error('fixture: reader run refused');
+  s.setSession(r.id, 'reader-worker');
+  expect(s.advance(r.id, 'dispatched', 'test').ok).toBe(true);
+  expect(s.advance(r.id, 'working', 'test').ok).toBe(true);
+}
+
+/** Readers of run events, sampled without treating mail activity or newly raised items as run events. */
+export const readerSnapshot = (s: CoordStore, runId: number, program = 'prog-a', claimant = COORD) => {
+  const nudge = idleNudgeOpenRunOf(s, claimant);
+  const activity = s.childStaleActivity('reader-a', runId);
+  const history = s.programmeHistory(program);
+  expect(activity).toMatchObject({ ok: true, runAt: expect.any(Number), mailAt: null });
+  expect(history).not.toBeNull();
+  expect(nudge).toMatchObject({ ok: true, lastEventAt: expect.any(Number) });
+  return { events: countsOf(s).events, activity, nudgeAt: nudge === null || !nudge.ok ? nudge : nudge.lastEventAt, history };
+};
+
+/** Check the reader boundary from the mail insert through its evidence insert, inside the producer transaction. */
+export function inspectNoticeReaders(real: CoordStore, run: () => number) {
+  let before: ReturnType<typeof readerSnapshot> | undefined;
+  let checks = 0;
+  return {
+    wraps: {
+      insertMail: (call: Member, args: unknown[]) => {
+        before = readerSnapshot(real, run());
+        return call(...args);
+      },
+      insertRunNoticeMail: (call: Member, args: unknown[]) => {
+        const result = call(...args);
+        expect(before).toBeDefined();
+        expect(readerSnapshot(real, run())).toStrictEqual(before);
+        checks += 1;
+        return result;
+      },
+    },
+    checked: () => checks,
+  };
+}
 
 /** A run's observation rows with their ids (`runEvents` carries none), oldest first. */
 export const eventsOf = (s: CoordStore, runId: number): { id: number; detail: string }[] => s.db.prepare(

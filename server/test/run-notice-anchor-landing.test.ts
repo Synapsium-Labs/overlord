@@ -18,7 +18,7 @@ import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
 import {
-  COORD, CONTROL_HEAD_SHA, LANDING_HC, LP, countsOf, evidenceOf, evidenceRows, landingMerging, landingNoRunEntry, landingStore, mergingRun,
+  COORD, CONTROL_HEAD_SHA, LANDING_HC, LP, countsOf, evidenceOf, evidenceRows, landingMerging, landingNoRunEntry, landingStore, mergingRun, readerSnapshot, inspectNoticeReaders,
   wrapStore, type AnchorRead,
 } from './runNoticeFixture.js';
 
@@ -67,7 +67,9 @@ function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean } = {}) {
   }
   /** The claimant `runNoticeAnchor` reports, while `drift` is set: the run itself is unchanged. */
   const drift = { on: false, staleTold: false };
+  const readers = inspectNoticeReaders(real, () => runId!);
   const coord = wrapStore(real, {
+    ...(opts.at === 'planned' || opts.noRun === true ? {} : readers.wraps),
     runNoticeAnchor: (call, args) => {
       const r = call(...args) as AnchorRead | null;
       return drift.on && r !== null ? { ...r, claimedBy: 'coord-b' } : r;
@@ -95,7 +97,7 @@ function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean } = {}) {
   };
   const mails = () => real.mailForRecipient(COORD).filter((m) => m.fromId === 'operator');
   const queueFeed = () => real.feedEvents(200).filter((e) => e.kind === 'queue');
-  return { real, runId, drift, sweep, restart, mails, queueFeed, stop: () => w.stop() };
+  return { real, runId, drift, sweep, restart, mails, queueFeed, readers, stop: () => w.stop() };
 }
 const moveInto = (s: CoordStore, runId: number, to: string): number => (s.db.prepare(
   'SELECT MAX(id) AS id FROM run_events WHERE runId = ? AND toState = ? AND fromState <> toState').get(runId, to) as { id: number }).id;
@@ -104,6 +106,7 @@ describe('landing notices bind in hold mode', () => {
   it('merged:# at merging is bound to the move into merging', async () => {
     const f = build();
     await f.sweep(merged());
+    expect(f.readers.checked()).toBe(1);
     const m = f.mails();
     expect(m.map((x) => x.subject)).toEqual([mergedSubject(42)]);
     expect(evidenceRows(f.real)).toEqual([{ mailId: m[0]!.id, runId: f.runId, program: 'prog-a', eventId: moveInto(f.real, f.runId!, 'merging'), notice: 'landing-merged' }]);
@@ -113,6 +116,7 @@ describe('landing notices bind in hold mode', () => {
   it('dequeued:# at merging is bound to the move into merging', async () => {
     const f = build();
     await f.sweep(dequeued());
+    expect(f.readers.checked()).toBe(1);
     const m = f.mails();
     expect(m.map((x) => x.subject)).toEqual([dequeuedSubject(42, T1)]);
     expect(evidenceRows(f.real)).toEqual([{ mailId: m[0]!.id, runId: f.runId, program: 'prog-a', eventId: moveInto(f.real, f.runId!, 'merging'), notice: 'landing-dequeued' }]);
@@ -238,7 +242,11 @@ describe('the landing door notices bind in send-unbound mode', () => {
     const s = landingStore();
     const r1 = landingMerging(s, 'coord-a');
     const r2 = dependantRun(s);
+    const before1 = readerSnapshot(s, r1);
+    const before2 = readerSnapshot(s, r2, 'prog-b', 'coord-b');
     const done = s.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(s, 7)), 9000);
+    expect(readerSnapshot(s, r1)).toStrictEqual(before1);
+    expect(readerSnapshot(s, r2, 'prog-b', 'coord-b')).toStrictEqual(before2);
     expect(done).toMatchObject({ ok: true });
     const m = mail(s);
     expect(m.map((x) => [x.toId, x.runId, x.subject.split(':')[0]])).toEqual([['coord-a', null, 'landing-withdrawn'], ['coord-b', null, 'landing-held']]);

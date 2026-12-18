@@ -24,7 +24,7 @@ import { configDirFor } from '../src/config.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import { DISPATCH_ABANDON_SUBJECT } from '../../shared/dispatch-abandon.js';
 import { WAVE_BRIEF_SUBJECT } from '../src/coord/briefwatch.js';
-import { COORD, WORKER, evidenceRows, newStore, plannedRun, wrapAnchor, wrapStore, once, countsOf, type AnchorRead, type EvidenceRow } from './runNoticeFixture.js';
+import { COORD, WORKER, evidenceRows, newStore, plannedRun, readerOpenRun, readerSnapshot, inspectNoticeReaders, wrapAnchor, wrapStore, once, countsOf, type AnchorRead, type EvidenceRow } from './runNoticeFixture.js';
 import { seedRoster, testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -128,7 +128,9 @@ describe('the work close refusal mail (work-close-refused, send-unbound)', () =>
     it(`bound at ${state}: one evidence row naming the run and its newest transition`, async () => {
       const b = closeBuild();
       const id = b.workRun(state);
+      const before = readerSnapshot(b.coord, id);
       const out = await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
+      expect(readerSnapshot(b.coord, id)).toStrictEqual(before);
       expect(out).toMatchObject({ ok: false });
       expect(mails(b.coord)).toEqual([expect.objectContaining({ fromId: 'coordinator', toId: WORKER, runId: id, subject: 'wave-done-rejected' })]);
       expect(deliveries(b.coord)).toHaveLength(1);
@@ -195,7 +197,9 @@ describe('the review close refusal mail (review-close-refused, send-unbound)', (
     const b = closeBuild();
     const work = b.workRun('working');
     const review = b.reviewRun(work);
+    const before = readerSnapshot(b.coord, review);
     const out = await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
+    expect(readerSnapshot(b.coord, review)).toStrictEqual(before);
     expect(out).toMatchObject({ ok: false });
     expect(mails(b.coord)).toEqual([expect.objectContaining({ toId: 'reviewer-a', runId: review, subject: 'review-done-rejected' })]);
     const want = moveInto(b.coord, review, 'working');
@@ -300,7 +304,9 @@ describe('the wave brief (wave-brief, send-unbound)', () => {
   it('bound: one evidence row naming the run and the move into dispatched, the brief mailed to the worker as today', async () => {
     const b = dispatchBuild();
     const id = b.open(1);
-    const out = await dispatchRun(b.depsOf(b.coord), id, 'go', undefined);
+    const readers = inspectNoticeReaders(b.coord, () => id);
+    const out = await dispatchRun(b.depsOf(wrapStore(b.coord, readers.wraps)), id, 'go', undefined);
+    expect(readers.checked()).toBe(1);
     expect(out).toMatchObject({ ok: true, briefQueued: true });
     expect(mails(b.coord)).toEqual([expect.objectContaining({ fromId: 'coordinator', toId: FRESH, runId: id, subject: WAVE_BRIEF_SUBJECT })]);
     expectOneEvidence(b.coord, { runId: id, program: 'prog-a', eventId: moveInto(b.coord, id, 'dispatched'), notice: WAVE_BRIEF_SUBJECT }, mails(b.coord)[0]!.id);
@@ -397,7 +403,10 @@ describe('the dead-dispatch abandon mail (dispatch-abandoned, send-unbound)', ()
   it('bound on a failed run: the evidence anchors on the move into failed, not on the journal row written after it', async () => {
     const b = abandonBuild();
     const id = b.stalled();
-    const out = await b.pass(b.coord);
+    readerOpenRun(b.coord);
+    const readers = inspectNoticeReaders(b.coord, () => id);
+    const out = await b.pass(wrapStore(b.coord, readers.wraps));
+    expect(readers.checked()).toBe(1);
     expect(out.abandoned).toEqual([{ runId: id, claimedBy: COORD, mailed: true }]);
     expect(mails(b.coord)).toEqual([expect.objectContaining({ fromId: 'operator', toId: COORD, runId: id, subject: DISPATCH_ABANDON_SUBJECT })]);
     const move = moveInto(b.coord, id, 'failed');
@@ -461,7 +470,11 @@ describe('the stale child mail to its coordinator (child-stale-reclaimed, send-u
     it(`bound on a ${name} run: the mail is run-less and the evidence names the run and its newest move`, async () => {
       const s = newStore();
       const id = runThrough(s, route);
+      readerOpenRun(s);
+      const before = readerSnapshot(s, id);
+      expect(before.nudgeAt).toEqual(expect.any(Number));
       await childReclaimStaleTold(staleDeps(s), staleReq(id));
+      expect(readerSnapshot(s, id)).toStrictEqual(before);
       expect(mails(s)).toEqual([expect.objectContaining({ fromId: 'operator', toId: COORD, runId: null })]);
       expectOneEvidence(s, { runId: id, program: 'prog-a', eventId: moveInto(s, id, into!), notice: 'child-stale-reclaimed' }, mails(s)[0]!.id);
     });
