@@ -446,9 +446,9 @@ const TAP_CLICK_WAIT_MS = 500;
  *  unchanged. A focus that leaves for nowhere (a blur to the page) is read once the browser has settled where it went.
  *  Review 4384 P1: no press changes the hand until its own tap lands (with one press per pointer, another pointer's tap
  *  meanwhile lands and moves the hand); what the press and any focus it moved say is applied once its click has landed,
- *  so a held card moves on the first draw after the tap, never under the pointer between the press and its click. Review 4387 F2: the card the press is down on is held beside the hand from the press until
- *  the tap lands or the press ends, so a fleet frame that changes its sources meanwhile does not move it from under the
- *  pointer either.
+ *  so a held card moves on the first draw after the tap, never under the pointer between the press and its click.
+ *  Review 4387 F2: the card the press is down on is held beside the hand from the press until the tap lands or the press
+ *  ends, so a fleet frame that changes its sources meanwhile does not move it from under the pointer either.
  *  Review 4387 F1: only the primary button's press can end in a click, so only it counts; a right, middle or other
  *  button's press is no press here, and focus it moves acts at once. A press that ends with no click (the browser
  *  cancels it for a touch scroll, a context menu opens, the window loses focus, or it is released and no click follows:
@@ -465,7 +465,8 @@ const TAP_CLICK_WAIT_MS = 500;
  *  ends another's, and a keyboard's click (pointer id -1, no detail) lands no press. What each event does to the hand and
  *  to the presses is decided by `handStep` (`cardHand.ts`, pure); this hook owns the listeners and the timers, one click
  *  wait and one landing a pointer, and sets the returned set only when its members change. A primary touch or pen press
- *  ends the held presses of its own pointer type, whose release was lost (the model decides; the hook clears their timers). */
+ *  ends the held presses of its own pointer type, whose release was lost (the model decides; the hook clears their
+ *  timers). */
 function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [cards, setCards] = useState<ReadonlySet<string>>(NO_HAND);
   useEffect(() => {

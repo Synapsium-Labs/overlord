@@ -58,9 +58,16 @@ no I/O). The hook keeps the listeners and the timers and asks the model.
   unchanged, and `NO_HAND` when it is empty.
 - A pointer event whose pointer id is not a number is read as pointer 0. For a click or a context menu, no number means
   no pointer named.
+- A lost release (fix round 1, review 6336 F2, call 6363). A primary touch or pen press ends every other held press of
+  its own pointer type, each as a press that ended with no click (the hand takes what focus said). A primary pointer
+  means no other pointer of that type is active, so such a press lost its release. The model decides it; the hook
+  passes the press's pointer type and whether it is primary, and clears the timers of the presses it ended. A mouse
+  press, a second finger's press (not primary) and a press of another pointer type end nothing.
 
-For a single pointer the hook behaves as before. The two intended differences: a click with `detail` 0 and no pointer
-id lands no press, and a click from a pointer with no press down lands nothing.
+For a single pointer the hook behaves as before, with three differences. Two are intended: a click with `detail` 0 and
+no pointer id lands no press, and a click from a pointer with no press down lands nothing. The third follows from the
+per-pointer click wait. A tap whose click never comes, such as a long press, keeps its card held for its own 500 ms
+click wait. On `main` the next `pointerdown` dropped it at once.
 
 ## Tests
 
@@ -80,30 +87,57 @@ Red first on the unchanged hook, green after:
   - Enter while a finger is held: the same.
   After the cure, 16 of 16.
 - The existing jsdom clicks that end a press now carry `detail: 1`, the shape of a pointer's click in an engine whose
-  click carries no pointer id. No other line of those cases changed.
+  click carries no pointer id. The archived-row tap case came last, in fix round 1 (review 6336 F3). Its comment now
+  says what happens: the click lands the row's press, and the landing runs after the click's handlers, on a zero
+  timeout. No other line of those cases changed.
+- Fix round 1 (review 6336) adds five jsdom rows and five model rows:
+  - F2: "E1: a new primary finger ends a finger press whose release never came: its card is no longer held" was red on the source
+    at `062bdffb1b` (`expected [ 'project-z' ] to not include 'project-z'`) and is green after.
+  - F2, model: a primary touch press ends an earlier touch press, and the hand takes what focus said; a primary pen
+    press ends an earlier pen press and not a touch press; a second finger, a primary mouse, and a primary touch over a
+    mouse press end nothing.
+  - F1: four rows, each green at `062bdffb1b` and red only under its own mutant (O2 to O5, below). One finger's
+    `pointercancel` ends only its own press. A context menu naming one pointer ends only its press. Another pointer's
+    click does not cancel a released finger's click wait. Another pointer's press does not cancel a tap's landing.
+  - After the round: `cardHand.test.ts` and `fleet-empty-projects.test.tsx` together pass 69 of 69, the Chrome file
+    16 of 16, and the pwa typecheck is clean. Every pwa test file related to `FleetCards.tsx` and `cardHand.ts` passes:
+    96 files, 3015 tests (1 expected fail, 2 skipped).
 - The other pwa suites that render the fleet list, each alone, green after the cure: `fleet-screen` 128, `rollup` 47,
   `landing-line-hold` 5, `instrument-list` 31, `overview-card` 44, `overview-handle` 19, `fleet-class-chooser` 9. None
   needed a change.
 
-The Chrome mouse-tap case checks the section's membership after the session frame and again after the finger lifts,
-and that the section is still open. It does not check the element under the finger. The mouse's own tap folds the
+The Chrome mouse-tap case ("a mouse tap while a finger is held: the finger's card stays listed while it is held and
+after it lifts, and the section stays open", retitled in fix round 1, review 6336 F5) checks the section's membership
+after the session frame and again after the finger lifts, and that the section is still open. It does not check the
+element under the finger. The mouse's own tap folds the
 listed card it lands on, and that tap moves the layout above the finger by itself.
 
 ## Mutants
 
 Each mutant was applied alone on the tip, run through `cardHand.test.ts` and `fleet-empty-projects.test.tsx` (and the
 Chrome file for M1, M3 and M4), and restored; every restore was proved with `git diff --exit-code`. All seven are red.
-With all restored, the two jsdom files are 59 of 59.
+With all restored, the two jsdom files are 59 of 59. Fix round 1 added O2 to O5 (review 6336's mutants, which the
+wave's cases did not catch) and M8, each run the same way in the two jsdom files only. Each is red, and with all
+restored the two jsdom files are 69 of 69.
+
+Fix round 1 records one more review finding, with no change: F7. The hook's release reads the model's state itself
+(`state.presses.has`), to arm no timer for a pointer with no press down. `handStep` already ignores such a release, so
+the check decides nothing the model does not.
 
 | Mutant | Change | Red |
 |---|---|---|
 | M1 one slot | the hook reads pointer id 0 for every pointer event, and 0 for every numeric click or menu id | jsdom 5 (the four E1 rows and the E2 row); Chrome 6 (the three new cases, both skins) |
 | M2 a release ends every press | a release's click wait ends every press | jsdom 1: "one finger's release does not end the other's press" |
-| M3 a click's pointer id ignored | `clickedPress` answers every click by the no-pointer-id rule | model 1 (the click row); jsdom 1 (the finger's tap while a mouse press is held). Chrome green: no Chrome case has a mouse press newer than a held finger's |
+| M3 a click's pointer id ignored | `clickedPress` answers every click by the no-pointer-id rule | model 1 (the click row); jsdom 1 (the finger's tap while a mouse press is held). Chrome green: every Chrome click lands the newest press, which is also its own, and no Chrome case taps the older press while a newer one is down (review 6336 F5) |
 | M4 the keyboard lands the newest press | `clickedPress` lands the newest press for pointer id -1 | model 1; jsdom 1 (E2); Chrome 2 (the Enter case, both skins) |
 | M5 a keyboard click with no pointer id lands | the no-pointer-id rule ignores `detail` | model 1 ("no pointer id" row) |
 | M6 only the newest press's card is held | `handCards` adds only the last press's card | model 1 (two presses); jsdom 1 (E1 second finger) |
 | M7 a re-press keeps its place | the `press` step sets without removing first | model 1 (the re-press row) |
+| O2 a cancel ends every press (fix round 1) | `onCancel` ends every press | jsdom 1: "one finger's pointercancel does not end the other's press" |
+| O3 a context menu ends every press (fix round 1) | `onContextMenu` asks `menuPresses` with no pointer | jsdom 1: "a context menu naming one pointer ends only its press" |
+| O4 a click clears every click wait (fix round 1) | `onClick` clears every pointer's click wait | jsdom 1: "another pointer's click does not cancel a released finger's click wait" |
+| O5 a press clears every landing (fix round 1) | `onPress` clears every pointer's landing | jsdom 1: "another pointer's press does not cancel a tap's landing" |
+| M8 no lost-release rule (fix round 1) | the `press` step ends no other press | model 2 (the touch row, the pen row); jsdom 1 (the F2 row) |
 
 ## For the section note (the coordinator folds these)
 
@@ -125,8 +159,10 @@ Exact replacement text for `empty-projects-section.md`. This pull request does n
 > **A touch scroll** that starts on another card changes nothing: the browser cancels
 > the press (`pointercancel`), which is no act on a card, so the held card stays where it is through the scroll, and
 > the first tap after it lands where it is aimed; the card moves after that tap. A press that never ends in a click
-> leaves the hand as if there had been no press, and the card each press is down on is held until its tap lands (wave
-> 208, section 5). **What the hold does not cover:** a card that is neither the hand's nor pressed still moves between
+> leaves the hand as if there had been no press, and the card each press is down on is held until its tap lands or the
+> press ends (wave 208, section 5). A primary touch or pen press ends every held press of its own pointer type, since
+> no other pointer of that type is active and such a press lost its release (wave 271). A stale touch press followed
+> only by a mouse or the keyboard stays down until the window's blur. **What the hold does not cover:** a card that is neither the hand's nor pressed still moves between
 > the list and the section during a press, so the cards below it shift, and rows a fleet frame adds or removes above
 > the pointer shift what is under it (review 4409 E3; measured in a real Chrome, wave 271: a press held on the second
 > listed card while the first lost its last session landed on the section's toggle and opened nothing).
@@ -146,12 +182,14 @@ The rest of that paragraph stands.
 
 ## Open, not built
 
-- **A press whose release never comes.** Each pointer's press ends at its own `pointerup` (and click wait),
-  `pointercancel`, a context menu or the window's blur. On `main` the next press of any pointer replaced the one slot;
-  now a touch press whose `pointerup` and `pointercancel` both never arrive keeps its card held until the window's blur,
-  since a new touch takes a new pointer id. The pointer events spec promises one of the two, and no case reaches it. A
-  safeguard, if one is wanted: a primary touch or pen press ends every other press of its type. Not built here: it is a
-  new hold rule, and the wave's scope is the press tracking as ruled.
+- **A stale press followed only by a mouse or the keyboard.** Each pointer's press ends at its own `pointerup` (and
+  click wait), its own `pointercancel`, a context menu, the window's blur or, for touch and pen, the next primary press
+  of its type (fix round 1). On `main` the next press of any pointer replaced the one slot. A touch press whose
+  `pointerup` and `pointercancel` both never arrive is now ended by the next tap of a finger. If only a mouse or the
+  keyboard follows, it stays down until the window's blur, as measured by review 6336's probe. Meanwhile its card stays
+  held, and the hand stops following keyboard focus: every focus read goes to the presses that are down. This cannot be
+  told apart from a finger that is still held while a mouse taps, so it stays (call 6363). The pointer events spec
+  promises the `pointerup` or the `pointercancel`.
 - **Unmeasured orders.** Whether Firefox's or WebKit's tap click carries the press's own pointer id, and the pointer id
   of Chrome's keyboard context menu, were not measured. If a tap's click names an id with no press down, that tap is
   not landed by its click; its press ends after the click wait with what focus said. If the keyboard's context menu
@@ -159,8 +197,21 @@ The rest of that paragraph stands.
 
 ## Departures
 
-None from the plan's cure. Two of the plan's mutant expectations read differently once run, and both mutants are still
-red:
+- **D-TBD-hook-pointer-zero.** The plan's Task 2 Step 4 reads a pointer id that is not a number as `undefined`. The
+  hook reads it as pointer 0 for `pointerdown`, `pointerup` and `pointercancel`, and as no pointer only for a click or a
+  context menu. Why: the model keys each press by a number, and a press must have a key. Every pointer event a browser
+  sends carries a number. Pointer events with no number, such as jsdom's `fireEvent.pointerDown` with no id, all become
+  one pointer, the one slot that `main` had, so the existing cases that send them keep their meaning. The coordinator
+  allocates the number at wave-done.
+- **Section-note words beyond the plan.** The plan's Task 3 Step 2 lists the new bold lead and two added sentences for
+  section 1, and "the card each press is down on" with a pointer for section 5. The words above add these:
+  - in section 1, the sentence on a click with no pointer id (jsdom, an engine that sends none);
+  - the correction that no press changes the hand until its own tap lands, while another pointer's tap meanwhile moves
+    the hand;
+  - the primary-press sentence and the stale-press sentence (fix round 1);
+  - in section 5, a second replacement ("Once a press's tap lands…").
+
+Two of the plan's mutant expectations read differently once run, and both mutants are still red:
 
 - The plan expected M3 to redden the mouse-tap rows and both E2 rows. It cannot redden the E2 rows, because both E2
   clicks carry `detail` 0, which the no-pointer-id rule already answers with no press; and in the mouse-tap rows each
@@ -168,4 +219,4 @@ red:
 - The plan expected M6 to redden "the E1 overwrite rows"; one jsdom row is that case (the Chrome file was not run for
   M6), and the model's two-presses row is red too.
 
-No deviation number was needed.
+One deviation number is wanted, for D-TBD-hook-pointer-zero above.
