@@ -2,7 +2,9 @@
 
 Plan: [`2026-12-12-coordinator-unattended-work.md`](../../plans/2026-12-12-coordinator-unattended-work.md), wave A1, Task
 A1-1. Spec: [§13](../../specs/2026-12-12-coordinator-unattended-work-design.md), Acceptance: resumption. A1 writes shadow
-records only: it sends no mail, types into no pane and changes nothing a coordinator is told.
+records only: it sends no mail and types into no pane. It changes one thing a coordinator is told: M2's mint scope now
+reads its episodes at the start (departure `mint-scope-episodes-at-mint`), and the card's lead rule and the renewal wake
+read that scope.
 
 ## Step 0, the carried follow-ups
 
@@ -32,9 +34,15 @@ records only: it sends no mail, types into no pane and changes nothing a coordin
   - **Turn-end rows**, one per (session, programme, turnAt), each with the count of ready steps at the turn's start and
     whether the turn moved one.
   - **Gap rows** (kind `gap`, spelled from L0's `END_WORDS`): the span the lane did not observe, from the previous judged
-    pass to the pass that found the gap, word `no-recent-pass`, unique per (programme, at).
-  - Bounds are per session and per programme, by `at`: a new start sets the earlier open rows' `untilAt`, and a fill past
-    the new bound is cleared. Gap rows bound nothing, are bounded by nothing and are listed by no start-row reader.
+    pass to the pass that found the gap, unique per (programme, at). Its word is `stall-watch-disabled` when the
+    generations pass saw the watch disabled inside the span, else `no-recent-pass` (the server down, a judge that threw).
+    The generations pass runs while the watch is disabled, so it records the cause while it can still see it:
+    `coord_unattended_programmes.watchDisabledAt`, a column migration 189 adds, holds the newest such time for each bound
+    programme (`noteWatchDisabled`, an UPDATE only). A turn across a gap carries the gap's word.
+  - Bounds are per session, by `at`, across the session's programmes: a new start of the session, in any of its bound
+    programmes, sets the earlier open rows' `untilAt` (the session's next start, as spec §13 and the plan say), and a
+    fill past the new bound is cleared. Gap rows bound nothing, are bounded by nothing and are listed by no start-row
+    reader.
   - A closed row with no move is settled (`settledAt`, decided by L1's `settlesRow`), and the fill reader skips settled
     rows. Three partial indexes serve the per-pass reads (the fill list, the open rows, the compaction cursor); a test
     reads the query plan of the SQL each call prepares.
@@ -55,7 +63,7 @@ records only: it sends no mail, types into no pane and changes nothing a coordin
   its bound, and settles a closed row with none; `turnStartsOf` and `turnEndsOf` read the raw turn lines and write the
   turn-end rows, a recorded turn end never judged again; `markLaterUnmeasured` gives an open counted row the programme's
   word once when the programme turns unmeasured after the start.
-- **Reads for U6**: `resumptionOf`, `openResumptionsOf`, `resumptionsToFill`, `stepHistoryBeganAt`, `gapOverlaps`, and
+- **Reads for U6**: `resumptionOf`, `openResumptionsOf`, `resumptionsToFill`, `stepHistoryBeganAt`, `gapWordOver`, and
   the L1 verdicts. No route, card or mail reads them yet.
 
 ## Mutants
@@ -90,7 +98,7 @@ Each was applied alone, the suite run, and the file restored and compared byte f
 | Record | the `in-place-run` word dropped | 1 |
 | Record | the 24-hour censor dropped | 1 |
 | Record | the writer accepts a row with no count and no word | 1 |
-| Record | bounds across programmes | 1 |
+| Record | bounds within one programme only (another programme's later start of the session ignored) | 1 |
 | Start rows | programmes from open-run claims, not the bound ones | 32 |
 | Start rows | a row also written for a superseded mint | 1 |
 | Start rows | the count taken at the pass, not the start | 3 |
@@ -131,9 +139,19 @@ Each was applied alone, the suite run, and the file restored and compared byte f
 | Final fix | the cursor index dropped | 1 |
 | Final fix | the mint scope's episodes read at the pass | 1 |
 | Final fix | the guarded cursor read rethrows | 1 |
+| Fix round 1 | the gap's word always `no-recent-pass` | 4 |
+| Fix round 1 | a disabled time at the previous judgement itself counted (`>=`) | 1 |
+| Fix round 1 | a turn across a gap answers `no-recent-pass`, not the gap's word | 3 |
+| Fix round 1 | the generations pass records no disabled time | 3 |
+| Fix round 1 | the fill without its `until` bound (`until: null`) | 1 |
+| Fix round 1 | the gate (now module-level) reads the box files only | 2 |
+| Fix round 1 | the gate goes back through `stallResolveNow` | 1 (`mail-sweep.test.ts`'s boot-trace case) |
 
 Survivors and weak kills, left and named:
-- The fill without its `until` bound is equivalent: `noteFirstMove` refuses a move at or past `untilAt`.
+- The fill without its `until` bound was named equivalent here, wrongly (review 6326 F2): with `until: null` a closed
+  row whose only move came after its bound gets a move `noteFirstMove` refuses, reads as moved and never settles, so it
+  stays in the fill index and is asked again every pass. The case "a move after the bound still settles the row" now
+  kills it.
 - Counting `stepWord === null` inline is the same test as `openUnsuspendedCountOf`, so no case can tell them apart.
 - The acknowledgement, note, item and routine-call acts are not moves; no mutant makes one count, so their cases are
   controls only.
@@ -145,7 +163,7 @@ Survivors and weak kills, left and named:
 - Per task: Step 0 items 3 and 4, and items 1 and 2 (with N1 to N4), came back clean, with minors carried to the final fix
   wave.
 - The record, round 1: the writer refuses a row with no count and no word (a caller defect, thrown); a later start of
-  another programme no longer bounds this one's rows.
+  the session in another programme bounds this one's rows too (bounds are per session, not per programme).
 - Start rows, round 1: the compaction cursor replays the newest recorded line, so a programme whose write threw on it is
   retried (the key makes it idempotent); a session's skipped journal lines blind its rows only when the skipped count
   rises over a memo the watcher keeps across passes.
@@ -156,6 +174,10 @@ Survivors and weak kills, left and named:
   and memo, and five stale texts. Its scoped re-review: all five closed, 0 critical, 0 important, 3 minor (parked below).
 - One census entry, made after the fix wave: `mail-routes.test.ts` admits `no-ready-list`, which the lane's helper move
   carried into a file that census scans.
+- Review run 6326 at the first wave-done's tip, fix round 1 (the coordinator's rulings): F1, ruled (b), the gap row and a
+  turn across it carry `stall-watch-disabled` for a span the watch was seen disabled in (above); F2, the fill's `until`
+  bound now has its case; F5, the gate is a module-level function; F6, this note's bounds lines corrected; F3 and F8
+  ledgered as departures; F4, F7, F10 and F11 named below as limits.
 
 ## The PR's first run: red, one case this wave had missed
 
@@ -164,7 +186,9 @@ Survivors and weak kills, left and named:
   warn latch and the settings view's fallback record. So the gate spent the one-time trace before the mail sweep's read.
 - Fix: `watch.ts#stallDisabledOf` asks the same L1 resolver with none of those notes, and falls back to the box files
   on a throw, as `stallResolveNow` does. The CI red was the red first. The mutant "the gate reads the box files only"
-  reds the resumption suite's "a level of Off chosen in Settings" case.
+  reds the resumption suite's "a level of Off chosen in Settings" case. Since fix round 1 it is a module-level function,
+  not a `FleetWatcher` method, as the plan's Global constraints ask of a new helper in `watch.ts` (departure
+  `resumption-gate-without-resolver-notes`).
 
 ## Departures, by slug
 
@@ -182,8 +206,24 @@ guard refuses a reference no plan defines yet; the wave-done mail maps each slug
   wakes are reporting reads over records A1 writes. They are U6's, with the report that reads R1 and R2.
 - **resumption-history-and-gap-words**: two answers the spec does not spell. `no-history`: a turn end before the
   programme's step history began is unmeasured, never `not-ready`, because a count read from absent history is a silent
-  0. The gap row: the lane records the span it did not observe, and a turn across it answers `no-recent-pass` and counts
-  nothing, as the spec asks for that span; `lastJudgedAt` is overwritten each pass, so U6 needs the span kept.
+  0. The gap row: the lane records the span it did not observe, because `lastJudgedAt` is overwritten each pass and U6
+  needs the span kept. Its word names the cause where A1 could see it (review 6326 F1, ruled (b)): spec §13's last
+  bullet reports the span from the `lastJudgedAt` gaps as `stall-watch-disabled`, so the generations pass, which runs
+  while the watch is disabled, stamps `coord_unattended_programmes.watchDisabledAt` (a column the spec does not name),
+  and a gap that spans a stamp carries `stall-watch-disabled`; any other gap (the server down, a judge that threw)
+  carries `no-recent-pass`. A turn across a gap carries the gap's word and counts nothing.
+- **mint-scope-episodes-at-mint**: M2's stored mint scope now reads its episode half at `startReportedAt`, not at the
+  pass's time (spec §13: "the episodes open at the mint"), so a step that stood ready at the mint and moved before the
+  pass is in it. It is not one of Step 0's four items. It is a coordinator-visible change: the card's lead rule
+  (`cardFacts.ts`) and the renewal wake (`renewalFeed.ts`) read that scope through `startScopeOf` and `firstMoveSince`.
+  Accepted as the spec-correct fix of M2 (review 6326 F3).
+- **settled-mark**: a closed start row whose span found no move is settled (`settledAt`, `noteSettled`, L1's
+  `settlesRow`, and the fill that writes it), so the fill reader never asks it again. The plan's A1-1 list names the
+  start and turn-end kinds and no settled column. It sits beside the gap kind (review 6326 F8).
+- **resumption-gate-without-resolver-notes**: the plan binds the resumption gate to `this.stallResolveNow(...)
+  .arming.disabled`. That call also writes the boot trace, the warn latch and the settings view's fallback record, and
+  it moved the mail sweep's boot-trace case red on the PR's first run. The gate is `watch.ts#stallDisabledOf`, a
+  module-level function that asks the same L1 resolver with none of those notes (review 6326 F5).
 - **start-row-of-naming**: the L1 helper that decides a start row is `startRowOf(gate, facts)`, answering `{counted,
   word}`; the plan names no helper.
 - **ready-half-of-helper**: `moveScope.ts#readyHalfOf` is the one reader of a stored scope's ready half; `startScopesOf`
@@ -206,10 +246,29 @@ guard refuses a reference no plan defines yet; the wave-done mail maps each slug
   gap.
 - **A gap is lost** when its write throws, or when no coordinator is bound to the programme at the gap pass: the judge
   has already moved `lastJudgedAt`. A turn across that span is then judged.
-- **A turn that began before a gap and ended after it** reads `no-recent-pass`, though its start was observed: a sample
+- **A turn that began before a gap and ended after it** reads the gap's word, though its start was observed: a sample
   is lost, never invented.
 - **Zero-count start rows never settle**, so they stay in the fill index; the reader filters them, so the answer is right
-  and only the index grows. `gapOverlaps` reads every gap of the programme before the turn's end: gaps are rare.
+  and only the index grows. `gapWordOver` reads the programme's gaps before the turn's end: gaps are rare.
+- **A disabled span's word needs the generations pass to have seen the gate.** A gap that spans a stamp reads
+  `stall-watch-disabled` even if the server was also down for part of it; a disabled span whose every pass the server
+  missed reads `no-recent-pass`, as does one whose generations pass could not read the listing (`unread` stamps nothing).
+  A programme first judged after the stamp has no row to stamp, and its first judged pass is no gap.
+- **A start row of a programme that stops being bound before it is filled is never settled** (review 6326 F4). The fill
+  and settle visit only the pairs `activeBoundProgrammesOf` lists now; after the session's next start sets its
+  `untilAt`, `resumptionVerdictOf` reads it `no-move-before-next-start` though a move may stand. `ResumptionFacts` does
+  not carry `settledAt`, so the verdict cannot tell "checked and found empty" from "never asked". U6 must require
+  `settledAt`, or a fill pass after `untilAt`, before it reports a failure share.
+- **The compaction skip memo is set before the open rows are marked** (review 6326 F7): if the mark throws (logged), the
+  memo already holds the risen count, and a later pass never blinds those rows for that skipped line. The conservative
+  direction: the rows stay counted, never invented.
+- **The compaction blind hides a measured count** (review 6326 F10, for U6): it marks every open start row of the
+  session, a zero-count row and a row with a first move included, which then read `unmeasured` ahead of `zero-count`
+  or `resumed`. Spec §13 says "the session's open rows", so the code follows the spec; `takesLaterWord` refuses those
+  rows for the programme's later word, so the two rules disagree on whether a measured count is hidden.
+- **The newest compaction line is replayed every pass** (review 6326 F11, for U6): `compactionResumptionsOf` reads
+  `l.at >= recorded`, so each generations pass runs one `openResumption` transaction per bound programme for that line,
+  indefinitely, each ending on its key.
 - **A line skipped while the server was down is not seen**: the compaction cursor replays the newest recorded line only.
 - **The watcher's skipped-count memo keeps one entry per session** and never prunes one for a session that has ended.
 - **A mint row is lost when the store throws** after the mint is accepted: the mint stands, its row does not, and
