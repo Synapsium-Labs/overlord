@@ -257,6 +257,30 @@ Tests, one browser helper and documents; no change to shipped behaviour (the bri
 | Refuted, as text | the task note's table (a row for a frame replaced before its ready); the reader-mode design of 2026-11-20 (its "no opening hash" sentence, a dated clause; the file was unclaimed, claimed for this round) | |
 | The browser helper | `readerFrame` in the wave's browser file | it locates the frame again when the one it found is replaced (no content yet, or detached while waited on), until a frame's document shows, within the same 90 s |
 
+## 9. Reader library 1.3.0 (amended 2026-12-18; native Docs reader wave 130, run 6364)
+
+The library follow-up this plan asked for (§3 option C, D-9347) shipped in reader library 1.3.0, and the console takes it up. The
+task note is `docs/superpowers/programs/native-docs-reader/closeout-library-1-3-0.md`. What changed, against the sections above:
+
+- **The arrival is the library's (D-9950).** A frame opened at an `initialHash` that names a place lands on it and marks it itself,
+  once, with no focus move, no history entry and no bar hold, and it takes a comment anchor's heading (and a lone anchor's block)
+  itself. The console opens every frame at the fragment as handed and sends no `goto` at `ready`. `frameArrival`, `FrameArrival`
+  and `NO_ARRIVAL` are deleted from `fragmentMark.ts`; the bridge keeps only the opening's hash and its travel (a frame replaced
+  before its `ready` hands its hash to the next). §3's option A is replaced by option C as the library built it. Step 0 for 1.3.0
+  (the note's table) found the library's opening alone the same as the console's on every row a person sees, so no host jump
+  survives, and `goto`'s new `{ holdBar: false }` is used nowhere.
+- **Reduced motion (D-9347's limit lifted).** The frame now shows the mark under reduced motion, its tint held still; the browser
+  case that pinned "no mark" pins the mark. The plain view is unchanged.
+- **A lone anchor** now marks the block after it in the frame (§2's "waits for the library follow-up"), and a same-page link inside
+  the frame to an anchor lands on and marks its heading, not the anchor's empty span (the limit the browser file named).
+- **A held Back (D-9951).** The library's opening mark is drawn whatever the console holds for `ready`, so D-9533's "the held command
+  replaces the arrival's flash" no longer describes what a person sees: see D-9951.
+- **§6's rows.** Retired with the code they guarded: M4 to M9 (the pure arrival cases, deleted with `frameArrival`), M20, M22, M23,
+  M25, M34 and M35 (the console's flash at `ready`), and M33 (the grammar handed to the arrival). Changed and still meaningful: M21
+  (the first frame opens at the input's hash as handed), M24 (a frame replaced before its `ready` hands its hash on), M26 (the
+  opening is spent at `ready`), M27 (a same-page reopening opens at the id as handed) and M28 (no `onPlace`, no `goto`). The note
+  lists what pins each now and the two new mutants measured red. M1 to M3 and M10 to M14 and M30 to M32 (the plain view) stand.
+
 ## Deviations found
 
 - **D-9347** (reduced motion in the reader frame shows no mark; the coordinator's ruling 2 of 2026-12-04). The brief held that,
@@ -270,3 +294,26 @@ Tests, one browser helper and documents; no change to shipped behaviour (the bri
   sits above the window (F1: 7 px above on a desk, 46 px on a phone, page and drawer alike). Now `frameArrival` decides over the
   rendered html at each opening (the bridge asks it since fix round 1, with the library's grammar) and the frame is opened with
   the heading's id as its opening hash, so it lands once, on the heading, never on the anchor first; the address keeps the fragment as written, no history entry, no focus move. Ruled a fix of F1.
+- **D-9950** (2026-12-18; native Docs reader wave 130, run 6364; amends D-9348's mechanism, not its outcome). The console no longer
+  decides the arrival: it opens every reader frame at the fragment as handed, an anchor included, and sends no `goto` at a frame's
+  `ready`. Reader library 1.3.0 lands on and marks the opening place itself, a comment anchor's heading included, so D-9348's
+  outcome (one landing, on the heading) holds and is now the library's. Step 0 (the task note's table) measured the library's
+  opening alone against the console's at 1280 and 390 px, on the Docs page and in the drawer: the same on every row a person sees,
+  except the frame's bar at 650 px, which the console's jump showed at about 0.15 s and held past a scroll at 0.4 s, and the
+  library's opening leaves alone.
+  `frameArrival` and its cases are deleted; the browser file pins the arrival, and a 650 px case pins the bar left alone (red
+  against the old bridge).
+- **D-9951** (2026-12-18; native Docs reader wave 130, run 6364; departs from D-9533). A frame opened at a place with a Back held
+  for its `ready` now shows the library's mark on the opening place while the document opens, and then the held Back moves the
+  reader away. D-9533 ruled that the place being left is not flashed, which the console kept by sending the held Back instead of
+  its own flash. Since 1.3.0 the console sends no flash, and the mark is the library's opening, which the console cannot withhold:
+  the library gives no option for it, because the frame's seed takes a closed set of keys. The bridge still delivers the held
+  command alone at `ready`, and nothing after a held command the frame refuses.
+- **D-9952** (2026-12-18; native Docs reader wave 130, run 6364; the coordinator's call 6472; departs from the W8a plan's "Library
+  imports" constraint). The mockup modules file, `pwa/src/docs/mockup/modules.ts`, imports one value, `mermaidPageModule`, from the
+  library's frame entry, so that `MOCKUP_MERMAID_FRONT` is the library's page module for `MOCKUP_MERMAID_BUILD_KEY` (one
+  definition; the console's own module text is deleted). That file is in the console's main bundle, where the constraint kept the
+  frame entry under the reader folder. The Docs scans admit that one file by exact path for the frame entry only, and refuse a
+  second name from it there and a frame import anywhere else in the mockup folder. What stays true: the library's host entry and
+  its asset strings reach the main bundle only through `ReaderFrame.tsx`'s two dynamic imports. The cost is measured in the task
+  note; the library follow-up for a narrower entry is filed by the coordinator.

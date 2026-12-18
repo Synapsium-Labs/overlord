@@ -359,6 +359,18 @@ decided before it), that frame is sent the held command alone and the place it o
 the reader away from the arrival, so a flash there would mark the place being left. A frame with nothing held at its `ready` is
 flashed as the row says.
 
+**The arrival is the library's** (amended 2026-12-18; native Docs reader wave 130, reader library 1.3.0, D-9950, D-9951). The `goto`
+row's "once, at the `ready` of a frame opened at an arrival that marks" no longer holds, nor does the paragraph above. Since 1.3.0 a
+frame opened at an `initialHash` that names a place lands on it and marks it itself (the flash a jump draws, with no focus move, no
+`hash` op and no bar hold; under reduced motion the tint is held still), and it takes a comment anchor's heading, or a lone anchor's
+block, itself. So the console opens every frame at the fragment as handed, an anchor included (no longer rewritten to its heading),
+and sends no `goto` at `ready`: the `goto` op is sent only when Back pops a jump's entry or Forward reaches it again, and, before a
+frame's `ready`, the latest of those is held and sent at that frame's `ready`, as the row says. The opening travels as a hash with the
+frame it opened: a frame replaced before its `ready` hands its hash to the next. A frame opened at a place and given a held Back
+shows the library's mark on the opening place while the document opens, then the Back moves the reader away (D-9951: the library
+gives the host no way to withhold that mark). 1.3.0's `goto(id, from, {holdBar:false})` is not used: the console sends no `goto`
+that marks a place.
+
 **The external-link sheet.** A `navigate` that resolves outside ccrc never opens directly. The sheet sits in ccrc's chrome, outside the frame. It names the full scheme and host, and it highlights a host whose registrable name differs from `CCRC_ORIGIN`'s. Its Open button is a tap in the parent. That tap supplies the user activation for `window.open(url, '_blank', 'noopener,noreferrer')`. Today's `openExternal` takes that click event (`pwa/src/session/MessageBubble.tsx:47-51`).
 
 **Hidden characters in a copy.** Before `writeText`, the parent looks for C0 controls other than tab and newline, DEL, ESC, bidi controls (U+202A-202E, U+2066-2069) and zero-width characters (U+200B-200D, U+2060, U+FEFF). If any are present, it never writes silently. The copy sheet shows each one as a visible marker, with a warning, and copies only from there.
