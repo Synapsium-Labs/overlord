@@ -1,6 +1,6 @@
 # Wave 130: the console on the reader library 1.3.0 (native Docs reader)
 
-The task note of wave 130 (run 6364, ticket `close-e13-reader-library-1-3-0`): option C's console half of the fragment-mark plan,
+The task note of wave 130 (run 6364): option C's console half of the fragment-mark plan,
 `docs/superpowers/plans/2026-12-04-docs-fragment-arrival-mark.md` §3. Base: `main` at `5ac27f7135`. Every test ran through
 `ccrc test`, one file at a time, `--maxWorkers=2`; the browser files ran in the box's shared Chrome over the production build.
 
@@ -201,12 +201,33 @@ assets.
   - `pwa/browser/reader-attempts.ts` and `pwa/test/reader-attempts.test.ts` describe "pinax-lib 1.2.0"'s font wait. That is
     history, and its text was not re-checked at 1.3.0, whose bootstrap and enhance bundles moved.
 - The package declares the frame entry's appearance module as having side effects, and the bundler still leaves it out of a chunk
-  that imports only `mermaidPageModule`; the narrower entry the coordinator filed (`lib-fu-mermaid-page-subpath`) would remove the
+  that imports only `mermaidPageModule`; the narrower entry the coordinator filed for the library would remove the
   question.
 
 ## What ran
 
-COUNTS
+Before the push, on the branch's last commit, each file alone through `ccrc test`, `--maxWorkers=2`, in the foreground, with the box's
+load between about 7 and 23.
+
+- The console's unit files (jsdom), every file touched and every reader and mockup file: `reader-pin` 6, `docs-fragment-mark` 7,
+  `docs-fragment-mark-frame` 12, `docs-fragment-mark-leaf` 8, `reader-bridge` 105, `reader-frame` 99, `mockup-load` 127,
+  `mockup-export` 77, `mockup-libraries` 14, the other eleven mockup files and the thirty-three other reader files, all green, the
+  two built-output files (`reader-built` 9, `mockup-libraries-built` 5), and `docs-scans` 206. One red on a first run: `mockup-policy`
+  failed 2 of 156, both timing cases (P4's 2 s bound at 2 257 ms, and P1 reversed at the 5 s case timeout) at load 17; alone, 156
+  of 156.
+- The browser files: `docs-fragment-mark` 21, `docs-drawer-ways-in` 116, `reader-frame` 61, `reader-places` 10, `frame-cost` 19
+  passed with 1 expected fail and 42 skipped (the measured-only rows), `docs-mockup-libraries` 24, `docs-mockup` 23,
+  `docs-mockup-export` 20, `docs-mockup-worst-case` 3 passed with 2 skipped (the rows that run only while the cap is grown),
+  `mockup-loader` 6. `reader-layouts` failed 1 of 74 on its first run, a page load past its 90 s wait (`loadLeaf`); that case alone
+  passed, and the whole file again passed 60 with 14 skipped.
+- The console's compile check (`tsc --noEmit`): clean.
+- The whole-tree guards: in the console, `delegation-words` 18 and `refusal-literal-ratchet` 2; in the server, `deviation-refs` 35
+  (after one fetch of `origin/main`), `anchors` 9, `citations` 4, `topology-clean` 65, `ownership` 15, `oss-metadata` 30,
+  `module-format` 4, `hibernate-census` 13, `delegation-census` 41, `coord-policy-rings` 25, `growth-check` 63 with 3 skipped,
+  `ccd-line-citations` 2, `single-definition` and `rings` as directories. Those two directories failed on their first run, 6 of
+  2 035 and 2 of 138, every one a test or hook timeout at load 23; the seven files alone passed (`advance-switches` 53,
+  `docs-ring` 89, `relay-callers` 11, `vocabularies` 176, `watcher-store-port` 23, `fastify-l4` 5, `outward-edges` 8). The ledger
+  guard, run locally against `origin/main`, passes (its layout arm included).
 
 ## What a person sees
 
