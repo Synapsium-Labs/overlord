@@ -41,8 +41,9 @@ export const NO_SESSIONS_FOLD_KEY = '::no-sessions';
 
 /** Left panel, programme first (wave 250): the Programmes group of Refined's list, kept in the set above under this key.
  *  Presence means CLOSED, as a project's own name does: the group starts open on a first run, a cleared store and a corrupt
- *  one. A closed group still draws a stalled programme and any programme holding the open session (`programmePanel`'s
- *  `programmesKept`). The `::` prefix names no project, as `NO_SESSIONS_FOLD_KEY`'s does. */
+ *  one. A closed group still draws a stalled programme and any programme holding the open session: the panel's keep
+ *  (`programmePanel`'s `programmesKept`) and the Status view's (`statusKept`, which also keeps a box that draws the open
+ *  session, read from the box). The `::` prefix names no project, as `NO_SESSIONS_FOLD_KEY`'s does. */
 export const PROGRAMMES_FOLD_KEY = '::programmes';
 
 /** The quiet group "Not in a programme" of the same list, under this key. Presence means OPEN, the inversion

@@ -22,7 +22,7 @@ import {
 import {
   foldRows, NO_ROLLUP_PREFS, rollupCard, selectionHolder, splitNoSessions, type RollupPrefs,
 } from '../src/fleet/rollup';
-import { statusKept, statusView, type StatusProgramme, type StatusViewGroup } from '../src/fleet/statusGroups';
+import { boxDraws, statusKept, statusView, type StatusProgramme, type StatusViewGroup } from '../src/fleet/statusGroups';
 import { openCards } from '../src/screens/usePrograms';
 import { asking, HOUR, MIN, NOW, run, sess } from './rollupFixture';
 import { withRunBinding } from './runBindingFixture';
@@ -672,7 +672,7 @@ describe("the Status view's programmes (left-panel-programme-first, Task 4b)", (
     ];
     const keptOf = (o: BuildOpts = {}): string[] => {
       const { group, panel } = statusOf(sessions, runs, o);
-      return statusKept(group('programmes').programmes, panel.programmesKept).map(entryOf);
+      return statusKept(group('programmes').programmes, panel.programmesKept, o.selectedId ?? null).map(entryOf);
     };
     // The group draws four; closed, only the stalled box and the stalled orphan stay, in the group's own order.
     const all = statusOf(sessions, runs).group('programmes').programmes.map(entryOf);
@@ -682,7 +682,7 @@ describe("the Status view's programmes (left-panel-programme-first, Task 4b)", (
     expect(keptOf({ selectedId: 'k1' }).sort()).toEqual(['box:billing', 'box:search-index', 'orphan:port-api']);
     // Nothing kept by the panel: only the box the box model reads stalled is drawn (last fix round, F3). A pause reads
     // every programme paused, not stalled.
-    expect(statusKept(statusOf(sessions, runs).group('programmes').programmes, []).map(entryOf)).toEqual(['box:search-index']);
+    expect(statusKept(statusOf(sessions, runs).group('programmes').programmes, [], null).map(entryOf)).toEqual(['box:search-index']);
     expect(keptOf({ clock: clock({ paused: true }) })).toEqual([]);
   });
 
@@ -699,7 +699,41 @@ describe("the Status view's programmes (left-panel-programme-first, Task 4b)", (
     expect(slugsOf(panel.needs)).toEqual(['billing']);
     expect(panel.programmesKept).toEqual([]);
     expect(group('programmes').programmes.map(entryOf)).toEqual(['box:billing']);
-    expect(statusKept(group('programmes').programmes, panel.programmesKept).map(entryOf)).toEqual(['box:billing']);
+    expect(statusKept(group('programmes').programmes, panel.programmesKept, null).map(entryOf)).toEqual(['box:billing']);
+  });
+
+  it('statusKept: a closed Programmes group keeps a gone box that draws the open session, moving or paused (wave 270, K1)', () => {
+    // Review 6283 F1: the same two-model split as F3, but the box moves. The panel ranks billing in Needs you for k1's ask,
+    // so its kept set is empty; the box sits in Programmes, moving, and draws the open dead coordinator. The fold keeps it
+    // because the box draws the open session, read from the box itself.
+    const f = billing();
+    const dead = swap(swap(f.sessions, 'coord-a', DEAD), 'k1', askOf('coord-a'));
+    const { group, panel } = statusOf(dead, f.runs, { selectedId: 'coord-a' });
+    expect(group('programmes').boxes.find((b) => b.view.coordinatorId === 'coord-a')).toMatchObject({ gone: true, state: 'moving' });
+    expect(slugsOf(panel.needs)).toEqual(['billing']);
+    expect(panel.programmesKept).toEqual([]);
+    expect(statusKept(group('programmes').programmes, panel.programmesKept, 'coord-a').map(entryOf)).toEqual(['box:billing']);
+    // Paused: the same box reads paused, not stalled, and is kept all the same.
+    const p = statusOf(dead, f.runs, { selectedId: 'coord-a', clock: clock({ paused: true }) });
+    expect(p.group('programmes').boxes.find((b) => b.view.coordinatorId === 'coord-a')).toMatchObject({ gone: true, state: 'paused' });
+    expect(statusKept(p.group('programmes').programmes, p.panel.programmesKept, 'coord-a').map(entryOf)).toEqual(['box:billing']);
+    // No open session, or one no box in the group draws (k1 is a lone row in Needs you): what main kept, nothing here.
+    expect(statusKept(group('programmes').programmes, panel.programmesKept, null)).toEqual([]);
+    expect(statusKept(group('programmes').programmes, panel.programmesKept, 'k1')).toEqual([]);
+    // A live box whose open child is in its tray only because it is open: kept by the open-session arm alone (the panel's
+    // kept list passed empty), so an arm that compared the coordinator only is caught.
+    const live = statusOf(f.sessions, f.runs, { selectedId: 'k2' });
+    expect(statusKept(live.group('programmes').programmes, [], 'k2').map(entryOf)).toEqual(['box:billing']);
+  });
+
+  it('boxDraws: a box draws its coordinator, then its tray; the group acks what its boxes draw (wave 270, K1)', () => {
+    const f = billing();
+    const { group } = statusOf(f.sessions, f.runs, { selectedId: 'k2' });
+    const box = group('programmes').boxes.find((b) => b.view.coordinatorId === 'coord-a')!;
+    expect(boxDraws(box).map((s) => s.id)).toEqual(['coord-a', 'k2']);
+    // A pin, not proof: `seen` reads `boxDraws`, so this holds by construction (the status-programmes door cases are the proof).
+    const g = group('programmes');
+    expect(g.seen.map((s) => s.id)).toEqual([...g.boxes.flatMap(boxDraws), ...g.sessions].map((s) => s.id));
   });
 
   it('two boxes with no known move keep card order', () => {
