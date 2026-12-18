@@ -121,7 +121,24 @@ case "given the account an arms act runs on, the real measure reads the key thro
 
 ## 6. Measurements
 
-MEASUREMENTS
+All through `ccrc test`, on the branch's code commit and again on its head, after a fetch of `origin/main` at
+`77f5ea977c`:
+
+| What ran | Result |
+|---|---|
+| the eleven quiz suites (runner, driver, pilot rules and their neighbours) | 905 passed, 1 skipped |
+| the history suites that import the gate and pilot modules (cli, counters, lib, recall, replay) and the measure | 4473 passed |
+| rings and single-definition | 77 files, 2173 passed |
+| growth-caps, growth-check armed (`GROWTH_CHECK=1`), anchors, citations, oss-metadata, deviation-refs, ccd-contexts | 168 passed |
+| typecheck-tests, run `--local` (the test box has no browser package installed) | 12 passed |
+| `tsc --noEmit` for the server and for the test project | exit 0 |
+| topology-clean | 65 passed |
+| the ledger guard | edit check passed by the head's trailer; layout ok |
+
+The first run of a combined guard batch was killed by the test slice's memory cap (exit 137) and is counted unmeasured;
+the same suites, run in smaller groups, are the rows above. No suite named `history-gate*` exists; the history rows are
+the suites that read the gate's code. The pull request's required checks (`build-pwa`, `test (agent)`, `test (pwa)`,
+`test (server)`) passed on its first push.
 
 ## 7. Departures
 
