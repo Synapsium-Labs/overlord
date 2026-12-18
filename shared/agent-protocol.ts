@@ -474,7 +474,7 @@ export interface DiskReq { t: 'req'; id: number; op: 'disk' }
  *  Every argument failure is answered `ok: true` with `kind: 'refused'` and the node's `fleetIdentity`, never
  *  `bad-request`, which from this op means "the agent predates it". */
 export interface TestboxAdminReq { t: 'req'; id: number; op: 'testbox-admin'; sub: TestboxAdminSub; fields: TestboxAdminFields }
-export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq;
+export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq|TestboxKitOpReq;
 export interface ResOk  { t: 'res'; id: number; ok: true;  [k: string]: unknown } // op-specific payload fields below
 /** `detail` is ADDITIVE (design 2026-09-20 §10, D-3373): what an
  *  agent can say beyond the word — the `--detach` parent's first stderr line,
@@ -1646,3 +1646,12 @@ export function readTestboxKitReply(raw: unknown, req: TestboxKitReq): TestboxKi
   return { ok: true, reply: f };
 }
 import { readKitInstallSource, type KitActedFrame, type KitInstallSource, type KitStateFrame } from './kitInstall.js';
+
+/** The `testbox-kit` op's member of the `req` envelope: the envelope's own `t`, `id` and `op`, and the request body
+ *  (`TestboxKitReq`, read by `readTestboxKitReq`) beside them. */
+export type TestboxKitOpReq = { t: 'req'; id: number; op: typeof TESTBOX_KIT_OP } & TestboxKitReq;
+
+/** How long the agent waits for a `kit.acted` after a `kit.act` (a release or a drop moves one tar). */
+export const TESTBOX_KIT_ACT_DEADLINE_MS = 60_000;
+/** The server's request deadline for the op: the longer wait plus the settings read and the box's hello. */
+export const TESTBOX_KIT_REQUEST_MS = TESTBOX_KIT_DEADLINE_MS + 2 * 60_000;

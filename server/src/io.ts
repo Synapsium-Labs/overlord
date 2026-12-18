@@ -2,7 +2,7 @@ import { constants as fsConstants, createReadStream, watch, type FSWatcher } fro
 import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
+import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxKitReply, TestboxKitReq, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../shared/testbox-admin.js';
 import type { DiskMeasured } from '../../shared/disk.js';
 import { measureDisk } from '../../agent/src/disk.js';
@@ -307,6 +307,14 @@ export interface FleetIO {
    *  (call 1253); an untyped caller's is never sent, and answers `not-started`: no job went out. `recipe: 'own-lists'` with
    *  its `role` (Overlord own lists W2) asks one surfaced role's lists capture the same way, the role in the part's place. */
   testboxCapture(...ask: [build: string] | [build: string, recipe: 'delivery' | 'frames', part: number] | [build: string, recipe: 'own-lists', role: FleetRole]): Promise<CaptureAsked>;
+  /** The `testbox-kit` op (Kit W25, plan 2026-12-18-kit-w25-install, D-9954): fetch and check one package source on the test
+   *  box (`act: 'fetch'`, answered by its terminal `kit.state`, `refused` or `ended`), or release or drop a checked install's
+   *  tar (answered by `kit.acted`). The adapter does not read the frame's meaning: `shared/kitInstall.ts` words it.
+   *  Failure contract: never rejects. `no-op` is an agent too old to list the op (never sent it; a local fleet, which has no
+   *  agent link, answers it too); `timeout` is no answer within the wait; `transport` is a box the agent could not reach, a
+   *  link that failed, or a reply `readTestboxKitReply` refuses for this request; `box-unsupported` is a box that closed on
+   *  the frame (it predates the kit frames). None is ever `ok`. */
+  testboxKit(req: TestboxKitReq): Promise<TestboxKitReply>;
   /** The `testbox-admin` op (test box connect spec §2.1, plan TC12, D-8166): runs `ccrc testbox-admin <sub>` on ITS box with
    *  the builder's argv and the agent's own `--from agent`. Failure contract: never rejects. The builder's refusal is
    *  `refused` (nothing sent), an agent that does not list the op is `unsupported` (never sent it), a frame that never left
@@ -644,6 +652,8 @@ export const localIO: FleetIO = {
   testboxMeasured: () => localTestbox(os.homedir()),
   testboxToolsSync: () => localTestboxSync(os.homedir()),
   testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, os.homedir(), recipe, third),
+  // Local mode has no agent link, so no `testbox-kit` op to ask (Kit W25): the install lane reads `no-op` as "update the fleet box".
+  testboxKit: async () => ({ ok: false, reason: 'no-op' }),
   // The server's local arm spawns the verb itself (`testboxAdmin.ts#localTestboxAdminOps`); this seam is the agent arm's.
   testboxAdmin: async () => ({ kind: 'unsupported' }),
   // The bare localIO has no configured home: `localIOFor(home)` runs the local arm, so nothing here ever spawns against
