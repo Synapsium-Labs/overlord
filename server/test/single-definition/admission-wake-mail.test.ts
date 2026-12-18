@@ -126,7 +126,9 @@ describe('admission_wake_mail: the notice helper is called by the producers\' tr
 // `STALL_WRITE_MISSES` rather than respelling them. SCOPE: the run notice files only; a file outside it (the Overlord's authority
 // witness) is not read.
 const NOTICE_SCOPE = ['stall.ts', 'rundefs.ts', 'rundefsTx.ts', 'store.ts', 'landing.ts', 'landingWrites.ts', 'landingDoorsTx.ts',
-  'landingControlTx.ts', 'admissionWakeTx.ts', 'turnReportTx.ts', 'briefwatch.ts'].map((n) => path.join(ccrcRoot, 'server', 'src', 'coord', n));
+  'landingControlTx.ts', 'admissionWakeTx.ts', 'turnReportTx.ts', 'briefwatch.ts', 'dispatch.ts', 'close.ts', 'abandonDeadDispatch.ts',
+  'childReclaimStale.ts', 'endRequest.ts', 'reviewRelease.ts', 'runCloseRefusals.ts', 'routes.ts', 'ledgersRoutes.ts']
+  .map((n) => path.join(ccrcRoot, 'server', 'src', 'coord', n)).concat(path.join(ccrcRoot, 'server', 'src', 'watch.ts'));
 const quotesWord = (f: string, word: string): boolean => new RegExp(`['"\`]${word}['"\`]`).test(stallCode(f));
 const quotersOf = (files: readonly string[], word: string): string[] => files.filter((f) => quotesWord(f, word)).map((f) => path.basename(f));
 
@@ -141,7 +143,14 @@ describe('run notice provenance: the unbound reason words are spelled once', () 
   });
 
   it("'no-witness' is quoted only in stall.ts among the run notice files", () => {
-    expect(quotersOf(NOTICE_SCOPE.filter((f) => existsSync(f)), 'no-witness')).toEqual(['stall.ts']);
+    expect(NOTICE_SCOPE.filter((f) => !existsSync(f))).toEqual([]);
+    expect(quotersOf(NOTICE_SCOPE, 'no-witness')).toEqual(['stall.ts']);
+  });
+
+  it("the Overlord's authority witness quotes 'no-witness' too, and is legitimately different: outside the scope, never read", () => {
+    const other = path.join(ccrcRoot, 'server', 'src', 'coord', 'overlordAuthorityWitness.ts');
+    expect(quotesWord(other, 'no-witness')).toBe(true);
+    expect(NOTICE_SCOPE).not.toContain(other);
   });
 
   const initialiser = (text: string): string => /export const UNBOUND_REASONS\b[^;]*;/s.exec(text)?.[0] ?? '';

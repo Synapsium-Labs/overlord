@@ -22,7 +22,7 @@ describe('run notice anchor: vocabulary', () => {
     expect(new Set(RUN_NOTICE_WORDS).size).toBe(19);
   });
 
-  it('includes the producers\' own constants by identity', () => {
+  it('includes the producers\' own constants by value', () => {
     const all: readonly string[] = RUN_NOTICE_WORDS;
     expect(all).toContain(WAVE_BRIEF_SUBJECT);
     expect(all).toContain(DISPATCH_ABANDON_SUBJECT);
