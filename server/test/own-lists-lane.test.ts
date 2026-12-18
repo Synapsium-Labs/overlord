@@ -348,6 +348,14 @@ describe('ownListsServedOf (the one read of the Overlord\'s own lists, with the 
       const dirty = CLEAN.map((e, i) => (i === 0 ? { ...e, clean: false, detail: 'a file' } : e));
       expect(ownListsServedOf([served('2.1.320', { evidence: dirty })], D1, V1)).toEqual({});
     });
+    // Review 6176 F5: a row the lane's writer could not have produced, a check named twice, once unclean and once clean.
+    it('leaves out evidence that names a check twice, once not clean and once clean', () => {
+      const twice = [{ ...CLEAN[0]!, clean: false, detail: 'a file' }, ...CLEAN];
+      expect(ownListsServedOf([served('2.1.320', { evidence: twice })], D1, V1)).toEqual({});
+    });
+    it('leaves out evidence that names a clean check twice', () => {
+      expect(ownListsServedOf([served('2.1.320', { evidence: [CLEAN[0]!, ...CLEAN] })], D1, V1)).toEqual({});
+    });
   });
   it('one bad row never hides a good one', () => {
     expect(ownListsServedOf([served('2.1.321', { evidence: [] }), served('2.1.320')], D1, V1)).toEqual(OK);
