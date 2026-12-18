@@ -85,6 +85,13 @@
 // The attempt is counted against its key and saved BEFORE the driver is spawned (fix round 1, F1), so a kill at any later
 // point leaves a row the next tick reads as spent on that key. The runner no longer passes `arms --repilot`, which stays the
 // single-arm module's door for a hand run. A past week is never reopened.
+// Wave 401 (the note docs/superpowers/programs/overlord/quiz-repilot-kill-window.md): the week's FIRST attempt is counted
+// before its spawn too, with no key, and takes the key its directory's pin names when the week closes (filledPilotsOf), so
+// what is counted is what was pinned. Before each `arms` spawn on a directory that holds no pin yet (so ran no pilot), the
+// runner passes what it counted, `--pilot-release` and, for an attempt counted against a key, `--pilot-key-sha256`, and the
+// driver refuses `release-moved` and pins nothing on any other reading of its own. An entry counted against a key is first
+// counted again on the key measured now through the act's own account, when that key moved and no other attempt of the week
+// ran on it; when one did, it stays counted as it was and the driver's refusal closes the attempt (countPilotOf).
 //
 // The start mode (run 4809): the setup's mode is restricted, and a restricted step 0b lists no project skill, since Claude
 // Code's `--restricted` ignores project settings sources and the quiz stages the skill as a project skill. Run 4398's route
@@ -122,7 +129,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EXIT, HEADLESS_LIST_MAX_BYTES, parseHeadlessList } from '../ccd/history/lib.mjs';
 import { LIMITS_DEFAULTS, SETTINGS_MODES, TREE_ROOT, admitAccount, codeShas, decideLimits, measureClaudeVersion, readArmManifests, readLimitsRow, readReleaseStamp, readRoster } from './history-replay.mjs';
-import { forcedPluginsOf, pilotKeyOf, pilotKeyValid, pilotShasOf, sameKey, skillSourceOf } from './history-quiz-pilot.mjs';
+import { forcedPluginsOf, pilotKeyOf, pilotKeySha256Of, pilotKeyValid, pilotShasOf, sameKey, skillSourceOf } from './history-quiz-pilot.mjs';
 import { JUDGED_FILE, OUT_MARKER, RELEASE_PIN_FILE, RELEASE_PIN_KIND, REPORT_FILE, SECTION, SETUP_FILE, STEP0B_KIND, SUMMARY_FILE, SUMMARY_KIND, step0bRel, weekAccountOf } from './history-quiz-single.mjs';
 
 const PREFIX = 'ccrc quiz-unattended';
@@ -343,6 +350,60 @@ export function reopenOf({ week, pilots, key, ranNothing = false }) {
   if (!plainObject(key) || key.state !== 'value' || !pilotKeyValid(key.key)) return no('key-unmeasured');
   if (keys.some((k) => k.state === 'key' && sameKey(k.key, key.key))) return no('key-unchanged');
   return { reopen: true, attempt: run + 1, keyless: false };
+}
+
+/** Wave 401 (tasks 2 and 3): the count of the pilot `arms` is about to run in the week's directory, decided before the spawn, and
+ *  the flags that hold the driver to it (countedPilotMovedOf, in the single-arm module). The runner asks it only while that
+ *  directory holds no release pin: the driver pins before its first pilot spawn, so a directory with no pin ran no pilot, and its
+ *  count may be renewed; once a pin stands, the pin's own rules govern a resume and nothing here changes. `release` is the stamp
+ *  read now (null when unreadable); `key` the pilot key measured now through the act's account (`{state: 'value', key}`,
+ *  unmeasured, or null when not asked: only a pilot counted against a key asks). Answers `pilots`, the row's new list, only
+ *  when the count changed (the runner saves it before the spawn), `flags`, and `why`, one word:
+ *  - `counted`: the week's first pilot, counted now with no key; it takes the key its directory's pin names when the week
+ *    closes (filledPilotsOf), so what is counted is what was pinned, never a second reading;
+ *  - `bound`, `recounted`: this directory's own entry (by `out`), as it stands or renewed, its release refreshed to the one
+ *    read now; an entry counted against a key (a reopening that compared keys, reopenOf) takes the key measured now when it
+ *    moved and no other entry of the week names it; it is passed as `--pilot-key-sha256`;
+ *  - `key-taken`: the key moved to one another entry names, so the entry stays as counted and the driver refuses
+ *    `release-moved`: never two pilots on one key, and the counted pilot stays spent (fail closed);
+ *  - `pilots-unreadable`, `not-counted-here`, `key-unreadable`: nothing is counted here and nothing is passed (a damaged
+ *    list, which reopenOf refuses once the week closes; a placement of run 4937, counted at its closure by placementCountsOf; an
+ *    entry whose key is damaged, which reopenOf reads as unmeasured).
+ *  Pure.  @param {{ week: any, release: string | null, key: unknown, nowMs: number }} o
+ *  @returns {{ pilots?: object[], flags: Record<string, string>, why: string }} */
+export function countPilotOf({ week, release, key, nowMs }) {
+  const releaseFlag = (r) => (typeof r === 'string' && r !== '' ? { 'pilot-release': r } : {});
+  if (!Object.hasOwn(week, 'pilots')) return { pilots: [{ release, at_ms: nowMs, out: week.out }], flags: releaseFlag(release), why: 'counted' };
+  const list = week.pilots;
+  if (!Array.isArray(list) || !list.every((p) => plainObject(p))) return { flags: {}, why: 'pilots-unreadable' };
+  const i = list.findLastIndex((p) => p.out === week.out);
+  if (i < 0) return { flags: {}, why: 'not-counted-here' };
+  const e = list[i];
+  const renew = (next) => (next.release === e.release && next.key === e.key ? undefined : list.with(i, { ...next, at_ms: nowMs }));
+  if (!Object.hasOwn(e, 'key')) {
+    const pilots = renew({ ...e, release });
+    return { ...(pilots === undefined ? {} : { pilots }), flags: releaseFlag(release), why: pilots === undefined ? 'bound' : 'recounted' };
+  }
+  if (!pilotKeyValid(e.key)) return { flags: {}, why: 'key-unreadable' };
+  const now = plainObject(key) && key.state === 'value' && pilotKeyValid(key.key) ? key.key : null;
+  if (now !== null && !sameKey(now, e.key) && list.some((p, j) => j !== i && pilotKeyValid(p.key) && sameKey(p.key, now))) {
+    return { flags: { ...releaseFlag(e.release), 'pilot-key-sha256': pilotKeySha256Of(e.key) }, why: 'key-taken' };
+  }
+  const next = { ...e, release, key: now !== null && !sameKey(now, e.key) ? now : e.key };
+  const pilots = renew(next);
+  return { ...(pilots === undefined ? {} : { pilots }), flags: { ...releaseFlag(release), 'pilot-key-sha256': pilotKeySha256Of(next.key) },
+    why: pilots === undefined ? 'bound' : 'recounted' };
+}
+/** Wave 401 (task 2): the row's pilots once its directory's act closed the week: the entry this directory counted with no key
+ *  (countPilotOf's `counted`, or a reopening with no key compared) takes what the directory's pin names (`pin`, pinnedPilotOf's
+ *  answer: the release and key it ran on, `pin: 'absent'` when the driver refused before it pinned, a null key when the pin
+ *  cannot be read), so the next reopening compares the key the pilot ran on. Any other list comes back as it is. Pure.
+ *  @param {unknown} list  @param {string} out  @param {object} pin */
+export function filledPilotsOf(list, out, pin) {
+  if (!Array.isArray(list)) return list;
+  const i = list.findLastIndex((p) => plainObject(p) && p.out === out);
+  if (i < 0 || Object.hasOwn(list[i], 'key') || Object.hasOwn(list[i], 'pin')) return list;
+  return list.with(i, { ...list[i], ...pin });
 }
 
 /** Run 4809: an attempt's directory name under `weeks/`: the week's key for its first attempt, `<key>.a<n>` for a later one.
@@ -907,7 +968,9 @@ async function actWeek(ctx, act) {
       return { stop: { outcome: 'waiting', word: 'interrupted', detail: 'a stop signal arrived during the week\'s account walk', driver: false } };
     }
     const account = d.account;
-    const flags = act === 'arms' ? { ...baseFlags(ctx, p), account, ...start }
+    // wave 401: the pilot is counted and saved before the spawn, and the driver is held to what was counted
+    const counted = act === 'arms' ? await bindPilot(ctx, w, account) : {};
+    const flags = act === 'arms' ? { ...baseFlags(ctx, p), account, ...start, ...counted }
       : act === 'judge' ? { ...baseFlags(ctx, p), ...arms, account }
         : { ...baseFlags(ctx, p), ...arms, judged: p.judged, 'judged-sha256': w.judged_sha256 };
     r = await driverStep(ctx, act, flagsOf(flags));
@@ -923,14 +986,16 @@ async function actWeek(ctx, act) {
   }
   if (r.stop !== undefined) {
     if (r.stop.driver && r.stop.outcome === 'refused') {
-      // the week's first attempt is counted when it closes, on any word, from the driver's pin in its directory; a later attempt
-      // was counted before its spawn (F1)
+      // every attempt is counted before its spawn (F1; wave 401 for the first, bindPilot); a row from an older runner whose
+      // first attempt was spawned uncounted is counted when it closes, on any word, from the driver's pin in its directory
       if (!Object.hasOwn(w, 'pilots')) w.pilots = [{ ...pinnedPilotOf(w.out), at_ms: ctx.now() }];
       else if (Array.isArray(w.placements) && w.placements.length > 0 && Array.isArray(w.pilots)) {
         // run 4937 fix round 1, F3: a placement closing on a key other than the directory it replaced counts toward the cap
         const pin = pinnedPilotOf(w.out);
         if (placementCountsOf(w.placements.at(-1)?.key, pin.key)) w.pilots = [...w.pilots, { ...pin, at_ms: ctx.now(), out: w.out }];
       }
+      // wave 401: an entry counted with no key takes the release and key its directory's pin names
+      w.pilots = filledPilotsOf(w.pilots, w.out, pinnedPilotOf(w.out));
       w.state = 'failed';
       w.word = r.stop.word;
     }
@@ -1008,9 +1073,33 @@ async function pilotKeyNow(ctx, w) {
   if (ctx.keyNow === undefined) ctx.keyNow = await ctx.measureKey(ctx, w);
   return ctx.keyNow;
 }
-/** The real measure: the week's own account as its folder records it (a week with no record has nothing to pilot again). */
-function weekPilotKey(ctx, w) {
+/** Wave 401 (tasks 2 and 3): before each spawn of `arms` on the week's directory, while that directory holds no release pin,
+ *  the count countPilotOf decides, saved before the spawn when it changed, and the flags that hold the driver to it. The key is
+ *  measured only for an entry counted against one, through the account the act runs on. An adapter of reads and one save (L4's
+ *  helper); it decides nothing itself.  @returns {Promise<Record<string, string>>} */
+async function bindPilot(ctx, w, account) {
+  if (pinnedPilotOf(w.out).pin !== 'absent') return {};
+  const own = Array.isArray(w.pilots) ? w.pilots.findLast((e) => plainObject(e) && e.out === w.out) : undefined;
+  const key = own !== undefined && pilotKeyValid(own.key) ? await ctx.measureKey(ctx, w, account) : null;
+  const stamp = readReleaseStamp(ctx.home);
+  const d = countPilotOf({ week: w, release: stamp.state === 'value' ? stamp.tag : null, key, nowMs: ctx.now() });
+  if (d.pilots !== undefined) {
+    w.pilots = d.pilots;
+    ctx.save(null);   // the count stands before the driver runs, so a kill at any later point leaves a row read as spent
+  }
+  if (d.why === 'recounted' || d.why === 'key-taken') {
+    journalNote(ctx, `week ${ctx.weekKey}: the pilot in ${path.basename(w.out)} ${d.why === 'recounted' ? 'was counted again before its first pin'
+      : 'stays counted as it was: the key measured now is one another pilot of the week ran on, so the driver refuses it'}`);
+  }
+  return d.flags;
+}
+/** The real measure: the week's own account as its folder records it (a week with no record has nothing to pilot again), or,
+ *  wave 401, the account an `arms` act is about to run on (bindPilot), which a directory with no pin may not have recorded yet;
+ *  its `gh` stub then goes under the setup's own folder, which the setup's act already measured through, never under the act's
+ *  --out, which is the driver's to make. */
+function weekPilotKey(ctx, w, account) {
   const s = ctx.state.setup;
+  if (typeof account === 'string') return measuredPilotKeyOf({ home: ctx.home, out: s.out, account, lang: ctx.env.LANG });
   const rec = weekAccountOf(w.out, s.setup_sha256, s.account);
   if (rec.state !== 'recorded') return { state: 'unmeasured', why: `the week's account is ${rec.state}` };
   return measuredPilotKeyOf({ home: ctx.home, out: w.out, account: rec.account, lang: ctx.env.LANG });
