@@ -246,7 +246,14 @@ export class TestboxService {
   /** A kit release or drop (Kit W25): the desk's, answered with `kit.acted`. */
   async kitAct(f: KitActFrame, conn: Conn): Promise<void> {
     if (this.d.kits === undefined) { conn.refuse('kit.act is not a frame this service takes'); return; }
-    conn.send(await this.d.kits.act(f));
+    try {
+      conn.send(await this.d.kits.act(f));
+    } catch (e) {
+      // `kit.acted` has no word for "could not be carried out", and a refusal here would close the connection as a policy
+      // refusal, which the fleet agent reads as an old box (`box-unsupported`). So the act is logged and answered with nothing:
+      // the agent's own act deadline ends the wait as `timeout`, the word for an act whose outcome is not known.
+      (this.d.log ?? console.error)(`ccrc-testbox: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** A probe submission (D-8290): the desk's, or refused when this service has none. */

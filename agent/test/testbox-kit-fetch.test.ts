@@ -10,8 +10,8 @@ import { KIT_INSTALL_MAX_FILES, KIT_INSTALL_MAX_BYTES } from '../../shared/kitCh
 import { kitListingText, readKitCheck, type KitInstallSource, type KitStateFrame } from '../../shared/kitInstall.js';
 import { boundedExec, SERVICE_PATH, type Exec, type ExecResult } from '../src/testbox/exec.js';
 import {
-  KIT_FETCH_MAX_FILE_BYTES, KIT_GIT_SCRIPT, KIT_TEXT_JSON_MAX_BYTES, KIT_ULIMIT_BLOCK_BYTES, kitInstallDir, kitShell, readKitTree, runKitFetch,
-  type KitFetchDeps,
+  KIT_FETCH_MAX_FILE_BYTES, KIT_GIT_SCRIPT, KIT_TEXT_JSON_MAX_BYTES, KIT_ULIMIT_BLOCK_BYTES, kitGitConfig, kitGitEnv, kitInstallDir, kitShell,
+  readKitTree, runKitFetch, type KitFetchDeps,
 } from '../src/testbox/kitFetch.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -44,6 +44,7 @@ function repoWith(w: { base: string; home: string }, repo: string, files: Files)
   mkdirSync(dir, { recursive: true });
   git(dir, w.home, 'init', '-q', '-b', 'main', '.');
   git(dir, w.home, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  git(dir, w.home, 'config', 'uploadpack.allowFilter', 'true');
   return { dir, commit: commitFiles(w, dir, files, 'first') };
 }
 
@@ -76,7 +77,7 @@ function rig(w: ReturnType<typeof world>, over: Partial<KitFetchDeps> = {}, call
   const exec = boundedExec({ PATH: SERVICE_PATH, LANG: 'C', HOME: w.home, ...callerEnv }, 120_000);
   const recording: Exec = async (file, args) => { calls.push([...args]); return exec(file, args); };
   const deps: KitFetchDeps = {
-    git: kitShell(recording), remoteUrlOf: (repo) => `file://${path.join(w.base, repo)}`, root: w.root, tar: exec, now: () => 1_700_000_000_000,
+    shell: kitShell(recording), remoteUrlOf: (repo) => `file://${path.join(w.base, repo)}`, root: w.root, tar: exec, now: () => 1_700_000_000_000,
     maxFileBytes: KIT_FETCH_MAX_FILE_BYTES, allowFile: true, ...over,
   };
   return { deps, calls, world: w };
@@ -330,5 +331,126 @@ describe('nothing from the package runs on the box', () => {
 
   it('the git wrapper starts git with an empty environment and one named cap (the script is pinned)', () => {
     expect(KIT_GIT_SCRIPT).toBe('ulimit -f "$1" && shift && exec /usr/bin/env -i "$@"');
+  });
+
+  it('a config the caller passes in the environment (GIT_CONFIG_COUNT and its keys) never reaches git: env -i', async () => {
+    const w = world();
+    const marker = path.join(w.base, 'env-smudge-ran');
+    const callerEnv = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'filter.probe.smudge', GIT_CONFIG_VALUE_0: `touch ${marker} && cat` };
+    repoWith(w, 'owner-a/repo-a', { ...PLUGIN, '.gitattributes': 'probe.txt filter=probe\n', 'probe.txt': 'probe\n' });
+    ended(await runKitFetch(rig(w, {}, callerEnv).deps, ID(1), SRC()));
+    expect(existsSync(marker)).toBe(false);
+    // Control: that environment does make git run the filter, so the absent marker says something.
+    execFileSync('git', ['clone', '-q', path.join(w.base, 'owner-a/repo-a'), path.join(w.base, 'control')], { env: { ...GIT_ENV(w.home), ...callerEnv } });
+    expect(existsSync(marker)).toBe(true);
+  });
+});
+
+describe('the git guards are pinned by content, and held on every call', () => {
+  it('kitGitConfig names each -c option, and the file protocol only through the seam', () => {
+    const pairs = (a: string[]): string[] => a.filter((_, i) => i % 2 === 1);
+    expect(kitGitConfig(false).filter((_, i) => i % 2 === 0).every((x) => x === '-c')).toBe(true);
+    expect(pairs(kitGitConfig(false))).toEqual([
+      'core.hooksPath=/dev/null', 'protocol.allow=never', 'protocol.https.allow=always', 'credential.helper=', 'transfer.fsckObjects=true',
+      'submodule.recurse=false', 'advice.detachedHead=false', 'fetch.unpackLimit=1', 'http.followRedirects=false',
+    ]);
+    expect(pairs(kitGitConfig(true))).toEqual([...pairs(kitGitConfig(false)), 'protocol.file.allow=always']);
+  });
+
+  it('kitGitEnv names each variable: an empty HOME, no system or global config, no prompt, no LFS smudge, no lazy fetch', () => {
+    expect(kitGitEnv('/run-home')).toEqual([
+      'HOME=/run-home', `PATH=${SERVICE_PATH}`, 'LANG=C', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null', 'GIT_TERMINAL_PROMPT=0',
+      'GIT_LFS_SKIP_SMUDGE=1', 'GIT_NO_LAZY_FETCH=1',
+    ]);
+  });
+
+  it('every git call of a run carries the whole config and the whole environment, under the cap', async () => {
+    const w = world(); repoWith(w, 'owner-a/repo-a', PLUGIN);
+    const r = rig(w);
+    ended(await runKitFetch(r.deps, ID(1), SRC()));
+    expect(r.calls.length).toBeGreaterThan(5);
+    for (const a of r.calls) {
+      const home = a.find((x) => x.startsWith('HOME='))!;
+      expect(a.slice(0, 3)).toEqual(['-c', KIT_GIT_SCRIPT, 'sh']);
+      expect(a.slice(3)).toEqual(expect.arrayContaining([...kitGitEnv(home.slice(5)), ...kitGitConfig(true)]));
+    }
+  });
+
+  it('with the file protocol not allowed (no seam) the same fixture is fetch-failed, whether it names a branch or a commit, and nothing is left', async () => {
+    const w = world(); const { commit } = repoWith(w, 'owner-a/repo-a', PLUGIN);
+    for (const [n, ref] of [[1, 'main'], [2, commit]] as const) {
+      const s = await runKitFetch(rig(w, { allowFile: false }).deps, ID(n), SRC({ ref }));
+      expect(s.refusal).toBe('fetch-failed');
+      expect(s.detail).toMatch(/not allowed|protocol/i);
+      expect(existsSync(kitInstallDir(w.root, ID(n)))).toBe(false);
+    }
+    // And the seam is what changes it.
+    ended(await runKitFetch(rig(w).deps, ID(3), SRC()));
+  });
+});
+
+describe('a commit by its sha is taken only from this repository\'s own branches and tags', () => {
+  const NOT_OWN = "the commit is not in this repository's own history";
+
+  it('the tip of a branch, the tip of a tag, and an older ancestor are taken', async () => {
+    const w = world(); const { dir, commit: first } = repoWith(w, 'owner-a/repo-a', PLUGIN);
+    const second = commitFiles(w, dir, { 'two.txt': '2' }, 'second');
+    git(dir, w.home, 'tag', '-a', 'v1', '-m', 'one');
+    const tagged = commitFiles(w, dir, { 'three.txt': '3' }, 'third');
+    git(dir, w.home, 'checkout', '-q', '--detach', second);
+    git(dir, w.home, 'tag', 'light', second);
+    git(dir, w.home, 'checkout', '-q', 'main');
+    for (const [n, sha] of [[1, tagged], [2, second], [3, first]] as const) {
+      expect(ended(await runKitFetch(rig(w).deps, ID(n), SRC({ ref: sha }))).commit).toBe(sha);
+    }
+  });
+
+  it('a commit only a hidden ref holds (a pull-style ref, advertised to nobody we read) is not-found', async () => {
+    const w = world(); const { dir } = repoWith(w, 'owner-a/repo-a', PLUGIN);
+    git(dir, w.home, 'checkout', '-q', '-b', 'side');
+    const hidden = commitFiles(w, dir, { 'fork.txt': 'stranger' }, 'fork work');
+    git(dir, w.home, 'update-ref', 'refs/pull/1/head', hidden);
+    git(dir, w.home, 'checkout', '-q', 'main');
+    git(dir, w.home, 'branch', '-D', 'side');
+    const r = rig(w);
+    const s = await runKitFetch(r.deps, ID(1), SRC({ ref: hidden }));
+    expect(s).toMatchObject({ state: 'ended', refusal: 'not-found', detail: NOT_OWN, check: null });
+    expect(existsSync(kitInstallDir(w.root, ID(1)))).toBe(false);
+    // Asked by the pull ref itself: the ref is advertised by the remote, and still is not read.
+    for (const [n, ref] of [[2, 'refs/pull/1/head'], [3, 'refs/notes/x']] as const) {
+      const p = await runKitFetch(rig(w).deps, ID(n), SRC({ ref }));
+      expect(p).toMatchObject({ state: 'ended', refusal: 'not-found', detail: 'only branches and tags are read', check: null });
+      expect(existsSync(kitInstallDir(w.root, ID(n)))).toBe(false);
+    }
+    // A full branch ref or tag ref is still read.
+    ended(await runKitFetch(rig(w).deps, ID(4), SRC({ ref: 'refs/heads/main' })));
+    // The object is in the remote's store and fetchable by its sha: only the check keeps it out.
+    expect(git(dir, w.home, 'cat-file', '-t', hidden)).toBe('commit');
+  });
+
+  it('a commit on no ref at all (its only ref was deleted; the object stays in the remote\'s store) is not-found', async () => {
+    const w = world(); const { dir } = repoWith(w, 'owner-a/repo-a', PLUGIN);
+    git(dir, w.home, 'checkout', '-q', '-b', 'gone');
+    const orphan = commitFiles(w, dir, { 'gone.txt': 'x' }, 'gone work');
+    git(dir, w.home, 'checkout', '-q', 'main');
+    git(dir, w.home, 'branch', '-D', 'gone');
+    expect(git(dir, w.home, 'cat-file', '-t', orphan)).toBe('commit');
+    const s = await runKitFetch(rig(w).deps, ID(1), SRC({ ref: orphan }));
+    expect(s).toMatchObject({ refusal: 'not-found', detail: NOT_OWN });
+    expect(existsSync(kitInstallDir(w.root, ID(1)))).toBe(false);
+  });
+});
+
+describe('the tar does not follow the umask', () => {
+  it('the same commit gives the same tar under umask 077 and 022', async () => {
+    const w = world(); repoWith(w, 'owner-a/repo-a', PLUGIN);
+    const was = process.umask();
+    try {
+      process.umask(0o022);
+      const a = ended(await runKitFetch(rig(w).deps, ID(1), SRC()));
+      process.umask(0o077);
+      const b = ended(await runKitFetch(rig(w).deps, ID(2), SRC()));
+      expect(b.tarSha256).toBe(a.tarSha256);
+    } finally { process.umask(was); }
   });
 });

@@ -49,8 +49,21 @@ export function readCheckedAt(file: string): number | null {
   } catch { return null; }
 }
 
-const isRegularFile = (p: string): boolean => { try { return lstatSync(p).isFile(); } catch { return false; } };
-const isRealDir = (p: string): boolean => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
+/** What a path is, no link followed. ABSENT (ENOENT, or ENOTDIR on the way) is `null`; any other failure (a permission, an I/O
+ *  error) is NOT absence and is thrown, so no caller reads "could not be measured" as "gone". */
+function lstatOrAbsent(p: string): ReturnType<typeof lstatSync> | null {
+  try { return lstatSync(p); } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw e;
+  }
+}
+const isRegularFile = (p: string): boolean => lstatOrAbsent(p)?.isFile() === true;
+const isRealDir = (p: string): boolean => lstatOrAbsent(p)?.isDirectory() === true;
+
+/** An act the box could not carry out or measure (a stat, a hash or a write failed for a reason other than absence): there is no
+ *  honest outcome word for it, so `act` rejects with this and the service answers nothing (see `service.ts#kitAct`). */
+export class KitActFailed extends Error {}
 
 function sha256Of(file: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -80,21 +93,27 @@ export class KitDesk {
       .then((s) => { this.running = null; send(s); }, () => { this.running = null; });
   }
 
-  /** `kit.act`: a release or a drop, answered with `kit.acted`. */
+  /** `kit.act`: a release or a drop, answered with `kit.acted`. `absent` is only ever absence (ENOENT), or the install this desk is
+   *  fetching right now (the same install the reaper leaves alone: nothing is released or dropped under a running fetch). Any
+   *  other failure rejects with `KitActFailed`. */
   async act(f: KitAct): Promise<KitActed> {
     const acted = (outcome: KitActed['outcome']): KitActed => ({ t: 'kit.acted', installId: f.installId, act: f.act, outcome });
-    if (!KIT_INSTALL_ID_RE.test(f.installId)) return acted('absent');
-    const dir = kitInstallDir(this.d.root, f.installId);
-    if (!isRealDir(dir)) return acted('absent');
-    if (f.act === 'drop') { rmSync(dir, { recursive: true, force: true }); return acted('done'); }
-    const tar = path.join(dir, 'package.tar');
-    if (!isRegularFile(tar)) return acted('absent');
-    const hash = await sha256Of(tar);
-    if (f.tarSha256 === null || hash !== f.tarSha256) return acted('mismatch');
-    const released = path.join(dir, 'released');
-    writeFileSync(released, `${hash}\n`, { mode: 0o640 });
-    chmodSync(released, 0o640);
-    return acted('done');
+    if (!KIT_INSTALL_ID_RE.test(f.installId) || f.installId === this.running) return acted('absent');
+    try {
+      const dir = kitInstallDir(this.d.root, f.installId);
+      if (!isRealDir(dir)) return acted('absent');
+      if (f.act === 'drop') { rmSync(dir, { recursive: true, force: true }); return acted('done'); }
+      const tar = path.join(dir, 'package.tar');
+      if (!isRegularFile(tar)) return acted('absent');
+      const hash = await sha256Of(tar);
+      if (f.tarSha256 === null || hash !== f.tarSha256) return acted('mismatch');
+      const released = path.join(dir, 'released');
+      writeFileSync(released, `${hash}\n`, { mode: 0o640 });
+      chmodSync(released, 0o640);
+      return acted('done');
+    } catch (e) {
+      throw new KitActFailed(`kit ${f.act} of ${f.installId} failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** Remove the installs whose time has come (see the header). Each removal is in its own try: one failure stops no other. */

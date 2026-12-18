@@ -1,6 +1,6 @@
 // Kit W25, Task 4 (plan docs/superpowers/plans/2026-12-18-kit-w25-install.md; decisions 8 and 11): the test box's kit desk: the role and
 // the one-at-a-time refusals, the release and drop acts, the reaper's released and unreleased split, and the service's two routes.
-import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -9,8 +9,12 @@ import { readTestboxFrame } from '../../shared/testbox.js';
 import type { MirrorOps } from '../src/testbox/mirror.js';
 import { FRAME_HANDLERS, TestboxService, type Conn, type ServiceSettings } from '../src/testbox/service.js';
 import type { SystemManager } from '../src/testbox/systemd.js';
-import { KIT_BOX_KEEP_MS, KIT_REAP_EVERY_MS, KitDesk } from '../src/testbox/kitDesk.js';
+import { KIT_BOX_KEEP_MS, KIT_REAP_EVERY_MS, KitActFailed, KitDesk } from '../src/testbox/kitDesk.js';
 import { kitInstallDir } from '../src/testbox/kitFetch.js';
+import type { TestboxConfig } from '../src/testbox/config.js';
+import { kitDeskFor, serviceFor } from '../src/testbox/main.js';
+import { PRISTINE_KNOBS } from '../src/testbox/pristine.js';
+import { TOOLS_KNOBS } from '../src/testbox/tools.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const ID = (n: number): string => n.toString(16).padStart(32, '0');
@@ -116,6 +120,34 @@ describe('the acts', () => {
     expect((await d.act({ t: 'kit.act', installId: ID(1), act: 'drop', tarSha256: null })).outcome).toBe('absent');
   });
 
+  it('a failure that is not absence is not "absent": an unreadable install rejects, for a release and for a drop', async () => {
+    const { d, root } = desk(); const dir = install(root, 1, { tar: TAR });
+    chmodSync(dir, 0o000);
+    try {
+      await expect(d.act({ t: 'kit.act', installId: ID(1), act: 'release', tarSha256: sha(TAR) })).rejects.toBeInstanceOf(KitActFailed);
+      await expect(d.act({ t: 'kit.act', installId: ID(1), act: 'drop', tarSha256: null })).rejects.toBeInstanceOf(KitActFailed);
+    } finally { chmodSync(dir, 0o755); }
+    expect(existsSync(path.join(dir, 'package.tar'))).toBe(true);
+    expect(existsSync(path.join(dir, 'released'))).toBe(false);
+  });
+
+  it('the install being fetched now is neither released nor dropped: absent, and the run is undisturbed', async () => {
+    let release!: () => void;
+    const { d, root } = desk('test-box', (id) => new Promise((r) => { release = () => r(endedFrame(parseInt(id, 16))); }));
+    d.submit(SUBMIT(7), () => {});
+    const dir = install(root, 7, { tar: TAR, at: null });
+    expect(await d.act({ t: 'kit.act', installId: ID(7), act: 'drop', tarSha256: null })).toEqual({ t: 'kit.acted', installId: ID(7), act: 'drop', outcome: 'absent' });
+    expect((await d.act({ t: 'kit.act', installId: ID(7), act: 'release', tarSha256: sha(TAR) })).outcome).toBe('absent');
+    expect(existsSync(path.join(dir, 'package.tar'))).toBe(true);
+    expect(existsSync(path.join(dir, 'released'))).toBe(false);
+    expect(d.idle()).toBe(false);
+    release();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(d.idle()).toBe(true);
+    // Once it has ended, the same drop is a drop.
+    expect((await d.act({ t: 'kit.act', installId: ID(7), act: 'drop', tarSha256: null })).outcome).toBe('done');
+  });
+
   it('a link at an install id is no install: drop leaves its target', async () => {
     const { d, root } = desk(); const elsewhere = mkTmp('kit-elsewhere-');
     writeFileSync(path.join(elsewhere, 'keep'), 'k');
@@ -191,9 +223,9 @@ describe('the service routes the two frames', () => {
     root, workers: 2, runTmpdir: '/tmp', toolsDir: path.join(root, 'tools'), envForward: [], runUserPrefix: 'ccrc-tb-',
     reportMaxBytes: 1024, serviceUser: 'svc', runs: 2, sessionRuns: 1, logTail: 5, retentionMs: 3_600_000, registryKeepMs: 86_400_000,
   });
-  const service = (kits?: KitDesk): TestboxService => new TestboxService({
+  const service = (kits?: KitDesk, log?: (line: string) => void): TestboxService => new TestboxService({
     settings: SETTINGS('/nonexistent-root'), rows: [], sys: {} as SystemManager, probe: async () => ({ ok: true }), mirror: {} as MirrorOps,
-    now: () => T0, chrome: '/x/chrome', release: 'v1.2.3', serviceVersion: '1.2.3', ...(kits === undefined ? {} : { kits }),
+    now: () => T0, chrome: '/x/chrome', release: 'v1.2.3', serviceVersion: '1.2.3', ...(kits === undefined ? {} : { kits }), ...(log === undefined ? {} : { log }),
   });
   const conn = (): { c: Conn; sent: unknown[]; refused: string[] } => {
     const sent: unknown[] = []; const refused: string[] = [];
@@ -218,6 +250,17 @@ describe('the service routes the two frames', () => {
     expect(readTestboxFrame(JSON.stringify(sent[0])).ok).toBe(true);
   });
 
+  it('a kit act that fails is logged and answered with nothing: no frame and no refusal (a refusal reads as an old box)', async () => {
+    const { d, root } = desk(); const dir = install(root, 1, { tar: 'tar bytes' });
+    const lines: string[] = [];
+    const { c, sent, refused } = conn();
+    chmodSync(dir, 0o000);
+    try { await FRAME_HANDLERS['kit.act']!(service(d, (l) => lines.push(l)), { t: 'kit.act', installId: ID(1), act: 'drop', tarSha256: null }, c); } finally { chmodSync(dir, 0o755); }
+    expect([sent, refused]).toEqual([[], []]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/kit drop of 0+1 failed/);
+  });
+
   it('a service with no kit desk refuses both frames, as the capture arm does', async () => {
     const { c, sent, refused } = conn();
     await FRAME_HANDLERS['kit.submit']!(service(), SUBMIT(1), c);
@@ -239,5 +282,53 @@ describe('the service routes the two frames', () => {
     const dir = install(root, 2);
     svc.reapKits(T0 + KIT_INSTALL_TTL_MS + MIN);
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe('the entry point composes the kit desk (main.ts)', () => {
+  /** A fixture box config: nothing on disk the service reads at construction but an empty tools and repos directory. `testBox`
+   *  adds the one line `probeRole` reads as "this node's install config named a box key". */
+  function cfgOf(testBox: boolean): { cfg: TestboxConfig; root: string } {
+    const dir = mkTmp('kit-main-');
+    for (const d of ['tools', 'repos', 'run']) mkdirSync(path.join(dir, d), { recursive: true });
+    const lines = new Map<string, unknown>([
+      [TOOLS_KNOBS[0], { value: '2m 10m' }], [TOOLS_KNOBS[1], { value: '127.0.0.1:4873' }], [TOOLS_KNOBS[2], { value: '' }], [PRISTINE_KNOBS[1], { value: '7d' }],
+      ...(testBox ? [['A_BOX_LINE', { key: 'A_BOX_LINE', def: '', value: dir, from: 'file' }] as [string, unknown]] : []),
+    ]);
+    const root = path.join(dir, 'box');
+    const cfg: TestboxConfig = {
+      runs: 1, sessionRuns: 1, workers: 1, runTmpdir: '/tmp', root, repos: path.join(dir, 'repos'), fetchEveryMs: 60_000, retentionMs: 3_600_000,
+      registryKeepMs: 86_400_000, reportMaxBytes: 1024, toolsDir: path.join(dir, 'tools'), envForward: [], runUserPrefix: 'ccrc-tb-', logTail: 5,
+      serviceUser: 'ccrc-tb-svc', listen: { host: '127.0.0.1', port: 0 }, tokenFile: path.join(dir, 'no-token'), unitMaxMs: 60_000,
+      lines: lines as unknown as TestboxConfig['lines'],
+    };
+    return { cfg, root };
+  }
+  const conn = (): { c: Conn; sent: unknown[]; refused: string[] } => {
+    const sent: unknown[] = []; const refused: string[] = [];
+    return { sent, refused, c: { send: (f) => { sent.push(f); }, refuse: (r) => { refused.push(r); } } };
+  };
+
+  it('serviceFor wires the kit desk: a kit.act is answered, never refused as a frame the service does not take', async () => {
+    const { cfg } = cfgOf(true);
+    const dir = mkTmp('kit-main-run-');
+    const svc = serviceFor(cfg, path.join(dir, 'release'), () => undefined, { sys: {} as SystemManager, box: { runtimeDir: path.join(dir, 'svc'), drainRequest: path.join(dir, 'request'), now: () => T0 } });
+    const { c, sent, refused } = conn();
+    await FRAME_HANDLERS['kit.act']!(svc, { t: 'kit.act', installId: ID(1), act: 'drop', tarSha256: null }, c);
+    expect(refused).toEqual([]);
+    expect(sent).toEqual([{ t: 'kit.acted', installId: ID(1), act: 'drop', outcome: 'absent' }]);
+  });
+
+  it('kitDeskFor reads the role from the box\'s own lines: a node with no box key refuses not-test-box, a test box runs', async () => {
+    const run = async (id: string): Promise<KitStateFrame> => endedFrame(parseInt(id, 16));
+    const plain = kitDeskFor(cfgOf(false).cfg, () => T0, run);
+    const got: KitStateFrame[] = [];
+    plain.submit(SUBMIT(1), (s) => got.push(s));
+    expect(got.map((s) => [s.state, s.refusal])).toEqual([['refused', 'not-test-box']]);
+    const box = kitDeskFor(cfgOf(true).cfg, () => T0, run);
+    const ran: KitStateFrame[] = [];
+    box.submit(SUBMIT(2), (s) => ran.push(s));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(ran.map((s) => s.state)).toEqual(['running', 'ended']);
   });
 });

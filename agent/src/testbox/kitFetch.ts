@@ -1,4 +1,5 @@
-// Context C12 Kit, L4 (Kit W25, Task 4; plan docs/superpowers/plans/2026-12-18-kit-w25-install.md, decisions 4, 5, 8 and 13). The test
+// Context C12 Kit, L3 (Kit W25, Task 4; plan docs/superpowers/plans/2026-12-18-kit-w25-install.md, decisions 4, 5, 8 and 13). An ADAPTER
+// (git, tar and the work tree are its I/O; its one timer, the run's deadline, is a local of the call, so it is not a scheduler). The test
 // box's kit runner: it fetches one GitHub repository at a pinned commit, reads the checked-out tree into a `KitTree`, asks the shared
 // decider (`shared/kitCheck.ts#checkKitTree`) which packages it holds, packs the checked packages into ONE tar and answers the check.
 // It decides nothing itself: every verdict is the decider's, and every refusal word is the shared vocabulary's.
@@ -61,7 +62,7 @@ export const KIT_GIT_SCRIPT = 'ulimit -f "$1" && shift && exec /usr/bin/env -i "
 
 export interface KitFetchDeps {
   /** The service's exec of `/bin/sh` (`kitShell`). Its own environment never reaches git (`KIT_GIT_SCRIPT`). */
-  readonly git: Git;
+  readonly shell: Git;
   readonly remoteUrlOf: (repo: string) => string;
   /** `CCRC_TESTBOX_ROOT`. */
   readonly root: string;
@@ -97,7 +98,7 @@ export function stoppedByCap(r: ExecResult): boolean {
 export function kitGitEnv(home: string): string[] {
   return [
     `HOME=${home}`, `PATH=${SERVICE_PATH}`, 'LANG=C', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null', 'GIT_TERMINAL_PROMPT=0',
-    'GIT_LFS_SKIP_SMUDGE=1',
+    'GIT_LFS_SKIP_SMUDGE=1', 'GIT_NO_LAZY_FETCH=1',
   ];
 }
 
@@ -106,6 +107,8 @@ export function kitGitConfig(allowFile: boolean): string[] {
   const c = [
     'core.hooksPath=/dev/null', 'protocol.allow=never', 'protocol.https.allow=always', 'credential.helper=', 'transfer.fsckObjects=true',
     'submodule.recurse=false', 'advice.detachedHead=false',
+    // A fetched pack is indexed, never exploded into loose objects (one pack file under the per-file cap), and no redirect is followed.
+    'fetch.unpackLimit=1', 'http.followRedirects=false',
   ];
   if (allowFile) c.push('protocol.file.allow=always');
   return c.flatMap((x) => ['-c', x]);
@@ -176,17 +179,6 @@ function readHead(file: string, n: number): string {
     const got = readSync(fd, buf, 0, n, 0);
     return buf.subarray(0, got).toString('utf8');
   } finally { closeSync(fd); }
-}
-
-/** The directory each checked package lives in, by package order: a repository's own path, a marketplace entry's `source`. */
-function rootsOf(source: KitInstallSource, tree: KitTree, plugins: readonly string[]): string[] {
-  if (source.kind === 'repo') return plugins.map(() => source.path ?? '');
-  const market = JSON.parse(tree.texts.get('.claude-plugin/marketplace.json') ?? '{}') as { plugins?: { name?: unknown; source?: unknown }[] };
-  return plugins.map((p) => {
-    const e = (market.plugins ?? []).find((x) => x.name === p);
-    const src = typeof e?.source === 'string' ? e.source : '.';
-    return src.split('/').filter((x) => x !== '' && x !== '.').join('/');
-  });
 }
 
 /** One package's directory under `pkg/`: its scope's files and links, in the tree's own places; a wrapped skill goes under
@@ -266,7 +258,7 @@ async function body(deps: KitFetchDeps, dir: string, installId: string, source: 
   /** One git call under the wrapper; `at` is the repository it runs in, or none. */
   const git = async (args: readonly string[], at: string | null = null): Promise<ExecResult> => {
     if (isExpired()) throw new Refuse('fetch-failed', 'the fetch passed its time bound');
-    const r = await deps.git(['-c', KIT_GIT_SCRIPT, 'sh', blocks, ...kitGitEnv(home), 'git', ...config, ...(at === null ? [] : ['-C', at]), ...args]);
+    const r = await deps.shell(['-c', KIT_GIT_SCRIPT, 'sh', blocks, ...kitGitEnv(home), 'git', ...config, ...(at === null ? [] : ['-C', at]), ...args]);
     if (r.killed) throw new Refuse('fetch-failed', 'a git call passed its time bound');
     return r;
   };
@@ -274,6 +266,29 @@ async function body(deps: KitFetchDeps, dir: string, installId: string, source: 
     stoppedByCap(r) ? new Refuse('over-size', `${what} wrote a file past the per-file cap`) : new Refuse('fetch-failed', `${what} failed: ${sayable(r.stderr).slice(-300)}`);
 
   const url = deps.remoteUrlOf(source.repo);
+  /** Whether `sha` is the tip of an advertised branch or tag, or an ancestor of one. Only heads and tags are read (never a pull or
+   *  other hidden ref). A tip needs no history; otherwise the advertised heads and tags are fetched treeless (commits only) into a
+   *  scratch repository, and a ref whose history holds the sha must exist there. The scratch repository's remote is then pointed
+   *  nowhere, so no lazy fetch of the missing sha can reach the remote (`GIT_NO_LAZY_FETCH` already says so on a git that has it). */
+  const inOwnHistory = async (sha: string): Promise<boolean> => {
+    const ls = await git(['ls-remote', '--heads', '--tags', url]);
+    if (ls.status !== 0) throw failed(ls, 'git ls-remote');
+    for (const l of ls.stdout.split('\n')) if (new RegExp(`^${sha}\\t`).test(l)) return true;
+    const verify = path.join(dir, 'verify');
+    mkdirSync(verify, { mode: 0o750 });
+    const vinit = await git(['init', '--template=', '--quiet', verify]);
+    if (vinit.status !== 0) throw failed(vinit, 'git init');
+    const vremote = await git(['remote', 'add', 'origin', url], verify);
+    if (vremote.status !== 0) throw failed(vremote, 'git remote add');
+    const fetched = await git(['fetch', '--quiet', '--no-recurse-submodules', '--no-tags', '--filter=tree:0', 'origin',
+      '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], verify);
+    if (fetched.status !== 0) throw failed(fetched, 'git fetch of the heads and tags');
+    const nowhere = await git(['config', 'remote.origin.url', 'file:///kit-verify-no-lazy-fetch'], verify);
+    if (nowhere.status !== 0) throw failed(nowhere, 'git config');
+    const holds = await git(['for-each-ref', '--count=1', '--format=%(refname)', '--contains', sha, 'refs/remotes/origin', 'refs/tags'], verify);
+    rmSync(verify, { recursive: true, force: true });
+    return holds.status === 0 && holds.stdout.trim() !== '';
+  };
   const init = await git(['init', '--template=', '--quiet', work]);
   if (init.status !== 0) throw failed(init, 'git init');
   const remote = await git(['remote', 'add', 'origin', url], work);
@@ -282,8 +297,12 @@ async function body(deps: KitFetchDeps, dir: string, installId: string, source: 
   // The ref: a 40-hex one as given; anything else through `ls-remote`, a branch before a tag, an annotated tag peeled.
   let commit: string;
   const ref = source.ref;
-  if (ref !== null && HEX40.test(ref)) commit = ref;
-  else {
+  if (ref !== null && HEX40.test(ref)) {
+    commit = ref;
+  } else {
+    if (ref !== null && ref.startsWith('refs/') && !ref.startsWith('refs/heads/') && !ref.startsWith('refs/tags/')) {
+      throw new Refuse('not-found', 'only branches and tags are read');
+    }
     const want = ref === null ? ['HEAD'] : ref.startsWith('refs/') ? [ref, `${ref}^{}`] : [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`];
     const ls = await git(['ls-remote', url, ...want]);
     if (ls.status !== 0) throw failed(ls, 'git ls-remote');
@@ -298,6 +317,10 @@ async function body(deps: KitFetchDeps, dir: string, installId: string, source: 
     if (pick === undefined) throw new Refuse('not-found', ref === null ? 'the repository has no default branch to read' : `no branch or tag named ${ref}`);
     commit = pick;
   }
+  // GitHub serves any commit of a repository's fork network by its sha, and advertises `refs/pull/*` that point at forks' commits:
+  // a stranger's commit could be pinned under this repository's name. Every resolved commit is taken only when it is, or lies
+  // under, a branch or a tag (`refs/heads/*`, `refs/tags/*`, peeled tags too, no other namespace) this repository advertises.
+  if (!(await inOwnHistory(commit))) throw new Refuse('not-found', "the commit is not in this repository's own history");
 
   const fetch = await git(['fetch', '--quiet', '--depth', '1', '--no-recurse-submodules', '--no-tags', 'origin', commit], work);
   if (fetch.status !== 0) {
@@ -333,14 +356,18 @@ async function body(deps: KitFetchDeps, dir: string, installId: string, source: 
   if (!verdict.ok) throw new Refuse(verdict.refusal, verdict.detail);
 
   // The packages' directories, `pkg/<name>/…`, and the listing of exactly those directories.
-  const roots = rootsOf(source, tree, verdict.packages.map((p) => p.plugin));
   mkdirSync(pkg, { mode: 0o755 });
+  // The tar's `./` is this directory: its mode is the build's, never the process umask's.
+  chmodSync(pkg, 0o755);
   const perPackage: { name: string; lines: string[] }[] = [];
-  verdict.packages.forEach((p, i) => {
+  for (const p of verdict.packages) {
     const dest = path.join(pkg, p.name);
-    buildPackageDir(work, dest, roots[i]!, tree.entries, p.wrapped ? { skill: p.plugin, version: p.version } : null);
+    // The check decided where each package lives; the build never re-derives it.
+    const root = Object.hasOwn(verdict.roots, p.name) ? verdict.roots[p.name]! : null;
+    if (root === null) throw new Refuse('fetch-failed', `the check names no directory for ${p.name}`);
+    buildPackageDir(work, dest, root, tree.entries, p.wrapped ? { skill: p.plugin, version: p.version } : null);
     perPackage.push({ name: p.name, lines: listingLinesOf(dest) });
-  });
+  }
   const listing = kitListingText(perPackage);
 
   const tarFile = path.join(dir, 'package.tar');

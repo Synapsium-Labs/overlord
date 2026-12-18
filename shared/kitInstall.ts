@@ -36,7 +36,10 @@ const hasExactly = (o: Record<string, unknown>, keys: readonly string[]): boolea
   const own = Object.keys(o);
   return own.length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k));
 };
-const refOrNull = (v: unknown): boolean => v === null || (typeof v === 'string' && KIT_REF_RE.test(v));
+/** A ref is null, or inside the grammar, and when it is spelled in full (`refs/…`) it names a branch or a tag: never a pull ref
+ *  or another namespace, which can point at a fork's commit (the box reads only `refs/heads/*` and `refs/tags/*`). */
+const refOrNull = (v: unknown): boolean =>
+  v === null || (typeof v === 'string' && KIT_REF_RE.test(v) && (!v.startsWith('refs/') || v.startsWith('refs/heads/') || v.startsWith('refs/tags/')));
 
 /** THE ONE READER of an install source on every side (the door's body, the frame, the stored row, the view): a value read, or
  *  `null` for any shape it does not accept, an extra field and a field outside its grammar included. */

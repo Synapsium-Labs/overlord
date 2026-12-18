@@ -20,6 +20,7 @@ describe('readKitInstallSource', () => {
   it('reads the three kinds', () => {
     expect(readKitInstallSource(repo)).toEqual(repo);
     expect(readKitInstallSource({ ...repo, path: 'pkgs/pkg-a', ref: 'v1.0.0' })).toEqual({ ...repo, path: 'pkgs/pkg-a', ref: 'v1.0.0' });
+    for (const ref of ['refs/heads/main', 'refs/tags/v1', 'pull/1/head']) expect(readKitInstallSource({ ...repo, ref })).toEqual({ ...repo, ref });
     const mp = { kind: 'marketplace-plugin', repo: 'owner-a/market-a', plugin: 'skill-a', ref: 'main' };
     expect(readKitInstallSource(mp)).toEqual(mp);
     const m = { kind: 'marketplace', repo: 'owner-a/market-a', ref: null };
@@ -45,6 +46,11 @@ describe('readKitInstallSource', () => {
     ['a ref holding //', { ...repo, ref: 'a//b' }],
     ['a ref of 129 characters', { ...repo, ref: 'a'.repeat(129) }],
     ['an empty ref', { ...repo, ref: '' }],
+    ['a pull ref', { ...repo, ref: 'refs/pull/1/head' }],
+    ['a merge ref', { ...repo, ref: 'refs/pull/1/merge' }],
+    ['a full ref outside branches and tags', { ...repo, ref: 'refs/notes/x' }],
+    ['a pull ref on a marketplace plugin', { kind: 'marketplace-plugin', repo: 'owner-a/market-a', plugin: 'skill-a', ref: 'refs/pull/2/head' }],
+    ['a pull ref on a marketplace', { kind: 'marketplace', repo: 'owner-a/market-a', ref: 'refs/pull/2/head' }],
     ['a path with a .. segment', { ...repo, path: 'a/../b' }],
     ['a path that is ..', { ...repo, path: '..' }],
     ['a path with a . segment', { ...repo, path: './a' }],
