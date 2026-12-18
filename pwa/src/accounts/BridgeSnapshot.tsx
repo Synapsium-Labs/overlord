@@ -1,3 +1,4 @@
+// A local lookup can succeed even when the backend removes reasoning. Present the two stages separately.
 import { useRef, useState } from 'react';
 
 function record(value: unknown): Record<string, unknown> {
@@ -22,9 +23,17 @@ export function bridgeSummary(raw: string, lane: string) {
   const updated = new Date(doc.updatedAt).toISOString();
   const o = record(doc.outcomes);
   let input = 0, cached = 0, hits = 0, missing = 0, empty = 0, responses = 0;
+  let transformed = 0, prefix = 0, model = 0, priority = 0, standard = 0;
   for (const value of Object.values(record(doc.parity))) {
     const row = record(value);
     const replay = record(row.replay);
+    const changes = record(row.inputTransformations ?? {});
+    const tiers = record(row.servedTier ?? {});
+    transformed += count(row.responsesWithTransformations);
+    prefix += count(changes['reasoning:removed:prefix_mismatch']);
+    model += count(changes['reasoning:removed:model_mismatch']);
+    priority += count(tiers.priority);
+    standard += count(tiers.default);
     hits += count(replay['text-hit']) + count(replay['call-hit']);
     missing += count(replay['text-absent']) + count(replay['call-absent']);
     empty += count(replay['text-empty']);
@@ -37,8 +46,11 @@ export function bridgeSummary(raw: string, lane: string) {
     ['Snapshot', new Date(updated).toLocaleString()],
     ['Upstream responses', responses],
     ['Cached input', rate(cached, input)],
-    ['Reasoning hits / missing / empty', [hits, missing, empty].join(' / ')],
-    ['Replay hit rate excluding empty rows', rate(hits, hits + missing)],
+    ['Local reasoning lookups · found / absent / empty', [hits, missing, empty].join(' / ')],
+    ['Responses with input changes', rate(transformed, responses)],
+    ['Reasoning removals · prefix mismatch', prefix],
+    ['Reasoning removals · model mismatch', model],
+    ['Reported service tier · priority / default', [priority, standard].join(' / ')],
     ['Successful compactions', count(o.compactionRequests)],
     ['Unfinished turns at continuation limit', count(o['continuation-cap'])],
     ['Streams slowed by backpressure', count(o['feed-backpressure'])],

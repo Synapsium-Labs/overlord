@@ -8,8 +8,11 @@ exports. Older bridges do not collect all counters.
 
 A replay hit means the store found reasoning for a historical call or text item.
 An empty text row had no reasoning to replay. A miss can mean an expired entry,
-a missing entry or an unreadable entry. The rate excludes empty rows. It cannot
-tell whether the upstream retained the reasoning. A successful compaction counts
+an unreadable entry or a tool call that had no attached reasoning. A local hit
+does not guarantee that the upstream retained the reasoning. The viewer counts
+prefix and model mismatch removals separately. Several removals can occur in
+one response. The input change rate counts each affected response once.
+Reported service tiers describe replies, independently of requested markers. A successful compaction counts
 a request with the compaction marker that completed successfully.
 
 ## Interpreting failures
