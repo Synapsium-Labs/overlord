@@ -291,6 +291,37 @@ describe('ccd kit-homes: the package store (Kit W24)', () => {
     expect(detail).not.toContain(h.home);
   });
 
+  // The probe asks `-r && -x` of each version directory, and each half has its own case: root passes both tests on any mode, so
+  // these two skip there.
+  const asRoot = process.getuid?.() === 0;
+  it.skipIf(asRoot)('a version directory that is readable but cannot be searched (mode 0644) makes the store unreadable, naming that version', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/1.1.0');
+    const dir = path.join(store(), 'pkg-a@src-a', '1.1.0');
+    fs.chmodSync(dir, 0o644);
+    try {
+      const ps = census().line.packageStore;
+      expect(ps?.state).toBe('unreadable');
+      const detail = (ps as { detail: string }).detail;
+      expect(detail).toContain('pkg-a@src-a/1.1.0');
+      expect(detail).not.toContain(h.home);
+    } finally { fs.chmodSync(dir, 0o755); }
+  });
+
+  it.skipIf(asRoot)('a version directory that can be searched but not read (mode 0311) makes the store unreadable, naming that version', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/1.1.0');
+    const dir = path.join(store(), 'pkg-a@src-a', '1.1.0');
+    fs.chmodSync(dir, 0o311);
+    try {
+      const ps = census().line.packageStore;
+      expect(ps?.state).toBe('unreadable');
+      const detail = (ps as { detail: string }).detail;
+      expect(detail).toContain('pkg-a@src-a/1.1.0');
+      expect(detail).not.toContain(h.home);
+    } finally { fs.chmodSync(dir, 0o755); }
+  });
+
   it('a store directory with no permissions is unreadable, never absent', () => {
     plant('pkg-a@src-a/1.0.0');
     const kit = store();
