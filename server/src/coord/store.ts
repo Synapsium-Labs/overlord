@@ -223,6 +223,8 @@ import {
   MAIL_ROLE_IDS,
   holdReasonVerdict,
   type HoldReasonVerdict,
+  runIdentityDiff,
+  type RunIdentityWant,
   type RunNoticeWord,
 } from './rundefs.js';
 // `runLastMoves`' answer is declared by its consumer, the runs frame's wire composer (D-7334).
@@ -1113,26 +1115,7 @@ export type ObservationPredicate =
 
 /** The identity a caller read a run with: which column names its recipient (`claimedBy` for a coordinator's notice,
  *  `sessionId` for a worker's), that column's value, and the run's programme. One object, so "both or neither" is a type. */
-export interface ObservedRunExpect {
-  readonly column: 'claimedBy' | 'sessionId';
-  readonly id: string;
-  readonly program: string;
-}
-
-/** The ONE comparison the observation writer's identity checks share: the ONE run it re-read inside its caller's
- *  transaction, against the identity the caller measured (`closeRun`'s `expectClaimedBy` shape). It decides no binding:
- *  it never asks which run a session is bound to, only whether this run still carries the identity read. Each column has
- *  its own explicit comparison, so the run/session census sees each. The admission arm answers a mismatch `run-gone`,
- *  the other two arms `recipient-changed`. */
-function observedRunMatches(
-  row: { readonly claimedBy: string | null; readonly sessionId: string | null; readonly program: string },
-  want: ObservedRunExpect,
-): boolean {
-  if (want.column === 'claimedBy' && row.claimedBy !== want.id) return false;
-  if (want.column === 'sessionId' && row.sessionId !== want.id) return false;
-  if (row.program !== want.program) return false;
-  return true;
-}
+export type ObservedRunExpect = NonNullable<RunIdentityWant['recipient']> & { readonly program: NonNullable<RunIdentityWant['program']> };
 
 /** What the observation writer re-reads of a run. */
 interface ObservedRunRow { state: string; claimedBy: string | null; sessionId: string | null; program: string }
@@ -3471,10 +3454,12 @@ export class CoordStore {
     // way, but as `recipient-changed` (Decision 5: run-gone, then recipient-changed, then duplicate): a run that is still
     // active, now owed to someone else, is not a run that is gone.
     if (when.kind === 'admission') {
-      if (!observedRunMatches(run, { column: 'claimedBy', id: when.claimedBy, program: when.program })) {
+      if (runIdentityDiff(run, { recipient: { column: 'claimedBy', id: when.claimedBy }, program: when.program }) !== null) {
         return { recorded: false, why: 'run-gone' };
       }
-    } else if (when.expect !== undefined && !observedRunMatches(run, when.expect)) {
+    } else if (when.expect !== undefined && runIdentityDiff(run, {
+      recipient: { column: when.expect.column, id: when.expect.id }, program: when.expect.program,
+    }) !== null) {
       return { recorded: false, why: 'recipient-changed' };
     }
     const seen = this.db.prepare('SELECT 1 AS x FROM run_events WHERE runId = ? AND detail = ? LIMIT 1').get(runId, detail);
@@ -7018,6 +7003,18 @@ export class CoordStore {
       'INSERT INTO admission_wake_mail (mailId, runId, program, eventId, notice) VALUES (?, ?, ?, ?, ?)',
     ).run(mailId, runId, program, eventId, notice);
     return Number(r.changes) === 1;
+  }
+
+  /** What a run notice anchors to, read once and written never (run notice provenance remaining): the run's state, its
+   *  programme and both identity columns, and the id of its newest STATE TRANSITION row (`fromState <> toState`), which an
+   *  observation row or a later note never moves. Null when the run is absent; `transitionId` null for a run that has
+   *  never moved. */
+  runNoticeAnchor(runId: number): { state: string; program: string; claimedBy: string | null; sessionId: string | null; transitionId: number | null } | null {
+    const r = this.db.prepare(
+      'SELECT state, program, claimedBy, sessionId, ' +
+      '(SELECT MAX(id) FROM run_events WHERE runId = runs.id AND fromState <> toState) AS transitionId FROM runs WHERE id = ?',
+    ).get(runId) as { state: string; program: string; claimedBy: string | null; sessionId: string | null; transitionId: number | null } | undefined;
+    return r ?? null;
   }
 
   /** All three columns to NULL. Called by `advanceInner` for every state move, so a dispatch, a send-back that proceeds, a

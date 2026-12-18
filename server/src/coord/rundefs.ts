@@ -406,3 +406,26 @@ export function isRunNoticeMode(token: string): token is RunNoticeMode {
 export function isRunNoticeWord(token: string): boolean {
   return (RUN_NOTICE_WORDS as readonly string[]).includes(token);
 }
+
+/** The identity a notice's caller read a run with: which column names its recipient (`claimedBy` for a coordinator's
+ *  notice, `sessionId` for a worker's) with that column's value, and the run's programme. Either part may be absent. */
+export interface RunIdentityWant {
+  readonly recipient?: { readonly column: 'claimedBy' | 'sessionId'; readonly id: string };
+  readonly program?: string;
+}
+
+/** THE ONE decider of whether a run still carries the identity a caller read (run notice provenance remaining): the
+ *  observation arms and the anchor read both route through it. Pure; the run is the one re-read by its caller. It asks
+ *  which column was wanted and compares only that one, so it decides no binding. The programme is judged first. */
+export function runIdentityDiff(
+  row: { readonly claimedBy: string | null; readonly sessionId: string | null; readonly program: string },
+  want: RunIdentityWant,
+): 'program' | 'recipient' | null {
+  if (want.program !== undefined && row.program !== want.program) return 'program';
+  const r = want.recipient;
+  if (r !== undefined) {
+    if (r.column === 'claimedBy' && row.claimedBy !== r.id) return 'recipient';
+    if (r.column === 'sessionId' && row.sessionId !== r.id) return 'recipient';
+  }
+  return null;
+}
