@@ -27,8 +27,6 @@
       "--mcp-config",
       "@RIG_ROOT@/kit-w3-door-mcp.json",
       "--plugin-dir",
-      "@RIG_KIT_CCRC@",
-      "--plugin-dir",
       "@RIG_HOME@/.ccrc/kit/pkg-a/1.0.0"
     ],
     "env": {
