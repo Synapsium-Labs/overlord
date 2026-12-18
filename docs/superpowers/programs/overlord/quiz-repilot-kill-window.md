@@ -24,8 +24,11 @@ behave, and the mutants that hold each new guard.
   key measured now when it was counted against a key) and runs it, unless the key moved to one another pilot of the week
   ran on; then it stays counted and spent (fail closed). A pilot counted with no key (a fresh attempt reopened with no key
   compared) whose release read now is one another pilot of the week ran on is not run either: nothing spawns and the
-  attempt closes `release-moved` with its list as counted (fix round 1, review 6349 F1). Window (b), a kill after the pin
-  and before the result, cannot be proved unrun, so it stays spent, as before.
+  attempt closes `release-moved` with its list as counted (fix round 1, review 6349 F1). And no pilot is spawned on a
+  release the runner could not read: before a first pin, an unread stamp counts, saves and overwrites nothing (a keyed or
+  keyless entry keeps the release it was counted on), spends none of the week's budget and closes nothing; the tick waits
+  on the runner's own word `release-unread` and the next tick reads again (fix round 2, review 6354 F1). Window (b), a kill
+  after the pin and before the result, cannot be proved unrun, so it stays spent, as before.
 - **Task 5, done.** `quiz-pilot-checks.md` now says, at its top and in the places that described them, which of its
   sentences run 4809 and this wave superseded.
 - **What held.** The week's one budget (two attempts), the cap of three pilot keys and never two pilots on one release or
@@ -54,7 +57,9 @@ behave, and the mutants that hold each new guard.
 | `pilotKeySha256Of`: the one spelling of a counted key on the driver's command line (sha256 of the key's canonical bytes; null for anything that is no key) | `deploy/history-quiz-pilot.mjs` |
 | `--pilot-release` and `--pilot-key-sha256` on `arms` (the key flag must be 64 lowercase hex, else `args-invalid`); `countedPilotMovedOf`, pure; the check in `armsCommand`, only while no pin stands, before `repilotPrepare` and the pin | `deploy/history-quiz-single.mjs` |
 | `countPilotOf`, pure: what is counted before a spawn on a directory with no pin, and the flags; `filledPilotsOf`, pure: the key a keyless count takes from its pin when the week closes; `bindPilot`, the reads and the one save before the spawn; `weekPilotKey` given the act's account | `deploy/history-quiz-unattended.mjs` |
-| Five existing cases' pins moved by task 2 (a first pilot's entry now names its directory, and a confirmed week carries its `pilots`); eleven new cases (the eleventh in fix round 1); the stub driver's `stateAtSpawn`, which keeps the state file as a spawn finds it on disk | `server/test/history-quiz-unattended.test.ts` |
+| Six existing cases' pins moved by task 2, in five hunks (one hunk sits in a loop that makes two cases): a first pilot's entry now names its directory, and a confirmed week carries its `pilots`; eleven new cases (the eleventh in fix round 1); the stub driver's `stateAtSpawn`, which keeps the state file as a spawn finds it on disk | `server/test/history-quiz-unattended.test.ts` |
+| Fix round 2: the fixture home (`mkBox`) carries a release stamp (`v0.0.0`; `release: null` leaves none), as an installed box does, since the runner now spawns no pilot on a stamp it cannot read (without it 99 cases that reach `arms` stopped there, none of them about the stamp); the first full run's case passes `--pilot-release v0.0.0` and counts its pilot on it; the pure table's unreadable and empty release rows answer `release-unread`, with two rows more, and a third row for `key-taken` on an entry counted with no release (no release flag passed, for U16); three new cases, (a), (b) and (c) of the ruling | `server/test/history-quiz-unattended.test.ts` |
+| `RELEASE_UNREAD` (`release-unread`), one of the runner's `OWN_WORDS`: an `arms` act not spawned on an unread stamp, outcome `waiting`; `countPilotOf` asks it first; `bindPilot` answers `unread`, and the act stops the tick on it with the week untouched | `deploy/history-quiz-unattended.mjs` |
 | `weekPilotKey` exported, for the case that pins its account arm | `deploy/history-quiz-unattended.mjs` |
 | Six new cases for the driver's check | `server/test/history-quiz-single.test.ts` |
 
@@ -62,6 +67,7 @@ behave, and the mutants that hold each new guard.
 
 | The row | The count | Passed to `arms` |
 |---|---|---|
+| any row, the release read now no value (fix round 2): asked first | nothing (`release-unread`); no entry's counted release is overwritten, and the runner spawns nothing and waits on `release-unread` | nothing |
 | no `pilots` key: the week's first pilot | counted now: `{ release, at_ms, out }`, no key | `--pilot-release` |
 | its own entry (by `out`) with no key: a first pilot, or a reopening with no key compared (F1, call 3133) | the release refreshed to the one read now | `--pilot-release` |
 | its own entry with no key, the release read now one another entry names (fix round 1) | nothing (`release-taken`); the runner closes the attempt `release-moved` without a spawn | nothing |
@@ -77,7 +83,8 @@ does with any change to them; the gate's code sha and its frozen-tree set do not
 
 ## 4. The windows, as they now behave
 
-Each row is one case in `history-quiz-unattended.test.ts` ("window (a)", "window (b)"), killed by a stand-in: the stub driver
+Each row is one case in `history-quiz-unattended.test.ts` ("window (a)", "window (b)", and fix round 2's "an unread
+stamp"), killed by a stand-in: the stub driver
 writes what the real one has written by that point, then the quiz root turns read-only so the runner's save after the act
 fails (`killedTick`). The stub then answers as the real single-arm module does at that point. All skip under root.
 
@@ -89,6 +96,9 @@ fails (`killedTick`). The stub then answers as the real single-arm module does a
 | (a), a fresh attempt, the key then back on one the week ran | stays counted as it was; the driver refuses `release-moved`; the week stays closed | spent (fail closed: running it would pilot a key twice) | two entries; no third attempt |
 | (b), a fresh attempt | the resume carries no binding; a moved release closes it `release-moved` | spent | two entries; no third attempt |
 | (a), a keyless fresh attempt (after `release-moved`), the box then back on the release the first attempt pinned (fix round 1) | nothing spawns; the attempt closes `release-moved`, its list as counted; journalled | spent (fail closed: running it would pilot a release twice) | two entries; no third attempt |
+| (a), a keyless fresh attempt, then a stamp the runner cannot read (fix round 2, the report's case) | nothing spawns; the week row byte-for-byte as it was, still open; the tick waits `release-unread`; back on the release the first attempt pinned, the next tick closes it as the row above does | unrun, not spent until a readable release decides it | two entries; no third attempt |
+| (a), a fresh attempt counted against a key, then a stamp the runner cannot read (fix round 2) | nothing spawns; the entry keeps the release it was counted on; once the stamp reads, it runs held to its count | recovered | two entries |
+| the first pilot, a stamp the runner cannot read, absent then malformed (fix round 2) | nothing spawns and nothing is counted; once the stamp reads, the pilot is counted on it before its spawn and runs | not spent | none, then one entry |
 
 ## 5. Mutants
 
@@ -106,36 +116,69 @@ for it, and kills it.
 
 Fix round 1 (review 6349) ran U2 again and six more, U12 to U17, the same way, on its own commit: all killed. Review 6349
 F3 found the task 2 case did not check what its title said (U2 left it green). The stub driver now keeps the state file as
-its spawn finds it on disk (`stateAtSpawn`), and the case asserts the count stands there; U2 now reds it too (3 red, against
-2 before). The counts in the U2 and U12 to U17 rows are fix round 1's, run over the wave's cases and their neighbours.
+its spawn finds it on disk (`stateAtSpawn`), and the case asserts the count stands there.
 
-| Mutant | What it removes | Killed by |
+**The counts below are fix round 2's, from whole-file runs** (review 6354 F3: the `-t` filtered runs above undercounted,
+U14, U17 and U7 among them). Every mutant was run again on `c4d3f6d2d2`, the final code and tests of fix round 2 (the
+commits after it change only this note and `quiz-pilot-checks.md`), each over the two whole files,
+`history-quiz-unattended.test.ts` and `history-quiz-single.test.ts`, with no `-t` filter, 525 cases, all green unmutated. A
+count is the failed cases of that run. The U-rows fail only in the runner's file and the S-rows and P1 only in the driver's.
+These runs use the fixture home's new release stamp: `mkBox` now writes `v0.0.0` into the box's build stamp, as an installed
+box has one, because since fix round 2 the runner spawns no pilot on a stamp it cannot read, and a fixture with no stamp
+stopped every case that reaches `arms` before its pilot (99 red, none of them about the stamp; the coordinator ruled the
+default stamp in). The cases about an unread stamp ask for none by name (`release: null`).
+
+All twenty-four live mutants are killed (25 rows, U17's retired). U17 is retired: fix round 2's guard at the top of `countPilotOf` (U18) stops an
+unread release before `release-taken` is asked, so U17's null clause was dead code and was removed with its mutant. U16 first
+survived the recount (its old killing row now answers `release-unread` before any flag is built); its guard still serves
+`key-taken`, which passes the entry's own counted release, null for an entry an older runner counted on an unread stamp, so
+the pure table gained that row, and U16 is killed. U18 reds the three new unread-stamp cases and the pure table, U19 the
+three cases.
+
+| Mutant | What it removes | Killed by (whole-file count at `c4d3f6d2d2`) |
 |---|---|---|
-| U1 | the first pilot's count before its spawn (`countPilotOf` returns no list) | task 2, both first-pilot windows, the pure table, and five earlier cases whose pins name the first pilot's entry (9 red) |
-| U2 | the save of the count before the spawn | task 2 (the state file at the spawn holds no count) and both first-pilot windows: the killed tick leaves no counted row (3 red) |
-| U3 | the counted flags on the `arms` argv | task 2, task 3 and the four windows that read the argv (6 red) |
-| U4 | the `key-taken` rule (a key another pilot ran on is counted again) | window (a) back on a piloted key; the pure table |
-| U5 | the recount on a moved key | window (a) on a new key; the pure table |
-| U6 | the bind's "only while no pin stands" | every window past a pin, and nine earlier pin-reading cases (13 red) |
-| U7 | the closure's fill of the key from the pin | task 2, the first-pilot windows, the placement and F1 cases (13 red) |
-| U8 | the fill's "never over a counted key" | the reopen cap cases, the windows on a fresh attempt, the pure table (8 red) |
-| U9 | the refreshed release on a keyless count | window (a) on the first pilot; the pure table |
-| U10 | the key measured at the spawn | both window (a) cases on a fresh attempt |
-| U11 | the measure through the act's account (`weekPilotKey`'s account arm) | the real-measure case named above |
-| U12 | the `release-taken` rule (a keyless count on a release another pilot ran on) | the keyless fresh attempt's window (a) and the pure table (2 red) |
+| U1 | the first pilot's count before its spawn (`countPilotOf` returns no list) | task 2, the three first-pilot and keyless windows, the pure table, the two unread-stamp cases on a keyless or fresh count, the runbook case, the no-pin directory case and three placement cases (12 red) |
+| U2 | the save of the count before the spawn | task 2 (the state file at the spawn holds no count), both first-pilot windows and the unread stamp on a fresh week (4 red) |
+| U3 | the counted flags on the `arms` argv | the runbook case, task 2, task 3, the four windows that read the argv and two unread-stamp cases (9 red) |
+| U4 | the `key-taken` rule (a key another pilot ran on is counted again) | window (a) back on a piloted key and the pure table (2 red) |
+| U5 | the recount on a moved key | window (a) on a new key and the pure table (2 red) |
+| U6 | the bind's "only while no pin stands" | the four windows past a pin and nine earlier pin-reading cases (13 red) |
+| U7 | the closure's fill of the key from the pin | task 2, the three first-pilot and keyless windows, the report's unread-stamp case, the five F1 cases, three placement cases, the no-pin directory case, the roster-reader case, the release-moved reopen and the store-unreadable item (17 red) |
+| U8 | the fill's "never over a counted key" | the three reopen cap cases, both window (a) cases on a fresh attempt, window (a) on the first pilot, task 3 and the closure's pure table (8 red) |
+| U9 | the refreshed release on a keyless count | window (a) on the first pilot and the pure table (2 red) |
+| U10 | the key measured at the spawn | both window (a) cases on a fresh attempt (2 red) |
+| U11 | the measure through the act's account (`weekPilotKey`'s account arm) | the real-measure case named above (1 red) |
+| U12 | the `release-taken` rule (a keyless count on a release another pilot ran on) | the keyless fresh attempt's window (a), the report's unread-stamp case and the pure table (3 red) |
 | U13 | the `pilots-unreadable` arm (a damaged list) | the pure table (1 red) |
-| U14 | the `not-counted-here` arm (a placement) | the pure table and the three placement cases (4 red) |
+| U14 | the `not-counted-here` arm (a placement) | the pure table and five placement cases (6 red) |
 | U15 | the `key-unreadable` arm (a damaged own key) | the pure table (1 red) |
-| U16 | `releaseFlag`'s empty-or-null guard | the pure table and the first full run's flags (2 red) |
-| U17 | `release-taken`'s guard on an unreadable release (a null read now matching an unrun entry's null) | the pure table and the five cases of an attempt refused before any spawn (6 red) |
-| S1 | the driver's refusal on a counted mismatch | the release and key mismatch cases |
-| S2 | the driver's "only while no pin stands" | the resume with a pin standing |
-| S3 | the release half of `countedPilotMovedOf` | the release mismatch case and the pure table |
-| S4 | the key half | the key mismatch case and the pure table |
-| S5 | the key flag's form check | the `args-invalid` case |
-| P1 | `pilotKeySha256Of`'s null for anything that is no key | the pure table (a damaged key never matches) |
+| U16 | `releaseFlag`'s empty-or-null guard | the pure table's `key-taken` row on an entry counted with no release (1 red) |
+| U17 | retired in fix round 2: `release-taken`'s guard on an unreadable release, dead code once U18's guard stands first | (removed with its guard; fix round 1 measured 6 red over filtered cases, and the review 8 over the whole file) |
+| U18 | fix round 2's `release-unread` guard (no pilot on a release the runner could not read) | the three unread-stamp cases, (a) to (c), and the pure table (4 red) |
+| U19 | the tick's stop on an unread stamp (`actWeek` ignores `bindPilot`'s `unread`) | the three unread-stamp cases (3 red) |
+| S1 | the driver's refusal on a counted mismatch | the release and key mismatch cases (2 red) |
+| S2 | the driver's "only while no pin stands" | the resume with a pin standing (1 red) |
+| S3 | the release half of `countedPilotMovedOf` | the release mismatch case and the pure table (2 red) |
+| S4 | the key half | the key mismatch case and the pure table (2 red) |
+| S5 | the key flag's form check | the `args-invalid` case (1 red) |
+| P1 | `pilotKeySha256Of`'s null for anything that is no key | the driver's pure table (a damaged key never matches) (1 red) |
 
 ## 6. Measurements
+
+Fix round 2's, all through `ccrc test` with `--maxWorkers=2`, after a fetch of `origin/main` at `52c16e75dd` (the branch
+merges with it cleanly; nothing was absorbed). The fixture home's release stamp (§5) is in every run of the runner's file.
+
+| What ran | Result |
+|---|---|
+| the runner's and the driver's files, whole, at `c4d3f6d2d2` (the mutants' base) | 2 files, 525 passed |
+| the eleven quiz suites (runner, driver, pilot rules and their neighbours), at `725e0538c8` | 909 passed, 1 skipped |
+| the history suites that import the gate and pilot modules (cli, counters, lib, recall, replay) and the measure, at `725e0538c8` | 4473 passed, 2 skipped |
+| `tsc --noEmit` for the server and for the test project, at `725e0538c8` | exit 0 |
+| rings and single-definition, at `725e0538c8` | 2169 passed and 4 timed out under load (`Test timed out in 20000ms`); the 4 files run again alone, 73 passed: 2173 |
+| GUARDS_ROW |
+
+`c4d3f6d2d2` adds one row to the runner's pure table and nothing else to code or tests, so the rows measured at
+`725e0538c8` stand for it; the runner's file was run again whole there.
 
 Fix round 1's, all through `ccrc test` with `--maxWorkers=2` on the round's code, after a fetch of `origin/main` at
 `a621875428` (the branch merges with it cleanly; nothing was absorbed):
@@ -177,7 +220,8 @@ the suites that read the gate's code. The pull request's required checks (`build
   it spends nothing.
 - **9942, one word for both halves.** A release and a key that differ from the count refuse with the same existing word,
   `release-moved`, which the runner already reads (a fresh attempt with no key compared after a first attempt, call 3133;
-  the cap after a fresh one). No new word was added.
+  the cap after a fresh one). No new driver word was added. (Fix round 2 adds one runner word, `release-unread`, among the
+  runner's own `OWN_WORDS`: a tick that spawned nothing waits on it. The driver's refusal words are unchanged.)
 
 ## 8. For the ledger fold
 
@@ -185,7 +229,11 @@ the suites that read the gate's code. The pull request's required checks (`build
   held to the counted release and key until its first pin (`release-moved` otherwise); window (a) is recovered where no
   pin proves the pilot unrun, and stays spent (fail closed) where the key moved to one already piloted, or, for a pilot
   counted with no key, where the release read now is one already piloted (fix round 1, review 6349 F1: `release-taken`,
-  no spawn); window (b) stays spent. Departures 9939 to 9942.
+  no spawn); window (b) stays spent. No pilot is spawned on a release the runner could not read: before a first pin an
+  unread stamp counts, saves and overwrites nothing and the tick waits on the runner's word `release-unread` (fix round 2,
+  review 6354 F1). Departures 9939 to 9942.
+- `quiz-pilot-checks.md`: fix round 2 adds `release-taken` and the unread-stamp stop to the superseded-windows bullet, and
+  marks the unreadable-stamp bullet's wave 401 clause superseded.
 - `quiz-pilot-checks.md`'s superseded sentences are marked at its top, §3 and §7 (fix round 1 marked five more: the
   re-pilot `out-refused` bullet, the unreadable stamp, A5's journal line, A7's `repilotOf` and §3's two-readers row).
 - Follow-ups, unchanged by this wave: the two pin readers' consolidation (review 3533); the doctor's quiz check (ticket
@@ -204,6 +252,9 @@ the suites that read the gate's code. The pull request's required checks (`build
   `release-moved` refusal a meaning of its own here.
 - **The resume past the pin re-keys silently.** When the build moves under a resumed attempt whose pin stands on the same
   release, the driver probes again and re-keys its pin (stage B fix round 1, M2), while the row keeps the key it counted.
+- **A reopening on an unread stamp still opens the fresh attempt** (`reopenWeek` decides on the key, not the release), and
+  counts its entry with release null. Nothing is spawned on it: its first `arms` act waits `release-unread` until the stamp
+  reads, and the entry then takes the release read. The attempt is one of the week's two either way.
 - **A first pilot the runner spawned before this change** (a running row with no `pilots`) is still counted at its closure.
   It meets only a week in flight across the update.
 - **A damaged own entry** (a key in a wrong form on a running row) is passed no binding; reopenOf reads it as unmeasured once

@@ -355,7 +355,9 @@ bullet is marked below.
 - A release stamp that cannot be read on the box (`absent`, `untagged`, unreadable) keeps every failed week closed.
   (Superseded by run 4809: the reopening is decided on the pilot key, not on the release stamp, and a key that cannot be
   measured keeps the week closed, `key-unmeasured`; since wave 401 a stamp that cannot be read only means no counted
-  release is passed to the driver.)
+  release is passed to the driver.) (That last clause is superseded by wave 401's fix round 2: before a first pin, a stamp
+  the runner cannot read spawns no `arms` act at all. Nothing is counted, saved or overwritten, the attempt stays open, and
+  the tick waits on the runner's word `release-unread` until a later tick reads the stamp.)
 - **A second or third pilot that fails again is quiet** (A5). It ends the same week on the same word, `pilot-failed`, and
   the status mail is keyed on week and word, so pilots 2 and 3 mail the coordinator nothing new. They show only on the
   Shadow lanes card (the status `last`) and in the runner's journal (`piloted again: pilot N of 3`). (Superseded by run
@@ -388,7 +390,11 @@ bullet is marked below.
     `repilot-release-moved`; nothing after that reopens it.
   - (Superseded: both windows now behave as `quiz-repilot-kill-window.md` section 4 says. With no permission, a kill
     before the pin leaves a directory with no pin, which proves the pilot unrun, and the next tick counts it again and runs
-    it, unless its key moved to one the week already piloted; a kill after the pin leaves the pilot spent as counted.)
+    it, unless its key moved to one the week already piloted; a kill after the pin leaves the pilot spent as counted.
+    An attempt counted with no key whose release read now is one the week already piloted is not run: the runner closes
+    it `release-moved` with no spawn and the list as counted (`release-taken`, fix round 1). And while the runner cannot
+    read the release stamp, no `arms` act is spawned before a first pin: nothing is counted, saved or overwritten, the
+    attempt stays open, and the tick waits on `release-unread` until a later tick reads it (fix round 2).)
 - **The week's first pilot is counted when its refusal returns** (fix round 2, A1). A kill after the driver wrote its failed
   result and before that save, followed by a release move, closes the week on the `release-moved` word, and the week is
   not piloted again. This is fail-closed: nothing is spent. (Superseded by wave 401: the first pilot is counted, and its
