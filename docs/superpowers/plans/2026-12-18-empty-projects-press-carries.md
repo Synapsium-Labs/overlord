@@ -30,7 +30,7 @@ Chrome for Testing 153 sends a touch tap as `pointerdown(pid N, touch)`, `pointe
 - Fixtures: made-up values only (`lane-a`, `project-a` and so on).
 - Tests and typechecks only through `~/.local/bin/ccrc test -- <command>` from inside `pwa/`, vitest with `--maxWorkers=2`, in the foreground.
 - Every subagent brief carries, word for word: "Remove only literal paths you have written out, never a path held in a variable or built by a command, a glob after a `cd`, or a path inside `bash -c`. Leave temporary directories to the reaper, or name them in full." and "The approval surface's deny matches names in plain prose, not only commands, so a note, a heredoc or a mail never names the approval files (the verifier script, the signing keys, the approval client verb or the approvals route): describe them in words."
-- Commits on `ws/polish-empty-press-271`; one push when the build is complete; the head commit carries a `Ledger-Edit:` trailer for the section note's edit (Task 3), with no blank line before `Co-Authored-By`.
+- Commits on `ws/polish-empty-press-271`; one push when the build is complete. This PR edits no existing file under `docs/superpowers/programs/` (call 6349): the section note's new words travel in the task note, and no commit carries a `Ledger-Edit:` trailer.
 
 ## Review Focus
 
@@ -114,8 +114,9 @@ The rules, which the tests below pin:
 ### Task 3: the words, the mutants and the task note
 
 **Files:**
-- Modify: `docs/superpowers/programs/desktop-polish/empty-projects-section.md` (section 1's "Nothing moves under the pointer" paragraph, section 5's F2 paragraph)
 - Create: `docs/superpowers/programs/desktop-polish/empty-projects-press-carries.md`
+
+The coordinator's go (call 6349) moved the section note's words into the task note; the section note itself is not edited here.
 
 - [ ] **Step 1: Run the named mutants**, each alone on the tip and restored, through `cardHand.test.ts`, `fleet-empty-projects.test.tsx` and the browser file (the browser file only for M1, M3 and M4), with `mutation-run.py` where it fits the model and by hand for the hook. Expected red:
 
@@ -130,7 +131,7 @@ The rules, which the tests below pin:
 | M7 a re-press keeps its old place (no remove before set) | the model's re-press row |
 
 A mutant that stays green is reported in the task note with why, never dropped.
-- [ ] **Step 2: Edit the section note.** Section 1: the bold lead becomes "**Nothing the hold covers moves under the pointer**", and the paragraph gains: each pointer's press is its own, so a second finger, or a mouse or pen beside a finger, neither moves nor ends another pointer's press, and a click lands only its own pointer's press, a keyboard's click none (review 4409 E1, E2, wave 271); what the hold does not cover: a card neither pressed nor in the hand still moves between the list and the section during a press, so the cards below it shift, and rows a fleet frame adds or removes above the pointer shift what is under it (review 4409 E3, measured in a real Chrome, wave 271). Section 5's F2 paragraph: "the card a press is down on" becomes "the card each press is down on", with one sentence pointing to wave 271's note.
+- [ ] **Step 2: Write the section note's words into the task note** (call 6349: the coordinator folds them on its ledger PR; this PR does not edit the section note), under a heading saying they are for the section note, as exact replacement text. Section 1: the bold lead becomes "**Nothing the hold covers moves under the pointer**", and the paragraph gains: each pointer's press is its own, so a second finger, or a mouse or pen beside a finger, neither moves nor ends another pointer's press, and a click lands only its own pointer's press, a keyboard's click none (review 4409 E1, E2, wave 271); what the hold does not cover: a card neither pressed nor in the hand still moves between the list and the section during a press, so the cards below it shift, and rows a fleet frame adds or removes above the pointer shift what is under it (review 4409 E3, measured in a real Chrome, wave 271). Section 5's F2 paragraph: "the card a press is down on" becomes "the card each press is down on", with one sentence pointing to wave 271's note.
 - [ ] **Step 3: Write the task note** `empty-projects-press-carries.md`: the measured table (from this plan), the Chrome order pinned, the cure, red-first figures (Task 1 Step 2, Task 2 Step 3) and green figures, the mutant table with results, the section note's edit, and any `D-TBD-<slug>` departure with its reason.
-- [ ] **Step 4: Run the section's whole browser family and the guards:** from `pwa/`, `browser/fleet-empty-projects.browser.test.ts` whole and the full pwa suite; from `server/`, `test/fleet-health.test.ts`, `test/delegation-wave3.integration.test.ts`, `test/rings/totality.test.ts`, `test/rings/pwa-rings.test.ts`, `test/growth-caps.test.ts` and, after `git fetch origin main`, `test/deviation-refs.test.ts`; then `.github/ci/ledger-guard.mjs` against `origin/main`, which must pass only by the head commit's trailer.
-- [ ] **Step 5: Commit** `docs(desktop-polish): wave 271's words and task note` with the trailer `Ledger-Edit: wave 271 corrects the section note's press claim (review 4409 E3)` directly above `Co-Authored-By`, no blank line between. This is the head commit at the push.
+- [ ] **Step 4: Run the section's whole browser family and the guards:** from `pwa/`, `browser/fleet-empty-projects.browser.test.ts` whole and the full pwa suite; from `server/`, `test/fleet-health.test.ts`, `test/delegation-wave3.integration.test.ts`, `test/rings/totality.test.ts`, `test/rings/pwa-rings.test.ts`, `test/growth-caps.test.ts` and, after `git fetch origin main`, `test/deviation-refs.test.ts`; then `.github/ci/ledger-guard.mjs` against `origin/main`, which must pass with no trailer.
+- [ ] **Step 5: Commit** `docs(desktop-polish): wave 271's task note` with no `Ledger-Edit:` trailer. This is the head commit at the push.
