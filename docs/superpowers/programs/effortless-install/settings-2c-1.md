@@ -16,7 +16,7 @@ programme ledger should learn from the wave.
 | 2. Register | `server.ts`: `accountSettingWriters`, `poolSettingWriters`, `linkingSettingWriters` through `registerSettingWriters`. `settings-writers-census.test.ts` checks the call text in `buildServer`; the account factory's wiring is pinned by one Check case through the real server in `settings-route.test.ts` (review 6268's F5) | Done |
 | 2. Planner and Apply through the real writers | `server/test/settings-accounts-projects-writers.test.ts` (18 cases) | Done |
 | 3. Readers | `server/src/settings/readings.ts` (accounts' `enabled` and `costliestClassIncluded`, the projects section through a `ProjectsSource` port), `server/test/settings-accounts-projects-readers.test.ts` | Done, red first (6 of 8) |
-| Fix round 1: the projects listing's verdict (review 6268's F1, call 6401) | `server/src/settings/projectsListing.ts` (L1, `projectsListingVerdict`), which `server.ts`'s projects closure calls; three readers cases | Done |
+| Fix round 1: the projects listing's verdict (review 6268's F1, call 6401) | `server/src/settings/projectsListing.ts` (L1, `projectsListingVerdict`), which `server.ts`'s projects closure calls; three readers cases pin the verdict, and one case through the built server in `settings-route.test.ts` pins the closure's call (review 6356's F1, call 6430) | Done |
 | A caller of the check (D-9690) | the readers test: names shaped like `npm_…` and `sk-…` pass `checkDocumentText(text, live)` and are refused `secret-shape` without `live` | Done; Check and Apply already pass `live` |
 | Must close (review 6005's F2) | the planner test (5 ancestors, both body shapes) and the writers test (with the writers registered, both body shapes) | Done |
 | The default census | `late-census.test.ts`: S4's six decider and writer files in the list; `decideAccountEnabledWrite`, `decideCostliestWrite`, `decideAgainstLive` (the pool deciders') and `decideTreatAsPublicWrite` pinned as callers of `documentValue` | Done |
@@ -108,13 +108,16 @@ Three numbers were issued to this wave, D-9896, D-9897 and D-9898. All three are
 - **D-9896:** the planner's two rules (an ancestor's mark plans `unmeasured`; a missing account or project plans "Do it
   there") in `planner.ts`, S2's file.
 - **D-9897:** the files the claim list leaves out: `limits.ts`, `accounts/opOutcome.ts`, `server.ts` beyond the pool
-  doors and one line, `routes.test.ts`, `settings-writers-census.test.ts` and `consolidationCensus.ts`.
+  doors and one line, `routes.test.ts`, `settings-writers-census.test.ts` and `consolidationCensus.ts`. Fix round 1
+  added `settings/projectsListing.ts` (L1, `projectsListingVerdict`), which the `server.ts` projects closure calls.
 - **D-9898:** the unrostered pool warning is the project pool door's alone, and a clear of an account's pool over a
-  declared pool is refused `declared-pool`.
+  declared pool is refused `declared-pool`. Review 6268's F3 asked whether to keep that refusal; call 6402 kept it as
+  this ledgered reading.
 
 ## Mutation table
 
-Every row was re-applied at the fix-round tip, against the six S4 files (and the file named in a row), and restored. A
+Every row was re-applied at fix round 1's tip, against the six S4 files (and the file named in a row), and restored;
+fix round 2 added the row for the projects closure's call and re-measured the one-listing row. A
 red count is the number of failing cases measured there; the cases are named beside it. Some counts rose since the first
 round, because fix round 1's cases go red under the same mutant. The files are abbreviated: *planner*
 `settings-accounts-projects-planner`, *writers* `settings-accounts-projects-writers`, *readers*
@@ -129,6 +132,7 @@ round, because fix round 1's cases go red under the same mutant. The files are a
 | Reader: on or off | a registry that did not list reads every account on | 3 | *readers*: "a registry that could not be listed is unreadable for every account, never on"; *writers*: "a registry that cannot be listed leaves every `enabled` unreadable (changes)…" and its "(paste)" twin |
 | Reader: projects | a failed project listing leaves the section empty | 4 | *readers*: "a listing that failed, or no listing at all, makes the projects section unreadable, never empty", "reads the projects section unreadable, so a change to the unread project plans refused…"; *writers*: "the projects section unreadable (changes)…" and "(paste)" |
 | Projects listing verdict (fix round 1, F1) | `projectsListingVerdict` ignores `unreadable` | 2 | *readers*: "reads the projects section unreadable, so a change to the unread project plans refused, unmeasured, never Do it there", "the verdict names a count and no folder…" |
+| The projects closure's call of the verdict (fix round 2, review 6356's F1, call 6430) | `buildServer`'s projects closure back to the inline `registry !== 'listed' \|\| walk !== 'measured'` check, the verdict call dropped | 1 | `settings-route.test.ts`: "review 6356's F1 (call 6430): the composition root asks projectsListingVerdict, so a project entry the walk cannot read plans refused, unmeasured, never Do it there" |
 | The settings pool reader's bound | its budget `Infinity` | 1 | `routes.test.ts`: "keeps all six consumers on a callback-started ten-second aggregate deadline" |
 | One reader of the default | `decideAccountEnabledWrite` spells the default inline (`from ?? true`) | 1 | `late-census`: "the resolver, the planner, the direction, the export and the roll idle writer each call it" |
 | Registration, the writers test's table | the account factory never registered there | 6 | *writers*: "null over `included` writes `credits`…", "plans `applies`, and Apply's line outcome is `refused` with the box's word…", "true plans `confirm` with the step-up…", "turning an account off plans `applies`…", "turning it on over a disabled account plans `confirm`…", "turning it on without the step-up is refused by the gate…" |
@@ -136,7 +140,7 @@ round, because fix round 1's cases go red under the same mutant. The files are a
 | On or off: the guard on the act's own listing | never stops the op | 4 | *acct*: "a state that changes as the act lists is moved…", "an unlistable registry is unmeasured, and no op runs", "the live state already is the requested one: unchanged…", "the live state is not the change's from: moved…" |
 | On or off: the re-measure | always `applied` | 2 | *acct*: "a registry that cannot be listed after the verb ran is unmeasured, never "on"", "a verb that said ok and left the marker where it was is unmeasured, never applied" |
 | On or off: an unlistable registry | read as on | 2 | *acct*: "a registry that cannot be listed after the verb ran is unmeasured…", "an unlistable registry is unmeasured, and no op runs" |
-| On or off: one listing before the op (finding 4) | a second listing put back before the act's | 2 | *acct*: "a registry that cannot be listed after the verb ran is unmeasured…", "lists the registry twice for a write: the act's own for its guard, then the proof" |
+| On or off: one listing before the op (finding 4) | a second registry listing just before the act's own | 3 | *acct*: "a registry that cannot be listed after the verb ran is unmeasured…", "lists the registry twice for a write: the act's own for its guard, then the proof", "a state that changes as the act lists is moved, and the op never runs (the guard asks that listing)" |
 | Account actor (finding 2) | `actor.kind === 'operator'` instead of the gate's operator | 1 | *acct*: "the console sign-in's operator is not the gate's: a device labelled `phone 1a2b3c4d` is refused…" |
 | Account actor | the operator check removed | 3 | *acct*: "a non-operator actor, and a subject that is not `<label> <8 hex>`, map to nothing", "an actor that is not the account gate's operator is unmeasured…", "the console sign-in's operator is not the gate's…" |
 | Costliest class: the step-up | `stepUp` always false | 1 | *acct*: "true sends `fableBilling: included`, asks the step-up, and is applied once the reloaded roster reads it" |
@@ -151,7 +155,7 @@ round, because fix round 1's cases go red under the same mutant. The files are a
 | Account pool: the declared-pool refusal (D-9898) | never refuses | 3 | *pool*: "null over a declared pool with no central edge is refused the same way…", "null over an account that declares a pool is refused declared-pool in check and in write…", "refuses a clear over a declared pool, whatever the live pool…" |
 | Treat as public: the guard | always null | 3 | *pool*: "THE GUARD IS ASKED ON THE ACT'S OWN READ: an override that changed after the writer's read is moved…", "THE GUARD KEEPS THE KEY…", "the guard function: asked on the act's read…" |
 | Treat as public: the key comparison in `treatAsPublicGuard` | removed | 2 | *pool*: "THE GUARD KEEPS THE KEY…", "the guard function: asked on the act's read…" |
-| `overridePrivatePublicVerdict` (lifted) | always null | 3 | `linking-routes`: "refuses override private on a project last measured public (409 override-private-public)…"; *char*: "refuses override private while the last reading is public…"; *pool*: "refuses private on a repository last measured public, unless private is already stored" |
+| `overridePrivatePublicVerdict` (lifted) | always null | 3 | *char*: "refuses override private on a project last measured public (409 override-private-public)…"; `linking-routes`: "refuses override private while the last reading is public…"; *pool*: "refuses private on a repository last measured public, unless private is already stored" |
 | Costliest class: the decider's read of the live fact | `costliestClassOf(live) ?? false` in `decideCostliestWrite` | 0 | survives, and changes no value: `documentValue` already reads `null` as the catalogue's default, `false` |
 
 The `overridePrivatePublicVerdict` row was measured with every `linking-*` file beside the S4 files (25 files, 575 cases): 3
