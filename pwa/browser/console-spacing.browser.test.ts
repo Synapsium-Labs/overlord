@@ -1268,3 +1268,36 @@ describe('under the head row, the first line is --sp-2 down on every screen outs
     }
   }
 });
+
+it('groups coordinators on Fleet, filters by programme and opens the chosen session', async () => {
+  const fixture = {
+    ...BUSY,
+    fleetFrames: [
+      ...BUSY.fleetFrames,
+      { type: 'fleet', sessions: withRunBinding([
+        ...BUSY_SESSIONS,
+        session('second-project', 'project-b', 'idle', 'idle', { role: 'coordinator' }),
+        session('retired', 'project-b', 'archived', 'dead', { role: 'coordinator', archivedAt: nowSec }),
+      ] as never[], RUNS as never[]) },
+    ],
+  };
+  const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1024 }, fixture);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    const directory = page.getByRole('region', { name: 'Coordinator directory' });
+    await directory.getByText('second-project').waitFor();
+    expect(await directory.getByRole('heading', { level: 2 }).allTextContents()).toEqual(['project-a 2', 'project-b 1']);
+    expect(await directory.getByRole('button').count()).toBe(3);
+    const filter = directory.getByRole('searchbox');
+    await filter.fill('absent');
+    await directory.getByText(/No matches/).waitFor();
+    await filter.fill('programme b');
+    const entry = directory.getByRole('button');
+    expect(await entry.count()).toBe(1);
+    await entry.press('Enter');
+    await page.waitForURL('**/s/prog-b-coord');
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});

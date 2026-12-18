@@ -38,12 +38,12 @@
   --fs-ui:      var(--fs-base);      /* 15 below 900 */
   --fs-prose:   var(--fs-base);      /* 15 below 900 */
   --fs-meta:    var(--fs-2xs);       /* 11, the type floor */
-  --fs-page:    var(--fs-md);        /* 14 at every width */
-  --fs-section: var(--fs-2xs);
-  --weight-section: var(--weight-medium);
-  --family-section: var(--family-mono);
-  --case-section:   uppercase;
-  --ls-section:     var(--ls-caps);
+  --fs-page:    var(--fs-xl);
+  --fs-section: var(--fs-md);
+  --weight-section: var(--weight-semibold);
+  --family-section: var(--family-ui);
+  --case-section:   none;
+  --ls-section:     var(--ls-tight);
 
   /* density */
   --gutter:      var(--sp-3);        /* 12 below 900 */
@@ -59,9 +59,9 @@
 
   /* radius — lamps and pills keep --r-full */
   --r-sm: 3px;
-  --r-md: 5px;
-  --r-lg: 8px;
-  --r-xl: 12px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 20px;
 
   /* elevation — depth from grounds and hairlines, not shadow */
   --elev-card: none;
@@ -77,7 +77,7 @@
 @media (min-width: 900px) {
   :root[data-skin='instrument'] {
     --fs-ui:     var(--fs-sm);       /* 13 */
-    --fs-prose:  var(--fs-md);       /* 14 */
+    --fs-prose:  var(--fs-base);     /* 15 */
     /* One inset for both panes at a desk (wave 182): the list column's and the top bar's 16, never a literal. */
     --gutter:    var(--sp-4);        /* 16 */
     /* A page column starts at the gutter and its measure caps only its right side, as Waiting on you's does. */

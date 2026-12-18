@@ -620,3 +620,64 @@
 .shell-tab-console {
   gap: var(--sp-1);
 }
+
+/* Fleet landing. The narrowest desk leaves about 560px for this column. */
+.coord-directory {
+  max-width: 840px;
+  margin-inline: auto;
+  padding: var(--sp-10) var(--sp-6);
+  font: var(--weight-regular) var(--fs-base) / var(--lh-normal) var(--family-ui);
+}
+.coord-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  justify-content: space-between;
+  margin-bottom: var(--sp-6);
+}
+.coord-heading h1 {
+  font-size: var(--fs-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--ls-tight);
+}
+.coord-heading .coord-filter {
+  width: min(100%, 22rem);
+  font-size: var(--fs-md);
+  border-radius: var(--r-lg);
+}
+.coord-project + .coord-project { margin-top: var(--sp-8); }
+.coord-project h2,
+.coord-entry,
+.coord-state {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.coord-project h2 {
+  padding-block: var(--sp-2);
+  border-bottom: 1px solid var(--edge-subtle);
+  font-size: var(--fs-lg);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.coord-entry {
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-3);
+  border-radius: var(--r-lg);
+}
+.coord-total {
+  font-size: var(--fs-sm);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+.coord-identity {
+  display: grid;
+  gap: var(--sp-1);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.coord-identity strong { font-weight: var(--weight-medium); }
+.coord-identity span,
+.coord-state { font-size: var(--fs-sm); }

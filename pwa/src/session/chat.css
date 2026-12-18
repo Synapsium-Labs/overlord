@@ -66,7 +66,7 @@
 .chat-title {
   display: flex;
   align-items: baseline;
-  font: var(--weight-medium) var(--fs-base) / var(--lh-tight) var(--family-mono);
+  font: var(--weight-semibold) var(--fs-lg) / var(--lh-tight) var(--family-ui);
   color: var(--ink-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -159,7 +159,7 @@ button.chat-title-text { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-head .chat-crumb { font-size: var(--fs-2xs); }
+.chat-head .chat-crumb { font-size: var(--fs-sm); font-weight: var(--weight-regular); }
 /* D-5527 — the coordination line: whose code this session works on, who
    coordinates it, and the programme, wave and run. Under the title, in the
    crumb's ink; it WRAPS rather than ellipsising, because at 360 each clause is
@@ -495,7 +495,7 @@ button.metachip:active {
   margin-block: -3px;
   margin-inline-end: -3px;
   border: 1px solid var(--edge-subtle);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-lg);
 }
 .chat-head .keycap:disabled {
   color: var(--ink-disabled);
@@ -542,7 +542,7 @@ button.metachip:active {
   .chat-head .keycap-word {
     display: inline;
     white-space: nowrap;
-    font: var(--weight-medium) var(--fs-2xs) / 1 var(--family-mono);
+    font: var(--weight-medium) var(--fs-sm) / 1 var(--family-ui);
   }
   .chat-head .keycap--term,
   .chat-head .keycap--overview {
@@ -1105,7 +1105,7 @@ button.metachip:active {
   background: var(--bg-raised);
   border: 1px solid var(--edge-subtle);
   border-radius: var(--r-xl);
-  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
   transition: border-color var(--dur-fast) var(--curve-swift);
 }
 .inputbar:focus-within {

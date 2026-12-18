@@ -724,10 +724,10 @@ describe('(e) type roles choose a step on their scale, and family roles one of t
     // D-5243: the --weight-* and --ls-* roles and the role-to-role refusal
     // are this guard's widening of the plan's (e).
     const tree = plantedTree();
-    replaceOnce(tree, SKINS_CSS, '--fs-page:    var(--fs-md);', '--fs-page:    var(--fs-meta);');
-    replaceOnce(tree, SKINS_CSS, '--weight-section: var(--weight-medium);', '--weight-section: 650;');
-    replaceOnce(tree, SKINS_CSS, '--ls-section:     var(--ls-caps);', '--ls-section:     0.08em;');
-    replaceOnce(tree, SKINS_CSS, '--family-section: var(--family-mono);', '--family-section: Georgia, serif;');
+    replaceOnce(tree, SKINS_CSS, '--fs-page:    var(--fs-xl);', '--fs-page:    var(--fs-meta);');
+    replaceOnce(tree, SKINS_CSS, '--weight-section: var(--weight-semibold);', '--weight-section: 650;');
+    replaceOnce(tree, SKINS_CSS, '--ls-section:     var(--ls-tight);', '--ls-section:     0.08em;');
+    replaceOnce(tree, SKINS_CSS, '--family-section: var(--family-ui);', '--family-section: Georgia, serif;');
     const problems = scaleChoice(tree, REAL);
     expect(problems).toContain('skins.css: --fs-page: var(--fs-meta) is not var() of a step on the --fs-* scale');
     expect(problems).toContain('skins.css: --weight-section: 650 is not var() of a step on the --weight-* scale');
@@ -878,7 +878,7 @@ describe('(h) no !important', () => {
   });
 
   it('reds an !important planted on a radius', () => {
-    const tree = replaceOnce(plantedTree(), SKINS_CSS, '--r-md: 5px;', '--r-md: 5px ! important;');
+    const tree = replaceOnce(plantedTree(), SKINS_CSS, '--r-md: 8px;', '--r-md: 8px ! important;');
     expect(important(tree)).toEqual(['skins.css carries !important (1)']);
   });
 }, 30_000);

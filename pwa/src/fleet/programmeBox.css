@@ -23,8 +23,8 @@
   flex-direction: column;
   margin: var(--sp-1) 0 var(--sp-2);
   border: 1px solid var(--edge-strong);
-  border-left: 4px solid var(--pg);
-  border-radius: var(--r-md);
+  border-left: 3px solid var(--pg);
+  border-radius: var(--r-lg);
   background: var(--bg-surface);
   overflow: hidden;
 }
@@ -47,20 +47,23 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--sp-1);
+  gap: var(--sp-1) var(--sp-2);
   min-width: 0;
-  padding: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   background: var(--pg-tint);
   color: var(--pg);
-  font-family: var(--family-mono);
-  font-size: var(--fs-2xs);
+  font-family: var(--family-ui);
+  font-size: var(--fs-xs);
 }
 .pg-kicker[data-hue='cyan'] { --pg: var(--prog-cyan); --pg-tint: var(--prog-cyan-tint); }
 .pg-kicker[data-hue='violet'] { --pg: var(--prog-violet); --pg-tint: var(--prog-violet-tint); }
 .pg-kicker[data-hue='magenta'] { --pg: var(--prog-magenta); --pg-tint: var(--prog-magenta-tint); }
 .pg-kicker[data-hue='blue'] { --pg: var(--prog-blue); --pg-tint: var(--prog-blue-tint); }
+.pg-title { font-weight: var(--weight-semibold); font-size: var(--fs-sm); }
 .pg-ico { flex: none; }
-.pg-sep,
+/* In Status, use the decorative separator as a line break so the project
+   and progress stay together below the title and its actions. */
+.pg-sep { flex: 0 0 100%; height: 0; overflow: hidden; }
 .pg-also { flex: none; }
 /* The title before the progress: in a narrow column the progress wraps below it, and only a title longer than the
    whole line is cut. The Status view's project name (Task G3) is cut the same way. */
@@ -94,7 +97,7 @@
 .pg-coordline .pg-moved { margin-left: auto; flex: none; white-space: nowrap; color: inherit; }
 /* The waiting chip (desktop-polish PL5b): "N waiting on you", a `Door` that opens the Waiting on you list filtered to this
    programme (PL11, D-7986). It is NOT tinted and not the
-   hue's text: it states its own ground and ink (`--bg-surface` under `--ink-primary`, the page's own pair), with the hue as its
+   hue's text: it states its own ground and ink (`--bg-surface` under `--ink-primary`, the page's own pair), with a subtle
    non-text outline, so the audit measures one pair in every palette whatever the programme's hue. Never wider than its words
    ("99+ waiting on you" is the widest it prints): it does not shrink, and the kicker wraps before it would overflow. A slug the
    programme view would refuse is told as the same count in a plain span (`.pg-waiting-plain`), not a door: a class worn by a
@@ -102,9 +105,10 @@
 .pg-waiting,
 .pg-waiting-plain {
   flex: none;
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--pg);
-  border-radius: var(--r-full);
+  padding: calc(var(--sp-1) / 2) var(--sp-2);
+  border: 1px solid var(--edge-subtle);
+  border-radius: var(--r-md);
+  font: var(--weight-medium) var(--fs-xs) / var(--lh-tight) var(--family-ui);
   background: var(--bg-surface);
   color: var(--ink-primary);
   white-space: nowrap;
@@ -120,7 +124,7 @@
 .pg-coord {
   display: flex;
   flex-direction: column;
-  padding: 0 var(--sp-1);
+  padding: var(--sp-1);
   background: var(--bg-surface);
   color: var(--ink-primary);
 }
@@ -132,8 +136,8 @@
 .pg-tray {
   display: flex;
   flex-direction: column;
-  margin-left: var(--sp-2);
-  padding: 0 var(--sp-1);
+  margin-left: var(--sp-3);
+  padding: var(--sp-1);
   border-top: 1px solid var(--edge-subtle);
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--pg) 55%, transparent);
   background: var(--bg-surface);

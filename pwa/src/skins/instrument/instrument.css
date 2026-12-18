@@ -102,8 +102,10 @@
   min-width: calc(var(--tap-min) + var(--sp-10));
   padding: 0 var(--sp-2);
   border: 1px solid var(--edge-subtle);
-  border-radius: var(--r-md);
-  font-size: var(--fs-meta);
+  border-radius: var(--r-lg);
+  font-size: var(--fs-ui);
+  max-width: 36rem;
+  margin-inline: auto;
 }
 .ins-command-words {
   flex: 1 1 0;
@@ -113,6 +115,7 @@
   text-overflow: clip;
 }
 .ins-new {
+  border-radius: var(--r-full);
   flex: none;
   min-width: var(--tap-min);
 }
@@ -168,6 +171,7 @@
   margin-inline-start: calc(-1 * var(--sp-3));
 }
 .ins-door-word {
+  font: var(--weight-medium) var(--fs-sm) / var(--lh-normal) var(--family-ui);
   order: 2;
 }
 /* The current door: a 2px accent underline on its bottom edge, beside `aria-current="page"`, as the list column's chosen
@@ -301,6 +305,9 @@
   gap: var(--sp-1);
   min-width: 0;
 }
+.ins-toggle { gap: 0; }
+.ins-toggle-option:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.ins-toggle-option:last-child { border-start-start-radius: 0; border-end-start-radius: 0; }
 .ins-toggle-option[aria-checked='true'],
 .ins-tab[aria-selected='true'] {
   font-weight: var(--weight-semibold);
@@ -341,8 +348,12 @@
   background: var(--accent);
 }
 .ins-group-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: var(--sp-1);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  font-weight: var(--weight-semibold);
 }
 /* The fold mark inherits the head's ink, so it is measured with the head's word. */
 .ins-group-chevron {
@@ -350,6 +361,8 @@
   width: 1ch;
 }
 .ins-group-count {
+  font-size: var(--fs-xs);
+  font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
 }
 .ins-rows {
