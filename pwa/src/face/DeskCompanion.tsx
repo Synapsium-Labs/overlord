@@ -14,6 +14,15 @@ import { FaceMark } from './FaceMark';
 import { useMood } from './useMood';
 import './companion.css';
 
+interface Desktop {
+  start(x: number, y: number): void;
+  move(x: number, y: number): void;
+  end(): void;
+  mouse(ignore: boolean): void;
+  focus(): void;
+}
+const desktop = (window as Window & { overlordDesktop?: Desktop }).overlordDesktop;
+
 interface PictureWindow {
   requestWindow(options: { width: number; height: number }): Promise<Window>;
 }
@@ -48,9 +57,23 @@ function prepareWindow(pip: Window): () => void {
     }
   };
   sync();
+  if (desktop) doc.documentElement.classList.add('desktop-overlay');
+  let ignoring = false;
+  const mouse = (event: MouseEvent) => {
+    if (event.buttons || !desktop) return;
+    const ignore = !(event.target as Element).closest('button, .companion-tasks p');
+    if (ignore !== ignoring) {
+      desktop.mouse(ignore);
+      ignoring = ignore;
+    }
+  };
+  if (desktop) pip.addEventListener('mousemove', mouse);
   const observer = new MutationObserver(sync);
   observer.observe(document.documentElement, { attributeFilter: ['data-theme', 'data-skin'] });
-  return () => observer.disconnect();
+  return () => {
+    observer.disconnect();
+    pip.removeEventListener('mousemove', mouse);
+  };
 }
 
 function Activity({ choose }: { choose: (id: string) => void }): ReactNode {
@@ -81,21 +104,62 @@ function Activity({ choose }: { choose: (id: string) => void }): ReactNode {
   );
 }
 
-function FloatingActivity(): ReactNode {
+function FloatingActivity({ close }: { close: () => void }): ReactNode {
+  const origin = useRef<{ x: number; y: number } | null>(null);
+  const moved = useRef(false);
+  function release() {
+    if (origin.current) desktop?.end();
+    origin.current = null;
+  }
   const [expanded, setExpanded] = useState(true);
   const character = useCharacter();
   const name = useSavedName() ?? 'Overlord';
   const { mood, cause } = useMood();
   return (
-    <div className="companion-window">
-      {expanded && <Activity choose={id => { window.focus(); navigate(sessionPath(id)); }} />}
-      <BareRow className="companion-avatar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <span className="companion-copy">
-          <strong>{name}</strong>
-          <span className="text-ink-secondary">{expanded ? 'Hide activity' : 'Show activity'}</span>
-        </span>
-        <Character character={character} mood={mood} scale={2} label={cause} />
-      </BareRow>
+    <div className="companion-window" onKeyDown={event => {
+      if (desktop && event.key === 'Escape') close();
+    }}>
+      {expanded && <Activity choose={id => {
+        if (desktop) desktop.focus();
+        else window.focus();
+        navigate(sessionPath(id));
+      }} />}
+      {desktop ? (
+        <div className="companion-controls">
+          <BareRow className="companion-close bg-surface" aria-label="Close floating window" onClick={close}>
+            <Icon name="x" />
+          </BareRow>
+          <BareRow className="companion-drag" aria-expanded={expanded}
+            aria-label={`${name}, ${expanded ? 'Hide' : 'Show'} activity. Drag to move.`} title="Click for tasks or drag to move"
+            onPointerDown={event => {
+              if (event.button !== 0 || !event.isPrimary) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              moved.current = false;
+              origin.current = { x: event.screenX, y: event.screenY };
+              desktop.start(event.screenX, event.screenY);
+            }}
+            onPointerMove={event => {
+              const from = origin.current;
+              if (!from || !event.isPrimary) return;
+              if (Math.hypot(event.screenX - from.x, event.screenY - from.y) >= 5) moved.current = true;
+              if (moved.current) desktop.move(event.screenX, event.screenY);
+            }}
+            onLostPointerCapture={release} onPointerCancel={release} onPointerUp={release}
+            onClick={event => {
+              if (!event.detail || !moved.current) setExpanded(!expanded);
+            }}>
+            <Character character={character} mood={mood} scale={2} label={cause} />
+          </BareRow>
+        </div>
+      ) : (
+        <BareRow className="companion-avatar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <span className="companion-copy">
+            <strong>{name}</strong>
+            <span className="text-ink-secondary">{expanded ? 'Hide activity' : 'Show activity'}</span>
+          </span>
+          <Character character={character} mood={mood} scale={2} label={cause} />
+        </BareRow>
+      )}
     </div>
   );
 }
@@ -121,9 +185,12 @@ function TaskPopover(): ReactNode {
     };
   }, [pip]);
   async function float(): Promise<void> {
-    if (!picture) return;
+    if (!picture && !desktop) return;
     try {
-      const win = await picture.requestWindow({ width: 360, height: 420 });
+      const win = desktop
+        ? window.open('about:blank', 'overlord-activity', 'popup,width=360,height=420')
+        : await picture!.requestWindow({ width: 360, height: 420 });
+      if (!win) throw new Error('Window unavailable');
       if (!mounted.current) { win.close(); return; }
       setPip(win);
       setFailed(false);
@@ -137,13 +204,13 @@ function TaskPopover(): ReactNode {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <BareRow className="companion-trigger" aria-label="Ongoing tasks" title="Ongoing tasks">
-            <span className="sr-only">Ongoing tasks</span>
+            {null}
           </BareRow>
         </PopoverTrigger>
         <PopoverContent aria-label="Ongoing tasks" align="start" className="companion-panel">
           <h2>Ongoing tasks</h2>
           <Activity choose={id => { setOpen(false); navigate(sessionPath(id)); }} />
-          {picture ? (
+          {desktop || picture ? (
             <Button variant="ghost" className="companion-toggle" onClick={() => pip ? setPip(null) : void float()}>
               <Icon name="app-window" />{pip ? 'Close floating window' : 'Float on desktop'}
             </Button>
@@ -151,7 +218,7 @@ function TaskPopover(): ReactNode {
           {failed && <p role="alert">Could not open the floating window. Try again from the main console tab.</p>}
         </PopoverContent>
       </Popover>
-      {pip && createPortal(<FloatingActivity />, pip.document.body)}
+      {pip && createPortal(<FloatingActivity close={() => setPip(null)} />, pip.document.body)}
     </>
   );
 }

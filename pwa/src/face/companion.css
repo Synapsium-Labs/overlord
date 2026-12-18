@@ -45,3 +45,49 @@
 .companion-panel p,
 .companion-window p { font-size: var(--fs-sm); }
 .companion-toggle { gap: var(--sp-2); flex: none; }
+
+/* Only the frameless desktop host can expose the underlying desktop. */
+html.desktop-overlay,
+.desktop-overlay body { background: transparent; }
+.desktop-overlay .companion-task {
+  background: var(--bg-raised);
+  color: var(--ink-primary);
+}
+.desktop-overlay .companion-copy span {
+  background: var(--bg-raised);
+  color: var(--ink-secondary);
+}
+.desktop-overlay .companion-close {
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+.desktop-overlay .companion-tasks p {
+  padding: var(--sp-3);
+  border-radius: var(--r-lg);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+.companion-controls {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.companion-close {
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  border-radius: var(--r-full);
+}
+.companion-controls:not(:hover, :focus-within) .companion-close { visibility: hidden; }
+.companion-drag {
+  width: auto;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  padding: var(--sp-1);
+  border-radius: var(--r-lg);
+}
+.companion-drag:is(:hover, :active) { background: transparent; }
+.companion-drag:active { cursor: grabbing; }

@@ -1,0 +1,15 @@
+{
+  "name": "overlord-desktop",
+  "productName": "Overlord",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test companion.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
