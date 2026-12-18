@@ -520,7 +520,7 @@ function plantedTree(): string {
  *  missed anchor would turn a planted case into a vacuous one. */
 function plant(tree: string, rel: string, fn: (s: string) => string): string {
   const p = path.join(tree, rel);
-  const before = readFileSync(p, 'utf8');
+  const before = readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
   const after = fn(before);
   if (after === before) throw new Error(`the plant in ${rel} changed nothing: its anchor moved`);
   writeFileSync(p, after);

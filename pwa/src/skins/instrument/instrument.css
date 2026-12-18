@@ -306,9 +306,15 @@
   gap: var(--sp-1);
   min-width: 0;
 }
-.ins-toggle { gap: 0; }
-.ins-toggle-option:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
-.ins-toggle-option:last-child { border-start-start-radius: 0; border-end-start-radius: 0; }
+.ins-toggle {
+  gap: var(--sp-1);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+}
+.ins-toggle-option {
+  border-color: var(--edge-subtle);
+  border-radius: var(--r-md);
+}
 .ins-toggle-option[aria-checked='true'],
 .ins-tab[aria-selected='true'] {
   font-weight: var(--weight-semibold);
@@ -316,7 +322,7 @@
 /* The chosen mode reads at a glance, not by weight alone: an accent hairline and a raised ground, as the tabs' edge. */
 .ins-toggle-option[aria-checked='true'] {
   border-color: var(--accent);
-  background: var(--bg-raised);
+  background: var(--bg-surface);
   color: var(--ink-primary);
 }
 /* Five tabs (Task G3, D-7333: Programmes after Needs you): each takes its words' width (`width: auto` over the
@@ -341,6 +347,10 @@
   white-space: nowrap;
   font-size: var(--fs-sm);
 }
+@media (max-width: 420px) {
+  .ins-tabs { gap: 0; }
+  .ins-tabs .ins-tab { font-size: var(--fs-xs); padding-inline: calc(var(--sp-1) / 2); }
+}
 .ins-tab[aria-selected='true']::after {
   content: '';
   position: absolute;
@@ -349,9 +359,6 @@
   background: var(--accent);
 }
 .ins-group-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: var(--sp-1);
   font-size: var(--fs-md);
   font-weight: var(--weight-semibold);

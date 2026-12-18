@@ -114,6 +114,9 @@
    the "+" measure about 209 of the 288px line at 320, and a busy phone's about 309 of 358 at 390. The desk wraps the
    line and keeps the door never narrower than all its words (wave 182, its desk block). */
 .fleet-runs-line .fleet-runs-row {
+  font-family: var(--family-ui);
+  font-size: var(--fs-sm);
+  font-weight: var(--weight-medium);
   flex: 1 1 0;
   min-width: min-content;
   width: auto;
@@ -124,6 +127,14 @@
 @media (max-width: 359.98px) {
   .fleet-runs-line .fleet-new-project-words { display: none; }
   .fleet-runs-line .fleet-new-project { min-inline-size: var(--tap-min); }
+}
+@media (max-width: 480px) {
+  .fleet-runs-line .fleet-new-project {
+    padding-inline: var(--sp-2);
+    font-size: var(--fs-sm);
+  }
+  .fleet-runs-line { gap: var(--sp-1); }
+  .fleet-count { font-family: var(--family-ui); }
 }
 /* Notification toggle — a quiet bell; lit when push is on.
  *
@@ -4058,6 +4069,15 @@ button.proj-card-pool::before {
      and 125px at 1280) take 287 of the column's 287px at --sp-1 and wrap the door at --sp-2. Where they fill the line, New
      project wraps under them, inside the column and clear of both. */
   .fleet-runs-line:has(> .fleet-count) { column-gap: var(--sp-1); }
+  .fleet-runs-line > .fleet-count {
+    font-family: var(--family-ui);
+    font-weight: var(--weight-medium);
+  }
+  .fleet-runs-line:has(> .fleet-count) .fleet-runs-row {
+    padding-inline: var(--sp-1);
+    font-size: var(--fs-xs);
+    justify-content: center;
+  }
   /* THE ACCOUNTS HEAD BLOCK ON ONE EDGE (desktop polish wave 182; the first review of wave 180's F10). The Add account
      door's reason keeps its start padding, the room its tap mark draws in (the bar, and the outline under forced colours),
      but hangs that room into the page's gutter, so its words start on the edge of every other body line rather than

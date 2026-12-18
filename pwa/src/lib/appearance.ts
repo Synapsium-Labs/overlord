@@ -29,6 +29,19 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
+/** A floating console window follows the same resolved palette and layout as its owner. */
+export function mirrorAppearance(target: HTMLElement): () => void {
+  const sync = () => {
+    for (const key of ['data-theme', 'data-skin']) {
+      const value = document.documentElement.getAttribute(key);
+      if (value === null) target.removeAttribute(key);
+      else target.setAttribute(key, value);
+    }
+  };
+  sync();
+  return subscribe(sync);
+}
+
 const snapshot = (): string => appearanceStamp(document.documentElement);
 
 /** The stamp of the document root as it is now. During server rendering and hydration, the stamp of a bare root. */

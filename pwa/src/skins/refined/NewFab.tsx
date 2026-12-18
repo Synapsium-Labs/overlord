@@ -26,8 +26,9 @@ function MountedFab(): ReactNode {
     const el = ref.current;
     if (el === null) return undefined;
     const root = document.documentElement;
-    // Its margin is `refined.css`'s `bottom` on `.ref-fab`, the same token.
-    const publish = (): void => root.style.setProperty(PHONE_NAV_H, `calc(${el.getBoundingClientRect().height}px + var(--sp-4))`);
+    // Only reserve extra toast space when the standalone button sits above the phone bar.
+    const publish = (): void => root.style.setProperty(PHONE_NAV_H,
+      el.closest('.app-shell')?.querySelector('.shell-phone-nav') ? '0px' : `calc(${el.getBoundingClientRect().height}px + var(--sp-4))`);
     publish();
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish);
     ro?.observe(el);
@@ -37,9 +38,8 @@ function MountedFab(): ReactNode {
     };
   }, []);
   return (
-    <Button ref={ref} {...commandDoor('new-session')} variant="primary" size="fit" aria-label="New session" className="ref-fab gap-1">
+    <Button ref={ref} {...commandDoor('new-session')} variant="primary" size="fit" aria-label="New session" className="ref-fab">
       <Icon name="plus" />
-      New
     </Button>
   );
 }

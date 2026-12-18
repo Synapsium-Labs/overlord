@@ -12,7 +12,7 @@
 // equal before and after; desktop-polish PL10):
 //   B1 `.shell-phone-nav` without `position: fixed` ........... "at 360/390: the bar is fixed to the foot …" (both skins)
 //   B2 `.phone-bar-door` 36px tall, no `min-height` ........... the same four cases (a door under 44)
-//   B3 the shell's `--safe-bottom` lift removed ............... "at 360/390: on the fleet, + New sits above the bar" (both skins)
+//   B3 the shell's `--safe-bottom` lift removed ............... "at 360/390: on the fleet, New session has its own tap target inside the bar" (both skins)
 //   B4 `.wi-nav` without `position: sticky` ................... "at 360/390: previous and next stay in view on a long item …"
 //   B5 the detail view's bottom padding removed ............... "at 360/390: the bar is fixed to the foot …" (the last line under it)
 //   B7 `.phone-bar-count` at `top: 0` (refined-phone.browser) . every case of the two header-and-bar describes (badge over glyph)
@@ -375,10 +375,20 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
         const at = await page.evaluate(() => {
           const fab = document.querySelector<HTMLElement>('[data-command="new-session"]');
           const bar = document.querySelector<HTMLElement>('nav.shell-phone-nav');
-          return fab === null || bar === null ? null : { fabBottom: fab.getBoundingClientRect().bottom, barTop: bar.getBoundingClientRect().top };
+          if (!fab || !bar) return null;
+          const rect = fab.getBoundingClientRect();
+          const band = bar.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          return {
+            inside: rect.top >= band.top && rect.bottom <= band.bottom && rect.right <= band.right,
+            separate: [...bar.querySelectorAll('.phone-bar-door')].every(el => el.getBoundingClientRect().right <= rect.left),
+            reachable: fab.contains(hit), width: rect.width, height: rect.height,
+          };
         });
         expect(at, 'the fab and the bar').not.toBeNull();
-        expect(at!.fabBottom, JSON.stringify(at)).toBeLessThanOrEqual(at!.barTop);
+        expect(at).toMatchObject({ inside: true, separate: true, reachable: true });
+        expect(at!.width).toBeGreaterThanOrEqual(44);
+        expect(at!.height).toBeGreaterThanOrEqual(44);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -502,10 +512,11 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
         const { ctx, page, errors } = await open(skin, width, path, ready);
         try {
           expect(await page.locator('nav.shell-phone-nav').count(), path).toBe(0);
-          // No fleet place at a desk (D25): no go-fleet at all. The way home is Instrument's wordmark door, which runs go-home
-          // since Overlord W1 home (desk-nav Task A, D-8100, `phone-bar-browser-allows-the-home-door`), as the jsdom twin of
-          // this case reads; Refined draws none.
-          expect(await page.locator('[data-command="go-fleet"]').count(), `${path}: no fleet place at a desk`).toBe(0);
+          // A working coordinator is present in this fixture. Both desktop bars link to its directory.
+          const fleet = page.locator('nav[aria-label="Primary"] [data-command="go-fleet"]');
+          await fleet.waitFor();
+          expect(await fleet.count(), path).toBe(1);
+          expect(await fleet.getAttribute('aria-label') ?? await fleet.innerText()).toContain('Coordinators');
           const home = page.locator('[data-command="go-home"]');
           expect(await home.count(), `${path}: the one way home`).toBe(skin === INSTRUMENT ? 1 : 0);
           if (skin === INSTRUMENT) {

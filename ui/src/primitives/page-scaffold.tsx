@@ -51,7 +51,7 @@ export const PAGE_HEAD_ROW = `mx-(--page-margin-inline) flex w-full min-h-head i
 /** The caret shares the title's size and line, in the accent. */
 export const PAGE_CARET = 'flex-none font-mono text-title font-medium leading-tight text-phosphor';
 /** The title wraps rather than clipping: a long one takes a second line. */
-export const PAGE_TITLE = 'm-0 min-w-0 flex-1 font-mono text-title font-medium leading-tight text-ink-primary wrap-break-word';
+export const PAGE_TITLE = 'm-0 min-w-0 flex-1 font-ui text-title font-semibold tracking-tight leading-tight text-ink-primary wrap-break-word';
 export const PAGE_ACTIONS = 'flex flex-none items-center gap-2';
 export const PAGE_BODY = 'mx-(--page-margin-inline) grid w-full content-start gap-3 px-gutter pt-2 pb-section';
 /** Focus never lands under the sticky header (WCAG 2.2 SC 2.4.11). When Tab or

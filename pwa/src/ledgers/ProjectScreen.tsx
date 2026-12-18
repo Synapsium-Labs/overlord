@@ -5,7 +5,7 @@
 // `projectTree`'s, every word `treeWords.ts`'.
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { EmptyState, PageScaffold, cn } from '@overlord/ui';
+import { EmptyState, Icon, PageScaffold, cn } from '@overlord/ui';
 import type { FleetSession } from '../../../shared/api';
 import { WorksOnChip } from '../fleet/SessionLine';
 import { sessionLabel } from '../fleet/sessionLabel';
@@ -61,7 +61,9 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
   const rowOf = new Map((rows ?? []).map((r) => [r.slug, r] as const));
   return (
     <PageScaffold title={product.name} wide data-project={product.id} back={back}
-      actions={<a className={cn(GHOST_ANCHOR)} href={SETTINGS_PROJECTS} onClick={inAppClick(SETTINGS_PROJECTS)}>{PROJECT_WORDS.settings}</a>}>
+      actions={<a className={cn(GHOST_ANCHOR, 'gap-2')} aria-label={PROJECT_WORDS.settings} title={PROJECT_WORDS.settings} href={SETTINGS_PROJECTS} onClick={inAppClick(SETTINGS_PROJECTS)}>
+        <Icon name="settings" /><span className="hidden sm:inline">{PROJECT_WORDS.settings}</span>
+      </a>}>
       <section className="pv-card" aria-label={PROJECT_WORDS.programmes}>
         <h2 className="pv-h">{PROJECT_WORDS.programmes}</h2>
         {group.programmes.length === 0 ? <p className="pv-none">{PROJECT_WORDS.noProgrammes}</p> : (

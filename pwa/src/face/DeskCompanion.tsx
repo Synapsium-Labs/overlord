@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { BareRow, Button, Character, Icon, Popover, PopoverContent, PopoverTrigger, StatusDot } from '@overlord/ui';
+import { mirrorAppearance } from '../lib/appearance';
 import { useFleetChrome } from '../fleet/FleetChrome';
 import { useHeardSessions } from '../fleet/useHeard';
 import { sessionLabel } from '../fleet/sessionLabel';
@@ -50,14 +51,7 @@ function prepareWindow(pip: Window): () => void {
       doc.head.append(link);
     }
   }
-  const sync = () => {
-    for (const key of ['data-theme', 'data-skin']) {
-      const value = document.documentElement.getAttribute(key);
-      if (value === null) doc.documentElement.removeAttribute(key);
-      else doc.documentElement.setAttribute(key, value);
-    }
-  };
-  sync();
+  const stopAppearance = mirrorAppearance(doc.documentElement);
   if (desktop) doc.documentElement.classList.add('desktop-overlay');
   let ignoring = false;
   const mouse = (event: MouseEvent) => {
@@ -87,10 +81,8 @@ function prepareWindow(pip: Window): () => void {
     if (content) regions.observe(content);
     update();
   } else if (desktop) pip.addEventListener('mousemove', mouse);
-  const observer = new MutationObserver(sync);
-  observer.observe(document.documentElement, { attributeFilter: ['data-theme', 'data-skin'] });
   return () => {
-    observer.disconnect();
+    stopAppearance();
     regions?.disconnect();
     pip.removeEventListener('mousemove', mouse);
   };
@@ -109,12 +101,20 @@ function Activity({ choose }: { choose: (id: string) => void }): ReactNode {
       {rows?.map(s => {
         const detail = operatorAsk(s) ? s.askSummary || 'Needs your input' : s.tasks?.active || rowStateWord(s);
         return (
-          <BareRow key={s.id} className="companion-task bg-raised" onClick={() => choose(s.id)}>
+          <BareRow key={s.id} data-ask={operatorAsk(s)} className="companion-task bg-raised" onClick={() => choose(s.id)}>
             <StatusDot status={s.bucket} />
             <span className="companion-copy">
               <strong>{sessionLabel(s)}</strong>
+              {operatorAsk(s) && <span className="text-status-attention-text">Needs you</span>}
               <span className="text-ink-secondary" title={detail}>{s.project} · {detail}</span>
-              {s.tasks && s.tasks.total > 0 && <span className="text-ink-secondary">{s.tasks.done} of {s.tasks.total} tasks done</span>}
+              {s.tasks && s.tasks.total > 0 && (
+                <>
+                  <span className="companion-progress bg-surface" aria-hidden="true">
+                    <span className="bg-phosphor" style={{ width: `${Math.min(100, 100 * s.tasks.done / s.tasks.total)}%` }} />
+                  </span>
+                  <span className="text-ink-secondary">{s.tasks.done} of {s.tasks.total} tasks done</span>
+                </>
+              )}
             </span>
             <Icon name="corner-down-left" />
           </BareRow>

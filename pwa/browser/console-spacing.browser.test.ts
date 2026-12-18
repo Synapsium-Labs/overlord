@@ -1289,6 +1289,16 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
     expect(await directory.getByRole('heading', { level: 2 }).allTextContents()).toEqual(['project-a 2', 'project-b 1']);
     const entries = directory.getByRole('button', { name: /^Open / });
     expect(await entries.count()).toBe(3);
+    const project = directory.getByRole('combobox', { name: 'Project filter' });
+    await project.selectOption('project-b');
+    expect(await entries.count()).toBe(1);
+    expect(await directory.getByText(/Blocking ·/).count()).toBe(0);
+    const fold = directory.getByRole('button', { name: /project-b 1/ });
+    await fold.click();
+    expect(await entries.count()).toBe(0);
+    await fold.click();
+    await project.selectOption('');
+    expect(await entries.count()).toBe(3);
     const focus = directory.getByRole('button', { name: 'Needs you (2)' });
     await focus.click();
     expect(await entries.count()).toBe(2);
@@ -1311,6 +1321,25 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
     await ctx.close();
   }
 });
+
+for (const skin of [REFINED, INSTRUMENT]) {
+  it(`opens the mobile coordinator directory and a blocking item at 320px in ${skin}`, async () => {
+    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, BUSY);
+    try {
+      await page.goto(server!.origin + '/fleet');
+      await page.getByRole('button', { name: 'Coordinators', exact: true }).click();
+      const directory = page.getByRole('region', { name: 'Coordinator directory' });
+      await directory.getByRole('searchbox').fill('prog-b');
+      expect(await directory.getByRole('button', { name: /^Open / }).count()).toBe(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await directory.getByText('Blocking · Choose the order').click();
+      await page.waitForURL('**/waiting/1');
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
 
 it('opens a working session from the desktop character', async () => {
   const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, BUSY);

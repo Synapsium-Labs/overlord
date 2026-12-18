@@ -429,7 +429,7 @@ describe('a touch screen keeps the floor', () => {
         expect(m.bell, 'the bell is in the bar').toBe(true);
         // The wordmark door, Projects, the Machinery menu's button (programme console C6), the command field, the bell, Settings
         // and +.
-        expect(m.count, 'controls measured').toBe(7);
+        expect(m.count, 'including the ongoing tasks button').toBe(8);
         expect(m.small).toEqual([]);
         // The menu's rows keep the floor too.
         await page.click('nav.ins-doors .ins-door[aria-label="Machinery"]');

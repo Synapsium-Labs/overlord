@@ -3,7 +3,7 @@
    adds only its frame, its kicker and its hue. One hue per programme (`data-hue`, `assignHues`): the `--prog-*`
    aliases of the four cool lane hues (tokens.css), always beside the programme's title in words, never a glow.
 
-   GROUNDS. Hue text sits only on the hue's own tint (the kicker band, a pair the lane hues are already gated on) or
+   GROUNDS. Hue text on the kicker sits
    on the card's surface (the coordinator band, the tray, the workers of programmes elsewhere). The coordinator band
    is NOT tinted, unlike prototype v6: the session row's own inks fail on the four tints in several palettes
    (measured: --ink-tertiary 3.70:1 on the cyan tint in tokyo-night), and a red pair is fixed by its ground. Every
@@ -22,35 +22,30 @@
   display: flex;
   flex-direction: column;
   margin: var(--sp-1) 0 var(--sp-2);
-  border: 1px solid var(--edge-strong);
-  border-left: 3px solid var(--pg);
+  border: 1px solid var(--edge-subtle);
   border-radius: var(--r-lg);
   background: var(--bg-surface);
   overflow: hidden;
 }
 /* The state rides the outline, never the hue: needs is the attention edge, stalled the stall edge. No glow. */
 .pg-box[data-state='needs'] {
-  border-top-color: var(--status-attention);
-  border-right-color: var(--status-attention);
-  border-bottom-color: var(--status-attention);
+  border-inline-start: 2px solid var(--status-attention);
 }
 .pg-box[data-state='stalled'] {
-  border-top-color: var(--status-dead);
-  border-right-color: var(--status-dead);
-  border-bottom-color: var(--status-dead);
+  border-inline-start: 2px solid var(--status-dead);
 }
 
-/* The kicker: the hue on its own tint, the gated pair. Its words, icon, count and bar inherit the one colour. */
+/* The kicker uses the programme hue on the same neutral surface as the rows. Its words, icon, count and bar inherit the one colour. */
 .pg-kicker {
   --pg: var(--ink-secondary);
   --pg-tint: var(--bg-surface);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-1) var(--sp-2);
+  gap: 0 var(--sp-2);
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
-  background: var(--pg-tint);
+  background: var(--bg-surface);
   color: var(--pg);
   font-family: var(--family-ui);
   font-size: var(--fs-xs);
@@ -74,7 +69,12 @@
    kicker's ink on the kicker's tint, the gated pair. */
 .pg-title-door,
 .pg-spec { display: inline-flex; align-items: center; min-width: 0; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.pg-title-door { flex: 0 1 auto; }
+.pg-title-door { flex: 0 1 auto; text-decoration: none; }
+@media (hover: hover) {
+  .pg-title-door:hover { text-decoration: underline; }
+}
+.pg-kicker .pg-waiting { margin-inline-start: auto; border-color: transparent; }
+.pg-kicker .pg-prog { gap: var(--sp-2); }
 .pg-spec { flex: none; }
 @media (pointer: coarse) {
   .pg-title-door,
@@ -136,10 +136,9 @@
 .pg-tray {
   display: flex;
   flex-direction: column;
-  margin-left: var(--sp-3);
+  margin-left: var(--sp-4);
   padding: var(--sp-1);
-  border-top: 1px solid var(--edge-subtle);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--pg) 55%, transparent);
+  border-inline-start: 1px solid var(--edge-subtle);
   background: var(--bg-surface);
   color: var(--ink-primary);
 }

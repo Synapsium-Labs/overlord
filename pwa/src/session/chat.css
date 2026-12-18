@@ -66,7 +66,7 @@
 .chat-title {
   display: flex;
   align-items: baseline;
-  font: var(--weight-semibold) var(--fs-lg) / var(--lh-tight) var(--family-ui);
+  font: var(--weight-medium) var(--fs-base) / var(--lh-tight) var(--family-mono);
   color: var(--ink-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -159,7 +159,7 @@ button.chat-title-text { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-head .chat-crumb { font-size: var(--fs-sm); font-weight: var(--weight-regular); }
+.chat-head .chat-crumb { font-size: var(--fs-2xs); }
 /* D-5527 — the coordination line: whose code this session works on, who
    coordinates it, and the programme, wave and run. Under the title, in the
    crumb's ink; it WRAPS rather than ellipsising, because at 360 each clause is
@@ -784,8 +784,8 @@ button.metachip:active {
   justify-self: end;
   max-width: 85%;
   background: var(--bg-raised);
-  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
-  padding: 10px 14px;
+  border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
+  padding: var(--sp-3) var(--sp-4);
   font-size: var(--fs-base);
   line-height: var(--lh-normal);
   color: var(--ink-primary);
@@ -1109,6 +1109,7 @@ button.metachip:active {
   transition: border-color var(--dur-fast) var(--curve-swift);
 }
 .inputbar:focus-within {
+  box-shadow: 0 0 0 var(--sp-1) color-mix(in srgb, var(--accent) 10%, transparent);
   border-color: var(--accent);
   /* Invisible in normal colours; forced colours draw it, where the accent border is overridden and the field itself
      draws no ring, so the composer keeps a focus cue there (review 1473 A5). */
@@ -2370,6 +2371,8 @@ button.metachip:active {
    floor drops to none and the question's to one line, which keeps the header, a line of the question, the tab row and the
    first option whole. */
 @media (height < 700px) {
+  .chat[data-ask-inline] .inputbar { padding-block: var(--sp-1); }
+  .ask-inline { padding-block: var(--sp-2); }
   .chat[data-ask-inline] > .chat-body {
     min-height: 0;
   }
