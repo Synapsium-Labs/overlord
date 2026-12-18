@@ -2255,6 +2255,8 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
     expect(of({ pilots: [older, keyed] }, 'v3', now('b3'))).toEqual({ pilots: [older, { release: 'v3', key: k('b3'), at_ms: 9, out }],
       flags: { 'pilot-release': 'v3', 'pilot-key-sha256': sha('b3') }, why: 'recounted' });
     expect(of({ pilots: [older, keyed] }, 'v0', now('b1')), 'a key another pilot ran on').toEqual({ flags: { 'pilot-release': 'v1', 'pilot-key-sha256': sha('b2') }, why: 'key-taken' });
+    // fix round 2: key-taken passes the entry's own counted release, which an older runner may have counted as null: no release flag then
+    expect(of({ pilots: [older, { ...keyed, release: null }] }, 'v0', now('b1')), 'key-taken on an entry counted with no release').toEqual({ flags: { 'pilot-key-sha256': sha('b2') }, why: 'key-taken' });
     expect(of({ pilots: [older, keyed] }, 'v4', { state: 'unmeasured' }), 'the release alone moved').toEqual({ pilots: [older, { ...keyed, release: 'v4', at_ms: 9 }],
       flags: { 'pilot-release': 'v4', 'pilot-key-sha256': sha('b2') }, why: 'recounted' });
     expect(of({ pilots: [older, keyed] }, null, now('b2')), 'a keyed entry, read now null: its counted release is not overwritten').toEqual({ flags: {}, why: 'release-unread' });
