@@ -52,7 +52,7 @@ import { isStallSettingsKebab } from '../src/coord/stallsettings.js';
 import { isDeadCoordinatorKebab } from '../src/deadCoordinator.js';
 import { isCollectExecutorKebab } from '../src/coord/collectTempRoot.js';
 import { isLandingKebab } from '../src/coord/landing.js';
-import { isRunNoticeWord } from '../src/coord/rundefs.js';
+import { isRunNoticeMode, isRunNoticeWord } from '../src/coord/rundefs.js';
 import { LANDING_INFRASTRUCTURE_CODES, LANDING_MUTATION_CODES } from '../../shared/landingLine.js';
 import { isDelegationModelKebab } from '../src/coord/delegation-model.js';
 import { isDelegationJournalKebab } from '../src/coord/delegation-journal.js';
@@ -1633,7 +1633,7 @@ describe('the rejection table is total, in both directions', () => {
         // THE RUN NOTICE WORDS (desktop polish wave 254): `coord/rundefs.ts` names the four producers of a run notice
         // (`'admission-wake'`, `'turn-report'`) as literals. A word is an evidence row's column, never a mail or run code, and
         // no wire carries it. Admitted through the module's guard, derived from `RUN_NOTICE_WORDS`, never NOT_CODES.
-        || isRunNoticeWord(tok)
+        || isRunNoticeWord(tok) || isRunNoticeMode(tok)
         // THE RESUMPTION RECORD'S ROW KINDS (coordinator unattended work A1-1): `coord/schema.ts`'s partial unique index names
         // a turn end's kind (`'turn-end'`) as a literal. A row's column, never a mail or run code. Admitted through L0's guard,
         // derived from `RESUMPTION_KINDS`, never NOT_CODES.

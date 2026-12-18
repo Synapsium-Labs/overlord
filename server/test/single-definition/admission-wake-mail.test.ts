@@ -14,9 +14,9 @@
 // `bindRunNoticeMailTx(`) only: a destructured bare call of the method, a bracket or optional call, a method reference and a
 // `.bind` are not seen, and neither is a call of the helper through an alias.
 import { describe, it, expect } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ALL, ccrcRoot, rel } from './helpers.js';
+import { ALL, ccrcRoot, rel, stallCode } from './helpers.js';
 import { sqlWrites } from './sqlStatements.js';
 import { mkTmp } from '../tmpHelpers.js';
 
@@ -118,5 +118,46 @@ describe('admission_wake_mail: the notice helper is called by the producers\' tr
   it('the source files under server/src, agent/src and shared that call it are exactly the producers\' transactions', () => {
     const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
     expect(helperCallersOf(files)).toEqual(HELPER_CALLERS);
+  });
+});
+
+// THE UNBOUND REASON WORD HAS ONE SPELLING (run notice provenance remaining, Task 2, S4). `'no-witness'` is quoted in `stall.ts`
+// (`NO_WITNESS`) and nowhere else in the run notice files, and `UNBOUND_REASONS` derives the two write misses from
+// `STALL_WRITE_MISSES` rather than respelling them. SCOPE: the run notice files only; a file outside it (the Overlord's authority
+// witness) is not read.
+const NOTICE_SCOPE = ['stall.ts', 'rundefs.ts', 'rundefsTx.ts', 'store.ts', 'landing.ts', 'landingWrites.ts', 'landingDoorsTx.ts',
+  'landingControlTx.ts', 'admissionWakeTx.ts', 'turnReportTx.ts', 'briefwatch.ts'].map((n) => path.join(ccrcRoot, 'server', 'src', 'coord', n));
+const quotesWord = (f: string, word: string): boolean => new RegExp(`['"\`]${word}['"\`]`).test(stallCode(f));
+const quotersOf = (files: readonly string[], word: string): string[] => files.filter((f) => quotesWord(f, word)).map((f) => path.basename(f));
+
+describe('run notice provenance: the unbound reason words are spelled once', () => {
+  it("CONTROL: a producer file that quotes 'no-witness' is named; a file that does not is not", () => {
+    const d = mkTmp('ccrc-no-witness-control-');
+    const producer = path.join(d, 'producer.ts');
+    const clean = path.join(d, 'clean.ts');
+    writeFileSync(producer, "export const w = 'no-witness';\n");
+    writeFileSync(clean, "import { NO_WITNESS } from './stall.js';\nexport const w = NO_WITNESS;\n");
+    expect(quotersOf([producer, clean], 'no-witness')).toEqual(['producer.ts']);
+  });
+
+  it("'no-witness' is quoted only in stall.ts among the run notice files", () => {
+    expect(quotersOf(NOTICE_SCOPE.filter((f) => existsSync(f)), 'no-witness')).toEqual(['stall.ts']);
+  });
+
+  const initialiser = (text: string): string => /export const UNBOUND_REASONS\b[^;]*;/s.exec(text)?.[0] ?? '';
+  const respells = (text: string): boolean => {
+    const i = initialiser(text);
+    return /STALL_WRITE_MISSES/.test(i) && /NO_WITNESS/.test(i) && !/['"`](run-gone|recipient-changed)['"`]/.test(i);
+  };
+
+  it('CONTROL: an initialiser that respells the misses is refused; the derived one is admitted', () => {
+    expect(respells("export const UNBOUND_REASONS = ['run-gone', 'recipient-changed', NO_WITNESS] as const;")).toBe(false);
+    expect(respells('export const UNBOUND_REASONS = [...STALL_WRITE_MISSES.filter((w) => w !== 1), NO_WITNESS] as const;')).toBe(true);
+  });
+
+  it("stall.ts's UNBOUND_REASONS names STALL_WRITE_MISSES and NO_WITNESS and quotes neither miss", () => {
+    const text = stallCode(path.join(ccrcRoot, 'server', 'src', 'coord', 'stall.ts'));
+    expect(initialiser(text)).not.toBe('');
+    expect(respells(text)).toBe(true);
   });
 });

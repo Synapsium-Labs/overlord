@@ -230,7 +230,9 @@ export const LANDING_MUTATION_CODES = Object.keys(LANDING_MUTATION_CODE_MAP) as 
 /** What a withdrawal did about one notice (wave 5j-b, D-9050): queued to a session, nobody to tell (`none`, with its
  *  reason word), or a dependant whose own association does not read (`unreadable`, only on a `landing-held` outcome:
  *  the withdrawn entry's own unreadable association refuses the withdrawal instead). */
-export type LandingNoticeOutcome = { word: 'landing-withdrawn' | 'landing-held'; entryId: number } & (
+/** The two words a withdrawal's notices carry, the one runtime home of both (run notice provenance remaining, call 6427). */
+export const LANDING_WITHDRAW_NOTICE_WORDS = ['landing-withdrawn', 'landing-held'] as const;
+export type LandingNoticeOutcome = { word: (typeof LANDING_WITHDRAW_NOTICE_WORDS)[number]; entryId: number } & (
   | { kind: 'queued'; toId: string; mailId: number; deliveryId: number }
   | { kind: 'none'; reason: 'unclaimed' | 'unrecorded' }
   | { kind: 'unreadable' }

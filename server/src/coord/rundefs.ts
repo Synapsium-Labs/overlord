@@ -6,6 +6,9 @@ import {
 } from '../../../shared/api.js';
 import { TIMER_MAIL_SENDER } from '../../../shared/continuity-timers.js';
 import { OVERLORD_IDENTITY } from '../roleOf.js';
+import { LANDING_WITHDRAW_NOTICE_WORDS } from '../../../shared/landingLine.js';
+import { DISPATCH_ABANDON_SUBJECT } from '../../../shared/dispatch-abandon.js';
+import { WAVE_BRIEF_SUBJECT } from './briefwatch.js';
 
 /**
  * Shared by `routes.ts` (the `POST /api/runs` open route, and
@@ -375,8 +378,30 @@ export function actsOnClaimant(
  *  (`turnReportTx.ts#turnReportAct`). A closed vocabulary, defined here once: no wire carries the words. The notice word is
  *  a separate vocabulary from a lane's name (`TURN_REPORT_LANE` happens to spell the same) and from a mail's subject; one
  *  never stands for another. */
-export const RUN_NOTICE_WORDS = ['admission-wake', 'stall', 'landing', 'turn-report'] as const;
+export const RUN_NOTICE_WORDS = [
+  'admission-wake', 'stall', 'landing', 'turn-report',
+  WAVE_BRIEF_SUBJECT, 'work-close-refused', 'review-close-refused', 'advance-refused',
+  DISPATCH_ABANDON_SUBJECT, 'landing-merged', 'landing-dequeued', 'child-stale-reclaimed',
+  ...LANDING_WITHDRAW_NOTICE_WORDS,
+  'end-request-ask', 'review-kept-ask', 'close-refused-ask', 'end-request-withdrawn', 'end-request-declined',
+] as const;
 export type RunNoticeWord = (typeof RUN_NOTICE_WORDS)[number];
+/** What a word's evidence row anchors to: the four landed words read an observation row, the rest a run transition row
+ *  (run notice provenance remaining). Total over the words, so a new word is a compile error until it is classed. */
+export const RUN_NOTICE_ANCHOR: { readonly [W in RunNoticeWord]: 'observation' | 'transition' } = {
+  'admission-wake': 'observation', stall: 'observation', landing: 'observation', 'turn-report': 'observation',
+  [WAVE_BRIEF_SUBJECT]: 'transition', 'work-close-refused': 'transition', 'review-close-refused': 'transition',
+  'advance-refused': 'transition', [DISPATCH_ABANDON_SUBJECT]: 'transition', 'landing-merged': 'transition',
+  'landing-dequeued': 'transition', 'child-stale-reclaimed': 'transition', 'landing-withdrawn': 'transition',
+  'landing-held': 'transition', 'end-request-ask': 'transition', 'review-kept-ask': 'transition',
+  'close-refused-ask': 'transition', 'end-request-withdrawn': 'transition', 'end-request-declined': 'transition',
+};
+/** What a notice does when its run no longer matches: `hold` sends nothing, `send-unbound` sends with the reason recorded. */
+export const RUN_NOTICE_MODES = ['hold', 'send-unbound'] as const;
+export type RunNoticeMode = (typeof RUN_NOTICE_MODES)[number];
+export function isRunNoticeMode(token: string): token is RunNoticeMode {
+  return (RUN_NOTICE_MODES as readonly string[]).includes(token);
+}
 /** True for a run notice word. `mail-routes.test.ts`'s kebab scan admits the hyphenated ones through it. */
 export function isRunNoticeWord(token: string): boolean {
   return (RUN_NOTICE_WORDS as readonly string[]).includes(token);

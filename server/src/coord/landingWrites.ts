@@ -54,7 +54,7 @@ import type {
   LandingBoundaryFailure, LandingEntry, LandingEntryState, LandingInfrastructureFailure, LandingLineFlags, LandingMutationCode,
   LandingPauseAnswer, LandingRecovery, LandingSubjectRef, LandingWithdrawAnswer,
 } from '../../../shared/landingLine.js';
-import { LANDING_ENTRY_TERMINAL } from '../../../shared/landingLine.js';
+import { LANDING_ENTRY_TERMINAL, type LANDING_WITHDRAW_NOTICE_WORDS } from '../../../shared/landingLine.js';
 import type { LandingProjectionRead, LandingTerminalRepair } from './landingEntry.js';
 import type { NoticeRecord } from '../notice.js';
 
@@ -417,7 +417,7 @@ const PAUSE_KEYS = ['project', 'paused'] as const;
 
 /** One notice of a withdrawal: its word, the entry it is about (the withdrawn one, or the dependant), its recipient, the
  *  PR its subject names, the identity tuple the store hashes and its body. */
-export interface LandingWithdrawNotice { word: 'landing-withdrawn' | 'landing-held'; entryId: number; toId: string; pr: number; identity: string; body: string }
+export interface LandingWithdrawNotice { word: (typeof LANDING_WITHDRAW_NOTICE_WORDS)[number]; entryId: number; toId: string; pr: number; identity: string; body: string }
 
 /** The withdrawal's notices, from values (D-9050): one to the entry's coordinator and one to each direct dependant's, each
  *  with the identity tuple the store hashes and its body. No clock, no hash. A recipient of kind `none` or `unreadable`
