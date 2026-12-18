@@ -1309,3 +1309,34 @@ describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 202
     expect(strayCallers('recordOwnLists', { [ROUTES]: 'coord.recordOwnLists(a, b);' })).toEqual([ROUTES]);
   });
 });
+
+// Overlord wave 397 (review 6204 F8): the title an Overlord body's workspace is created with is told apart by the console's
+// list (`server/src/roleOf.ts#fleetListed` reads it), so the create and the list must read ONE value. The body adapter kept a
+// private copy beside the shared one; if the two drifted, the list would stop hiding bodies the designation no longer holds.
+describe('the Overlord body title has one home (Overlord wave 397)', () => {
+  const HOME = 'shared/overlord-designation.ts';
+  const BODY = 'server/src/coord/overlordBody.ts';
+  const DECLARES = /\b(?:const|let|var)\s+OVERLORD_TITLE\b/;
+  /** The files that declare the title, with some files' text replaced (a planted copy). */
+  const declarers = (replaced: Record<string, string> = {}): string[] => {
+    const files = ALL.map(rel);
+    for (const f of Object.keys(replaced)) if (!files.includes(f)) files.push(f);
+    return files.filter((f) => DECLARES.test(f in replaced ? replaced[f]! : readFileSync(path.join(ccrcRoot, f), 'utf8'))).sort();
+  };
+
+  it('OVERLORD_TITLE is declared in exactly one file, and that file is the shared designation vocabulary', () => {
+    expect(declarers()).toEqual([HOME]);
+  });
+
+  it('the body adapter imports the shared title and passes it to the named create', () => {
+    const text = readFileSync(path.join(ccrcRoot, BODY), 'utf8');
+    expect(text).toMatch(/import\s*\{[^}]*\bOVERLORD_TITLE\b[^}]*\}\s*from\s*'\.\.\/\.\.\/\.\.\/shared\/overlord-designation\.js'/);
+    expect(text).toMatch(/wsAddNamed\([^)]*\btitle:\s*OVERLORD_TITLE\b/);
+  });
+
+  it('CONTROL: a planted private copy, in the adapter or anywhere else, is reported beside the home', () => {
+    const body = readFileSync(path.join(ccrcRoot, BODY), 'utf8');
+    expect(declarers({ [BODY]: `${body}\nconst OVERLORD_TITLE = 'Overlord';\n` })).toEqual([HOME, BODY].sort());
+    expect(declarers({ 'server/src/planted.ts': "export const OVERLORD_TITLE = 'Overlord';" })).toEqual([HOME, 'server/src/planted.ts'].sort());
+  });
+});

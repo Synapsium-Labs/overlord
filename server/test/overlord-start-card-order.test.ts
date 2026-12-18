@@ -17,8 +17,8 @@ import { generationsPass, type GenerationsResult } from '../src/continuity/gener
 import { runRenewalActs, type RenewalActsDeps } from '../src/continuity/renewalActs.js';
 import type { SessionHost } from '../src/continuity/sessionHost.js';
 import type { CoordStore } from '../src/coord/store.js';
-import { GEN } from './overlordConsentRig.js';
-import { NEW_ID, T0, closeRigs, desRow, passRig, type PassRig } from './overlordStartPassRig.js';
+import { GEN, OPERATOR } from './overlordConsentRig.js';
+import { NEW_ID, OLD_ID, T0, bindOld, closeRigs, desRow, passRig, type PassRig } from './overlordStartPassRig.js';
 import { fakeTime } from './fakeTime.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
 
@@ -121,5 +121,39 @@ describe('a created Overlord body reads its card only once its generation is liv
     const at = await lanePass(g, host, prompted, deadlineAt, { read: g.r.coord.designationRead(), settle: { kind: 'no-report' } });
     expect(at.attempt).toEqual({ kind: 'expire', sessionId: NEW_ID, outcome: 'deadline-passed' });
     expect(typed).toEqual([]);
+  });
+});
+
+// Overlord wave 397 (review 6204 F9): since wave 392 the Rebind door no longer types its new body's first prompt (its answer
+// carries no `prompted`), so that body's one first prompt is the generations lane's, planned at the mint of the start the hook
+// reports, as for a created body. Pinned here so a lane that stopped planning it for a rebind body (whose identity is its own
+// id while it waits, `roleOf.ts#identityOf`), or planned it twice, is a red case. The door's own answer is the rebind suites'.
+describe('a Rebind\'s new body gets its one first prompt from the lane\'s mint (wave 397)', () => {
+  const GEN_NEW = 'generation-rebind-new';
+  /** The sessions a pass planned a first prompt for. */
+  const firstPrompts = (p: GenerationsResult): string[] => p.planned.filter((a) => a.act.kind === 'first-prompt').map((a) => a.target.sessionId);
+
+  it('nothing is typed at the rebind; the lane\'s mint types the one first prompt, and later passes type no second', async () => {
+    const g = await passRig({ act: true });
+    bindOld(g.r);
+    expect(g.r.coord.rebindPending({ sessionId: NEW_ID, deadlineAt: T0 + PENDING_DEADLINE_MS, actor: OPERATOR, at: T0 }))
+      .toMatchObject({ ok: true, changed: true });
+    expect(g.r.coord.bindPendingGeneration(NEW_ID, GEN_NEW, T0 + 10)).toMatchObject({ ok: true, changed: true });
+    expect(desRow(g.r)).toMatchObject({ sessionId: OLD_ID, pendingId: NEW_ID, pendingKind: 'rebind', pendingGeneration: GEN_NEW });
+    const typed: { id: string; prompt: string }[] = [];
+    const host: Pick<SessionHost, 'deliver'> = { deliver: async (id, prompt) => { typed.push({ id, prompt }); return { kind: 'sent' }; } };
+    const rec = recordFirstPrompts(host, () => g.clock.t);
+    expect(typed).toEqual([]);
+    expect(g.r.coord.insertStart({ sessionId: NEW_ID, reportId: 'r-rebind', uuid: UUID, source: 'startup', model: 'claude-opus-5-5',
+      rowIncarnation: GEN_NEW, reportedAt: T0 + 1_000, receivedAt: T0 + 1_000 })).toMatchObject({ ok: true, fresh: true });
+    const pass = await lanePass(g, rec.host, rec.prompted, T0 + 30_000);
+    expect(pass.minted).toBe(1);
+    expect(firstPrompts(pass)).toEqual([NEW_ID]);
+    expect(typed).toEqual([{ id: NEW_ID, prompt: PROMPT }]);
+    // A later pass mints nothing and plans no second first prompt. (Its card re-nudge, `renudge-card`, is another act: this
+    // body never read its card here.)
+    const again = await lanePass(g, rec.host, rec.prompted, T0 + 60_000);
+    expect(again.minted).toBe(0);
+    expect(firstPrompts(again)).toEqual([]);
   });
 });

@@ -133,7 +133,8 @@ subagent metadata — measured per installed binary, so the delegation broker (s
   one value each. Run them by hand, one at a time, nothing committed. Their two Overlord scenarios' env now also carries
   `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS`, because the Overlord profile's env does (wave 393), and their `--settings` file carries
   the row's `enabledPlugins` and `deniedMcpServers` (wave 394, which `delegation-rig-w0.test.ts` holds equal to the row), so the
-  start is measured as the fleet launches it and differs from the earlier captures.
+  start carries the row's plugin keep-off and differs from the earlier captures. It is the row's list only: on a box whose
+  browser default is off, ccd's own list also names the two browser servers, which this file does not.
 - `scenarios-overlord/kit-w3-live-{worker,plain,overlord}.json` and `kit-w3-hand-run.json` — Kit W3 Task 6: every role launched on
   its pinned kit, with the launch argv ccd's own spawn composes (`kit-live-argv-scenario.test.ts` holds each equal; the worker's and
   plain's settings file is the rig's `kitLiveSettings` composition, the Overlord's, which the rig cannot compose, is a hand-written file

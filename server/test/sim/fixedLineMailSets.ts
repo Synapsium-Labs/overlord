@@ -185,7 +185,7 @@ export function fixedLineMailOfCases(m: EnvelopeModule): Record<string, SuiteCas
 
 export function sweepDesignationOfCases(m: EnvelopeModule): Record<string, SuiteCase> {
   const row = (over: Partial<Extract<DesignationFact, { kind: 'row' }>> = {}): DesignationFact =>
-    ({ kind: 'row', live: null, pending: null, pendingKind: null, term: 1, ...over });
+    ({ kind: 'row', live: null, pending: null, pendingKind: null, term: 1, stopsOwed: [], ...over });
   return {
     'an unmeasured read is unmeasured, never not-designated and never designated': () => {
       expect(m.sweepDesignationOf('unmeasured')).toEqual({ kind: 'unmeasured' });
