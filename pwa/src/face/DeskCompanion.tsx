@@ -18,6 +18,7 @@ interface Desktop {
   start(x: number, y: number): void;
   move(x: number, y: number): void;
   end(): void;
+  shape?(rects: Array<{ x: number; y: number; width: number; height: number }>): void;
   mouse(ignore: boolean): void;
   focus(): void;
 }
@@ -67,11 +68,30 @@ function prepareWindow(pip: Window): () => void {
       ignoring = ignore;
     }
   };
-  if (desktop) pip.addEventListener('mousemove', mouse);
+  // Linux lacks forwarded mouse moves, so ignoring the entire window would
+  // strand the character. Give X11 only the two visible regions instead.
+  const shape = desktop?.shape;
+  let regions: ResizeObserver | undefined;
+  if (shape) {
+    const update = () => {
+      const rects = Array.from(doc.querySelectorAll('.companion-tasks, .companion-controls'), el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return { x, y, width, height };
+      });
+      shape(rects);
+    };
+    regions = new ResizeObserver(update);
+    // The controls move when the list folds but keep their size. Observe the
+    // content-sized wrapper so a fold or an incoming task updates both regions.
+    const content = doc.querySelector('.companion-content');
+    if (content) regions.observe(content);
+    update();
+  } else if (desktop) pip.addEventListener('mousemove', mouse);
   const observer = new MutationObserver(sync);
   observer.observe(document.documentElement, { attributeFilter: ['data-theme', 'data-skin'] });
   return () => {
     observer.disconnect();
+    regions?.disconnect();
     pip.removeEventListener('mousemove', mouse);
   };
 }
@@ -119,47 +139,49 @@ function FloatingActivity({ close }: { close: () => void }): ReactNode {
     <div className="companion-window" onKeyDown={event => {
       if (desktop && event.key === 'Escape') close();
     }}>
-      {expanded && <Activity choose={id => {
-        if (desktop) desktop.focus();
-        else window.focus();
-        navigate(sessionPath(id));
-      }} />}
-      {desktop ? (
-        <div className="companion-controls">
-          <BareRow className="companion-close bg-surface" aria-label="Close floating window" onClick={close}>
-            <Icon name="x" />
-          </BareRow>
-          <BareRow className="companion-drag" aria-expanded={expanded}
-            aria-label={`${name}, ${expanded ? 'Hide' : 'Show'} activity. Drag to move.`} title="Click for tasks or drag to move"
-            onPointerDown={event => {
-              if (event.button !== 0 || !event.isPrimary) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              moved.current = false;
-              origin.current = { x: event.screenX, y: event.screenY };
-              desktop.start(event.screenX, event.screenY);
-            }}
-            onPointerMove={event => {
-              const from = origin.current;
-              if (!from || !event.isPrimary) return;
-              if (Math.hypot(event.screenX - from.x, event.screenY - from.y) >= 5) moved.current = true;
-              if (moved.current) desktop.move(event.screenX, event.screenY);
-            }}
-            onLostPointerCapture={release} onPointerCancel={release} onPointerUp={release}
-            onClick={event => {
-              if (!event.detail || !moved.current) setExpanded(!expanded);
-            }}>
+      <div className="companion-content">
+        {expanded && <Activity choose={id => {
+          if (desktop) desktop.focus();
+          else window.focus();
+          navigate(sessionPath(id));
+        }} />}
+        {desktop ? (
+          <div className="companion-controls">
+            <BareRow className="companion-close bg-surface" aria-label="Close floating window" onClick={close}>
+              <Icon name="x" />
+            </BareRow>
+            <BareRow className="companion-drag" aria-expanded={expanded}
+              aria-label={`${name}, ${expanded ? 'Hide' : 'Show'} activity. Drag to move.`} title="Click for tasks or drag to move"
+              onPointerDown={event => {
+                if (event.button !== 0 || !event.isPrimary) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                moved.current = false;
+                origin.current = { x: event.screenX, y: event.screenY };
+                desktop.start(event.screenX, event.screenY);
+              }}
+              onPointerMove={event => {
+                const from = origin.current;
+                if (!from || !event.isPrimary) return;
+                if (Math.hypot(event.screenX - from.x, event.screenY - from.y) >= 5) moved.current = true;
+                if (moved.current) desktop.move(event.screenX, event.screenY);
+              }}
+              onLostPointerCapture={release} onPointerCancel={release} onPointerUp={release}
+              onClick={event => {
+                if (!event.detail || !moved.current) setExpanded(!expanded);
+              }}>
+              <Character character={character} mood={mood} scale={2} label={cause} />
+            </BareRow>
+          </div>
+        ) : (
+          <BareRow className="companion-avatar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <span className="companion-copy">
+              <strong>{name}</strong>
+              <span className="text-ink-secondary">{expanded ? 'Hide activity' : 'Show activity'}</span>
+            </span>
             <Character character={character} mood={mood} scale={2} label={cause} />
           </BareRow>
-        </div>
-      ) : (
-        <BareRow className="companion-avatar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <span className="companion-copy">
-            <strong>{name}</strong>
-            <span className="text-ink-secondary">{expanded ? 'Hide activity' : 'Show activity'}</span>
-          </span>
-          <Character character={character} mood={mood} scale={2} label={cause} />
-        </BareRow>
-      )}
+        )}
+      </div>
     </div>
   );
 }

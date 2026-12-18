@@ -1,7 +1,11 @@
 const { app, BrowserWindow, ipcMain, screen, dialog } = require('electron');
 const path = require('node:path');
 
-const size = { width: 360, height: 420 };
+const { size, positionFor, inputShape } = require('./platform.cjs');
+
+// Electron cannot position windows on native Wayland. Use XWayland when
+// running under a Wayland compositor, and ordinary X11 on an X desktop.
+if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
 
 function start() {
   const target = new URL(process.env.OVERLORD_URL || 'http://127.0.0.1:7788/');
@@ -11,6 +15,7 @@ function start() {
   }
   const trusted = url => URL.canParse(url) && new URL(url).origin === target.origin;
   const owner = new BrowserWindow({
+    icon: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '../pwa/public/icons'), 'icon-512.png'),
     width: 1320, height: 900, minWidth: 920, minHeight: 560, autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -31,7 +36,8 @@ function start() {
   web.setWindowOpenHandler(({ url, frameName }) => {
     if (pet || !trusted(web.getURL()) || url !== 'about:blank' || frameName !== 'overlord-activity') return deny;
     const work = screen.getDisplayMatching(owner.getBounds()).workArea;
-    const position = last ?? { x: work.x + work.width - size.width - 16, y: work.y + work.height - size.height - 16 };
+    const area = last ? screen.getDisplayMatching({ ...last, ...size }).workArea : work;
+    const position = positionFor(area, last);
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
@@ -43,7 +49,11 @@ function start() {
   });
   web.on('did-create-window', child => {
     pet = child;
-    child.setMenu(null);
+    if (process.platform === 'darwin') {
+      child.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    } else {
+      child.setMenu(null);
+    }
     child.webContents.setWindowOpenHandler(() => deny);
     child.webContents.on('will-navigate', event => event.preventDefault());
     child.once('closed', () => { pet = undefined; drag = undefined; });
@@ -56,7 +66,12 @@ function start() {
         event.senderFrame !== web.mainFrame || !trusted(web.getURL())) return;
     if (action === 'focus') { if (owner.isMinimized()) owner.restore(); owner.focus(); return; }
     if (action === 'end') { drag = undefined; return; }
-    if (action === 'mouse' && typeof x === 'boolean' && !drag) {
+    if (process.platform === 'linux' && action === 'shape') {
+      const rects = inputShape(x);
+      if (rects.length) pet.setShape(rects);
+      return;
+    }
+    if (action === 'mouse' && process.platform !== 'linux' && typeof x === 'boolean' && !drag) {
       pet.setIgnoreMouseEvents(x, { forward: true });
       return;
     }
@@ -66,10 +81,8 @@ function start() {
       drag = { x: x - left, y: y - top };
     } else if (action === 'move' && drag) {
       const area = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) }).workArea;
-      const left = Math.max(area.x, Math.min(area.x + area.width - size.width, Math.round(x - drag.x)));
-      const top = Math.max(area.y, Math.min(area.y + area.height - size.height, Math.round(y - drag.y)));
-      pet.setPosition(left, top);
-      last = { x: left, y: top };
+      last = positionFor(area, { x: x - drag.x, y: y - drag.y });
+      pet.setPosition(last.x, last.y);
     }
   });
   return owner.loadURL(target.href);

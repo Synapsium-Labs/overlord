@@ -53,9 +53,12 @@ test('the companion is transparent, draggable and clickable', { timeout: 45000 }
     server.closeAllConnections();
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   });
+  const packaged = process.env.OVERLORD_TEST_PACKAGED === '1';
+  const executable = { win32: 'Overlord.exe', darwin: 'Overlord.app/Contents/MacOS/Overlord', linux: 'Overlord' };
+  const bundle = path.join(__dirname, 'out', 'Overlord-' + process.platform + '-' + process.arch);
   app = await _electron.launch({
-    executablePath: require('electron'),
-    args: [__dirname, '--user-data-dir=' + profile],
+    executablePath: packaged ? path.join(bundle, executable[process.platform]) : require('electron'),
+    args: [...(packaged ? [] : [__dirname]), '--user-data-dir=' + profile],
     env: { ...process.env, OVERLORD_URL: 'http://127.0.0.1:' + server.address().port + '/fleet' },
   });
   const page = await app.firstWindow();
@@ -67,6 +70,9 @@ test('the companion is transparent, draggable and clickable', { timeout: 45000 }
   await avatar.waitFor();
   assert.deepEqual(await pip.evaluate(() => [document.body, document.documentElement]
     .map(el => getComputedStyle(el).backgroundColor)), ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+  if (process.platform === 'linux') {
+    assert.equal(await page.evaluate(() => typeof window.overlordDesktop.shape), 'function');
+  }
   const position = () => app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().find(w => w.isAlwaysOnTop()).getPosition());
   const before = await position();
