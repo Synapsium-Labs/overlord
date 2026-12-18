@@ -17,7 +17,9 @@ Where the shape in wave 398's note and the code on main differed, I followed the
   (`migration-slots`) and the migration-undo suites cover it. In the four undo suites the columns go with their table's drop
   (slot 183), so each needs no line of its own, and its comment says so; `limit-samples-store`'s replay count rises by one.
 - **The writer.** `markOwnListsAttempt`'s boolean `fault` is now an outcome word, `fault`, `unread` or `none` (type
-  `OwnListsTryOutcome`), decided in L1 by `shared/ownListsLane.ts#ownListsTryOutcome`. A SENT try moves at most one count:
+  `OwnListsTryOutcome`, with its runtime list `OWN_LISTS_TRY_OUTCOMES` derived from a `Record<OwnListsTryOutcome, true>`
+  map, as the wire-totality guard asks of every exported literal union in `shared/`), decided in L1 by
+  `shared/ownListsLane.ts#ownListsTryOutcome`. A SENT try moves at most one count:
   `fault` moves `faults` as before, `unread` sets `unreads` to 1 when `unreadVersion` is not the current recipe version (or is
   null), else adds 1, and stamps the version. A `none` try and a not-sent try, whatever word it is told, move neither.
   `recordOwnLists` zeroes `unreads` on any stored result and leaves `unreadVersion`, as it does for the faults. The operator's
@@ -52,6 +54,14 @@ The new and changed cases ran against main's code (the tests committed first in 
 through the fleet test slice with two workers: 19 red over three files (`own-lists-lane`, `own-lists-store`,
 `own-lists-lane-capture`). Then green with the code: the 14 `own-lists*` and `build-capture*` files, `claude-build-capture`,
 `coord-db`, `migration-slots`, the four undo suites and `testbox-builds-route`, 22 files and 903 tests.
+
+The first run of the guard set after that was red twice. `rings/wire-totality` was a real miss: the new literal union had no
+runtime list, now added (above). `typecheck-tests` could not resolve the pwa package's compiler because this work tree had no
+pwa, ui or agent packages installed; after installing them it is green. On the final tree, through the fleet test slice:
+`rings/*`, `single-definition/*`, the own-lists, build-capture, census and undo suites, 99 files and 3076 tests, green;
+`growth-check` (armed), `growth-caps`, `anchors`, `citations`, `oss-metadata` and `deviation-refs` (after fetching main),
+green; `typecheck-tests` green; the typechecks of server, server tests and pwa clean; pwa's `TestBoxBuilds` suite green. One
+run of `single-definition/docs-ring` timed out under load in a batch and was green alone.
 
 ## Mutants, measured
 
