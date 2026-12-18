@@ -1287,15 +1287,72 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
     const directory = page.getByRole('region', { name: 'Coordinator directory' });
     await directory.getByText('second-project').waitFor();
     expect(await directory.getByRole('heading', { level: 2 }).allTextContents()).toEqual(['project-a 2', 'project-b 1']);
-    expect(await directory.getByRole('button').count()).toBe(3);
+    const entries = directory.getByRole('button', { name: /^Open / });
+    expect(await entries.count()).toBe(3);
+    const focus = directory.getByRole('button', { name: 'Needs you (2)' });
+    await focus.click();
+    expect(await entries.count()).toBe(2);
+    await focus.click();
     const filter = directory.getByRole('searchbox');
     await filter.fill('absent');
     await directory.getByText(/No matches/).waitFor();
     await filter.fill('programme b');
-    const entry = directory.getByRole('button');
-    expect(await entry.count()).toBe(1);
-    await entry.press('Enter');
+    expect(await entries.count()).toBe(1);
+    await directory.getByText('Blocking · Choose the order').click();
+    await page.waitForURL('**/waiting/1');
+    await page.goto(server!.origin + '/fleet');
+    await filter.fill('programme b');
+    await entries.press('Enter');
     await page.waitForURL('**/s/prog-b-coord');
+    await page.getByRole('navigation', { name: 'Primary' }).getByLabel('Coordinators').click();
+    await directory.waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+it('opens a working session from the desktop character', async () => {
+  const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, BUSY);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    await page.getByRole('button', { name: 'Ongoing tasks' }).click();
+    const panel = page.getByRole('dialog', { name: 'Ongoing tasks' });
+    await panel.getByText('prog-b-coord').click();
+    await page.waitForURL('**/s/prog-b-coord');
+    expect(await panel.count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+it('floats only on request and opens a task in the owning console', async () => {
+  const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme: PHOSPHOR, width: 1280 }, BUSY);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    const trigger = page.getByRole('button', { name: 'Ongoing tasks' });
+    await trigger.click();
+    expect(ctx.pages()).toHaveLength(1);
+    if (!await page.evaluate(() => 'documentPictureInPicture' in window)) {
+      await page.getByText(/unavailable in this browser/).waitFor();
+      return;
+    }
+    const popup = ctx.waitForEvent('page');
+    await page.getByRole('button', { name: 'Float on desktop' }).click();
+    const pip = await popup;
+    await pip.setViewportSize({ width: 360, height: 420 });
+    const avatar = pip.getByRole('button', { name: /Hide activity/ });
+    await avatar.waitFor();
+    expect(await pip.locator('.companion-window').evaluate(el => getComputedStyle(el).display)).toBe('flex');
+    await avatar.click();
+    expect(await pip.locator('.companion-task').count()).toBe(0);
+    await pip.getByRole('button', { name: /Show activity/ }).click();
+    await pip.getByText('prog-b-coord', { exact: true }).click();
+    await page.waitForURL('**/s/prog-b-coord');
+    await pip.close();
+    await trigger.click();
+    await page.getByRole('button', { name: 'Float on desktop' }).waitFor();
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();

@@ -1,0 +1,170 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { BareRow, Button, Character, Icon, Popover, PopoverContent, PopoverTrigger, StatusDot } from '@overlord/ui';
+import { useFleetChrome } from '../fleet/FleetChrome';
+import { useHeardSessions } from '../fleet/useHeard';
+import { sessionLabel } from '../fleet/sessionLabel';
+import { rowStateWord } from '../fleet/sessionFacts';
+import { operatorAsk } from '../fleet/rollup';
+import { useAuthLost } from '../lib/auth';
+import { useCharacter, useSavedName } from '../lib/character';
+import { navigate } from '../lib/router';
+import { sessionPath } from '../lib/routes';
+import { FaceMark } from './FaceMark';
+import { useMood } from './useMood';
+import './companion.css';
+
+interface PictureWindow {
+  requestWindow(options: { width: number; height: number }): Promise<Window>;
+}
+const picture = (window as Window & { documentPictureInPicture?: PictureWindow }).documentPictureInPicture;
+
+// Render the same React tree and fleet subscription into a browser-owned window.
+// Only the console's styles and theme attributes travel with it.
+function prepareWindow(pip: Window): () => void {
+  const doc = pip.document;
+  doc.title = 'Overlord';
+  for (const sheet of document.styleSheets) {
+    if (sheet.disabled) continue;
+    // The companion starts at about:blank. Copy loaded rules in cascade order
+    // rather than resolving the console's relative asset links there.
+    try {
+      const style = doc.createElement('style');
+      style.textContent = Array.from(sheet.cssRules, rule => rule.cssText).join('\n');
+      doc.head.append(style);
+    } catch {
+      if (!sheet.href) continue;
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = sheet.href;
+      doc.head.append(link);
+    }
+  }
+  const sync = () => {
+    for (const key of ['data-theme', 'data-skin']) {
+      const value = document.documentElement.getAttribute(key);
+      if (value === null) doc.documentElement.removeAttribute(key);
+      else doc.documentElement.setAttribute(key, value);
+    }
+  };
+  sync();
+  const observer = new MutationObserver(sync);
+  observer.observe(document.documentElement, { attributeFilter: ['data-theme', 'data-skin'] });
+  return () => observer.disconnect();
+}
+
+function Activity({ choose }: { choose: (id: string) => void }): ReactNode {
+  const { store } = useFleetChrome();
+  const sessions = useHeardSessions(store);
+  const connected = store(s => s.conn === 'open' && !s.linkLost);
+  const rows = sessions?.filter(s => operatorAsk(s) || s.bucket === 'working')
+    .sort((a, b) => Number(operatorAsk(b)) - Number(operatorAsk(a)) || (b.bucketSince ?? 0) - (a.bucketSince ?? 0));
+  return (
+    <div className="companion-tasks">
+      {!connected && <p role="status">Reconnecting… Activity may be out of date.</p>}
+      {!rows ? <p>Waiting for activity…</p> : rows.length === 0 && <p>No active sessions.</p>}
+      {rows?.map(s => {
+        const detail = operatorAsk(s) ? s.askSummary || 'Needs your input' : s.tasks?.active || rowStateWord(s);
+        return (
+          <BareRow key={s.id} className="companion-task bg-raised" onClick={() => choose(s.id)}>
+            <StatusDot status={s.bucket} />
+            <span className="companion-copy">
+              <strong>{sessionLabel(s)}</strong>
+              <span className="text-ink-secondary" title={detail}>{s.project} · {detail}</span>
+              {s.tasks && s.tasks.total > 0 && <span className="text-ink-secondary">{s.tasks.done} of {s.tasks.total} tasks done</span>}
+            </span>
+            <Icon name="corner-down-left" />
+          </BareRow>
+        );
+      })}
+    </div>
+  );
+}
+
+function FloatingActivity(): ReactNode {
+  const [expanded, setExpanded] = useState(true);
+  const character = useCharacter();
+  const name = useSavedName() ?? 'Overlord';
+  const { mood, cause } = useMood();
+  return (
+    <div className="companion-window">
+      {expanded && <Activity choose={id => { window.focus(); navigate(sessionPath(id)); }} />}
+      <BareRow className="companion-avatar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <span className="companion-copy">
+          <strong>{name}</strong>
+          <span className="text-ink-secondary">{expanded ? 'Hide activity' : 'Show activity'}</span>
+        </span>
+        <Character character={character} mood={mood} scale={2} label={cause} />
+      </BareRow>
+    </div>
+  );
+}
+
+function TaskPopover(): ReactNode {
+  const [open, setOpen] = useState(false);
+  const [pip, setPip] = useState<Window | null>(null);
+  const [failed, setFailed] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!pip) return;
+    const closed = () => setPip(null);
+    pip.addEventListener('pagehide', closed);
+    const cleanup = prepareWindow(pip);
+    return () => {
+      cleanup();
+      pip.removeEventListener('pagehide', closed);
+      pip.close();
+    };
+  }, [pip]);
+  async function float(): Promise<void> {
+    if (!picture) return;
+    try {
+      const win = await picture.requestWindow({ width: 360, height: 420 });
+      if (!mounted.current) { win.close(); return; }
+      setPip(win);
+      setFailed(false);
+      setOpen(false);
+    } catch {
+      setFailed(true);
+    }
+  }
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <BareRow className="companion-trigger" aria-label="Ongoing tasks" title="Ongoing tasks">
+            <span className="sr-only">Ongoing tasks</span>
+          </BareRow>
+        </PopoverTrigger>
+        <PopoverContent aria-label="Ongoing tasks" align="start" className="companion-panel">
+          <h2>Ongoing tasks</h2>
+          <Activity choose={id => { setOpen(false); navigate(sessionPath(id)); }} />
+          {picture ? (
+            <Button variant="ghost" className="companion-toggle" onClick={() => pip ? setPip(null) : void float()}>
+              <Icon name="app-window" />{pip ? 'Close floating window' : 'Float on desktop'}
+            </Button>
+          ) : <p>Desktop floating windows are unavailable in this browser.</p>}
+          {failed && <p role="alert">Could not open the floating window. Try again from the main console tab.</p>}
+        </PopoverContent>
+      </Popover>
+      {pip && createPortal(<FloatingActivity />, pip.document.body)}
+    </>
+  );
+}
+
+// The button overlays the artwork so its image name and mood remain independently accessible.
+export function DeskCompanion(): ReactNode {
+  const { store } = useFleetChrome();
+  const blocked = store(s => s.blocked);
+  const { lost } = useAuthLost();
+  return (
+    <span className="companion-anchor">
+      <FaceMark />
+      {!lost && !blocked && <TaskPopover />}
+    </span>
+  );
+}

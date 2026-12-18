@@ -147,7 +147,8 @@
    never shrinks. The lockup's gap is 0.4 times the type size, 8px beside 20px type (`lockup.css`); here the bar's gap and
    the home door's padding stand between the two, so the face's margin takes the difference back. The bar's left gutter is
    the face's left edge now, which the lanes row under the line shares. */
-.ins-topbar > .face-mark {
+.ins-topbar > .companion-anchor {
+  position: relative;
   flex: none;
   margin-inline: 0 calc(var(--sp-2) - var(--sp-3) - var(--sp-1));
 }
