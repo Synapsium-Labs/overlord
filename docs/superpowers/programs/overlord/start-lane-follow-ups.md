@@ -64,13 +64,28 @@ fleet's test wrapper with two workers.
 | Mutant | Suite | Red |
 | --- | --- | --- |
 | `fleetListed` ignores the owed ids (the decider as on `main`) | `overlord-fleet-rows` | 2 of 17, the two F1 cases, measured before the change |
-| `designationFactFrom` drops the owed ids (`stopsOwed: []` always) | `overlord-fleet-rows`, `role-of` | see the note's measurement below |
+| `designationFactFrom` drops the owed ids (`stopsOwed: []` always) | `overlord-fleet-rows`, `role-of` | 2 of 74: the narrowing case and the HTTP case (the decider's own cases build their facts by hand) |
 | `GET /api/fleet` without its `preSerialization` hook, its last `return` filtered instead | `overlord-fleet-rows` | 3 of 20, the three arm cases |
 | the private title copy back in `overlordBody.ts` | `single-definition/core-vocab`, the title block | 3 of 3 (the control too: it then counts two) |
 | the lane plans no first prompt for a body whose identity is its own id and whose role is `overlord` (a rebind body) | `overlord-start-card-order` | 1 of 4, the rebind case only |
 
 The two source mutants in files this wave may not edit (`server.ts`, `generationsLane.ts`) were made in place for one run each
 and restored with `git checkout`; neither file is in the diff.
+
+## Suites run before the push
+
+Through the fleet's test wrapper, two workers, from `server/`, at the commit pushed:
+
+- Every suite this wave touches, the Overlord start, restart, designate, rebind, auto-start, gate and body suites, the
+  continuity generations suites and every suite that imports a changed set file: 65 files, 2142 passed, 1 skipped.
+- `test/sim`, `test/rings`, `test/single-definition`: 84 files, 2887 passed, 1 skipped, 4 red. Two were 20 s timeouts under load
+  (`single-definition/advance-switches` and `docs-ring`, one whole-tree scan each) and pass alone, 142 of 142. Two are the
+  `pwa/src/face/mood.ts` mutation floors, which cannot load `@overlord/ui` in a worktree with no ui install: unmeasured here,
+  and no PWA file is in the diff.
+- `growth-caps`, `growth-check`, `anchors`, `citations`, `oss-metadata`, `ccd-contexts`, `deviation-refs` (after fetching
+  `main`): green. `typecheck-tests` cannot load `typescript` on this box: unmeasured here, left to CI.
+- Typechecks of the server and the server tests: no error outside `agent/src`, whose lines are the missing agent install's.
+  The PWA typecheck was not run here (no ui or pwa install); CI's runs it.
 
 ## Departures by slug
 
