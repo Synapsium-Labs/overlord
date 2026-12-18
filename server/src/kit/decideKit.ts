@@ -65,6 +65,9 @@ export function storeGapsOf(names: Iterable<string>, store: KitStoreView): { unk
   return { unknown: [...unknown].sort(compare), untrusted: [...untrusted].sort(compare) };
 }
 
+// @anchor kit-version-from-catalogue
+// The version a session launches with is the catalogue row's (`kit_packages.version`), never a store directory's: an install of
+// another commit moves the row (`recordInstall`) and leaves the earlier store version where it is (Kit W25, plan Decision 2).
 export function decideKit(i: KitInputs): KitDecision {
   const names = new Set<string>([...(i.roleLayer?.packages ?? []), ...(i.projectLayer?.packages ?? []), ...i.flowPackages]);
   names.delete(KIT_CCRC_PACKAGE);

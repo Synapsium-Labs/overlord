@@ -62,7 +62,7 @@ import { ccdSource } from './ccdWsHelpers.js';
 import { HELPER_ROUTES } from './boxTokenHelperRoutes.js';
 import { MANUAL_PATH } from './manualText.js';
 import {
-  REPO, read, COORD_SRC, SERVER_SRC, UPDATE_SRC, TOKEN_SRC, LEDGER_SRC, LINEAR_PROXY_SRC, LINKING_SRC, CALLS_SRC, REMAINING_SRC, REQUEST_SRC, FLOW_OUTCOME_SRC, GATEWAY_SRC, KIT_OAUTH_SRC, PLAN_SRC, CONTINUITY_SRC, GATE_PATTERNS, registrationsIn, lanesIn, handlerBody, UNGATED_DOORS, SESSION_ONLY_DOORS,
+  REPO, read, COORD_SRC, SERVER_SRC, UPDATE_SRC, TOKEN_SRC, LEDGER_SRC, LINEAR_PROXY_SRC, LINKING_SRC, CALLS_SRC, REMAINING_SRC, REQUEST_SRC, FLOW_OUTCOME_SRC, GATEWAY_SRC, KIT_OAUTH_SRC, KIT_INSTALL_SRC, PLAN_SRC, CONTINUITY_SRC, GATE_PATTERNS, registrationsIn, lanesIn, handlerBody, UNGATED_DOORS, SESSION_ONLY_DOORS,
 } from './routeRegistrations.js';
 
 /** The Overlord's designation doors' file (Overlord W1 designation A): three session-gated routes and no box-token lane, so no lane source. */
@@ -2305,6 +2305,55 @@ describe('the console sign-in doors: six session-only doors, no box token (Kit W
     for (const k of KIT_OAUTH_DOORS) expect(bullet, k).toContain(`\`${k}\``);
     expect(bullet).toContain('`server/src/kit/oauthRoutes.ts`');
     expect(bullet).toContain('`KIT_OAUTH_DOORS`');
+  });
+});
+
+// ── the package install doors (Kit W25, Task 7) ──────────────────────────────────────────────────────────────────────
+//
+// `server/src/kit/installRoutes.ts` registers four doors: start, list, Confirm and Decline of an install from a GitHub repository.
+// All four ask the account gate (Confirm with the step-up when `installActOf` says so), none consults the box token and none is
+// EXEMPT, so the census is the kit surface's: the file registers exactly `KIT_INSTALL_DOORS`, in both directions; it holds no
+// box-token lane; a planted call is SEEN; and the doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
+describe('the package install doors: four session-only doors, no box token (Kit W25)', () => {
+  const KIT_INSTALL_DOORS = ['POST /api/kit/installs', 'GET /api/kit/installs', 'POST /api/kit/installs/:id/confirm', 'POST /api/kit/installs/:id/decline'];
+  const REGISTERED = registrationsIn(KIT_INSTALL_SRC).map((r) => r.key);
+  const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
+  const DECLINE_LINE = "app.post('/api/kit/installs/:id/decline', act('decline'));";
+
+  it('kit/installRoutes.ts registers exactly KIT_INSTALL_DOORS, once each, in both directions', () => {
+    expect(REGISTERED.length, 'the install scan collapsed — this describe is over nothing').toBe(KIT_INSTALL_DOORS.length);
+    expect(new Set(REGISTERED).size, 'an install route is registered twice').toBe(REGISTERED.length);
+    expect([...REGISTERED].sort(), 'kit/installRoutes.ts and KIT_INSTALL_DOORS disagree — a route was added or removed on one side only')
+      .toEqual([...KIT_INSTALL_DOORS].sort());
+  });
+
+  it('no door consults the box token, and none is EXEMPT (gate.ts, read as text)', () => {
+    for (const re of GATE_PATTERNS) expect(re.test(KIT_INSTALL_SRC), `kit/installRoutes.ts consults the box token (${re.source})`).toBe(false);
+    expect(lanesIn(KIT_INSTALL_SRC)).toEqual([]);
+    for (const k of KIT_INSTALL_DOORS) expect(GATE_SRC, `${k} became EXEMPT`).not.toContain(`  ['${k}',`);
+  });
+
+  it('a box-token call planted after the decline registration is SEEN — the lane source is live', () => {
+    expect(KIT_INSTALL_SRC, 'the decline registration line moved — re-point this control at it').toContain(DECLINE_LINE);
+    expect(lanesIn(KIT_INSTALL_SRC.replace(DECLINE_LINE, `${DECLINE_LINE}\n  app.post('/api/kit/installs/:id/planted', async (req, reply) => { requireMailToken(req, reply); });`)),
+      'a planted lane went unseen by the lane slicer').toEqual(['POST /api/kit/installs/:id/planted']);
+  });
+
+  it('KIT_INSTALL_DOORS joins neither the session-only coordination writes nor the box-token lanes', () => {
+    for (const door of KIT_INSTALL_DOORS.map(pathOf)) {
+      expect(SESSION_ONLY_ALL, `${door} was counted as a coordination write`).not.toContain(door);
+      expect(ALL_LANES.map(pathOf), `${door} was counted as a box-token lane`).not.toContain(door);
+    }
+  });
+
+  // enabled with the CLAUDE.md sentence, after its claim is released. When it is enabled, the kit-doors case above (the bullet's
+  // `/api/kit` doors equal the union of two sets) takes this file's doors into its union, and the bullet names this file and set.
+  it.skip("CLAUDE.md's box-token bullet names every install door by method and path, and the file and the census by name", () => {
+    const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
+      '- **Box token gates every coordination WRITE**', '\n- **');
+    for (const k of KIT_INSTALL_DOORS) expect(bullet, k).toContain(`\`${k}\``);
+    expect(bullet).toContain('`server/src/kit/installRoutes.ts`');
+    expect(bullet).toContain('`KIT_INSTALL_DOORS`');
   });
 });
 

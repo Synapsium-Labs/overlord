@@ -152,6 +152,8 @@ import { readHomeCensus } from './kit/homeCensus.js';
 import { mcpRemote } from './kit/mcpRemote.js';
 import { oauthHttp } from './kit/oauthHttp.js';
 import { registerKitOAuthRoutes } from './kit/oauthRoutes.js';
+import { createInstallLane } from './kit/installLane.js';
+import { registerKitInstallRoutes } from './kit/installRoutes.js';
 import { oauthSession } from './kit/oauthSession.js';
 import { OAuthStore, passthroughRowsOf } from './kit/oauthStore.js';
 import { GATEWAY_SERVICES } from '../../shared/gateway.js';
@@ -439,7 +441,7 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   // is served; a text the masker would change is refused there, so this hook never changes a frame it passes.
   '/api/testbox/frames',
   // The kit's three reads (Kit W1 A8): a census `detail` is ccd's own words, and a name is what a home or an operator wrote.
-  '/api/kit', '/api/kit/drift', '/api/kit/seed',
+  '/api/kit', '/api/kit/drift', '/api/kit/seed', '/api/kit/installs',
   // The hand run's kit read (Kit W3 PR B): package names an operator wrote; a masked change fails `ccd kit-run`'s digest check.
   '/api/kit/route',
   // The console sign-in's reads (Kit W5): a sign-in view's `detail` is the store's own words; the callback's 303 carries a word
@@ -3445,6 +3447,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       const c = await readHomeCensus(deps.runCcd, deps.fleetState);
       return c.kind === 'read' ? c.line.homes : null;
     },
+  });
+  // The package install doors (Kit W25): behind the account gate, none the box token's. The lane runs the test box's fetch over the
+  // agent link and the delivery through the one `TestboxAdminOps` arm; the boot settle runs here, as the doors register.
+  const installLane = createInstallLane({ db: () => deps.coord?.db, io: () => deps.io, admin: () => deps.testboxAdmin, now: () => deps.time.clock.wall() });
+  registerKitInstallRoutes(app, {
+    gate: accountGate, db: () => deps.coord?.db, lane: () => installLane, fleetState: () => deps.fleetState, now: () => deps.time.clock.wall(),
   });
   registerDecisionModelRoutes(app, {
     store: () => deps.decisions?.store, ccrcDir: deps.cfg.ccrcDir, gate: accountGate, time: deps.time, notice,

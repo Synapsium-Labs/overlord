@@ -45,6 +45,7 @@ export const FASTIFY_L4_ALLOWLIST: EntrySet = {
   'server/src/kit/routes.ts': { reason: "the kit's seven doors: six operator doors (the store view, the drift read, the seed's preview and apply, a layer's and a source's write, behind the account gate, Kit W1 A8) and the hand run's route read, a box-token door (Kit W3 PR B)", since: '2026-11-29' },
   'server/src/kit/gatewayRoutes.ts': { reason: "the credential gateway's two box-token doors, its tools list and its call (Kit W4, Task 5)", since: '2026-12-02' },
   'server/src/kit/oauthRoutes.ts': { reason: "the console sign-in doors for remote OAuth MCP services: the services read, the sign-in, the callback, the paste finish, Check again and sign-out, behind the account gate (Kit W5, Task 6)", since: '2026-12-03' },
+  'server/src/kit/installRoutes.ts': { reason: "the package install doors: start, list, Confirm and Decline of an install from a GitHub repository, behind the account gate (Kit W25, Task 7)", since: '2026-12-18' },
   'server/src/docs/routes.ts': { reason: "the docs context's HTTP routes", since: '2026-10-20' },
   'server/src/docs/hooks.ts': { reason: "the docs plugin's request and response hooks (L4 by its header)", since: '2026-10-20' },
   'server/src/review/routes.ts': { reason: "the draft review read door's L4 HTTP delivery module", since: '2026-11-20' },

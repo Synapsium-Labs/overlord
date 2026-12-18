@@ -629,7 +629,9 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   // The credential gateway's words (Kit W4): declared once, `KIT_GATEWAY_REFUSALS` below, each with its status.
   | KitGatewayRefusal
   // The console's OAuth sign-in words (Kit W5): declared once, `KIT_OAUTH_REFUSALS` below, each with its status.
-  | KitOauthRefusal;
+  | KitOauthRefusal
+  // The package install doors' words (Kit W25): declared once, `KIT_INSTALL_REFUSALS` below, each with its status.
+  | KitInstallRefusal;
 
 /** The kit doors' (`server/src/kit/routes.ts`, Kit W1 A8) own words, each with its one status, declared once here and spread
  *  into `REFUSAL_STATUS` (`DECISION_MODEL_REFUSALS`' idiom). CHOSEN, not measured, new words. 400 for a body or a path the
@@ -686,6 +688,14 @@ export const KIT_OAUTH_REFUSALS = {
   'kit-service-unknown': 404,
 } as const;
 export type KitOauthRefusal = keyof typeof KIT_OAUTH_REFUSALS;
+
+/** The package install doors' own words (Kit W25, `server/src/kit/installRoutes.ts`): CHOSEN, not measured. 409 for an install
+ *  in a state the act does not take (not checked, past its day, a revision that moved), 503 for a fleet box that cannot take a
+ *  package yet, 404 for an install the store does not hold. `busy` and `bad-source` are the table's own, reused. */
+export const KIT_INSTALL_REFUSALS = {
+  'not-checked': 409, expired: 409, 'stale-revision': 409, 'fleet-not-ready': 503, 'unknown-install': 404,
+} as const;
+export type KitInstallRefusal = keyof typeof KIT_INSTALL_REFUSALS;
 
 /** The landing family's statuses, declared once (wave 5f, shared contract §5): every infrastructure word is 503, a
  *  missing thing 404, a refused graph or identity 409, an unreadable dependency 503. Spread into `REFUSAL_STATUS` and
@@ -946,6 +956,8 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   ...KIT_GATEWAY_REFUSALS,
   // The console's OAuth sign-in (Kit W5): CHOSEN, not measured, each status declared once in `KIT_OAUTH_REFUSALS`.
   ...KIT_OAUTH_REFUSALS,
+  // The package install doors (Kit W25): CHOSEN, not measured, each status declared once in `KIT_INSTALL_REFUSALS`.
+  ...KIT_INSTALL_REFUSALS,
   // D-8126: CHOSEN, not measured. 400 for both: the coordinator sent a list of the wrong shape, or a change with nothing
   // to stand on; either is theirs to fix, as `bad-in-short`.
   [LEDGER_ROUTE_REFUSALS.badDoneWhen]: 400, [LEDGER_ROUTE_REFUSALS.doneWhenNeedsRuling]: 400,
