@@ -22631,8 +22631,8 @@ _inst_kit_ccrc() {
 
 # ── _inst_kit_store — the package store `~/.ccrc/kit`, filled from the lanes' own plugin caches (Kit W24, D-9903) ──────
 # ONE OWNER: `ccd/lib/ccrc-kit-store.sh` decides what is staged and why a version is not. This step creates the store and asks;
-# it writes into no home, never stops the install (a store that cannot be made, a roster that cannot be read or records that
-# cannot be written, `records-unwritable`, is one degraded step, `kit-store`), and prints its lines on every run, an update's too, as `_inst_kit_ccrc` does. No backup row names the store.
+# it writes into no home, never stops the install (a store that cannot be made, a roster that cannot be read, records that
+# cannot be written, `records-unwritable`, or staging stopped at a full or low disk, rc 4, is one degraded step, `kit-store`), and prints its lines on every run, an update's too, as `_inst_kit_ccrc` does. No backup row names the store.
 _inst_kit_store() {
   if [ "$INST_ROLE" = server ]; then echo "install: kit store: skipped — a server-role box hosts no sessions"; return 0; fi
   _kit_store_create && _kit_store_stage || INST_DEGRADED+=(kit-store)
