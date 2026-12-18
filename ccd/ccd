@@ -47318,7 +47318,13 @@ _kit_store_list() {   # -> _KIT_STORE: the package store `$KIT_STORE_DIR/<name>/
     # shellcheck disable=SC2088  # the detail is text for the operator: the store's own name, never a path to expand
     [[ "$_KIT_ST" == read ]] || { _KIT_STORE=$(jq -nc --arg d "~/.ccrc/kit/$n" '{state: "unreadable", detail: $d}'); return 0; }
     mapfile -t vers < <(jq -r '.[]' <<<"$_KIT_V"); ok=()
-    for v in ${vers[@]+"${vers[@]}"}; do [[ "$v" != .* && "0=$v" =~ ^${KIT_ENTRY_RE}$ ]] && ok+=("$v"); done
+    for v in ${vers[@]+"${vers[@]}"}; do
+      [[ "$v" != .* && "0=$v" =~ ^${KIT_ENTRY_RE}$ ]] || continue
+      # a version directory ccd cannot read and search holds a package it cannot launch: the store is unreadable, never held
+      # shellcheck disable=SC2088  # the detail is text for the operator: the store's own name, never a path to expand
+      [[ -r "$KIT_STORE_DIR/$n/$v" && -x "$KIT_STORE_DIR/$n/$v" ]] || { _KIT_STORE=$(jq -nc --arg d "~/.ccrc/kit/$n/$v" '{state: "unreadable", detail: $d}'); return 0; }
+      ok+=("$v")
+    done
     (( ${#ok[@]} )) || continue   # a package with no version of the grammar names nothing a route could pin
     # `--` ends jq's options: a version directory named `-x` or `-h` is a value here, never an option
     pk=$(jq -c --arg n "$n" '. + [{name: $n, versions: $ARGS.positional}]' --args -- "${ok[@]}" <<<"$pk")

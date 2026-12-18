@@ -277,6 +277,20 @@ describe('ccd kit-homes: the package store (Kit W24)', () => {
     expect(detail).not.toContain(h.home);
   });
 
+  it('a version directory that cannot be searched makes the whole store unreadable, naming that version and no absolute path', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/1.1.0');
+    plant('pkg-b@src-b/1.0.0');
+    const dir = path.join(store(), 'pkg-a@src-a', '1.1.0');
+    fs.chmodSync(dir, 0o000);
+    cleanups.push(() => { fs.chmodSync(dir, 0o755); });
+    const ps = census().line.packageStore;
+    expect(ps?.state).toBe('unreadable');
+    const detail = (ps as { detail: string }).detail;
+    expect(detail).toContain('pkg-a@src-a/1.1.0');
+    expect(detail).not.toContain(h.home);
+  });
+
   it('a store directory with no permissions is unreadable, never absent', () => {
     plant('pkg-a@src-a/1.0.0');
     const kit = store();
