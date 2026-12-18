@@ -658,7 +658,8 @@ export function countedPilotMovedOf(flags, release, key) {
  *  purpose after a failed pilot, for the round it starts. `round` is the step 0b round the pin was written for (0 at the
  *  first start); a pin written before it existed reads as round 0. `key` is the pilot key the pin was written on (stage B,
  *  B0 and fix round 1: the build, the gate's code shas, the pilot files' shas and the skill's sha this act measured,
- *  pilotKeyOf), which the runner reads as the key of the week's first pilot; a pin written before it existed has none. Pure.
+ *  pilotKeyOf), which the runner reads, when the week closes, as the key of any pilot it counted with no key (the week's first,
+ *  or a fresh attempt reopened with no key compared: its filledPilotsOf); a pin written before it existed has none. Pure.
  *  @param {string} setupSha256  @param {string} release  @param {number} round  @param {object} key  @returns {string} */
 export function releasePinText(setupSha256, release, round, key) {
   if (!Number.isSafeInteger(round) || round < 0) throw new TypeError(`releasePinText: round ${String(round)}`);
