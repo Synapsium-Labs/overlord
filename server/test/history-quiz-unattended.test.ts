@@ -1508,8 +1508,8 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
   const a2 = (b: Box): string => join(b.root, 'weeks', `${WEEK}.a2`);
   const HOUR = 3600_000;
   /** A box whose first pilot fails on release `tag` (the driver pins it, then refuses pilot-failed). */
-  async function failedOn(tag: string, more: R[] = []): Promise<Box> {
-    const b = mkBox();
+  async function failedOn(tag: string, more: R[] = [], box: Parameters<typeof mkBox>[0] = {}): Promise<Box> {
+    const b = mkBox(box);
     b.plan({ arms: [REFUSE('pilot-failed', 'step0b restricted: failed plugins; unmeasured -'), ...more] });
     setRelease(b, tag);
     pin(b, tag);   // the fake driver writes no pin: this stands for the one the real driver writes before its pilot runs
@@ -2166,10 +2166,12 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
 
   // fix round 2 (review 6354 F1): no pilot is spawned on a release the runner could not read. Before, a null read renewed the
   // entry with release null and passed no --pilot-release, and the driver's own later read could pin a release the week ran on.
-  const unreadStamp = (b: Box): void => writeFileSync(join(b.home, '.ccrc', 'build.json'), '{ not a stamp');
+  // Each starts from a box with no stamp (`release: null`, the coordinator's condition 1, so the unread path is named);
+  // setRelease gives the earlier attempts theirs, and unreadStamp takes it away again (absent, as the box was made)
+  const unreadStamp = (b: Box): void => unlinkSync(join(b.home, '.ccrc', 'build.json'));
   const unreadStop = { act: 'arms', outcome: 'waiting', word: 'release-unread' };
   it.skipIf(process.getuid?.() === 0)('an unread stamp, the report\'s case: a keyless fresh attempt beside one that ran on a release: no spawn, the list byte-for-byte as it was, the week still open, and the next tick reads again', async () => {
-    const b = mkBox();
+    const b = mkBox({ release: null });
     b.plan({ arms: [{ ...REFUSE('release-moved'), writes: [pinIn(first(b), 'v1.0.1')] }, { chmodRoot: true }] });
     setRelease(b, 'v1.0.1');
     await b.tick();
@@ -2192,7 +2194,7 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
   });
 
   it.skipIf(process.getuid?.() === 0)('an unread stamp, a keyed fresh attempt killed before its pin: its counted release is not overwritten, nothing spawns, and a readable release runs it', async () => {
-    const b = await failedOn('v1.0.1', [{ chmodRoot: true }, REFUSE('pilot-failed')]);
+    const b = await failedOn('v1.0.1', [{ chmodRoot: true }, REFUSE('pilot-failed')], { release: null });
     setRelease(b, 'v1.0.2');
     await killedTick(b, NOW + HOUR);
     const before = JSON.stringify((b.state() as R).weeks[WEEK]);
@@ -2216,7 +2218,7 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
     expect((b.state() as R).weeks[WEEK]?.pilots, 'nothing counted: none of the week\'s budget is spent').toBeUndefined();
     expect((b.state() as R).weeks[WEEK]).toMatchObject({ state: 'running' });
     expect((b.state() as R).last).toMatchObject({ ...unreadStop, detail: expect.stringMatching(/^the release stamp is absent: /) });
-    unreadStamp(b);
+    writeFileSync(join(b.home, '.ccrc', 'build.json'), '{ not a stamp');
     await b.tick({ now: NOW + HOUR });
     expect(armsCalls(b).length, 'no spawn on a malformed stamp').toBe(0);
     expect((b.state() as R).last).toMatchObject({ ...unreadStop, detail: expect.stringMatching(/^the release stamp is malformed: /) });
