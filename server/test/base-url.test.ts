@@ -39,7 +39,6 @@ describe('BASE_URL_OK', () => {
     ]);
   });
 
-  // @promise OVD-S1, OVD-S2, OVD-S3, OVD-S4, OVD-S5, OVD-S6, OVD-S7
   it.each(baseUrlCases.map((c) => [c.why, c] as const))('%s', (_why, c) => {
     expect(BASE_URL_OK(c.raw)).toEqual(c.expect);
   });
