@@ -150,7 +150,7 @@ describe('the union arm of SETTINGS_UNION_JQ keeps the browser lane\'s deniedMcp
   // The harness pins the browser default to `on`, so the case above never runs the browser lane's denial. Here the box default is
   // unset, which reads `off`: the browser lane composes its two servers' denial first, and the row's settings merge over it
   // through `SETTINGS_UNION_JQ` (`ccd/ccd`), whose union arm joins the two `deniedMcpServers` lists. Without that arm the row's
-  // list would replace the browser denial: review 6273 measured a base-wins variant of the arm red on these two cases alone
+  // list would replace the browser denial: review 6273 measured a first-list-wins variant of the arm red on these two cases alone
   // (wave 397 rewords this after its F1, in the order `_spawn_start` runs the composers).
   const BOX_OFF = { CCRC_BROWSER_MCP_DEFAULT: '' };
   const cases: { role: 'overlord' | 'researcher' }[] = [{ role: 'overlord' }, { role: 'researcher' }];

@@ -350,6 +350,14 @@ describe('what a flow needs (Kit wave 19)', () => {
       expect(flowRefusalNeeds(e), String(e)).toBeNull();
     }
   });
+  // Kit W24, kit-flow-budget-1: the one refusal that carries its sentence in the detail, said after "Not published:", "Not changed:" or "Not moved:".
+  it('says a flow-too-large refusal as its detail, with no code in front, and is not a needs view', () => {
+    const detail = "this version's packages alone make a kit of 1248 bytes, over the launch limit of 1024";
+    const e = new ApiError(409, { ok: false, error: 'flow-too-large', detail });
+    expect(failWord(e)).toBe(detail);
+    expect(flowRefusalNeeds(e)).toBeNull();
+    expect(failWord(new ApiError(409, { ok: false, error: 'conflict', detail: 'x' }))).toBe('conflict: x');
+  });
   it('says a listed requirement as the kit store names it', () => {
     expect(flowRequirementWords({ package: 'package-a', source: 'source-a' })).toBe('package-a@source-a');
     expect(flowRequirementWords({ package: 'package-a', source: 'source-a', version: '1.0.0' })).toBe('package-a@source-a 1.0.0');

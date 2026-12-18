@@ -31,8 +31,9 @@ import { withoutCcdRefusal } from '../../../shared/ccd-refusal.js';
 import { autoLinkAllowed } from './teamLink.js';
 import {
   confirmedCandidate, confirmedWorkspaceName, overlordLinkCallBody, parseLinkingWrite, parseTeamConfirm, parseTeamSuggestion,
-  measuredPairRoute, suggesterVerdict, suggestionReasonVerdict, teamPairVerdict, workspaceAfterWrite, writeReadsStore,
+  suggesterVerdict, suggestionReasonVerdict, teamPairVerdict,
 } from './policy.js';
+import { applyLinkingWrite } from './settingWriters.js';
 import { measuredProjectTeam, measuredTeamRoutes, routableTeams } from '../linear/route.js';
 import type { LinearStoreRead } from '../linear/store.js';
 
@@ -113,32 +114,16 @@ export function registerLinkingRoutes(app: FastifyInstance, opts: LinkingRouteOp
     if (!parsed.ok) return refuseRoute(reply, parsed.error);
     const coord = opts.coord;
     if (coord === undefined) return refuseRoute(reply, 'unavailable');
-    try {
-      // `private` on a repository ccrc last read as public is refused: it would turn the id-writing acts on there.
-      // A stored `private` is not re-refused (saving the key re-sends it); `linkingMode` already reads such a row as public.
-      const before = coord.linkingOf(project);
-      const m = before.measured;
-      if (parsed.write.override === 'private' && before.override !== 'private' && m.state === 'measured' && m.visibility === 'public') {
-        return refuseRoute(reply, 'override-private-public');
-      }
-      // D-8808: the workspace stored beside the key, decided once (`workspaceAfterWrite`), from the Linear store read when the
-      // decision needs it (`writeReadsStore`); a store not read, or a slot the answer depends on that cannot be read, answers
-      // `unmeasured` (`measuredPairRoute`), so the write is `unavailable`, never stored as none.
-      const w = parsed.write;
-      const prior = { teamKey: before.teamKey, workspace: before.teamWorkspace ?? null };
-      let store: LinearStoreRead | null = null;
-      if (writeReadsStore(prior, w) && opts.readLinearStore !== undefined) {
-        try { store = await opts.readLinearStore(); } catch { store = null; }
-      }
-      const decided = workspaceAfterWrite({
-        before: prior, written: w, route: measuredPairRoute(store === null ? null : measuredTeamRoutes(store)),
-      });
-      if (!decided.ok) return refuseRoute(reply, decided.error);
-      coord.setLinking(project, { ...w, workspace: decided.workspace }, opts.by(req), now());
-      return { ok: true, linking: coord.linkingOf(project) };
-    } catch (err) {
-      return refuseRoute(reply, 'write-failed', { detail: err instanceof Error ? err.message : String(err) });
+    // The act is `settingWriters.ts#applyLinkingWrite` (the private-public refusal, the workspace decision, the write and the
+    // read-back), shared with the settings writer; this route reads the request and answers.
+    const applied = await applyLinkingWrite(
+      { coord, ...(opts.readLinearStore === undefined ? {} : { readLinearStore: opts.readLinearStore }) },
+      project, parsed.write, () => ({ by: opts.by(req), at: now() }),
+    );
+    if (!applied.ok) {
+      return applied.detail === undefined ? refuseRoute(reply, applied.error) : refuseRoute(reply, applied.error, { detail: applied.detail });
     }
+    return { ok: true, linking: applied.linking };
   });
 
   /**

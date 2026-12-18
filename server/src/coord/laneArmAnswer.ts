@@ -8,7 +8,7 @@ import type { FastifyReply } from 'fastify';
 import { LANE_ARM_FEED_TITLE, type LaneArmChoice, type LaneArmLane, type LaneArmRequest, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { NoticeSink } from '../notice.js';
 import { refuseRoute } from '../refuse.js';
-import { decideLaneArmPost, laneArmChangeLine, laneArmRefusalOf, laneArmRowViewOf, type LaneArmPostVerdict } from './laneArm.js';
+import { decideLaneArmPost, laneArmChangeLine, laneArmRefusalOf, laneArmRowViewOf, type LaneArmKitRead, type LaneArmPostVerdict } from './laneArm.js';
 import type { CoordStore } from './store.js';
 
 /** The degraded sentence of the Shadow lanes door's feed row, spelled once for the door (`routes.ts`) and the settings writer
@@ -18,10 +18,11 @@ export const LANE_ARM_DEGRADED = 'shadow lane switch written, feed archive degra
 /** The Shadow lanes door's verdict over one request and the row it was read on, with the two reads the decision needs (the replay
  *  quiz's baseline and the floored rows' shadow record) taken here, so the door and the settings writer ask one question in one
  *  way: neither re-composes the reads. `signedIn` is the caller's own fact (the door measures it per request, the writer takes the
- *  server's `authEnabled`). */
+ *  server's `authEnabled`). `kit` is the package store's measurement (Kit W24), which the caller awaited beforehand
+ *  (`kitArmRead.ts#kitArmReadFor`) because this verdict is synchronous and runs beside the row's write. */
 export function laneArmVerdictOf(coord: Pick<CoordStore, 'quizBaseline' | 'laneRecordCount'>, request: LaneArmRequest, row: LaneArmRowView,
-  signedIn: boolean): LaneArmPostVerdict {
-  return decideLaneArmPost({ request, row, signedIn, baseline: coord.quizBaseline(), recorded: coord.laneRecordCount(request.lane) });
+  signedIn: boolean, kit: LaneArmKitRead): LaneArmPostVerdict {
+  return decideLaneArmPost({ request, row, signedIn, baseline: coord.quizBaseline(), recorded: coord.laneRecordCount(request.lane), kit });
 }
 
 /** A decided switch, written: the store's one write, then, when the row changed, one record-only feed row naming the actor
@@ -44,10 +45,10 @@ export type LaneArmRefusalVerdict = Exclude<LaneArmPostVerdict, { kind: 'write' 
 
 /** Sends a refusal exactly as the Shadow lanes door answers it: 409 `lane-gated` with the gate's reason, 409
  *  `baseline-missing` with its words, 409 `shadow-record-short` with the count read and the floor (Kit wave 15), 403
- *  `sign-in-unarmed`, 503 `state-unreadable` with the detail, and the 409 `confirm-required` body with the facts and the key
+ *  `sign-in-unarmed`, 409 `kit-store` with the words and each package's gap (Kit W24), 503 `state-unreadable` with the detail, and the 409 `confirm-required` body with the facts and the key
  *  that binds them. */
 export function sendLaneArmRefusal(reply: FastifyReply, verdict: LaneArmRefusalVerdict): FastifyReply {
   if (verdict.kind === 'confirm') return reply.code(409).send(verdict.body);
   const r = laneArmRefusalOf(verdict);   // the words, spelled once beside the verdict (`laneArm.ts`)
-  return refuseRoute(reply, r.word, r.detail === null ? {} : { detail: r.detail });
+  return refuseRoute(reply, r.word, { ...(r.detail === null ? {} : { detail: r.detail }), ...(r.gaps === undefined ? {} : { gaps: r.gaps }) });
 }

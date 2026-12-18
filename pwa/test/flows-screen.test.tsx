@@ -1453,6 +1453,15 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     expect(screen.getByText('Not published: the kit store cannot serve this flow')).toBeInTheDocument();
   });
 
+  it('a flow-too-large refusal of Publish says its detail after "Not published:", with no needs block', async () => {
+    const detail = "this version's packages alone make a kit of 1248 bytes, over the launch limit of 1024";
+    stubServer((c) => (c.method === 'POST' ? { status: 409, body: { ok: false, error: 'flow-too-large', detail } } : { body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
+    render(<FlowsScreen openId={4} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText(`Not published: ${detail}`)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open Kit' })).toBeNull();
+  });
+
   it('a store-unreadable refusal shows its detail', async () => {
     stubServer((c) => (c.method === 'POST' ? { status: 503, body: { error: 'store-unreadable', detail: 'disk gone' } } : { body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
     render(<FlowsScreen openId={4} />);

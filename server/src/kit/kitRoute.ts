@@ -13,7 +13,7 @@ import { FLEET_ROLES, isFleetRole, type FleetRole } from '../../../shared/fleetR
 import { KIT_ROLE_LANES, type KitLaunchRole, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { ReadFailure } from '../../../shared/agent-protocol.js';
 import {
-  KIT_LANE_WORDS, KIT_LAUNCH_WORDS, KIT_ROUTE_MAX_BYTES, KIT_ROUTE_MODES, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, parseKitEntries,
+  KIT_CCRC_PACKAGE, KIT_LANE_WORDS, KIT_LAUNCH_WORDS, KIT_ROUTE_MAX_BYTES, KIT_ROUTE_MODES, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, parseKitEntries,
   type KitEntry, type KitFlowLayerRow, type KitLaunchView, type KitLayer, type KitPin, type KitPinCheck, type KitPinView, type KitRefusal,
   type KitRouteMode, type KitRouteValue, type KitTornPinRoute,
 } from '../../../shared/kit.js';
@@ -29,10 +29,30 @@ const byEntryName = (a: KitEntry, b: KitEntry): number => (a.name < b.name ? -1 
  *  version is outside its class, or the whole passes `KIT_ROUTE_MAX_BYTES`. The `builtin` flag is not carried: the `ccrc` entry
  *  at version `builtin` is the built-in. */
 export function encodeKitRoute(v: KitRouteValue): string | null {
-  const entries = [...v.entries].sort(byEntryName);
-  if (entries.some((e) => !KIT_ROUTE_NAME_RE.test(e.name) || !KIT_ROUTE_VERSION_RE.test(e.version))) return null;
-  const s = `v1:${v.mode}:${v.role}:${v.digest}:${entries.map((e) => `${e.name}=${e.version}`).join(',')}`;
+  if (v.entries.some((e) => !KIT_ROUTE_NAME_RE.test(e.name) || !KIT_ROUTE_VERSION_RE.test(e.version))) return null;
+  const s = kitRouteTextOf(v);
   return s.length > KIT_ROUTE_MAX_BYTES ? null : s;
+}
+
+/** The route value's grammar, assembled with no class check and no cap: the ONE assembly, which `encodeKitRoute` bounds and
+ *  `flowLayerBudgetOf` measures. */
+function kitRouteTextOf(v: KitRouteValue): string {
+  const entries = [...v.entries].sort(byEntryName);
+  return `v1:${v.mode}:${v.role}:${v.digest}:${entries.map((e) => `${e.name}=${e.version}`).join(',')}`;
+}
+
+/** The longest role the kit lane mints, by name (`KIT_ROLE_LANES`'s keys, derived), so the budget is measured for the worst route. */
+const LONGEST_KIT_ROLE = (Object.keys(KIT_ROLE_LANES) as KitLaunchRole[]).reduce((a, b) => (b.length > a.length ? b : a));
+
+/** Whether a flow version's packages alone fit the route value (kit-flow-budget-1): the length of the grammar for mode `shadow`, the
+ *  longest role, a 64-zero digest and the entries `ccrc=builtin` plus each package at the store's version, measured without the cap.
+ *  `packages` are met store names (`flowLayerOf`'s); one the store does not hold adds nothing, since it is already a need. A flow
+ *  that fits here can still be refused at a mint, where the role and project layers add their own packages. */
+export function flowLayerBudgetOf(packages: readonly string[], store: KitStoreView): { fits: true } | { fits: false; bytes: number; max: number } {
+  const held = packages.flatMap((name) => { const p = store.packages.get(name); return p === undefined ? [] : [{ name, version: p.version, builtin: false }]; });
+  const bytes = kitRouteTextOf({ mode: 'shadow', role: LONGEST_KIT_ROLE, digest: '0'.repeat(64),
+    entries: [{ name: KIT_CCRC_PACKAGE, version: 'builtin', builtin: true }, ...held] }).length;
+  return bytes > KIT_ROUTE_MAX_BYTES ? { fits: false, bytes, max: KIT_ROUTE_MAX_BYTES } : { fits: true };
 }
 
 /** The route value's one reader: the decoded value, or null for anything not exactly the grammar (a wrong tag or mode, a role

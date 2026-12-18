@@ -14,6 +14,8 @@ export type DoorRefusal =
   // Kit wave 19: a version whose packages the kit store cannot serve (`needs-packages`, with the needs), or whose needs cannot be
   // measured because the store cannot be read (`store-unreadable`): never folded into "no needs".
   | { ok: false; refusal: 'needs-packages'; detail: string; needs: FlowNeed[] }
+  // kit-flow-budget-1: the packages the kit store holds for this version alone overflow the kit route's launch limit.
+  | { ok: false; refusal: 'flow-too-large'; detail: string }
   | { ok: false; refusal: 'store-unreadable'; detail: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -73,12 +75,17 @@ export function decidePublish(draft: FlowParse | null, body: unknown): { ok: tru
 
 /** Kit wave 19: whether a version's needs refuse the door, the ONE rule Publish, the default and a move ask. An unreadable view
  *  refuses `store-unreadable` (a flow that names a package is never read as "no needs" off a store that could not be read); any
- *  need refuses `needs-packages` and carries them; none is null. */
+ *  need refuses `needs-packages` and carries them; with none, a version whose packages alone overflow the kit route refuses
+ *  `flow-too-large` (kit-flow-budget-1; absent `overBudget` is not measured over); else null. */
 export function needsRefusalOf(view: FlowNeedsView): DoorRefusal | null {
   if (view.state === 'unreadable') return { ok: false, refusal: 'store-unreadable', detail: view.detail };
   const n = view.needs.length;
-  if (n === 0) return null;
-  return { ok: false, refusal: 'needs-packages', detail: `needs ${n} plugin${n === 1 ? '' : 's'}`, needs: [...view.needs] };
+  if (n > 0) return { ok: false, refusal: 'needs-packages', detail: `needs ${n} plugin${n === 1 ? '' : 's'}`, needs: [...view.needs] };
+  if (view.overBudget !== undefined) {
+    return { ok: false, refusal: 'flow-too-large',
+      detail: `this version's packages alone make a kit of ${view.overBudget.bytes} bytes, over the launch limit of ${view.overBudget.max}` };
+  }
+  return null;
 }
 
 /** A read's problems: none to report for a draft the read could not parse (its reason says why). */

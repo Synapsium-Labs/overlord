@@ -32,6 +32,7 @@ import type { SettingWriter } from '../src/settings/ports.js';
 import { notRanSentence } from '../src/unmeasured.js';
 import type { ResolvedChange } from '../../shared/settingsDoc.js';
 import { COORDINATOR_PAUSE_MARKER, DELEGATION_ADOPT_MARKER } from '../../shared/switches.js';
+import { LANE_ARM_TEXT } from '../../shared/lane-arm.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -510,6 +511,16 @@ describe('the Shadow lanes rows\' writer', () => {
     expect(feed(armed.coord)).toEqual([]);
   });
 
+  it('Kit W24: a Kit launch row\'s live line is never measured here (its check runs under the serialiser): refused as unreadable, shadow still passes', async () => {
+    const armed = await rig({ authEnabled: true });
+    const kitLane = 'retiring.lanes.kit-launch-worker';
+    const asked = (await writerOf(armed.writers, kitLane).check(change(kitLane, null, 'live'))).refusal;
+    expect(asked).toEqual({ word: 'state-unreadable', detail: LANE_ARM_TEXT.kitStoreNotMeasured });
+    expect(await writerOf(armed.writers, kitLane).write(change(kitLane, null, 'live'), ACTOR)).toMatchObject({ kind: 'refused', word: 'state-unreadable' });
+    expect((await writerOf(armed.writers, kitLane).check(change(kitLane, null, 'shadow'))).refusal).toBeNull();
+    expect(armed.coord.laneArmSetting('kit-launch-worker')).toMatchObject({ kind: 'row', choice: 'shadow' });
+  });
+
   it('shadow is written through the shared act, records the door\'s feed row naming the actor, and a repeat or a moved from writes none', async () => {
     const t = await rig({ authEnabled: true });
     t.coord.setLaneArm('roster-card', 'live', 5);
@@ -525,8 +536,9 @@ describe('the Shadow lanes rows\' writer', () => {
   it('laneArmVerdictOf is the one verdict both the door and the writer ask: live while dark is sign-in-unarmed, shadow is a write', async () => {
     const t = await rig();
     const row = laneArmRowViewOf('roster-card', t.coord.laneArmSetting('roster-card'));
-    expect(laneArmVerdictOf(t.coord, { lane: 'roster-card', choice: 'live' }, row, false)).toEqual({ kind: 'sign-in-unarmed' });
-    expect(laneArmVerdictOf(t.coord, { lane: 'roster-card', choice: 'shadow' }, row, false)).toEqual({ kind: 'write', lane: 'roster-card', choice: 'shadow' });
+    const kit = { kind: 'not-asked' } as const;   // the roster card is no Kit launch row (Kit W24)
+    expect(laneArmVerdictOf(t.coord, { lane: 'roster-card', choice: 'live' }, row, false, kit)).toEqual({ kind: 'sign-in-unarmed' });
+    expect(laneArmVerdictOf(t.coord, { lane: 'roster-card', choice: 'shadow' }, row, false, kit)).toEqual({ kind: 'write', lane: 'roster-card', choice: 'shadow' });
   });
 
   it('a degraded feed archive is worded by the one constant', async () => {

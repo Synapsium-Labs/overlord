@@ -580,6 +580,52 @@ describe('the Flows doors refuse a version whose packages the kit store cannot s
     await app.close();
   });
 
+  // Kit W24, kit-flow-budget-1: a flow whose packages ALONE overflow the launch limit of the kit route is refused at every door
+  // that asks the needs, however the store holds them. Twelve packages of 80-byte names make a 1248-byte route, eight a 864-byte one.
+  const bigNames = (n: number): string[] => Array.from({ length: n }, (_, i) => `big-${String(i).padStart(2, '0')}`.padEnd(80, 'x'));
+  const docRequiring = (title: string, names: string[]): FlowDoc => ({ ...docWith(title, null), requires: names.map((p) => ({ package: p, source: 'source-a' })) });
+  const TOO_LARGE = { ok: false, error: 'flow-too-large', detail: "this version's packages alone make a kit of 1248 bytes, over the launch limit of 1024" };
+
+  // Red when Publish loses its budget check: the version is written although no kit could ever carry it.
+  it('publish of a draft whose packages alone overflow the kit route is flow-too-large, writes no version, and one that fits publishes', async () => {
+    const { app } = await rig(storeOf(...bigNames(12)));
+    const big = await draftOf(app, docRequiring('Big', bigNames(12)));
+    const pub = await publish(app, big);
+    expect(pub.statusCode, pub.body).toBe(409);
+    expect(pub.json()).toEqual(TOO_LARGE);
+    expect((await read(app, big)).versions).toEqual([]);
+    const ok = await draftOf(app, docRequiring('Fits', bigNames(8)));
+    expect((await publish(app, ok)).json()).toEqual({ ok: true, version: 1 });
+    await app.close();
+  });
+
+  // Red when the default door loses its budget check: a flow whose newest version no kit can carry becomes the default.
+  it('naming as the default a flow whose newest version overflows the kit route is flow-too-large and leaves the default', async () => {
+    const { app, coord } = await rig(storeOf(...bigNames(12)));
+    const big = await draftOf(app, docRequiring('Big', bigNames(12)));
+    expect(coord.publishFlow(big, docRequiring('Big', bigNames(12)), 5)).toEqual({ ok: true, version: 1 }); // a version published before the rule
+    const put = await setDefault(app, big);
+    expect(put.statusCode, put.body).toBe(409);
+    expect(put.json()).toEqual(TOO_LARGE);
+    expect(coord.readDefaultFlow()).toBeNull();
+    const ok = await draftOf(app, docRequiring('Fits', bigNames(8)));
+    expect((await publish(app, ok)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(app, ok)).json()).toEqual({ ok: true, defaultFlowId: ok });
+    await app.close();
+  });
+
+  it('a needs-packages refusal still comes first, and a flow naming no package is never measured', async () => {
+    const { app, reads } = await rig(storeOf(...bigNames(11)));
+    const both = await draftOf(app, docRequiring('Both', bigNames(12)));
+    expect((await publish(app, both)).json()).toMatchObject({ ok: false, error: 'needs-packages', needs: [{ package: bigNames(12)[11], why: 'absent' }] });
+    reads.n = 0;
+    expect(flowNeedsOf(docWith('Plain', null), () => { throw new Error('never asked'); })).toEqual({ state: 'read', needs: [] });
+    const plain = await draftOf(app, docWith('Plain', null));
+    expect((await publish(app, plain)).json()).toEqual({ ok: true, version: 1 });
+    expect(reads.n).toBe(0);
+    await app.close();
+  });
+
   // Review Focus 3: an unreadable store never reads as "no needs" for a flow that names a package, and never refuses one that names none.
   it('publish with the store unreadable: a flow naming nothing publishes, one naming a package is store-unreadable and publishes nothing', async () => {
     const { app } = await rig(null);

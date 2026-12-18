@@ -145,7 +145,8 @@ const CCRC: Record<string, Row> = {
   'keepalive.json': st('ccd-telemetry-keepalive', 'ccd-telemetry-keepalive'),
   'keepalive.lock': st('ccd-telemetry-keepalive', 'ccd-telemetry-keepalive'),
   'keepalive.log': st('ccd-telemetry-keepalive', 'ccd-telemetry-keepalive'),
-  'kit': st('ccd, doctor', 'the server (the package store)'),
+  // Kit W24 (D-9903): the package store; a both install creates it and stages what the lanes' plugin caches prove.
+  'kit': st('ccd, doctor `kit-store`, `ccd kit-homes` (the census)', 'install `_inst_kit_store`', ['both']),
   'land-probe.lock': st('ccd-land-probe', 'ccd-land-probe'),
   // Effortless install wave 13 (D-9639): the launchd domain a Mac's jobs were started in, recorded once launchd accepts a
   // job into user/<uid>, and written through a temporary file renamed onto it. Absent: the domain is computed. A plain

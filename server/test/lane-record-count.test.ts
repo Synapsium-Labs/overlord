@@ -8,7 +8,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
-import { laneArmRowRefusal, laneArmRowViewOf, decideLaneArmPost, type LaneArmBaseline, type LaneArmRecordCount } from '../src/coord/laneArm.js';
+import { laneArmRowRefusal, laneArmRowViewOf, decideLaneArmPost, type LaneArmBaseline, type LaneArmKitRead, type LaneArmRecordCount } from '../src/coord/laneArm.js';
 import { sendLaneArmRefusal } from '../src/coord/laneArmAnswer.js';
 import { decideSwitchItemAct } from '../src/coord/switchItem.js';
 import { FLOWS_ENGINE_LANE, LANE_ARM_LANES, LANE_ARM_RECORD_MIN, LANE_ARM_TEXT, STALL_UNATTENDED_LANE, type LaneArmLane } from '../../shared/lane-arm.js';
@@ -24,6 +24,8 @@ const MIN = 60_000;
 const T = Date.UTC(2026, 11, 14, 10, 0, 0);
 const MIN_DIGESTS = LANE_ARM_RECORD_MIN[STALL_UNATTENDED_LANE]!;
 const EXISTS: LaneArmBaseline = { ok: true, exists: true };
+/** Neither lane here is a Kit launch row, so the package store is never asked of them (Kit W24). */
+const NO_KIT: LaneArmKitRead = { kind: 'not-asked' };
 
 const store = (): CoordStore => new CoordStore(openCoordDb(path.join(mkTmp('ccrc-lane-record-count-'), '.ccrc', 'coord.db')));
 const view = (lane: LaneArmLane) => laneArmRowViewOf(lane, { kind: 'row', choice: 'shadow', updatedAt: 0, importedAt: null, imported: null });
@@ -92,7 +94,7 @@ describe('CoordStore.laneRecordCount: one dispatch by lane', () => {
 });
 
 describe('laneArmRowRefusal for stall-unattended over a real store', () => {
-  const refusal = (s: CoordStore) => laneArmRowRefusal(STALL_UNATTENDED_LANE, view(STALL_UNATTENDED_LANE), true, EXISTS, s.laneRecordCount(STALL_UNATTENDED_LANE));
+  const refusal = (s: CoordStore) => laneArmRowRefusal(STALL_UNATTENDED_LANE, view(STALL_UNATTENDED_LANE), true, EXISTS, s.laneRecordCount(STALL_UNATTENDED_LANE), NO_KIT);
 
   it('below the floor: shadow-record-short with the real count and the digest words', () => {
     const s = store();
@@ -125,15 +127,15 @@ describe('laneArmRowRefusal for stall-unattended over a real store', () => {
   it('flows-engine keeps its own count and floor, and its refusal carries no detail', () => {
     const s = store();
     seed(s, 25, 3, 3);   // a full unattended record never lets a Flows row through
-    const v = laneArmRowRefusal(FLOWS_ENGINE_LANE, view(FLOWS_ENGINE_LANE), true, EXISTS, s.laneRecordCount(FLOWS_ENGINE_LANE));
+    const v = laneArmRowRefusal(FLOWS_ENGINE_LANE, view(FLOWS_ENGINE_LANE), true, EXISTS, s.laneRecordCount(FLOWS_ENGINE_LANE), NO_KIT);
     expect(v).toStrictEqual({ kind: 'shadow-record-short', count: 0, min: LANE_ARM_RECORD_MIN[FLOWS_ENGINE_LANE] });
     expect(v).not.toHaveProperty('detail');
     const flowsCount: LaneArmRecordCount = { ok: true, value: 3 };
-    expect(laneArmRowRefusal(FLOWS_ENGINE_LANE, view(FLOWS_ENGINE_LANE), true, EXISTS, flowsCount)).toBeNull();
+    expect(laneArmRowRefusal(FLOWS_ENGINE_LANE, view(FLOWS_ENGINE_LANE), true, EXISTS, flowsCount, NO_KIT)).toBeNull();
   });
 
   it('a count with no digests field answers exactly as before (absent, never undefined)', () => {
-    const v = laneArmRowRefusal(STALL_UNATTENDED_LANE, view(STALL_UNATTENDED_LANE), true, EXISTS, { ok: true, value: 3 });
+    const v = laneArmRowRefusal(STALL_UNATTENDED_LANE, view(STALL_UNATTENDED_LANE), true, EXISTS, { ok: true, value: 3 }, NO_KIT);
     expect(v).toStrictEqual({ kind: 'shadow-record-short', count: 3, min: MIN_DIGESTS });
   });
 
@@ -143,10 +145,10 @@ describe('laneArmRowRefusal for stall-unattended over a real store', () => {
     const recorded = s.laneRecordCount(STALL_UNATTENDED_LANE);
     const want = { kind: 'shadow-record-short', count: 25, min: MIN_DIGESTS, detail: LANE_ARM_TEXT.recordShortDigests(25, MIN_DIGESTS, '2 programmes over 1 days') };
     // The post decider refuses the gate first, so a caller passes another gate here, as a test drives a gated lane's live path.
-    expect(decideLaneArmPost({ request: { lane: STALL_UNATTENDED_LANE, choice: 'live' }, row: view(STALL_UNATTENDED_LANE), signedIn: true, baseline: EXISTS, recorded, gate: null }))
+    expect(decideLaneArmPost({ request: { lane: STALL_UNATTENDED_LANE, choice: 'live' }, row: view(STALL_UNATTENDED_LANE), signedIn: true, baseline: EXISTS, recorded, kit: NO_KIT, gate: null }))
       .toStrictEqual(want);
     const operator: ActorWire = { kind: 'operator', subject: 'device-a 0123abcd', issuer: 'account-gate', strength: 'operator' };
-    expect(decideSwitchItemAct({ actor: operator, action: { lane: STALL_UNATTENDED_LANE, target: 'live' }, row: view(STALL_UNATTENDED_LANE), baseline: EXISTS, recorded, confirm: null, gate: null }))
+    expect(decideSwitchItemAct({ actor: operator, action: { lane: STALL_UNATTENDED_LANE, target: 'live' }, row: view(STALL_UNATTENDED_LANE), baseline: EXISTS, recorded, kit: NO_KIT, confirm: null, gate: null }))
       .toStrictEqual(want);
   });
 });

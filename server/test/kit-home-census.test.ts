@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { readHomeCensus } from '../src/kit/homeCensus.js';
 import { CCD_ARGV, KIT_HOMES_CAP, type CcdArgv } from '../src/ccdargv.js';
 import type { CcdResult, RunCcd } from '../src/coord/ports.js';
-import { CENSUS_PARTS, type CensusHome, type CensusLine } from '../../shared/kit.js';
+import { CENSUS_PARTS, packageStoreOf, type CensusHome, type CensusLine } from '../../shared/kit.js';
 
 const CAPS = { ccdVerbs: ['caps', KIT_HOMES_CAP] };
 const ALL_READ = Object.fromEntries(CENSUS_PARTS.map((p) => [p, 'read'])) as CensusHome['parts'];
@@ -249,6 +249,47 @@ describe('readHomeCensus: what passes through untouched', () => {
     for (const pkg of bad) {
       const r = await readHomeCensus(lineRunner(lineOf([goodHome()], { ccrcPackage: pkg })), CAPS);
       expect(r, JSON.stringify(pkg)).toEqual({ kind: 'unreadable', detail: 'shape: field ccrcPackage' });
+    }
+  });
+  it.each([
+    ['read', { state: 'read', packages: [{ name: 'pkg-a@src-a', versions: ['1.0.0', '0123abc'] }, { name: 'pkg-b@src-a', versions: [] }] }],
+    ['read with no packages', { state: 'read', packages: [] }],
+    ['absent', { state: 'absent' }],
+    ['unreadable', { state: 'unreadable', detail: 'store-unreadable' }],
+  ])('packageStore (Kit W24): the %s shape passes through and is kept', async (_n, store) => {
+    const line = lineOf([goodHome()], { packageStore: store });
+    const r = await readHomeCensus(lineRunner(line), CAPS);
+    expect(r).toEqual({ kind: 'read', line: line as unknown as CensusLine });
+    if (r.kind === 'read') expect(packageStoreOf(r.line)).toEqual(store);
+  });
+  it('a line without packageStore is read, and packageStoreOf answers unmeasured, never an empty store', async () => {
+    const r = await readHomeCensus(lineRunner(lineOf([goodHome()])), CAPS);
+    expect(r.kind).toBe('read');
+    if (r.kind === 'read') {
+      expect(r.line.packageStore).toBeUndefined();
+      expect(packageStoreOf(r.line)).toEqual({ state: 'unmeasured' });
+    }
+  });
+  it('packageStore that is not one of its three shapes makes the line unreadable (shape: field packageStore)', async () => {
+    const bad: unknown[] = [
+      { state: 'read', packages: [{ name: 'pkg-a@src-a', versions: [1] }] },
+      { state: 'read', packages: [{ name: 'Bad Name', versions: ['1.0.0'] }] },
+      { state: 'read', packages: [{ name: '..', versions: ['1.0.0'] }] },
+      { state: 'read', packages: [{ name: 'pkg-a@src-a', versions: ['bad/version'] }] },
+      { state: 'read', packages: [{ name: 'pkg-a@src-a', versions: ['1.'.repeat(32) + '1'] }] },
+      { state: 'read', packages: [{ name: 'pkg-a@src-a' }] },
+      { state: 'read', packages: 'pkg-a@src-a' },
+      { state: 'read' },
+      { state: 'unreadable' },
+      { state: 'unreadable', detail: 3 },
+      { state: 'stale' },
+      { packages: [] },
+      'absent',
+      null,
+    ];
+    for (const store of bad) {
+      const r = await readHomeCensus(lineRunner(lineOf([goodHome()], { packageStore: store })), CAPS);
+      expect(r, JSON.stringify(store)).toEqual({ kind: 'unreadable', detail: 'shape: field packageStore' });
     }
   });
   it('an empty home list is a read census of no homes, not unreadable', async () => {

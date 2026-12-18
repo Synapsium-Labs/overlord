@@ -525,6 +525,12 @@ export function projectPlacement(
   return { kind: 'projected', wrapper: home.wrapper, score: home.score };
 }
 
+/** The lanes a registry listing marks off: `<id>-disabled` is ccd's per-lane kill switch. The one spelling of that
+ *  narrowing, for `readLaneStates`, `readLimits` and the settings writer that re-measures the marker. Pure. */
+export function disabledLanesOf(names: readonly string[]): Set<string> {
+  return new Set(names.filter((n) => n.endsWith('-disabled')).map((n) => n.slice(0, -'-disabled'.length)));
+}
+
 /** Each lane's state file as read, and the lanes the registry marks off, for `GET /api/accounts`'s `lanes`. */
 export interface LaneStatesRead {
   readonly lanes: Readonly<Record<string, LaneStateRead>>;
@@ -546,7 +552,7 @@ export async function readLaneStates(io: FleetIO, cfg: CcrcConfig): Promise<Lane
   // own `disabled` still does.
   const reg = await io.readdirMeasured(cfg.registryDir);
   const regNames = reg.ok ? reg.entries : [];
-  const disabled = new Set(regNames.filter((n) => n.endsWith('-disabled')).map((n) => n.slice(0, -'-disabled'.length)));
+  const disabled = disabledLanesOf(regNames);
   const lanes: Record<string, LaneStateRead> = {};
   await Promise.all(cfg.roster.accounts.map(async ({ id }) => {
     const r = await io.readFileMeasured(path.join(dir, `${id}.json`));
@@ -574,9 +580,7 @@ export async function readLimits(
   const names = (await io.readdir(cfg.limitsDir)) ?? [];
   // One listing, not one stat per account.
   const regNames = registryNames ?? (await io.readdir(cfg.registryDir)) ?? [];
-  const disabledLanes = new Set(
-    regNames.filter((n) => n.endsWith('-disabled')).map((n) => n.slice(0, -'-disabled'.length)),
-  );
+  const disabledLanes = disabledLanesOf(regNames);
   // The same `readdir`, a second suffix — but the FILENAME is only a
   // candidate list, never the verdict: `authDeadMarkerOk` re-reads exactly the
   // names that already matched (normally zero on a healthy fleet), never one
