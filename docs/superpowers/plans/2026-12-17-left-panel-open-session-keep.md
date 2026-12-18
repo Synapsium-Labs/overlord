@@ -132,4 +132,6 @@ In the same file, a second case named `the fold store's key is spelled only in t
 
 ## Deviations found
 
+- **D-9929** (issued to this wave by the coordinator, mail 66646): the mutants of Task 1 Step 6 and Task 2 Step 5 are made by hand, not with `mutation-run.py`, which builds and runs Python modules only. Each mutant is one edit applied in a scratch clone of the branch under the session temp root (never in the worktree), its named cases run, and the clone restored before the next, as earlier waves did. The killing case and counts per mutant are in the task note.
+
 - Observation, not in scope (for the coordinator to rule): in the Status view a stored-closed bucket group (for example Working) hides a lone open row (measured: `bill-far`, a lone row of a dead coordinator, open, not drawn). The line (`open && g.sessions.length > 0`) predates wave 250 (Task G3, 2026-10-30) and is a bucket fold, not the Programmes fold. This plan does not change it.
