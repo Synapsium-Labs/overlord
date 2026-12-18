@@ -292,8 +292,29 @@ D-9951 records it.
 
 ## What ran
 
-Before the push, on the branch's last commit, each file alone through `ccrc test`, `--maxWorkers=2`, in the foreground, with the box's
-load between about 7 and 23.
+**Before the second push (fix round 1), on its last code commit**, the same set again, each file alone through `ccrc test`,
+`--maxWorkers=2`, with CPU pressure on the box between about 5 and 80% and the shared test slice at its memory cap:
+
+- All 57 unit files of the set passed. Among them: `docs-scans` 225 (19 new cases), `docs-fragment-mark-frame` 12,
+  `reader-bridge` 105, `reader-frame` 99, `mockup-load` 127, `mockup-policy` 156, `delegation-words` 18 and
+  `refusal-literal-ratchet` 2. The one exception was `reader-lab-scans`, which failed 3 of 34 three times. Each failure was a 5 s
+  case timeout on its three whole-tree parses, with the file taking 43 to 57 s against 7.7 s before. With a 60 s case timeout it
+  passed 34 of 34. A control on the previous tip's tree, in scratch, run alternately with the new tip:
+  - previous tip: 3 failed at 35 s, CPU pressure 48%;
+  - new tip: 34 passed at 12 s, CPU pressure 28%;
+  - previous tip: 34 passed at 7 s;
+  - new tip: 34 passed at 9 s.
+  So the failure follows the box's load, not the change.
+- The browser files of the set passed, with the same counts as before. `docs-mockup-libraries` failed to start once, when the slice's
+  memory cap killed a process ("no test files found"); alone it passed 24 of 24.
+- `tsc --noEmit` in the console was clean.
+- The whole-tree guards passed, with the same counts as before. Two exceptions, each passing on its re-run:
+  - `deviation-refs` ran after this round's one fetch of `origin/main`, at `055060f4a6`.
+  - `single-definition` failed 1 of 2 035, a 20 s timeout in `advance-switches`, which passed 53 of 53 alone.
+  - `rings` was killed by the slice's memory cap, and its twelve files then passed one by one.
+
+**Before the first push**, on that push's last commit, each file alone through `ccrc test`, `--maxWorkers=2`, in the foreground, with
+the box's load between about 7 and 23.
 
 - The console's unit files (jsdom), every file touched and every reader and mockup file: `reader-pin` 6, `docs-fragment-mark` 7,
   `docs-fragment-mark-frame` 12, `docs-fragment-mark-leaf` 8, `reader-bridge` 105, `reader-frame` 99, `mockup-load` 127,
