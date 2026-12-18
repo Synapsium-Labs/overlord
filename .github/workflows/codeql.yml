@@ -50,8 +50,8 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
-    # A full analysis of main took at most 33 minutes under default setup; a pull request's, about 6 to 9.
-    timeout-minutes: 45
+    # A full JavaScript scan can exceed 45 minutes on main or when a PR misses the baseline cache.
+    timeout-minutes: ${{ matrix.language == 'javascript-typescript' && 90 || 45 }}
     # security-events: write — the upload of the results. (`actions: read` is
     # needed only in a private repository; the cache needs no grant.)
     permissions:
