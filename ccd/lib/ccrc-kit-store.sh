@@ -242,7 +242,7 @@ _kit_store_stage() {   # rc 0 unless the store is missing (1), the roster cannot
   done <<<"$roster"
   KIT_STORE_STAGED=0; KIT_STORE_BYTES=0; KIT_STORE_KEPT=0; KIT_STORE_REFUSED=0
   _KS_STORE="$store"; _KS_LANES=(); _KS_PATHS=(); _KS_SHAS=(); _KS_NAME=""; _KS_VERSION=""
-  { sort "$recs" > "$work/sorted"; } 2>/dev/null || { _kit_store_records_unwritable "$work"; return 3; }
+  { LC_ALL=C sort "$recs" > "$work/sorted"; } 2>/dev/null || { _kit_store_records_unwritable "$work"; return 3; }
   while IFS="$us" read -r name version lane why real sha; do
     if [ "$key" != "$name$us$version" ]; then
       _kit_store_group; key="$name$us$version"; _KS_NAME="$name"; _KS_VERSION="$version"; _KS_LANES=(); _KS_PATHS=(); _KS_SHAS=()

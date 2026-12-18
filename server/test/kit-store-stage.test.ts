@@ -91,7 +91,7 @@ function flush(r: Rig, lane: Lane): void {
 
 interface Out { code: number | null; out: string; err: string; lines: string[] }
 
-function bash(r: Rig, body: string, pathFirst = ''): Out {
+function bash(r: Rig, body: string, pathFirst = '', extraEnv: { [k: string]: string } = {}): Out {
   const script = [
     fnText(CCRC_TEXT, '_plat_sha256'),
     fnText(CCRC_TEXT, '_plat_mv_notdir'),
@@ -102,13 +102,20 @@ function bash(r: Rig, body: string, pathFirst = ''): Out {
   ].join('\n');
   const p = spawnSyncGroup('bash', ['-c', script], {
     encoding: 'utf8',
-    env: { PATH: `${pathFirst}${pathFirst === '' ? '' : ':'}${process.env.PATH ?? ''}`, HOME: r.home, TMPDIR: r.home },
+    env: { PATH: `${pathFirst}${pathFirst === '' ? '' : ':'}${process.env.PATH ?? ''}`, HOME: r.home, TMPDIR: r.home, ...extraEnv },
     timeout: 120_000,
   });
   return { code: p.status, out: p.stdout, err: p.stderr, lines: p.stdout.split('\n').filter((l) => l !== '') };
 }
 
-const stage = (r: Rig, extra = '', pathFirst = ''): Out => bash(r, `_kit_store_create && _kit_store_stage\n${extra}`, pathFirst);
+const stage = (r: Rig, extra = '', pathFirst = '', extraEnv: { [k: string]: string } = {}): Out =>
+  bash(r, `_kit_store_create && _kit_store_stage\n${extra}`, pathFirst, extraEnv);
+
+/** A non-C UTF-8 en_US locale the box has, if any: the records sort must not collate by it. */
+const EN_US_LOCALE = (() => {
+  const p = spawnSyncGroup('locale', ['-a'], { encoding: 'utf8', timeout: 10_000 });
+  return String(p.stdout ?? '').split('\n').find((l) => /^en_US\.utf-?8$/i.test(l.trim()))?.trim();
+})();
 
 /** A directory holding one stub named `tool`, first on a PATH: it runs `body` (a bash snippet, which sees the real tool as `$REAL`),
  *  then (unless `body` execs or exits) the real tool. */
@@ -205,6 +212,23 @@ describe('the store and what it stages', () => {
     expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'))).toBe(true);
     expect(o.lines.at(-1)).toMatch(/1 staged \(\d+ bytes\), 0 kept, 1 not staged at /);
   });
+
+  it.skipIf(EN_US_LOCALE === undefined)(
+    'the records sort in the C locale: under an en_US locale (skips without such a locale) two names that differ only in punctuation still group by their own copies',
+    () => {
+      const r = rig();
+      plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+      plant(r, 'lane-a', 'pkga@src-a', '1.0.0');
+      plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0', { files: { ...BASE_FILES, 'hooks/hooks.json': '{"hooks":{"x":1}}\n' } });
+      // LANG only: LC_ALL is left unset in the child, so a sort that is not itself in the C locale collates by it
+      const o = stage(r, '', '', { LANG: EN_US_LOCALE as string });
+      expect(o.code, o.err).toBe(0);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} copies-differ \\(lane-a, lane-b\\)`))).toBe(true);
+      expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(false);
+      expect(has(o, say('pkga@src-a@1.0.0', 'staged$'))).toBe(true);
+      expect(fs.existsSync(path.join(r.store, 'pkg-a@src-a', '1.0.0'))).toBe(false);
+    },
+  );
 
   it('version-not-concrete: a version such as unknown is not staged', () => {
     const r = rig();
