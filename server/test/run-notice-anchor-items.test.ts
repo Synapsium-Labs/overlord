@@ -36,17 +36,19 @@ const mailOf = (s: CoordStore): { id: number; toId: string; runId: number | null
 const newestMove = (s: CoordStore, runId: number): number => (s.db.prepare(
   'SELECT MAX(id) AS id FROM run_events WHERE runId = ? AND fromState <> toState').get(runId) as { id: number }).id;
 
-/** Inspect the real transaction after its mail callback, and optionally fail it before commit. */
-function inspectedRaise(real: CoordStore, notice: string, fail: boolean) {
+/** Inspect the real transaction of `member` after its mail callback (the argument at `queueAt`), and optionally fail it before
+ *  commit. The anchor read answers `rewrite`'s answer, so the notice goes out unbound. */
+function inspectedQueue(real: CoordStore, notice: string, fail: boolean, member: 'raiseItemWithMail' | 'moveItemWithMail',
+  queueAt: number, rewrite: (r: AnchorRead | null) => AnchorRead | null) {
   let callbackRan = false;
   let warningsBeforeCommit = -1;
   let committed = false;
   const coord = wrapStore(real, {
-    runNoticeAnchor: (call, args) => otherClaimant(call(...args) as AnchorRead | null),
-    raiseItemWithMail: (call, args) => {
-      const queue = args[3] as (id: number) => unknown;
-      args[3] = (id: number) => {
-        const result = queue(id);
+    runNoticeAnchor: (call, args) => rewrite(call(...args) as AnchorRead | null),
+    [member]: (call, args) => {
+      const queue = args[queueAt] as (...a: unknown[]) => unknown;
+      args[queueAt] = (...a: unknown[]) => {
+        const result = queue(...a);
         callbackRan = true;
         warningsBeforeCommit = unboundLines(notice).length;
         if (fail) throw new Error('injected failure after mail');
@@ -59,6 +61,11 @@ function inspectedRaise(real: CoordStore, notice: string, fail: boolean) {
   });
   return { coord, observed: () => ({ callbackRan, warningsBeforeCommit, committed }) };
 }
+const inspectedRaise = (real: CoordStore, notice: string, fail: boolean) =>
+  inspectedQueue(real, notice, fail, 'raiseItemWithMail', 3, otherClaimant);
+/** The same for an item's move with its mail (`moveItemWithMail`'s queue is its seventh argument), the answer unbound by another programme. */
+const inspectedMove = (real: CoordStore, notice: string, fail: boolean) =>
+  inspectedQueue(real, notice, fail, 'moveItemWithMail', 6, otherProgramme);
 
 // ---- the end request ask ----------------------------------------------------------------------------------------------
 
@@ -321,11 +328,12 @@ afterEach(async () => { await routeApp?.close(); routeApp = null; });
 const as = (who: string): { byId: string; byUuid: string } => ({ byId: who, byUuid: `u-${who}` });
 const otherProgramme = (r: AnchorRead | null): AnchorRead | null => (r === null ? null : { ...r, program: 'prog-b' });
 
-async function answerRig() {
+/** `wrap` puts a store wrapper under the routes (the real store stays the rig's `coord`, for reading back). */
+async function answerRig(wrap: (real: CoordStore) => CoordStore = (real) => real) {
   const home = mkTmp('ccrc-notice-answers-');
   for (const id of [COORD, WORKER]) seedRow(home, id, { project: 'project-a' });
   const coord = newStore('ccrc-notice-answers-store-');
-  routeApp = await buildServer({ ...testDeps(home, recorder().run), mailToken: ID_GATE_TOKEN, coord }, new Bus());
+  routeApp = await buildServer({ ...testDeps(home, recorder().run), mailToken: ID_GATE_TOKEN, coord: wrap(coord) }, new Bus());
   const raise = async (run: number, by: string): Promise<number> => {
     const res = await routeApp!.inject({ method: 'POST', url: `/api/runs/${run}/end-request`,
       headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN }, payload: { ...as(by), why: 'It can never finish.' } });
@@ -399,5 +407,28 @@ describe.each(ANSWERS)('the end request $verb answer ($notice, send-unbound)', (
     expect((await a.answer(r, id)).statusCode).toBe(200);
     expect(evidenceFor(r.coord, a.notice)).toHaveLength(1);
     expect(unboundLines(a.notice)).toEqual([]);
+  });
+
+  it.each([false, true])('warns only after the item transaction commits (failure=%s)', async (fail) => {
+    let inspected: ReturnType<typeof inspectedMove> | null = null;
+    const r = await answerRig((real) => (inspected = inspectedMove(real, a.notice, fail)).coord);
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const state = r.coord.itemById(id)!.state;
+    const res = await a.answer(r, id);
+    expect(inspected!.observed()).toEqual({ callbackRan: true, warningsBeforeCommit: 0, committed: !fail });
+    if (fail) {
+      expect(res.statusCode).toBe(500);
+      expect(r.coord.itemById(id)!.state).toBe(state);
+      expect(endedMail(r.coord, a.asker)).toEqual([]);
+      expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+      expect(unboundLines(a.notice)).toEqual([]);
+    } else {
+      expect(res.statusCode, res.body).toBe(200);
+      expect(r.coord.itemById(id)!.state).not.toBe(state);
+      expect(endedMail(r.coord, a.asker)).toHaveLength(1);
+      expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+      expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (run-gone)`]);
+    }
   });
 });
