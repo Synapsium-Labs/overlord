@@ -47308,7 +47308,7 @@ _kit_store_list() {   # -> _KIT_STORE: the package store `$KIT_STORE_DIR/<name>/
   # directory, `.<version>.sha256`, `.<version>.list`) never is. A name directory that cannot be read, or a version directory
   # that cannot be read and searched, makes the whole store `unreadable`, naming it: a part of the store missing from a listing
   # is never read as no package.
-  local n v pk='[]'
+  local n v pk='[]' LC_ALL=C   # the grammar match below is ASCII, as `_kit_entries_ok`'s is (D-2522)
   local -a names vers ok
   _kit_names "$KIT_STORE_DIR" dirs
   case "$_KIT_ST" in absent) _KIT_STORE='{"state":"absent"}'; return 0 ;; read) ;; *) _KIT_STORE='{"state":"unreadable","detail":"~/.ccrc/kit"}'; return 0 ;; esac

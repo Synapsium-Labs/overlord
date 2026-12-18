@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { makeCcdHarness, seedAccountsSh, ccdSource, ghContainedEnv, type CcdHarness } from './ccdWsHelpers.js';
 import { parseOneLine, runCcdDocs } from './ccdDocsHelpers.js';
@@ -42,8 +43,8 @@ const mkdir = (acct: string, rel: string): string => {
   fs.mkdirSync(d, { recursive: true });
   return d;
 };
-const census = (): { run: ReturnType<typeof runCcdDocs>; line: CensusLine } => {
-  const run = runCcdDocs(h, ['kit-homes', '--all']);
+const census = (env: NodeJS.ProcessEnv = {}): { run: ReturnType<typeof runCcdDocs>; line: CensusLine } => {
+  const run = runCcdDocs(h, ['kit-homes', '--all'], env);
   expect(run.code, run.stderr).toBe(0);
   return { run, line: parseOneLine(run) as unknown as CensusLine };
 };
@@ -250,6 +251,26 @@ describe('ccd kit-homes: the package store (Kit W24)', () => {
     expect(line.packageStore).toEqual({
       state: 'read',
       packages: [{ name: 'pkg-a@src-a', versions: ['-h', '-rc1', '-x', '1.0.0'] }],
+    });
+    expect(line.homes.map((x) => x.account)).toEqual(['acct-a', 'acct-b', 'acct-c']);
+  });
+
+  // `LANG` only (the shipped dispatcher keeps it): under an en_US locale the bash range `a-z` admits `é`, so a listing that
+  // matched the grammar without the C locale would pass a hand-made `pkgé@src-a` on to the server's ASCII regexes and make the
+  // whole census line unreadable.
+  const EN_US = (() => {
+    const p = spawnSync('locale', ['-a'], { encoding: 'utf8', timeout: 10_000 });
+    return String(p.stdout ?? '').split('\n').find((l) => /^en_US\.utf-?8$/i.test(l.trim()))?.trim();
+  })();
+  it.skipIf(EN_US === undefined)('under an en_US locale (skips without such a locale) a non-ASCII package name is refused, not listed, and the census line still reads', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkgé@src-a/1.0.0');
+    plant('pkg-c@src-c/1.0.0');
+    plant('pkg-c@src-c/2.0é');
+    const { line } = census({ LANG: EN_US as string });
+    expect(line.packageStore).toEqual({
+      state: 'read',
+      packages: [{ name: 'pkg-a@src-a', versions: ['1.0.0'] }, { name: 'pkg-c@src-c', versions: ['1.0.0'] }],
     });
     expect(line.homes.map((x) => x.account)).toEqual(['acct-a', 'acct-b', 'acct-c']);
   });
