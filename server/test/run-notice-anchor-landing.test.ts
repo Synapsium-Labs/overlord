@@ -43,7 +43,7 @@ const dequeued = (at = T1): string => line({ queue: 'dequeued', queueAt: at });
 const merged = (): string => line({}, 'merged', 'MERGED');
 
 /** The fixture registry row of `ID`, a store with ONE open run of `COORD` for it, at `merging` or at `planned` bound to `ID`. */
-function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean; inject?: 'anchor' | 'after-evidence' } = {}) {
+function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean; inject?: 'dedupe' | 'anchor' | 'after-evidence' } = {}) {
   const home = mkTmp('ccrc-notice-landing-');
   const reg = path.join(home, '.cc-sessions');
   mkdirSync(reg, { recursive: true });
@@ -67,7 +67,7 @@ function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean; inject?: 'an
   }
   /** The claimant `runNoticeAnchor` reports, while `drift` is set: the run itself is unchanged. */
   const drift = { on: false, staleTold: false };
-  const readers = inspectNoticeReaders(real, () => runId!, opts.inject);
+  const readers = inspectNoticeReaders(real, () => runId!, /^(merged|dequeued):#/, opts.inject);
   const coord = wrapStore(real, {
     ...(opts.at === 'planned' || opts.noRun === true ? {} : readers.wraps),
     runNoticeAnchor: (call, args) => {
@@ -107,6 +107,7 @@ describe('landing notices bind in hold mode', () => {
     const f = build();
     await f.sweep(merged());
     expect(f.readers.checked()).toBe(1);
+    expect(f.readers.started()).toBe(1);
     f.readers.finish();
     f.readers.assertUnchanged();
     expect(f.readers.differences()).toEqual([]);
@@ -120,6 +121,7 @@ describe('landing notices bind in hold mode', () => {
     const f = build();
     await f.sweep(dequeued());
     expect(f.readers.checked()).toBe(1);
+    expect(f.readers.started()).toBe(1);
     f.readers.finish();
     f.readers.assertUnchanged();
     expect(f.readers.differences()).toEqual([]);
@@ -131,10 +133,11 @@ describe('landing notices bind in hold mode', () => {
   });
 
   for (const [word, event] of [['merged', merged], ['dequeued', dequeued]] as const) {
-    it.each(['anchor', 'after-evidence'] as const)(`${word}: CONTROL reader probe during %s is detected`, async (point) => {
+    it.each(['dedupe', 'anchor', 'after-evidence'] as const)(`${word}: CONTROL reader probe during %s is detected`, async (point) => {
       const f = build({ inject: point });
       await f.sweep(event());
       expect(f.readers.checked()).toBe(1);
+      expect(f.readers.started()).toBe(1);
       f.readers.finish();
       expect(f.readers.differences()).toEqual([point]);
       expect(() => f.readers.assertUnchanged()).toThrow();

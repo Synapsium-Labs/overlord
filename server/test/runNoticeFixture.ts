@@ -89,9 +89,10 @@ export const readerSnapshot = (s: CoordStore, runId: number, program = 'prog-a',
 };
 
 /** Compare the anchor-read, mail-insert and evidence-insert portions separately, inside the notice transaction. */
-export function inspectNoticeReaders(real: CoordStore, run: () => number, inject?: 'anchor' | 'after-evidence') {
+export function inspectNoticeReaders(real: CoordStore, run: () => number, subject: string | RegExp, inject?: 'dedupe' | 'anchor' | 'after-evidence') {
   let before: ReturnType<typeof readerSnapshot> | undefined;
   let checks = 0;
+  let starts = 0;
   const differences: string[] = [];
   const pairs: { before: ReturnType<typeof readerSnapshot>; after: ReturnType<typeof readerSnapshot> }[] = [];
   const compare = (stage: string) => {
@@ -102,8 +103,19 @@ export function inspectNoticeReaders(real: CoordStore, run: () => number, inject
   };
   return {
     wraps: {
+      hasOutstandingMail: (call: Member, args: unknown[]) => {
+        const match = args[1] === run() && typeof args[3] === 'string' &&
+          (typeof subject === 'string' ? args[3] === subject : subject.test(args[3]));
+        if (match) { before = readerSnapshot(real, run()); starts += 1; }
+        const result = call(...args);
+        if (match) {
+          if (inject === 'dedupe') real.recordRunEvent(run(), 'test', 'reader probe');
+          compare('dedupe');
+        }
+        return result;
+      },
       runNoticeAnchor: (call: Member, args: unknown[]) => {
-        before = readerSnapshot(real, run());
+        compare('before-anchor');
         const result = call(...args);
         if (inject === 'anchor') real.recordRunEvent(run(), 'test', 'reader probe');
         compare('anchor');
@@ -125,6 +137,7 @@ export function inspectNoticeReaders(real: CoordStore, run: () => number, inject
       },
     },
     checked: () => checks,
+    started: () => starts,
     finish: () => compare('after-send'),
     assertUnchanged: () => { for (const pair of pairs) expect(pair.after).toStrictEqual(pair.before); },
     differences: () => differences,

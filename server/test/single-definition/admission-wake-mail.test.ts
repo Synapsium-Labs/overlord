@@ -134,6 +134,16 @@ const anchorCallersOf = (fs: readonly string[]): string[] => fs.filter((f) => {
 const functionCallers = (text: string, called: string): string[] => {
   const source = ts.createSourceFile('source.ts', text, ts.ScriptTarget.Latest, true);
   const names = new Set<string>();
+  const directTransaction = (node: ts.ArrowFunction | ts.FunctionExpression): boolean => {
+    const call = node.parent;
+    if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || call.expression.text !== 'tx' || call.arguments[1] !== node) return false;
+    const ret = call.parent;
+    if (!ts.isReturnStatement(ret) || !ts.isBlock(ret.parent) || !ts.isFunctionDeclaration(ret.parent.parent)) return false;
+    const fn = ret.parent.parent;
+    if (fn.name?.text !== 'queueSystemMail' || fn.parent !== source || fn.body !== ret.parent) return false;
+    return fn.body.statements.filter((s) => ts.isReturnStatement(s) && s.expression && ts.isCallExpression(s.expression) &&
+      ts.isIdentifier(s.expression.expression) && s.expression.expression.text === 'tx').length === 1;
+  };
   const visit = (node: ts.Node, owner = '(module)', container = ''): void => {
     if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) container = node.name?.text ?? '(anonymous class)';
     if (ts.isFunctionDeclaration(node)) {
@@ -147,7 +157,7 @@ const functionCallers = (text: string, called: string): string[] => {
       const parent = node.parent;
       if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) owner = owner === '(module)' ? parent.name.text : `${owner}.${parent.name.text}`;
       else if (ts.isPropertyAssignment(parent) && ts.isIdentifier(parent.name)) owner = owner === '(module)' ? parent.name.text : `${owner}.${parent.name.text}`;
-      else if (!(owner === 'queueSystemMail' && ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === 'tx')) {
+      else if (!(owner === 'queueSystemMail' && directTransaction(node))) {
         owner = '(anonymous)';
       }
     }
@@ -177,6 +187,12 @@ describe('run notice anchor caller census', () => {
     expect(functionCallers(extra.replaceAll('x.insertRunNoticeMail()', 'sendRunNoticeTx()'), 'sendRunNoticeTx'))
       .toEqual(['(module)', 'C.method', 'arrow', 'expr']);
     expect(functionCallers('function queueSystemMail() { return tx(db, () => sendRunNoticeTx()); }', 'sendRunNoticeTx')).toEqual(['queueSystemMail']);
+    expect(functionCallers('function queueSystemMail() { return tx(db, () => { sendRunNoticeTx(); tx(db, () => sendRunNoticeTx()); }); }', 'sendRunNoticeTx'))
+      .toEqual(['(anonymous)', 'queueSystemMail']);
+    expect(functionCallers('function queueSystemMail() { tx(db, () => sendRunNoticeTx()); return tx(db, () => sendRunNoticeTx()); }', 'sendRunNoticeTx'))
+      .toEqual(['(anonymous)', 'queueSystemMail']);
+    expect(functionCallers('function queueSystemMail() { return tx(db, () => sendRunNoticeTx()); return tx(db, () => sendRunNoticeTx()); }', 'sendRunNoticeTx'))
+      .toEqual(['(anonymous)']);
     expect(functionCallers('function allowed() { run(() => x.insertRunNoticeMail()); }', 'insertRunNoticeMail')).toEqual(['(anonymous)']);
     expect(functionCallers('function allowed() { const extra = () => x.insertRunNoticeMail(); }', 'insertRunNoticeMail')).toEqual(['allowed.extra']);
   });

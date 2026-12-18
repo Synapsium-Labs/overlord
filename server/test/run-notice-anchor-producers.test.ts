@@ -304,9 +304,10 @@ describe('the wave brief (wave-brief, send-unbound)', () => {
   it('bound: one evidence row naming the run and the move into dispatched, the brief mailed to the worker as today', async () => {
     const b = dispatchBuild();
     const id = b.open(1);
-    const readers = inspectNoticeReaders(b.coord, () => id);
+    const readers = inspectNoticeReaders(b.coord, () => id, WAVE_BRIEF_SUBJECT);
     const out = await dispatchRun(b.depsOf(wrapStore(b.coord, readers.wraps)), id, 'go', undefined);
     expect(readers.checked()).toBe(1);
+    expect(readers.started()).toBe(1);
     readers.finish();
     readers.assertUnchanged();
     expect(readers.differences()).toEqual([]);
@@ -316,12 +317,13 @@ describe('the wave brief (wave-brief, send-unbound)', () => {
     expect(unboundLines(WAVE_BRIEF_SUBJECT)).toEqual([]);
   });
 
-  it.each(['anchor', 'after-evidence'] as const)('CONTROL: reader probe during %s is detected', async (point) => {
+  it.each(['dedupe', 'anchor', 'after-evidence'] as const)('CONTROL: reader probe during %s is detected', async (point) => {
     const b = dispatchBuild();
     const id = b.open(1);
-    const readers = inspectNoticeReaders(b.coord, () => id, point);
+    const readers = inspectNoticeReaders(b.coord, () => id, WAVE_BRIEF_SUBJECT, point);
     await dispatchRun(b.depsOf(wrapStore(b.coord, readers.wraps)), id, 'go', undefined);
     expect(readers.checked()).toBe(1);
+    expect(readers.started()).toBe(1);
     readers.finish();
     expect(readers.differences()).toEqual([point]);
     expect(() => readers.assertUnchanged()).toThrow();
@@ -418,9 +420,10 @@ describe('the dead-dispatch abandon mail (dispatch-abandoned, send-unbound)', ()
     const b = abandonBuild();
     const id = b.stalled();
     readerOpenRun(b.coord);
-    const readers = inspectNoticeReaders(b.coord, () => id);
+    const readers = inspectNoticeReaders(b.coord, () => id, DISPATCH_ABANDON_SUBJECT);
     const out = await b.pass(wrapStore(b.coord, readers.wraps));
     expect(readers.checked()).toBe(1);
+    expect(readers.started()).toBe(1);
     readers.finish();
     readers.assertUnchanged();
     expect(readers.differences()).toEqual([]);
@@ -432,13 +435,14 @@ describe('the dead-dispatch abandon mail (dispatch-abandoned, send-unbound)', ()
     expectOneEvidence(b.coord, { runId: id, program: 'prog-a', eventId: move, notice: DISPATCH_ABANDON_SUBJECT }, mails(b.coord)[0]!.id);
   });
 
-  it.each(['anchor', 'after-evidence'] as const)('CONTROL: reader probe during %s is detected', async (point) => {
+  it.each(['dedupe', 'anchor', 'after-evidence'] as const)('CONTROL: reader probe during %s is detected', async (point) => {
     const b = abandonBuild();
     const id = b.stalled();
     readerOpenRun(b.coord);
-    const readers = inspectNoticeReaders(b.coord, () => id, point);
+    const readers = inspectNoticeReaders(b.coord, () => id, DISPATCH_ABANDON_SUBJECT, point);
     await b.pass(wrapStore(b.coord, readers.wraps));
     expect(readers.checked()).toBe(1);
+    expect(readers.started()).toBe(1);
     readers.finish();
     expect(readers.differences()).toEqual([point]);
     expect(() => readers.assertUnchanged()).toThrow();
