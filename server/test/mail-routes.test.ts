@@ -12,6 +12,7 @@ import { NAME_POOL_REFUSALS, isOverlordRefusal, isReviewRoundsRefusal } from '..
 import { isNamePoolWord } from '../../shared/namePool.js';
 import { isMessageActor } from '../../shared/operatorMessages.js';
 import { isGenerationOutcome } from '../../shared/continuity.js';
+import { isResumptionKind } from '../../shared/unattended.js';
 import { isIncarnationRebindWord } from '../src/coord/incarnationRebindPolicy.js';
 import { isBeforeRenewStep } from '../src/continuity/renewalPreCall.js';
 import { isOtherLaneKebab } from '../src/coord/otherLanes.js';
@@ -1067,6 +1068,10 @@ describe('the rejection table is total, in both directions', () => {
       'older-than-the-live-tip',
       'partly-measured',
       'land-probe-paused',    // `coord/lineageRead.ts`: the global pause marker's FILE NAME under `$REG`, wave 3b's; a path segment
+      // Coordinator unattended work A1-1: `coord/moveScope.ts#readyHalfOf` stores a scope row's `readyRead` as `no-ready-list`
+      // when no ready list was read at all (the generations lane wrote the same literal before the helper moved it here). A
+      // scope row's column, never a mail or run refusal.
+      'no-ready-list',
     ]);
     const elsewhere = outsideDoneTests();
     const outsideDoors = outsideIdentityHome('overlordDoors.ts');
@@ -1628,7 +1633,11 @@ describe('the rejection table is total, in both directions', () => {
         // THE RUN NOTICE WORDS (desktop polish wave 254): `coord/rundefs.ts` names the four producers of a run notice
         // (`'admission-wake'`, `'turn-report'`) as literals. A word is an evidence row's column, never a mail or run code, and
         // no wire carries it. Admitted through the module's guard, derived from `RUN_NOTICE_WORDS`, never NOT_CODES.
-        || isRunNoticeWord(tok),
+        || isRunNoticeWord(tok)
+        // THE RESUMPTION RECORD'S ROW KINDS (coordinator unattended work A1-1): `coord/schema.ts`'s partial unique index names
+        // a turn end's kind (`'turn-end'`) as a literal. A row's column, never a mail or run code. Admitted through L0's guard,
+        // derived from `RESUMPTION_KINDS`, never NOT_CODES.
+        || isResumptionKind(tok),
         `${tok} is not a declared MailRejectCode, RunRefuseCode, LifecycleGapReason, ClaimRefuseCode, SessionLifecycle, ReclaimRefuseCode, AskRefuseCode, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateStoreRefuseCode, child-reclaim word, stall-watch word, expiry word, stall-watch settings word, dead-coordinator word, temp-root collector word, delegation word, collector switch word, collector-switch route refusal, hibernation word, drift kind, notice mode, archive gate, stale-archive outcome, drift lane tag, stale-sibling claimant state, coord-blocked gate reason, question-sweep word, dead-dispatch word, automatic-roll word, item-move refusal, run stuck word, review-rounds refusal, run-close word, shadow-lane word, wake-gate word, claims-move word, answer-mark word, overlaps word, receipt drop word, decision-model word, remaining-work refusal, edge predicate, edge state, health word, edge kind, spend state, service class, Overlord door word, actor issuer, Overlord refusal, designation word, unforecastable reason, approval census word, untrusted-build reason, Overlord gate word, Overlord inbox word, Overlord history word, linking refusal, block-wake word, sequence stamp word, invariant monitor word, readiness word, sequence door word, board word, chat word, read-ledger word, request record word, follow-up word, act row word, code shortlist word, mail fetch word, request measures word, next-step word, spend word, doc comment word, name pool word, ask class word, turn report word, research move word, renewal rebind word, project door word, before-renew step or generation outcome`).toBe(true);
     }
   });

@@ -13,6 +13,7 @@ import { CoordStore } from '../src/coord/store.js';
 import { callBodyOf, type CallRow, type NewCall } from '../src/coord/coordCalls.js';
 import { blockScopeOf } from '../src/coord/unattended.js';
 import { recordCallTx } from '../src/coord/coordCallsStore.js';
+import { tx } from '../src/coord/tx.js';
 import { applyPlanChanges, planStorePort, NO_PLAN_CHANGES, type PlanChanges } from '../src/coord/planStore.js';
 import { firstMoveSince } from '../src/coord/planActStore.js';
 import { ticketFactsOf } from '../src/coord/unattendedLane.js';
@@ -135,6 +136,33 @@ describe('recordCallTx: the programme check and the act, in one transaction', ()
     expect(ids.every((i) => i.ok)).toBe(true);
     expect(acts(coord).filter((a) => a.kind === 'block-ticket')).toEqual([]);
     expect(ids.map((i) => coord.callById((i as { id: number }).id)?.ticketKey)).toEqual([null, null, null]);
+  });
+  it('CoordStore.insertCall outside any transaction: a block naming a ticket the plan does not hold throws and leaves no call row', () => {
+    const coord = fresh();
+    expect(() => coord.insertCall('prog-a', 'lane-a', newCall({ ticketKey: 'nope' }), null, NOW)).toThrow(/nope.*prog-a/);
+    expect(() => coord.insertCall('prog-a', 'lane-a', newCall({ ticketKey: 'tx' }), null, NOW)).toThrow(/tx.*prog-a/);
+    expect([callCount(coord), acts(coord).filter((a) => a.kind === 'block-ticket')]).toEqual([0, []]);
+  });
+  it('CoordStore.insertCall outside any transaction: a planned ticket returns the new id and writes the row and its act', () => {
+    const coord = fresh();
+    const id = coord.insertCall('prog-a', 'lane-a', newCall(), null, NOW);
+    expect(coord.callById(id)?.ticketKey).toBe('t1');
+    expect(acts(coord).filter((a) => a.kind === 'block-ticket')).toHaveLength(1);
+  });
+  it('inside the caller\'s own transaction (the decide-yourself shape) it joins: a planned ticket writes the row and the act, and the caller commits both', () => {
+    const coord = fresh();
+    const id = tx(coord.db, () => coord.insertCall('prog-a', 'lane-a', newCall(), null, NOW));
+    expect(coord.callById(id)?.ticketKey).toBe('t1');
+    expect(acts(coord).filter((a) => a.kind === 'block-ticket')).toHaveLength(1);
+  });
+  it('inside the caller\'s own transaction an unplanned ticket throws, and the caller\'s rollback leaves neither the row nor the act', () => {
+    const coord = fresh();
+    expect(() => tx(coord.db, () => {
+      coord.insertCall('prog-a', 'lane-a', newCall({ ticketKey: 't2' }), null, NOW);   // planned: written, then rolled back with the rest
+      coord.insertCall('prog-a', 'lane-a', newCall({ ticketKey: 'nope' }), null, NOW);
+    })).toThrow(/nope/);
+    expect(coord.db.isTransaction).toBe(false);
+    expect([callCount(coord), acts(coord).filter((a) => a.kind === 'block-ticket')]).toEqual([0, []]);
   });
   it('the act and the call are one transaction: with coord_plan_acts dropped the call throws and no call row remains', () => {
     const coord = fresh();

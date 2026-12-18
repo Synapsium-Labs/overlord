@@ -17,6 +17,7 @@ import type { FastifyInstance } from 'fastify';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildServer } from '../src/server.js';
+import type { FleetIO } from '../src/io.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { COORDINATOR_PAUSE_MARKER } from '../../shared/switches.js';
 import { testDeps } from './helpers.js';
@@ -96,6 +97,27 @@ describe('the card\'s ready list through server.ts, over a readable registry lis
     expect(readyLine(await anchorText(app))).toBe('ready 0 · 1 held');
     unlinkSync(path.join(world.home, '.cc-sessions', COORDINATOR_PAUSE_MARKER));
     expect(readyLine(await anchorText(app))).toBe('ready 3');
+  });
+
+  // The binding's `!listed.ok` arm answers the word `unread`, and `readyStepsOf` itself turns it into `unmeasured: pause-unread`
+  // (R1's `card-pause-unread-word`, T3): the registry listing is made to fail, the rest of the server is the real composition.
+  it('a registry listing that cannot be read leaves the ready list unmeasured (pause-unread): no step listed, no held word, and the anchor reads `ready unmeasured`', async () => {
+    const world = await World.standard({ plan: FOUR });
+    live(world);
+    const deps = testDeps(world.home);
+    const registryDir = deps.cfg.registryDir;
+    // The attribution check and the child mark read the same directory through `readdir` (which takes `readdirMeasured`), and
+    // a card that cannot name its session is a 502 before any list: so only the binding's own listing, the one asked
+    // from `readyLists`, is made to fail (found by its caller's name in the stack, the rig's one way to tell the three apart).
+    const io: FleetIO = { ...deps.io, readdirMeasured: async (p, t, s) =>
+      p === registryDir && new Error().stack?.includes('readyLists') === true ? { ok: false, reason: 'unreadable' } : deps.io.readdirMeasured(p, t, s) };
+    const app = await buildServer({ ...deps, io, mailToken: TOKEN, coord: world.coord, plan: world.plan, time: fakeTime({ wallMs: NOW() }).ports }, undefined, world.w);
+    apps.push(app);
+    const text = await cardText(app);
+    expect(text).toContain('prog-a: the ready list is unmeasured (pause-unread), so it is not an empty one');
+    for (const l of STEP_LINES) expect(text).not.toContain(l);
+    expect(text).not.toContain('held (');
+    expect(readyLine(await anchorText(app))).toBe('ready unmeasured');
   });
 
   it('a registry marker that is not the coordinator pause holds nothing', async () => {

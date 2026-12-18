@@ -131,11 +131,14 @@ export function unattendedCountOnlyStep(
 }
 
 /** The one composition of a programme's ready list for a caller outside the lane (the card's facts, the wake's facts): the
- *  `TicketFacts` through U0's reader and the stored holds, then `readyStepsOf`. */
+ *  `TicketFacts` through U0's reader and the stored holds, then `readyStepsOf`. `reads.pause` is the fleet pause marker's
+ *  word as the caller measured it: `unread` (the registry listing could not be read) becomes the fact's `unmeasured`, which
+ *  `readyStepsOf` answers itself, after the definite holds (a set pause, a held programme, an ended plan) and before the rest. */
 export function readyListFor(
-  coord: UnattendedLaneCoord, reads: { plan: PlanStorePort | undefined; verdicts: WorkMapInput['verdicts']; paused: boolean }, program: string, now: number,
+  coord: UnattendedLaneCoord, reads: { plan: PlanStorePort | undefined; verdicts: WorkMapInput['verdicts']; pause: 'set' | 'clear' | 'unread' }, program: string, now: number,
 ): ReadyList {
   const row = coord.programmeLifecycleRow(program);
   const state = row !== null && isProgramState(row.state) ? row.state : 'unknown';
-  return readyStepsOf(ticketFactsOf(reads.plan, coord, program, now, reads.verdicts, reads.paused ? 'set' : 'clear', state, (l) => console.warn(l)));
+  const pause = reads.pause === 'unread' ? 'unmeasured' : reads.pause;
+  return readyStepsOf(ticketFactsOf(reads.plan, coord, program, now, reads.verdicts, pause, state, (l) => console.warn(l)));
 }

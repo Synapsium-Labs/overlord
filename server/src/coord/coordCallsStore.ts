@@ -9,7 +9,8 @@
 // One writer per column, and nothing else writes the table:
 //   * `insertCall`        the only INSERT (every column but the four below, `ticketKey` included), and, for a block that
 //                         names a ticket, the only writer of its `block-ticket` plan act (`planActStore.ts#notePlanActInTx`,
-//                         inside the caller's transaction; `recordCallTx` is the door's transaction around it);
+//                         inside the caller's transaction; `recordCallTx` is the transaction around it, joining the caller's
+//                         when one is open);
 //   * `markCallSeen`      the only writer of `seenAt`;
 //   * `overturnCallTx`    the only writer of `overturnedAt` and `overturnNote`, inside `correctWithMail`'s transaction;
 //   * `markBlockWoken`    the only writer of `wokenAt`, alone or inside `wakeBlockTx`'s transaction.
@@ -64,7 +65,8 @@ function planTicketOf(db: DatabaseSync, program: string, key: string): { id: num
  *  `build` is the server's build stamp (the one `/health` answers). Returns the new id. A block that names a ticket also
  *  records one `block-ticket` plan act under `madeBy` right after the INSERT (no other call writes an act), and throws when
  *  the ticket does not resolve in the programme's plan: the door refuses before that (`recordCallTx`). It opens no
- *  transaction, because `linkingStore.ts#linkTeamOverlord` calls it inside its own; `recordCallTx` is the door's. */
+ *  transaction, because `linkingStore.ts#linkTeamOverlord` calls it inside its own: a caller with none open goes through
+ *  `recordCallTx` (what `CoordStore.insertCall` and the door do), so a throw here never leaves a call row without its act. */
 export function insertCall(db: DatabaseSync, program: string, madeBy: string, call: NewCall, build: string | null, now: number): number {
   const expiresAt = call.class === 'block' && call.wakeOn !== null ? blockExpiresAt(call.wakeOn, now) : null;
   const ticketKey = call.class === 'block' ? (call.ticketKey ?? null) : null;
@@ -86,10 +88,13 @@ export function insertCall(db: DatabaseSync, program: string, madeBy: string, ca
 /** What the door's one transaction answers: the new call's id, or the refusal of a ticket the programme's plan does not hold. */
 export type RecordedCall = { ok: true; id: number } | { ok: false; refused: 'unplanned' };
 
-/** The door's write (unattended work U4-1): the programme check and `insertCall` in ONE transaction, so a refused ticket
- *  writes nothing and a failed act leaves no call row. */
+/** The call record's write (unattended work U4-1): the programme check and `insertCall` in ONE transaction, so a refused
+ *  ticket writes nothing and a failed act leaves no call row. It joins a transaction the caller holds (`tx` does not nest:
+ *  the decide-yourself door calls it, through `CoordStore.insertCall`, inside `moveItemWithMail`'s), and then the caller's
+ *  rollback is what undoes a throw; with none open it opens its own. Every caller outside `linkingStore.ts` goes through it. */
 export function recordCallTx(db: DatabaseSync, program: string, madeBy: string, call: NewCall, build: string | null, now: number): RecordedCall {
-  return tx(db, (): RecordedCall => {
+  const inTx = <T>(fn: () => T): T => (db.isTransaction ? fn() : tx(db, fn));
+  return inTx((): RecordedCall => {
     if (call.ticketKey != null && planTicketOf(db, program, call.ticketKey) === null) return { ok: false, refused: 'unplanned' };
     return { ok: true, id: insertCall(db, program, madeBy, call, build, now) };
   });

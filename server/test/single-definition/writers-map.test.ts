@@ -325,7 +325,7 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
   'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'flow_pin_moves', 'flow_hidden_templates', 'work_state_entries',
   'run_tip_seen', 'coord_plan_acts', 'coord_unattended_episodes', 'coord_unattended_programmes', 'coord_unattended_step_words',
-  'coord_start_scopes', 'continuity_degrade_stays'] as const;
+  'coord_start_scopes', 'continuity_degrade_stays', 'coord_unattended_resumption'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -552,11 +552,17 @@ describe(TABLES_PIN, () => {
       // after-r1 write. The programme's row: the judged pass and the unmeasured count (the count-only pass shares the latter's
       // writer). The history: one row a change of the step-side word, from the open and from a kept pass.
       coord_unattended_episodes: ['endInTx', 'keepInTx', 'markUnattendedRungs', 'noteCarryAfter', 'openInTx'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
-      coord_unattended_programmes: ['judgeUnattendedProgramme', 'noteUnmeasured'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      // A1 (review 6326 F1): `noteWatchDisabled` stamps the time the generations pass saw the stall watch disabled, an UPDATE only.
+      coord_unattended_programmes: ['judgeUnattendedProgramme', 'noteUnmeasured', 'noteWatchDisabled'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
       coord_unattended_step_words: ['server/src/coord/unattendedStore.ts#noteStepWord'],
       // The start scope record (coordinator unattended work M2-3, spec §13): one writer, idempotent on its key, which the renewal
-      // lane's `startScopesOf` calls at a coordinator's mint and at each compaction end it first reads.
+      // lane's `startScopesOf` calls at a coordinator's mint and at each compaction end it first reads, and the unattended lane's
+      // `turnStartsOf` (A1-1) calls at a `working` line of a coordinator's marker with no `turn` row yet.
       coord_start_scopes: ['server/src/coord/unattendedStore.ts#noteStartScope'],
+      // The resumption record (coordinator unattended work A1-1, spec §13): one writer module, `unattendedStore.ts`: a start row
+      // (`openResumption`, whose `boundEarlierRows` lowers the earlier rows' bounds in the same transaction), the first move's time,
+      // the word of a span found blind after its start, a start row's settled mark, a turn end, and a gap (a span the lane did not observe).
+      coord_unattended_resumption: ['boundEarlierRows', 'noteFirstMove', 'noteGap', 'noteResumptionUnmeasured', 'noteSettled', 'noteTurnEnd', 'openResumption'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
       // A degraded renewal's stays (D-9771): the act's note, and the clear a live step that proves a conversation makes.
       continuity_degrade_stays: ['noteDegradeStay', 'stepGeneration'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
     });

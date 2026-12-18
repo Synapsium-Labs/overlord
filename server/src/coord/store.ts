@@ -7288,9 +7288,25 @@ export class CoordStore {
     } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
   }
   stepWordsAt(programs: readonly string[], at: number): unattendedStore.StepWordAt[] { return unattendedStore.stepWordsAt(this.db, programs, at); }
+  stepHistoryBeganAt(program: string): number | null { return unattendedStore.stepHistoryBeganAt(this.db, program); }
   noteStartScope(row: unattendedStore.StartScopeRow): boolean { return unattendedStore.noteStartScope(this.db, row); }
   startScopeOf(session: string, program: string, startKind: unattendedStore.StartScopeRow['startKind'], at: number): unattendedStore.StartScopeRow | null { return unattendedStore.startScopeOf(this.db, session, program, startKind, at); }
   newestCompactionScopeAt(session: string): number | null { return unattendedStore.newestCompactionScopeAt(this.db, session); }
+  /** The resumption record (plan A1-1): `unattendedStore.ts`'s writers and readers of `coord_unattended_resumption`. */
+  openResumption(row: unattendedStore.OpenResumption): boolean { return unattendedStore.openResumption(this.db, row); }
+  noteFirstMove(id: number, at: number): boolean { return unattendedStore.noteFirstMove(this.db, id, at); }
+  noteResumptionUnmeasured(id: number, why: string): boolean { return unattendedStore.noteResumptionUnmeasured(this.db, id, why); }
+  noteTurnEnd(row: unattendedStore.TurnEndRow): boolean { return unattendedStore.noteTurnEnd(this.db, row); }
+  noteGap(row: unattendedStore.GapRow): boolean { return unattendedStore.noteGap(this.db, row); }
+  gapWordOver(program: string, from: number, to: number): string | null { return unattendedStore.gapWordOver(this.db, program, from, to); }
+  noteWatchDisabled(program: string, at: number): boolean { return unattendedStore.noteWatchDisabled(this.db, program, at); }
+  noteSettled(id: number, at: number): boolean { return unattendedStore.noteSettled(this.db, id, at); }
+  turnEndRecordedAt(session: string, program: string, at: number): boolean { return unattendedStore.turnEndRecordedAt(this.db, session, program, at); }
+  turnScopeFallbackOf(session: string, program: string, at: number): unattendedStore.StartKey | null { return unattendedStore.turnScopeFallbackOf(this.db, session, program, at); }
+  resumptionOf(session: string, since: number): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionOf(this.db, session, since); }
+  openResumptionsOf(session: string): unattendedStore.ResumptionRow[] { return unattendedStore.openResumptionsOf(this.db, session); }
+  resumptionsToFill(session: string, program: string): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionsToFill(this.db, session, program); }
+  newestCompactionResumptionAt(session: string): number | null { return unattendedStore.newestCompactionResumptionAt(this.db, session); }
   /** One `queued` row per build that has none; answers the builds recorded. */
   noteClaudeBuildsSeen(seen: readonly string[], now: number): string[] { return builds.noteClaudeBuildsSeen(this.db, seen, now); }
   /** The queue tried a `queued` build: a job went out, or why none could. */
@@ -8240,6 +8256,10 @@ export class CoordStore {
     ).all(toId, n) as unknown as MailRowDb[];
     return this.hydrateMail(rows);
   }
+
+  /** Whether `toId` has any QUEUED delivery (the state test is in the query, so no page of newer rows hides one). Queued is in
+   *  `OUTSTANDING_STATES_SQL`, so this is `outstandingMailFor`'s `queued` rows, unwindowed. Read-only. */
+  hasQueuedMailFor(toId: string): boolean { return this.db.prepare("SELECT 1 FROM mail_deliveries WHERE toId = ? AND state = 'queued' LIMIT 1").get(toId) !== undefined; }
 
   /**
    * D-6777 (mail inbox, spec §3.3 step 3): the caller's INBOX SET, oldest first
@@ -12752,7 +12772,8 @@ export class CoordStore {
 
   // ── the coordinator call record (D-8126, wave A3) ───────────────────────────────────────────────────────────────────
   // The SQL lives in `coordCallsStore.ts`; one writer per column (see its header).
-  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { return calls.insertCall(this.db, program, madeBy, call, build, now); }
+  // `insertCall` goes through `recordCallTx`: a block's ticket throw leaves no call row without its act because the caller rolls back when it joins an open transaction.
+  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { const r = calls.recordCallTx(this.db, program, madeBy, call, build, now); if (!r.ok) throw new Error(`coordinator call: ticket ${call.ticketKey} is not in the plan of programme ${program}`); return r.id; }
   recordCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): calls.RecordedCall { return calls.recordCallTx(this.db, program, madeBy, call, build, now); }
   callsForRun(runId: number): CallRow[] { return calls.callsForRun(this.db, runId); }
   bigCallsFor(program: string | null, limit: number): CallRow[] { return calls.bigCallsFor(this.db, program, limit); }

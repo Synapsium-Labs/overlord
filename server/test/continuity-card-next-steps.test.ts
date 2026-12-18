@@ -134,7 +134,8 @@ describe('the Next steps block, rendered', () => {
     expect(at).not.toContain('listed by id');
     expect(at).not.toContain('(Cut at');
     const past = nextOf(renderCard('coordinator', facts({ nextSteps: leading, notes: read([noteOf(1, AT - 5, `${fill}y`)]) }))).text;
-    expect(past).toContain(`Next steps past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (1 item(s)):`);
+    expect(past.split('\n')[0]).toMatch(/^Next steps, assembled by the server from your handover note and your notes/);
+    expect(past).toContain(`Your handover note and notes are past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (1 item(s)):`);
     expect(past).toContain('notes: 1');
     expect(past).not.toContain(fill);
   });
@@ -142,7 +143,8 @@ describe('the Next steps block, rendered', () => {
   it('past its byte budget it lists the resume and notes by id with a count, with no line of theirs cut', () => {
     const notes = Array.from({ length: 40 }, (_, i) => noteOf(100 + i, AT - i, `step ${i} ${'y'.repeat(200)}`));
     const t = nextOf(renderCard('coordinator', facts({ checkpoint: read(cpOf()), nextSteps: leading, notes: read(notes) }))).text;
-    expect(t).toContain(`Next steps past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (42 item(s)):`);
+    expect(t.split('\n')[0]).toMatch(/^Next steps, assembled by the server from your handover note and your notes/);
+    expect(t).toContain(`Your handover note and notes are past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (42 item(s)):`);
     expect(t).toContain('resume (shown under the checkpoint line)');
     expect(t).toContain('threads on: run 4');
     expect(t).toContain(`notes: ${notes.map((n) => n.id).join(', ')}`);
@@ -159,7 +161,8 @@ describe('the Next steps block, rendered', () => {
     // Review 5916 F10: 120 threads whose references alone come to about twice the budget.
     const threads = Array.from({ length: 120 }, (_, i) => ({ ref: `run ${1000 + i} ${'r'.repeat(60)}`, waitsOn: 'ci', next: 'merge' }));
     const t = nextOf(renderCard('coordinator', facts({ checkpoint: read(cpOf({ threads })), nextSteps: leading }))).text;
-    expect(t).toContain(`Next steps past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (121 item(s)):`);
+    expect(t.split('\n')[0]).toMatch(/^Next steps, assembled by the server from your handover note and your notes/);
+    expect(t).toContain(`Your handover note and notes are past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (121 item(s)):`);
     expect(t).toContain('threads on: run 1000 ');
     expect(t).toMatch(new RegExp(`\\(Cut at ${NEXT_STEPS_CAP_BYTES} of \\d+ bytes; the full input is in the checkpoint\\.\\)`));
     expect(t).not.toContain('run 1119 ');
