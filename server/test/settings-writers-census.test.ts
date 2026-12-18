@@ -49,6 +49,13 @@ describe('the composition root adds writers only through registerSettingWriters'
     expect(added.some((a) => a.startsWith('renewalSettingWriters('))).toBe(true);
     expect(added.some((a) => a.startsWith('updateIntentWriters('))).toBe(true);
   });
+  it('S4\'s writers reach the table through the one door: the accounts\', the pools\' and the linking door\'s', () => {
+    const added = parseSource(symbolOf('server/src/server.ts', 'buildServer').text, 'census-source.ts').calls
+      .filter((c) => c.callee === 'registerSettingWriters').map((c) => (c.args[1]?.text ?? '').trim());
+    for (const factory of ['accountSettingWriters(', 'poolSettingWriters(', 'linkingSettingWriters(']) {
+      expect(added.some((a) => a.startsWith(factory)), factory).toBe(true);
+    }
+  });
   it('Apply is handed the one map registerSettingWriters fills, never an inline or second map', () => {
     expect(writersTableFaults(symbolOf('server/src/server.ts', 'buildServer').text)).toEqual([]);
   });

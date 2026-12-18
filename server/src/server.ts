@@ -30,6 +30,8 @@ import type { SessionPoolSide } from '../../shared/poolrule.js';
 import { ACCOUNT_ID_RE, POOL_NAME_RE, rosterKindOf } from '../../shared/roster.js';
 import { rosterFactsWireOf } from '../../shared/rosterFacts.js';
 import { workspaceId } from '../../shared/slug.js';
+import { accountPoolWarning, decideAccountPoolBody, decideProjectPoolBody, projectPoolWarning } from './poolSettingDecide.js';
+import { applyAccountPools, applyProjectPool, poolSettingWriters } from './poolSettingWriters.js';
 import { withoutCcdRefusal } from '../../shared/ccd-refusal.js';
 import type { RouteRefusal } from '../../shared/refusal.js';
 import { isHelperId } from '../../shared/workflows.js';
@@ -100,6 +102,7 @@ import { renewalSettingWriters } from './continuity/renewalSettings.js';
 import { updateIntentWriters } from './update/updateIntentSetting.js';
 import { authorityFold } from './coord/overlordAuthority.js';
 import { boxSourceOf, gatherReadings } from './settings/readings.js';
+import { projectsListingVerdict } from './settings/projectsListing.js';
 import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
@@ -153,6 +156,7 @@ import { oauthSession } from './kit/oauthSession.js';
 import { OAuthStore, passthroughRowsOf } from './kit/oauthStore.js';
 import { GATEWAY_SERVICES } from '../../shared/gateway.js';
 import { registerLinkingRoutes } from './linking/routes.js';
+import { linkingSettingWriters } from './linking/settingWriters.js';
 import { registerContinuityRoutes, settleFactOf, settleLoads, type SandboxSettlePort } from './continuity/routes.js';
 import { registerWorkStateRoutes } from './continuity/workStateRoutes.js';
 import { workStateOf } from './continuity/workState.js';
@@ -212,7 +216,8 @@ import { readLinearStore } from './linear/store.js';
 import { trackerIdsIn } from './linking/policy.js';
 import { UNSET_LINKING } from './coord/linkingStore.js';
 import { createAccountGate } from './accounts/gate.js';
-import { registerAccountRoutes } from './accounts/routes.js';
+import { registerAccountRoutes, type AccountRouteDeps } from './accounts/routes.js';
+import { accountSettingWriters } from './accounts/settingWriters.js';
 import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
@@ -2720,6 +2725,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // `account-v2` cap, and runs the ONE reconciling `AccountOps` arm `index.ts` built; a server with none (a test, a
   // script) answers `unavailable` once the gate passes. The answer's lane is re-read through `lanesWire`, the GET's.
   const accountOps = deps.accountOps;
+  // The op arm and the roster's lane, shared by the account routes and the account settings writers (settings S4).
+  const accountRouteOps: AccountRouteDeps['ops'] = { run: async (...a) => accountOps === undefined ? { kind: 'not-started' } : accountOps.run(...a) };
+  const accountLaneOf: AccountRouteDeps['laneOf'] = (id) => {
+    const entry = deps.cfg.roster.byId.get(id);
+    return entry === undefined ? null : { provider: rosterKindOf(entry).provider ?? null };
+  };
   // The registry rows naming a lane (its `wrapper` or `home`), for discard's route-side check (accounts plan Task A17,
   // D-7739). An unlistable registry answers null, which refuses the discard rather than reading as no session.
   const accountSessionsOn = async (id: string): Promise<readonly string[] | null> => {
@@ -2737,11 +2748,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // `GET …/auth`'s answer, masked in the handler and refused when the mask changed it (A21, D-7792).
     mask: (v) => (deps.masker ?? SHAPE_ONLY_MASKER).maskDeep(v),
     gate: accountGate,
-    ops: { run: async (...a) => accountOps === undefined ? { kind: 'not-started' } : accountOps.run(...a) },
-    laneOf: (id) => {
-      const entry = deps.cfg.roster.byId.get(id);
-      return entry === undefined ? null : { provider: rosterKindOf(entry).provider ?? null };
-    },
+    ops: accountRouteOps,
+    laneOf: accountLaneOf,
     view: async (id) => {
       const limits = await readLimits(deps.io, deps.cfg);
       const roster = rosterWireOf(readAccountPoolEdges());
@@ -3354,12 +3362,29 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // Settings S1 (Task 4): `GET /api/settings`, the settings document, exempt but authenticated; the box keys come through the
   // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
   const settingsSnapshots = new SettingsSnapshots();
+  // Settings S4: the project pool tags, for the export's projects section and the project pool writer's re-read; the routes'
+  // bounded reader, on the same callback-started budget (`routes.test.ts`'s pool-reader census counts it). Its root is
+  // listed through `readdirMeasured` (the plain `io.readdir` ratchet, D-5969), folded to the `null` a root reader takes.
+  const settingsPoolsRead = () => readProjectPools(deps.io, deps.cfg,
+    (timeoutMs, signal) => deps.io.readdirMeasured(deps.cfg.registryDir, timeoutMs, signal).then((r) => (r.ok ? r.entries : null)),
+    PROJECT_POOLS_REQUEST_BUDGET_MS);
   const settingsRead = () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
     box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
     // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
     capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
       watcher === undefined ? undefined : () => watcher.hostMachine(),
-      watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord) });
+      watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord),
+    // Settings S4: the projects the console lists (the walk `GET /api/projects` reads), each with its pool tag from one bounded
+    // `readProjectPools`. Whether that walk can stand as the section is `projectsListingVerdict`'s (review 6268's F1): a walk
+    // that left the registry unlisted, a slot unmeasured or a project folder unread is an unreadable section.
+    projects: { list: async () => {
+      const listed = await listProjectsWalked(deps.io, deps.cfg,
+        fleetRowsUsable(watcher?.currentFleetListing() ?? null, Date.now(), FLEET_ROWS_MAX_AGE_MS) ?? undefined, projectWalk);
+      const verdict = projectsListingVerdict(listed);
+      if (!verdict.readable) return { ok: false, why: verdict.why };
+      const pools = await settingsPoolsRead();
+      return { ok: true, projects: listed.projects.map((p) => ({ name: p.name, pool: poolFor(pools, p.name) })) };
+    } } });
   registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     snapshots: settingsSnapshots, read: settingsRead });
   // Settings S2 (Task 4): Check and Apply. Each writer wave adds its `registerSettingWriters` line here.
@@ -3374,6 +3399,15 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       registerSettingWriters(settingWriters, updateIntentWriters({ coord: deps.coord, updateIntentLog: deps.updateIntentLog, cfg: deps.cfg, watcher }));
     }
   }
+  // Settings S4: accounts (on or off, the costliest class, the pool) and projects (the pool, treat as public). Each writer
+  // answers its own door's word when a store it needs is missing (`not-configured`, `unavailable`), so none waits on `coord`.
+  registerSettingWriters(settingWriters, accountSettingWriters({ ops: accountRouteOps, laneOf: accountLaneOf, audit: deps.accountAudit,
+    fleetIdentity: () => knownFleetIdentity(deps.fleetIdentity), cfg: deps.cfg, io: deps.io, fleetState: () => deps.fleetState }));
+  registerSettingWriters(settingWriters, poolSettingWriters({ coord: deps.coord, poolEdgeLog: deps.poolEdgeLog, cfg: deps.cfg,
+    readPool: async (name) => poolFor(await settingsPoolsRead(), name),
+    runCcd: deps.runCcd, fleetState: () => deps.fleetState }));
+  registerSettingWriters(settingWriters, linkingSettingWriters({ coord: deps.coord, readLinearStore: () => readLinearStore(deps.cfg.ccrcDir),
+    now: () => Date.now() }));
   registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
     operator: (a) => identity.operator(a), serial: coordRoutes.serial,
     // The journal's fold; a journal that cannot be read folds as no record, and each owner's door re-checks it when it writes.
@@ -4121,35 +4155,30 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
    * NOT in `auth/gate.ts`'s EXEMPT table — session-gated when armed, open dark,
    * like `/workspaces` and `/swap`. NO BOX TOKEN: this is fleet control, not a
    * coordination write.
+   *
+   * The body's decider is `poolSettingDecide.ts`, the act is `poolSettingWriters.ts#applyProjectPool`: this handler reads the
+   * request and answers, and the settings writer runs the same act.
    */
   app.post('/api/projects/:project/pool', async (req, reply) => {
     const { project } = req.params as { project: string };
-    const body = (req.body ?? {}) as { pool?: unknown };
-    if (body.pool !== null && typeof body.pool !== 'string') {
-      return reply.code(400).send({ ok: false, error: 'bad-request' });
-    }
-    if (body.pool !== null && !POOL_NAME_RE.test(body.pool)) {
-      return reply.code(400).send({ ok: false, error: 'bad-pool-name' });
-    }
-    const argv = body.pool === null
-      ? CCD_ARGV.projectPoolClear(project)
-      : CCD_ARGV.projectPoolSet(project, body.pool);
-    if (!ccdCan(deps.fleetState, body.pool === null ? 'projectPoolClear' : 'projectPoolSet')) {
-      return reply.code(501).send({ ok: false, error: 'unsupported' });
-    }
-    const res = await deps.runCcd(argv);
-    if (!res.ok) return reply.code(502).send({ ok: false, stderr: withoutCcdRefusal(res.stderr) });
-    const measured = poolFor(await readProjectPools(
-      deps.io,
-      deps.cfg,
-      (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal),
-      PROJECT_POOLS_REQUEST_BUDGET_MS,
-    ), project);
+    const body = decideProjectPoolBody(req.body);
+    if (!body.ok) return refuseRoute(reply, body.word);
+    const applied = await applyProjectPool({
+      readPool: async (name) => poolFor(await readProjectPools(
+        deps.io,
+        deps.cfg,
+        (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal),
+        PROJECT_POOLS_REQUEST_BUDGET_MS,
+      ), name),
+      runCcd: deps.runCcd, fleetState: () => deps.fleetState,
+    }, project, body.pool);
+    if (applied.kind === 'unsupported') return reply.code(501).send({ ok: false, error: 'unsupported' });
+    if (applied.kind === 'failed') return reply.code(502).send({ ok: false, stderr: applied.stderr });
     // A WARNING, never a refusal (O4): this box's `accounts.json` is one of two
     // hand-owned copies and can lag the fleet's, so "no account carries that
     // name" is a thing worth saying and not a thing worth blocking on.
-    const warn = body.pool !== null && !poolRostered(deps.cfg.roster, body.pool);
-    return { ok: true, pool: measured, ...(warn ? { warning: 'unknown-pool' as const } : {}) };
+    const warn = projectPoolWarning(deps.cfg.roster, body.pool);
+    return { ok: true, pool: applied.pool, ...(warn !== null ? { warning: warn } : {}) };
   });
 
   /**
@@ -4181,6 +4210,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
    * NO NUDGE. Convergence is owned by `ccd-pool-sync.timer`'s pull (ruling R2);
    * the fleet honours this within `OnUnitActiveSec=60s`, and the PWA shows
    * `epoch N / observed M` so the lag is visible rather than mysterious.
+   *
+   * The body's decider is `poolSettingDecide.ts` (NO length>1 pre-check there: the store's `multi-pool-not-supported` is the one
+   * place the one-pool rule is spelled), the act is `poolSettingWriters.ts#applyAccountPools`, which binds and discriminates the
+   * store's result: this handler reads the request and answers, and the settings writer runs the same act.
    */
   app.post('/api/pools/accounts/:id', async (req, reply) => {
     // `notConfigured` is a LOCAL const inside `coord/routes.ts:448`, not an
@@ -4189,46 +4222,16 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return reply.code(501).send({ ok: false, error: 'not-configured' });
     }
     const { id } = req.params as { id: string };
-    if (!ACCOUNT_ID_RE.test(id)) {
-      return reply.code(400).send({ ok: false, error: 'bad-account-id' });
-    }
-    const body = (req.body ?? {}) as { pools?: unknown };
-    if (!Array.isArray(body.pools) || body.pools.some((p) => typeof p !== 'string')) {
-      return reply.code(400).send({ ok: false, error: 'bad-request' });
-    }
-    const pools = body.pools as string[];
-    // POOL_NAME_RE imported from shared/roster.ts, never re-spelled here.
-    if (pools.some((p) => !POOL_NAME_RE.test(p))) {
-      return reply.code(400).send({ ok: false, error: 'bad-pool-name' });
-    }
-    // NO length>1 PRE-CHECK HERE (review round 1, Minor 7 — dropped): it used
-    // to re-spell the store's own one-pool-per-account rule under a SECOND
-    // error token (`one-pool-per-account`), a second vocabulary for one
-    // condition, and it made `setAccountPools`'s real refusal branch below
-    // unreachable through this route, so the "never a silent 200" test could
-    // only prove the PRE-CHECK worked, not the discrimination. The store
-    // (`multi-pool-not-supported`, `SET_ACCOUNT_POOLS_REFUSE_CODES`) is the
-    // one place wave 1's one-pool-per-account rule is now spelled.
-    const written = deps.coord.setAccountPools(
-      // `addedBy` is NULL on this path and that is a real answer, not a gap:
-      // there is no session-id accessor on an armed request here, and identity
-      // on this fleet is ATTRIBUTION, never authentication. A later wave that
-      // wants a name must add a reader, not guess one.
-      { accountId: id, pools, addedBy: null }, deps.poolEdgeLog);
-    // THE OBLIGATION THE TYPE SYSTEM WILL NOT ENFORCE (store.ts:138-143,
-    // :172-177): `written` MUST be bound and its `.ok` discriminated before any
-    // effect is drawn from it — discarding the call outright compiles clean and
-    // silent, and a refusal would then read as a success.
+    const body = decideAccountPoolBody(id, req.body);
+    if (!body.ok) return refuseRoute(reply, body.word);
+    const written = applyAccountPools({ coord: deps.coord, poolEdgeLog: deps.poolEdgeLog }, id, body.pools);
     if (!written.ok) {
       return reply.code(400).send({ ok: false, error: written.error, pools: written.pools });
     }
-    const measured = deps.coord.poolEpoch();
-    // `roster.byId`, not `.accounts.some(...)` (review round 1, Minor 11): the
-    // index this Map exists for, rather than a linear scan that reimplements it.
-    const warn = !deps.cfg.roster.byId.has(id);
+    const warn = accountPoolWarning(deps.cfg.roster, id);
     return {
-      ok: true, epoch: measured.epoch,
-      ...(warn ? { warning: 'unknown-account' as const } : {}),
+      ok: true, epoch: written.epoch,
+      ...(warn !== null ? { warning: warn } : {}),
     };
   });
 
