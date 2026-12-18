@@ -267,7 +267,10 @@ describe('ccd kit-homes: the package store (Kit W24)', () => {
     plant('pkgé@src-a/1.0.0');
     plant('pkg-c@src-c/1.0.0');
     plant('pkg-c@src-c/2.0é');
-    const { line } = census({ LANG: EN_US as string });
+    // a clean environment, as the sibling cases in kit-store-stage.test.ts build theirs (fix round 5, F7): `runCcdDocs` spreads the
+    // runner's whole environment, and a runner `LC_ALL` or `LC_CTYPE` would override `LANG` and make this case unable to fail
+    const noLc = Object.fromEntries([...Object.keys(process.env), 'LC_ALL', 'LC_CTYPE'].filter((k) => k.startsWith('LC_')).map((k) => [k, undefined]));
+    const { line } = census({ ...noLc, LANG: EN_US as string });
     expect(line.packageStore).toEqual({
       state: 'read',
       packages: [{ name: 'pkg-a@src-a', versions: ['1.0.0'] }, { name: 'pkg-c@src-c', versions: ['1.0.0'] }],

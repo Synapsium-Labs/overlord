@@ -108,6 +108,8 @@ function bash(r: Rig, body: string, pathFirst = '', extraEnv: { [k: string]: str
   const script = [
     fnText(CCRC_TEXT, '_plat_sha256'),
     fnText(CCRC_TEXT, '_plat_mv_notdir'),
+    fnText(CCRC_TEXT, '_plat_timeout'),   // `_set_df`'s deadline: it reads SECONDS and, optionally, CCD_TIMEOUT_KILL_AFTER and _CCD_TIMEOUT_K
+    fnText(CCRC_TEXT, '_set_df'),
     'CCD_OS=linux',
     'INST_DEGRADED=()',
     `. ${JSON.stringify(LIB)}`,
@@ -634,7 +636,7 @@ describe('_inst_kit_store', () => {
       expect(fs.readdirSync(r.store).filter((n) => !n.startsWith('.'))).toEqual([]);
     });
 
-    it('the floor is the listing\'s bytes in KiB, rounded up, plus the headroom: one KiB under it is disk-low, the figure itself stages', () => {
+    it('the floor is the version\'s regular-file bytes in KiB, rounded up, plus the headroom: one KiB under it is disk-low, the figure itself stages', () => {
       const r0 = rig();
       plant(r0, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: FILES });
       expect(stage(r0).code).toBe(0);
@@ -649,6 +651,33 @@ describe('_inst_kit_store', () => {
       const at = rig();
       plant(at, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: FILES });
       expect(has(stage(at, '', dfDir(dfAvail(need))), say('pkg-a@src-a@1.0.0', 'staged$'))).toBe(true);
+    });
+
+    it('a size read that fails is copy-unreadable for that version, with no copy and no stop (fix round 5, F1)', () => {
+      const r = rig();
+      plantTwo(r);
+      const cp = cpCounting(r, 0);
+      const find = stubDir('find', 'case "$*" in *"-printf %s"*) exit 1 ;; esac');
+      const o = stage(r, 'echo "rc=$?"', `${cp.stub}:${find}`);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} copy-unreadable$`)), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} copy-unreadable$`)), o.out).toBe(true);
+      expect(cp.calls()).toBe(0);
+      expect(o.out).toContain('rc=0');
+    });
+
+    it('a regular file whose own name holds " -> " counts its bytes: free equal to the floor without it is disk-low (fix round 5, F1)', () => {
+      const r0 = rig();
+      plant(r0, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: FILES });
+      expect(stage(r0).code).toBe(0);
+      const bytes = fs.readFileSync(sidecar(r0, 'pkg-a@src-a', '1.0.0', 'list'), 'utf8').split('\n').filter(Boolean)
+        .reduce((n, l) => n + Number(l.split(' ').pop()), 0);
+      const without = Math.ceil(bytes / 1024) + 2097152;   // the floor of the version without the big file
+      const r = rig();
+      plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: { ...FILES, 'blob -> x': 'x'.repeat(3_000_000) } });
+      const cp = cpCounting(r, 0);
+      const o = stage(r, '', `${cp.stub}:${dfDir(dfAvail(without))}`);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-low$`)), o.out).toBe(true);
+      expect(cp.calls()).toBe(0);
     });
 
     it.each([
@@ -666,11 +695,38 @@ describe('_inst_kit_store', () => {
       expect(o.out).toContain('rc=4');
     });
 
-    it('the free-space helper answers digits for the real df on the fixture store, and rc 1 for a path df cannot read', () => {
+    it('`_set_df` with a path answers `<available bytes> <size bytes>` for the real df on the fixture store, and rc 1 for a path df cannot read', () => {
       const r = rig();
-      const o = bash(r, 'mkdir -p "$HOME/.ccrc/kit"; _KS_STORE="$HOME/.ccrc/kit"; _kit_store_free_kb; echo "rc=$?"; _KS_STORE="$HOME/no/such/dir"; _kit_store_free_kb; echo "rc=$?"', '', {}, true);
-      expect(o.lines).toEqual([expect.stringMatching(/^\d+$/), 'rc=0', 'rc=1']);
+      const o = bash(r, 'mkdir -p "$HOME/.ccrc/kit"; _set_df "$HOME/.ccrc/kit"; echo " rc=$?"; _set_df "$HOME/no/such/dir"; echo "rc=$?"', '', {}, true);
+      expect(o.lines).toEqual([expect.stringMatching(/^\d+ \d+ rc=0$/), 'rc=1']);
     });
+
+    it('a df line whose device name holds a space is never room: disk-unmeasured, no copy (fix round 5, F2: the columns are anchored)', () => {
+      const r = rig();
+      plantTwo(r);
+      const cp = cpCounting(r, 0);
+      const script = "#!/bin/bash\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nmy dev 100000000 99000000 1000000 99%% /x\\n'\n";
+      const o = stage(r, 'echo "rc=$?"', `${cp.stub}:${dfDir(script)}`);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
+      expect(cp.calls()).toBe(0);
+      expect(o.out).toContain('rc=4');
+    });
+
+    it('a df that hangs past the 10 s bound is never room: disk-unmeasured, no copy (fix round 5, F2: the read has a deadline)', () => {
+      const r = rig();
+      plantTwo(r);
+      const cp = cpCounting(r, 0);
+      // it would answer plenty of room after its sleep, so a read with no deadline stages both versions
+      const script = "#!/bin/bash\nsleep 20 >/dev/null\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfixture 1000000000 1 999999999 1%% /\\n'\n";
+      const t0 = Date.now();
+      const o = stage(r, 'echo "rc=$?"', `${cp.stub}:${dfDir(script)}`);
+      expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
+      expect(cp.calls()).toBe(0);
+      expect(o.out).toContain('rc=4');
+      expect(Date.now() - t0).toBeLessThan(19_000);
+    }, 60_000);
   });
 
   it('no usable roster warns, adds kit-store to INST_DEGRADED once, and stages nothing', () => {
@@ -701,7 +757,8 @@ describe('condition B: no backup row copies the store or ~/.ccrc whole', () => {
 });
 
 describe('doctor kit-store (Kit W24, Task 4)', () => {
-  const DOCTOR_ENV = (r: Rig): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? '', HOME: r.home, LC_ALL: 'C' });
+  // the fixture df first on the PATH, so no case here depends on the test box's free space (fix round 5, F8)
+  const DOCTOR_ENV = (r: Rig): NodeJS.ProcessEnv => ({ PATH: `${dfDir(dfAvail(999_999_999))}:${process.env.PATH ?? ''}`, HOME: r.home, LC_ALL: 'C' });
   /** Source ccrc and the check table in the rig's HOME and run `body`, as `ccrc doctor` does (the library loads with ccrc). */
   function doctor(r: Rig, body: string): { lines: string[]; code: number } {
     const p = spawnSyncGroup('bash', ['-c', `set -uo pipefail\n. ${JSON.stringify(path.join(ROOT, 'ccd/ccrc'))}\n. ${JSON.stringify(path.join(ROOT, 'ccd/ccrc-doctor-checks'))}\n${body}`],

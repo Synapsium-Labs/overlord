@@ -1,8 +1,8 @@
 # ccrc-kit-store.sh -- the kit package store, `~/.ccrc/kit`, and the plugin versions install stages into it (Kit W24, D-9903).
 #
 # SOURCED by ccd/ccrc (beside lib/ccrc-graphify-engine.sh), never run. Functions only. Bash 3.2 subset: no associative arrays,
-# no mapfile, no case-changing expansions. It needs from the sourcing shell what ccrc already holds: `_plat_sha256`, `_plat_mv_notdir`, `CCD_OS`
-# (`linux` or `darwin`), and jq, find, cp and stat on the PATH.
+# no mapfile, no case-changing expansions. It needs from the sourcing shell what ccrc already holds: `_plat_sha256`, `_plat_mv_notdir`,
+# `_set_df` (the one reader of free space, and through it `_plat_timeout`), `CCD_OS` (`linux` or `darwin`), and jq, find, cp and stat on the PATH.
 #
 # ONE OWNER: this file decides what is staged and why a version is not; `_inst_kit_store` (ccd/ccrc) only creates the store and asks.
 # Staging reads the rostered lanes' own plugin caches (`<config dir>/plugins/cache/<marketplace>/<plugin>/<version>/`, named
@@ -23,7 +23,11 @@
 #     staging, and only a copy whose listing differs is digested (`kept`, or store-differs, reported and never rewritten).
 #     THE LIMIT: a same-size change to a kept version is not seen until its listing changes; the bytes staged stay as they were.
 #   6 every proven copy of a version not yet staged has one digest across the lanes (copies-differ)
-#   7 the copy goes to a stage directory, its digest is checked again, it is renamed into place, and then the sidecars are written
+#   7 the copy goes to a stage directory, its digest is checked again, it is renamed into place, and then the sidecars are written.
+#     A failed copy is read as a full disk: it sets `_KS_STOP=disk-full`, and the floor (`_kit_store_room`) sets `disk-low` or
+#     `disk-unmeasured`; a stop leaves every later version not staged, and `_kit_store_stage` returns 4. A `mkdir` or a sidecar
+#     write that fails reads `stage-failed`: it sets no stop and does not degrade the step. Inodes are not read (follow-up
+#     `kit-store-stop-scope-1`).
 # A refusal never stops the rest. The three runtime markers Claude Code writes into a cached version (`.in_use`,
 # `.links_materialized`, `.orphaned_at`) are left out of a copy, its listing and its digest, at the top level only.
 
@@ -31,7 +35,10 @@
 # the two equal. The route grammar's 64-byte bound is applied by `_kit_store_version_ok`.
 KIT_CONCRETE_VERSION_ERE='^([0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$'
 KIT_STORE_NAME_ERE='^[a-z0-9_@][a-z0-9._@-]{0,95}$'
-KIT_STORE_HEADROOM_KB=2097152   # doctor's disk check FAILs under 2 GiB free, so staging never takes the store's filesystem below that line while live sessions write
+# Doctor's disk check FAILs under 2 GiB free (and at 92% of bytes or inodes, which the floor does not read). The floor counts the
+# apparent bytes of a version's regular files, not blocks or inodes, and is read again before each version, so a version is staged
+# only if its bytes plus this headroom fit in the free space read just before it: the overshoot is at most one version.
+KIT_STORE_HEADROOM_KB=2097152
 
 # STRICTER THAN THE ROUTE GRAMMAR, on purpose, because a name or version here becomes a directory name in the store: a name
 # does not start with `-` (an option to any tool handed it) or `.` (ccd's census skips dot entries, so it would be invisible and
@@ -82,8 +89,19 @@ _kit_tree_digest() {   # <dir> -> sha256 hex over the sorted `<path> <sha256>` l
   printf '%s\n' "$all" | _plat_sha256 | cut -d' ' -f1
 }
 
-# `<tree>` -> the bytes its listing counts: regular files only, a link's target is no size.
-_kit_listing_bytes() { awk '!/ -> / && $NF ~ /^[0-9]+$/ { s += $NF } END { print s + 0 }'; }
+# The apparent bytes of a tree's regular files (links and everything else count 0), the top-level markers left out. It is its own pass,
+# not a reading of the listing: the listing has no type tag, so a regular file NAMED `x -> y` would read as a link there.
+_kit_tree_bytes() {   # <dir> -> the sum; rc 1 when the tree cannot be walked all the way
+  local out
+  if [ "${CCD_OS-}" = darwin ]; then
+    out=$(cd -- "$1" 2>/dev/null && find . \( -path ./.in_use -o -path ./.links_materialized -o -path ./.orphaned_at \) -prune -o \
+      -type f -exec stat -f '%z' {} +) || return 1
+  else
+    out=$(cd -- "$1" 2>/dev/null && find . \( -path ./.in_use -o -path ./.links_materialized -o -path ./.orphaned_at \) -prune -o \
+      -type f -printf '%s\n') || return 1
+  fi
+  printf '%s\n' "$out" | awk '{ s += $1 } END { print s + 0 }'
+}
 
 _kit_store_say() { echo "install: kit store: $1 $2"; }   # <name@version> <outcome>
 
@@ -145,30 +163,26 @@ _kit_store_put() {
     _kit_store_say "$n@$v" "not staged — $why"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1))
     [ "$why" != copy-failed ]; return   # rc 1 only for the copy that failed
   fi
-  bytes=$(printf '%s\n' "$list" | _kit_listing_bytes)
+  bytes=$(_kit_tree_bytes "$dest") || bytes=0
   KIT_STORE_STAGED=$((KIT_STORE_STAGED + 1)); KIT_STORE_BYTES=$((KIT_STORE_BYTES + bytes))
   _kit_store_say "$n@$v" staged
 }
 
-_kit_store_free_kb() {   # -> the free KiB of the filesystem holding the store (digits only); rc 1 when `df` cannot be read
-  local kb
-  kb=$(LC_ALL=C df -Pk -- "$_KS_STORE" 2>/dev/null | awk 'NR == 2 { print $4 }') || return 1
-  [[ "$kb" =~ ^[0-9]+$ ]] || return 1
-  printf '%s\n' "$kb"
-}
-
-# The floor: the bytes of `<listing>` (a copy's size listing, no content read) in KiB, rounded up, plus `KIT_STORE_HEADROOM_KB`
-# must fit in the free space. rc 1 sets `_KS_STOP` (`disk-low`, or `disk-unmeasured`: a `df` that cannot be read is never room).
-_kit_store_room() {
+# The floor: the apparent bytes of `<dir>`'s regular files (`_kit_tree_bytes`, no content read) in KiB, rounded up, plus
+# `KIT_STORE_HEADROOM_KB` must fit in the free KiB of the store's filesystem, rounded down, from `_set_df` (ccrc's one reader of free
+# space: a 10 s bound, anchored columns), which is read again before each version. rc 1 sets `_KS_STOP` (`disk-low`, or
+# `disk-unmeasured`: a `df` that cannot be read, or a `_set_df` the shell lacks, is never room); rc 2: the tree could not be walked.
+_kit_store_room() {   # <dir>
   local need free
-  need=$(( ($(printf '%s\n' "$1" | _kit_listing_bytes) + 1023) / 1024 + KIT_STORE_HEADROOM_KB ))
-  free=$(_kit_store_free_kb) || { _KS_STOP=disk-unmeasured; return 1; }
-  [ "$free" -ge "$need" ] || { _KS_STOP=disk-low; return 1; }
+  need=$(_kit_tree_bytes "$1") || return 2
+  need=$(( (need + 1023) / 1024 + KIT_STORE_HEADROOM_KB ))
+  free=$(_set_df "$_KS_STORE") || { _KS_STOP=disk-unmeasured; return 1; }
+  [ $(( ${free%% *} / 1024 )) -ge "$need" ] || { _KS_STOP=disk-low; return 1; }
 }
 
 # One version not yet in the store (rules 3, 4, 6, 7).
 _kit_store_new() {
-  local n="$_KS_NAME" v="$_KS_VERSION" i why d first="" lanes="" differs=0 ok_lanes=() list
+  local n="$_KS_NAME" v="$_KS_VERSION" i why d first="" lanes="" differs=0 ok_lanes=()
   for i in "${!_KS_LANES[@]}"; do
     if why=$(_kit_store_prove "${_KS_PATHS[$i]}" "$v" "${_KS_SHAS[$i]}"); then
       if d=$(_kit_tree_digest "${_KS_PATHS[$i]}"); then
@@ -183,8 +197,9 @@ _kit_store_new() {
     for i in "${ok_lanes[@]}"; do lanes="${lanes:+$lanes, }$i"; done
     _kit_store_say "$n@$v" "not staged — copies-differ ($lanes)"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 0
   fi
-  list=$(_kit_tree_listing "$_KS_FIRST") || { _kit_store_say "$n@$v" "not staged — copy-unreadable"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 0; }
-  _kit_store_room "$list" || { _kit_store_say "$n@$v" "not staged — $_KS_STOP"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 1; }
+  _kit_store_room "$_KS_FIRST" || {
+    [ "$?" = 2 ] && { _kit_store_say "$n@$v" "not staged — copy-unreadable"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 0; }
+    _kit_store_say "$n@$v" "not staged — $_KS_STOP"; KIT_STORE_REFUSED=$((KIT_STORE_REFUSED + 1)); return 1; }
   _kit_store_put "$_KS_FIRST" "$first"
 }
 
@@ -244,7 +259,7 @@ _kit_store_records_unwritable() {   # <work dir>
   rm -rf -- "$1"
 }
 
-_kit_store_stage() {   # rc 0 unless the store is missing (1), the roster cannot be read (2), the records cannot be written (3) or staging stopped at a full or low disk, or a `df` it could not read (4); prints one line per version, one summary
+_kit_store_stage() {   # rc 0 unless the store is missing (1), the roster cannot be read (2), the records cannot be written (3) or staging stopped (4: `disk-full`, `disk-low` or `disk-unmeasured`); prints one line per version, one summary
   local LC_ALL=C us=$'\037' store="$HOME/.ccrc/kit" work roster lane cfg recs name version why real sha key=""
   [ -d "$store" ] || { _kit_store_say WARN "— ~/.ccrc/kit is missing; nothing staged"; return 1; }
   roster=$( # shellcheck source=/dev/null

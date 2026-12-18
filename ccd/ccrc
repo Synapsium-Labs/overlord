@@ -22632,7 +22632,7 @@ _inst_kit_ccrc() {
 # ── _inst_kit_store — the package store `~/.ccrc/kit`, filled from the lanes' own plugin caches (Kit W24, D-9903) ──────
 # ONE OWNER: `ccd/lib/ccrc-kit-store.sh` decides what is staged and why a version is not. This step creates the store and asks;
 # it writes into no home, never stops the install (a store that cannot be made, a roster that cannot be read, records that
-# cannot be written, `records-unwritable`, or staging stopped at a full or low disk, rc 4, is one degraded step, `kit-store`), and prints its lines on every run, an update's too, as `_inst_kit_ccrc` does. No backup row names the store.
+# cannot be written, `records-unwritable`, or staging stopped (rc 4: disk-full, disk-low or disk-unmeasured), is one degraded step, `kit-store`), and prints its lines on every run, an update's too, as `_inst_kit_ccrc` does. No backup row names the store.
 _inst_kit_store() {
   if [ "$INST_ROLE" = server ]; then echo "install: kit store: skipped — a server-role box hosts no sessions"; return 0; fi
   _kit_store_create && _kit_store_stage || INST_DEGRADED+=(kit-store)
@@ -29688,12 +29688,13 @@ _set_du() {
   [[ "$out" =~ ^[0-9]{1,15}$ ]] || return 1
   printf '%s' "$out"
 }
-# `_set_df` — `<available bytes> <size bytes>` of the filesystem holding $HOME, from `df -Pk`; rc 1 when it could not say, or when a
+# `_set_df [path]` — `<available bytes> <size bytes>` of the filesystem holding the path (default $HOME; the kit store library passes
+# its store), from `df -Pk`; rc 1 when it could not say, or when a
 # figure would pass a safe integer (a 1 KiB block count of 13 digits or more: 12 digits times 1024 stays under 2^53 - 1).
 _set_df() {
   local out line re='^[^[:space:]]+[[:space:]]+([0-9]+)[[:space:]]+[0-9]+[[:space:]]+([0-9]+)[[:space:]]+[0-9]+%[[:space:]]'
-  if command -v nice >/dev/null 2>&1; then out="$(_plat_timeout 10 nice -n 19 df -Pk -- "$HOME" 2>/dev/null)" || return 1
-  else out="$(_plat_timeout 10 df -Pk -- "$HOME" 2>/dev/null)" || return 1; fi
+  if command -v nice >/dev/null 2>&1; then out="$(_plat_timeout 10 nice -n 19 df -Pk -- "${1:-$HOME}" 2>/dev/null)" || return 1
+  else out="$(_plat_timeout 10 df -Pk -- "${1:-$HOME}" 2>/dev/null)" || return 1; fi
   line="${out##*$'\n'}"
   [[ "$line" =~ $re ]] || return 1
   [ "${#BASH_REMATCH[1]}" -le 12 ] && [ "${#BASH_REMATCH[2]}" -le 12 ] || return 1
