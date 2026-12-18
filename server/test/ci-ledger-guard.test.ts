@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp } from './tmpHelpers.js';
 import { isGitRedirectVar } from './scrub-git-env.mjs';
 import { classifyChange, layoutViolations } from '../../.github/ci/ledger-guard.mjs';
@@ -128,7 +128,7 @@ describe('ledger-guard CLI', () => {
     const d = fixture();
     put(d, 'docs/superpowers/programs/x.md', '| row | done |\n'); commit(d, 'edit ledger');
     const shallow = mkTmp('ledger-guard-shallow-');
-    git(shallow, 'clone', '-q', '--depth', '1', `file://${d}`, 'c');
+    git(shallow, 'clone', '-q', '--depth', '1', pathToFileURL(d).href, 'c');
     const c = path.join(shallow, 'c');
     git(c, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     const r = run(c, 'feat/thing');
@@ -299,7 +299,7 @@ describe('the ledger guard job in ci.yml (D-6926: armed)', () => {
   // Read the job's own block so a mode set elsewhere in the workflow cannot satisfy the pin.
   const CI = path.resolve(path.dirname(GUARD), '..', 'workflows', 'ci.yml');
   const job = (): string => {
-    const text = readFileSync(CI, 'utf8');
+    const text = readFileSync(CI, 'utf8').replace(/\r\n/g, '\n');
     const start = text.indexOf('\n  ledger-guard:\n');
     expect(start).toBeGreaterThan(-1);
     const rest = text.slice(start + 1);
