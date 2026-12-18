@@ -532,8 +532,10 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   // The head the item's title starts with keys both the memo and the store check (review 5833 F1): a degrade, a degrade after
   // exit 6 (the tail) and exit 6's own item each look for their own.
   const head = renewalItemHead(t.sessionId, t.n, a);
+  // Arm 3's log line, once a generation and head (wave 399): keyed by the generation alone, a degrade's line held back exit 6's
+  // own line for the same generation, and that line is the only place exit 6 is reported there.
   const once = (line: string): void => {
-    const k = `none:${t.genId}`;
+    const k = `none:${t.genId}:${head}`;
     if (deps.memo?.has(k) === true) return;
     deps.memo?.add(k);
     say(line);
