@@ -1,8 +1,8 @@
 {
   "file": "ccd/lib/ccrc-kit-store.sh",
-  "maxDelta": 180,
+  "maxDelta": 185,
   "d": "D-9909",
-  "reason": "Kit W24 Task 3 (plan decision 6): the package store's staging (the rules that prove a plugin version, the size listing and digest, the copy and its sidecars) lives in this new ccrc-only library so ccd/ccrc gains only a source line, the install step and a spine entry; the library measured +165 net code lines against the merge-base, all new, and +179 after Task 4 added the stale work-area sweep, the no-nesting rename and the stricter name and version rules, and +180 after the final review's link refusal in the sweep; no other file is waived by this entry",
+  "reason": "Kit W24 Task 3 (plan decision 6): the package store's staging (the rules that prove a plugin version, the size listing and digest, the copy and its sidecars) lives in this new ccrc-only library so ccd/ccrc gains only a source line, the install step and a spine entry; the library measured +165 net code lines against the merge-base, all new, and +179 after Task 4 added the stale work-area sweep, the no-nesting rename and the stricter name and version rules, and +180 after the final review's link refusal in the sweep, and +5 after fix round 2 checked the records file's write and sort (records-unwritable); no other file is waived by this entry",
   "added": "2026-12-17",
   "createdAt": "2026-12-17"
 }

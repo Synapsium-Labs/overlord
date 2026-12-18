@@ -110,12 +110,13 @@ function bash(r: Rig, body: string, pathFirst = ''): Out {
 
 const stage = (r: Rig, extra = '', pathFirst = ''): Out => bash(r, `_kit_store_create && _kit_store_stage\n${extra}`, pathFirst);
 
-/** A directory holding one stub named `tool`, first on a PATH: it runs `body` (a bash snippet), then (unless `body` exits) the real tool. */
+/** A directory holding one stub named `tool`, first on a PATH: it runs `body` (a bash snippet, which sees the real tool as `$REAL`),
+ *  then (unless `body` execs or exits) the real tool. */
 function stubDir(tool: string, body: string): string {
   const dir = mkTmp('kit-stub-');
   const real = (process.env.PATH ?? '').split(':').map((d) => path.join(d, tool)).find((p) => fs.existsSync(p));
   if (real === undefined) throw new Error(`${tool} is not on the PATH`);
-  fs.writeFileSync(path.join(dir, tool), `#!/bin/bash\n${body}\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, tool), `#!/bin/bash\nREAL=${JSON.stringify(real)}\n${body}\nexec "$REAL" "$@"\n`, { mode: 0o755 });
   return dir;
 }
 
@@ -466,8 +467,8 @@ describe('_kit_store_create', () => {
 });
 
 describe('_inst_kit_store', () => {
-  const step = (r: Rig, role: string, pre = ''): Out =>
-    bash(r, [pre, fnText(CCRC_TEXT, '_inst_kit_store'), `INST_ROLE=${role}`, '_inst_kit_store; echo "rc=$? degraded=[${INST_DEGRADED[*]-}]"'].join('\n'));
+  const step = (r: Rig, role: string, pre = '', pathFirst = ''): Out =>
+    bash(r, [pre, fnText(CCRC_TEXT, '_inst_kit_store'), `INST_ROLE=${role}`, '_inst_kit_store; echo "rc=$? degraded=[${INST_DEGRADED[*]-}]"'].join('\n'), pathFirst);
 
   it('INST_ROLE=server stages nothing and creates nothing', () => {
     const r = rig();
@@ -492,6 +493,40 @@ describe('_inst_kit_store', () => {
     fs.writeFileSync(r.store, 'blocked\n');
     const o = step(r, 'fleet');
     expect(o.out).toContain('rc=0 degraded=[kit-store]');
+  });
+
+  describe('records that cannot be written (fix round 2, F8)', () => {
+    const recordsLine = (o: Out): boolean => has(o, new RegExp(`^install: kit store: WARN ${DASH} records-unwritable: .*nothing staged$`));
+    const noWorkLeft = (r: Rig): boolean => fs.readdirSync(r.store).every((n) => !n.startsWith('.work.'));
+
+    it('a sort that fails is records-unwritable (rc 3 from the stage, kit-store degraded once), not a lane that could not be read', () => {
+      const r = rig();
+      plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+      const stub = stubDir('sort', 'exit 1');
+      const direct = stage(r, 'echo "rc=$?"', stub);
+      expect(recordsLine(direct), direct.out).toBe(true);
+      expect(direct.out).toContain('rc=3');
+      expect(has(direct, /lane-unreadable/)).toBe(false);
+      expect(has(direct, /\bstaged \(/)).toBe(false);
+      expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0'))).toBe(false);
+      expect(noWorkLeft(r)).toBe(true);
+      const o = step(r, 'fleet', '', stub);
+      expect(o.out).toContain('rc=0 degraded=[kit-store]');
+      expect(recordsLine(o), o.out).toBe(true);
+    });
+
+    it.skipIf(canRead000)('a records file that cannot be created (a work directory without write permission) is records-unwritable too', () => {
+      const r = rig();
+      plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+      const stub = stubDir('mkdir', 'if [ "$1" = -m ] && [ "$2" = 700 ]; then shift 2; exec "$REAL" -m 500 "$@"; fi');
+      const direct = stage(r, 'echo "rc=$?"', stub);
+      expect(recordsLine(direct), direct.out).toBe(true);
+      expect(direct.out).toContain('rc=3');
+      expect(has(direct, /lane-unreadable/)).toBe(false);
+      expect(noWorkLeft(r)).toBe(true);
+      const o = step(r, 'fleet', '', stub);
+      expect(o.out).toContain('rc=0 degraded=[kit-store]');
+    });
   });
 
   it('no usable roster warns, adds kit-store to INST_DEGRADED once, and stages nothing', () => {

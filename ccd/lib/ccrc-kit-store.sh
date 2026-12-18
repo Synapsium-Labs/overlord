@@ -213,7 +213,14 @@ _kit_store_sweep() {   # <store>, which exists
   done
 }
 
-_kit_store_stage() {   # rc 0 unless the store is missing (1) or the roster cannot be read (2); prints one line per version, one summary
+# The records file (or its sorted copy) under the work directory could not be written, a full disk say: nothing was staged, which
+# is its own word and a degraded run, never a lane that "could not be read".
+_kit_store_records_unwritable() {   # <work dir>
+  _kit_store_say WARN "— records-unwritable: the records under ~/.ccrc/kit could not be written; nothing staged"
+  rm -rf -- "$1"
+}
+
+_kit_store_stage() {   # rc 0 unless the store is missing (1), the roster cannot be read (2) or the records cannot be written (3); prints one line per version, one summary
   local LC_ALL=C us=$'\037' store="$HOME/.ccrc/kit" work roster lane cfg recs name version why real sha key=""
   [ -d "$store" ] || { _kit_store_say WARN "— ~/.ccrc/kit is missing; nothing staged"; return 1; }
   roster=$( # shellcheck source=/dev/null
@@ -225,7 +232,8 @@ _kit_store_stage() {   # rc 0 unless the store is missing (1) or the roster cann
   _kit_store_sweep "$store"
   work="$store/.work.$$"
   rm -rf -- "$work"; mkdir -m 700 -- "$work" || { _kit_store_say WARN "— could not make a work directory under ~/.ccrc/kit; nothing staged"; return 1; }
-  recs="$work/records"; : > "$recs"
+  recs="$work/records"
+  { : > "$recs"; } 2>/dev/null || { _kit_store_records_unwritable "$work"; return 3; }
   while IFS="$us" read -r lane cfg; do
     [ -n "$lane" ] || continue
     [ -e "$cfg/plugins/installed_plugins.json" ] || [ -L "$cfg/plugins/installed_plugins.json" ] || continue
@@ -234,7 +242,7 @@ _kit_store_stage() {   # rc 0 unless the store is missing (1) or the roster cann
   done <<<"$roster"
   KIT_STORE_STAGED=0; KIT_STORE_BYTES=0; KIT_STORE_KEPT=0; KIT_STORE_REFUSED=0
   _KS_STORE="$store"; _KS_LANES=(); _KS_PATHS=(); _KS_SHAS=(); _KS_NAME=""; _KS_VERSION=""
-  sort "$recs" > "$work/sorted"
+  { sort "$recs" > "$work/sorted"; } 2>/dev/null || { _kit_store_records_unwritable "$work"; return 3; }
   while IFS="$us" read -r name version lane why real sha; do
     if [ "$key" != "$name$us$version" ]; then
       _kit_store_group; key="$name$us$version"; _KS_NAME="$name"; _KS_VERSION="$version"; _KS_LANES=(); _KS_PATHS=(); _KS_SHAS=()
