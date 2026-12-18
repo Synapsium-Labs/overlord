@@ -206,8 +206,10 @@ homes.
   - Before each version's copy, the floor reads the apparent bytes of the chosen copy's regular files (links and
     everything else count 0; its own pass over the tree, not the size listing, so a file named like a link counts) in KiB,
     rounded up, plus `KIT_STORE_HEADROOM_KB` = 2097152 (2 GiB), and the free space of the store's filesystem through
-    `_set_df` with the store's path (ccrc's one reader of free space: a 10 s bound and anchored columns), in KiB rounded
-    down. The floor must fit. Below it the stop word is `disk-low`, and a `df` that cannot be read, answers a line with
+    `_set_df` with the store's path (the one reader the floor and the settings read share: a 10 s bound and anchored
+    columns; doctor's disk check, `ccd/ccd` and the disk retention library still read `df` themselves), in KiB rounded
+    down. `_set_df`'s 12-digit cap applies to the filesystem's size column as well as its free column, so a store on a
+    filesystem of 10^12 KiB or more reads `disk-unmeasured` and nothing stages; it fails safe, and no fleet box is near it. The floor must fit. Below it the stop word is `disk-low`, and a `df` that cannot be read, answers a line with
     shifted columns or hangs past its bound is `disk-unmeasured`, never room. 2 GiB is doctor's disk FAIL line ("under 2
     GiB free"). The floor does not read blocks or inodes, and doctor's disk check also FAILs at 92% of bytes or inodes,
     which the floor does not read, so staging can take the filesystem a little under that line: `df` is read again before
@@ -244,6 +246,7 @@ homes.
 | `kit-arm-census-order-1` | Section 7, review 6352 F8. |
 | `kit-store-cp-cause-1` | Section 7, review 6355 F3. |
 | `kit-store-stop-scope-1` | Section 7, review 6355 F4. |
+| `kit-store-r5-carries-1` | Review 6367 (round 5, passed with minors only; call 6494): F1 (a staging case pins the summary's bytes for a file named like a link), F2 (a path-answering fixture `df` pins the floor's store path), F3 (the darwin size arm, and a link beside an exact floor), F4 (the library header's one-reader words), F5 (the header's per-package refusal line) and F9 (`_fix_kit-store`'s rc 4 words) ride wave 25's first task. F6 (the PR body's `maxDelta`) was corrected before the merge. F7 is section 5's size-column sentence. F8 (one refusal word for three store conditions at the Shadow lanes door) is section 5's final review M6. |
 
 ## 7. Deferred minors for the review
 
