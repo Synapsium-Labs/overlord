@@ -180,17 +180,24 @@ const MISMATCHES: Mismatch[] = [
 ];
 
 describe('sendRunNoticeTx', () => {
-  it('1. bound: a working run answers its newest transition, with one mail, one delivery and one evidence row', () => {
+  it('1. bound: distinct mail, delivery and transition IDs bind the new mail only', () => {
     for (const mode of MODES) {
       const s = store();
       const id = workingRun(s);
+      const older = s.insertMail({ fromId: 'operator', fromUuid: 'operator', toId: COORD, runId: id,
+        kind: 'status', subject: 'older', body: 'older', artifacts: [] });
+      s.recordRunEvent(id, 'test', 'an earlier observation');
+      expect(s.advance(id, 'awaiting-review', 'test').ok).toBe(true);
       const before = countsOf(s);
       const a = sendIn(s, bindingOf(s, id, mode, claimantWant), id, mailOf(id));
       const eventId = newestTransition(s, id);
       expect(a).toStrictEqual({ queued: true, mailId: expect.any(Number), deliveryId: expect.any(Number), eventId });
-      const mailId = (a as { mailId: number }).mailId;
+      const { mailId, deliveryId } = a as { mailId: number; deliveryId: number };
+      expect(new Set([mailId, deliveryId, eventId]).size).toBe(3);
+      expect(deliveryId).toBe(older.id);
       expect(countsOf(s)).toEqual({ ...before, mails: before.mails + 1, deliveries: before.deliveries + 1, evidence: 1 });
-      expect(evidenceOf(s, mailId)).toEqual([{ mailId, runId: id, program: 'prog-a', eventId, notice: NOTICE }]);
+      expect(evidenceRows(s)).toEqual([{ mailId, runId: id, program: 'prog-a', eventId, notice: NOTICE }]);
+      expect(evidenceOf(s, older.id)).toEqual([]);
     }
   });
 

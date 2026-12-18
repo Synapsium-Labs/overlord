@@ -126,8 +126,8 @@ const ANCHOR_CALLERS = ['server/src/coord/endRequest.ts', 'server/src/coord/revi
   'server/src/coord/runCloseRefusals.ts', 'server/src/coord/rundefsTx.ts'];
 
 const anchorCallersOf = (fs: readonly string[]): string[] => fs.filter((f) => {
-  const text = readFileSync(f, 'utf8').replace(/^\s*(?:\*|\/\*|\/\/).*$/gm, '');
-  return /(?<!function\s+)\bsendRunNoticeTx\s*\(/.test(text);
+  const text = readFileSync(f, 'utf8');
+  return text.includes('sendRunNoticeTx') && functionCallers(text, 'sendRunNoticeTx').length > 0;
 }).map((f) => rel(f)).sort();
 
 /** Name each function owner; only queueSystemMail's transaction callback inherits its outer owner. */
@@ -177,9 +177,11 @@ describe('run notice anchor caller census', () => {
     const d = mkTmp('ccrc-anchor-callers-');
     const calls = path.join(d, 'calls.ts');
     const quiet = path.join(d, 'quiet.ts');
+    const generic = path.join(d, 'generic.ts');
     writeFileSync(calls, 'export function producer() { sendRunNoticeTx(); }\n');
-    writeFileSync(quiet, '// sendRunNoticeTx()\nexport function sendRunNoticeTx() {}\nconst name = "sendRunNoticeTx";\n');
-    expect(anchorCallersOf([calls, quiet]).map((p) => path.basename(p))).toEqual(['calls.ts']);
+    writeFileSync(generic, "export const f = () => sendRunNoticeTx<'hold'>(coord, binding, null, mail);\n");
+    writeFileSync(quiet, '// sendRunNoticeTx()\nexport function sendRunNoticeTx<T>() {}\nconst name = "sendRunNoticeTx";\n');
+    expect(anchorCallersOf([calls, generic, quiet]).map((p) => path.basename(p))).toEqual(['calls.ts', 'generic.ts']);
     expect(functionCallers('function one() { x.insertRunNoticeMail(); } function two() {}', 'insertRunNoticeMail')).toEqual(['one']);
     expect(functionCallers('function one() { sendRunNoticeTx(); } function sendRunNoticeTx() {}', 'sendRunNoticeTx')).toEqual(['one']);
     const extra = 'const arrow = () => x.insertRunNoticeMail(); const expr = function () { x.insertRunNoticeMail(); }; class C { method() { x.insertRunNoticeMail(); } } x.insertRunNoticeMail();';
