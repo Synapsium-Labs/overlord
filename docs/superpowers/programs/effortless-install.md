@@ -69,8 +69,9 @@ Definition of done (spec §5, copied verbatim in meaning):
 | 18 | Follow-up: bound the redactor's cost on very long values (ticket `masker-length-1`, run 6114, plan `2026-12-16-redact-long-values-bound.md`) | #5123 | done: merged 2026-12-16 at 41dff24c9f (head 3599786b5e) after review runs 6129, 6140 and 6144 and two fix rounds; full run 49785887096. Every egress and linear-egress text rule is in it; three more readers are follow-ups (call 5842). Five commit messages the squash carries to `main` were kept as they stand, a known limit (calls 5863 and 5916). D-9743 is its | settings |
 | 19 | Follow-up: the fleet watcher's tick catches its own errors, so one bad read cannot end the server process (ticket `fleet-tick-catch-1`, run 6148, plan `2026-12-16-fleet-tick-catch.md`) | #5134 | done: merged 2026-12-16 at ca8db85ffc (head 0643586488) after review runs 6173 and 6185 and one fix round; full run 49863565430. Three lanes that `tick()` starts without waiting joined it (call 5933). `watch.ts` was held by another programme's claim, whose holder agreed to three named edits without the claim (call 5936). D-9742 is its (call 6002) | settings |
 | 20 | Settings S3: the other Automation rows, the workers cap, the update intent's fleet fields and the renewal backstop (ticket `settings-2b`, run 6186) | #5163 | done: merged 2026-12-17 at f2dd206f96 (head 440d20df38) after review runs 6231 and 6244 and one fix round; full run 50008097021, whose Linux legs were green (the macOS legs and `full-suite` red, advisory). It also moved the Shadow lanes place word to the Debug page (call 6038). Review 6244 found nothing blocking; its F1 to F3 ride follow-up `settings-pins-1` (#5192, call 6147). D-9851 is its | settings |
-| 21 | Settings S4: the accounts and projects keys in the settings file (ticket `settings-2c`, run 6250) | #5201 | in review: wave-done at 4535f0be16, review run 6268 (round 1) | settings |
-| 22 on | Settings S5 to S9 and `defaults-2`, as the settings plan orders them; S8 stays narrow (item 1167) | | planned | settings |
+| 21 | Settings S4: the accounts and projects keys in the settings file (ticket `settings-2c`, run 6250) | #5201 | done: merged 2026-12-18 at 52c16e75dd (head 3dd1bdae42) after review runs 6268, 6356 and 6365 and two fix rounds; full run 50341792275, whose Linux legs were green (the macOS legs advisory). It left the merge queue once, on a test runner teardown error in a file it does not touch, and was queued again at the same head (call 6497). Review 6365 found nothing blocking; its A1 is optional hardening for a later settings wave (call 6473). D-9896 to D-9898 are its | settings |
+| 22 | Settings S5: `ccrc settings set` and its guards (ticket `settings-3`, run 6386) | | building: dispatched 2026-12-18; D-9961 to D-9963 issued | settings |
+| 23 on | Settings S6 to S9 and `defaults-2`, as the settings plan orders them; S8 stays narrow (item 1167) | | planned | settings |
 
 ## Decisions & deviations
 
@@ -365,6 +366,21 @@ Definition of done (spec §5, copied verbatim in meaning):
 - 2026-12-18, the architecture spec's holder landed first, so #5201 conflicts with `main` on one row of the spec's
   context table, where both added file names. S4 stays frozen while review 6268 reads its tip, and merges `main`,
   keeping both sides' names, in its fix round or as the landing sync (call 6394).
+- 2026-12-18, S4's review round 1 (run 6268): F1, the projects reader ignoring a walk's unreadable names, makes the whole
+  section unreadable, decided in an L1 function the `server/src/server.ts` closure calls; F3, D-9898's declared-pool
+  refusal, stays the ledgered reading and the note's case claim is corrected; F5, the writers' registration, gets a case
+  on the built server. F2, F4, F9 and the `main` merge join fix round 1, F6 goes to the note's known limits and F8 stays a
+  known limit (calls 6401 to 6404). The built server runs with sign-in dark, so Apply refuses before any writer: a Check
+  case on the real server pins the registration, and Apply's armed path is a named known limit (call 6405). A new claim
+  on `server/src/server.ts` by another programme's worker came mid round: S4 touched only its own two places there, after
+  the holder's clear or a quiet hour, and the second to land merges `main` (call 6406).
+- 2026-12-18, S4's review round 2 (run 6356): F1, the closure's call of the projects verdict having no red test, gets one
+  built-server case with an unreadable project folder; F2 to F5, wording and labels, join fix round 2; F6, the account
+  door's pre-op checks spelled twice, stays under known limits with no new number (calls 6430 to 6432).
+- 2026-12-18, S4's review round 3 (run 6365, the last of the cap) found nothing blocking: S4 landed, with A1 (the new F1
+  case does not itself assert which reads were listed) left as optional hardening (call 6473). The queue's first run
+  failed only on a test runner teardown error in a file #5201 does not touch, with every test passed, so it was queued
+  again at the same head (call 6497).
 
 ## Carried constraints
 
@@ -408,7 +424,10 @@ Definition of done (spec §5, copied verbatim in meaning):
   From waves 17 to 19: three follow-ups for the readers wave 18 left (call 5842); `session-stream-catch-1` (the session stream and feed, and io.ts's tail loop, call
   5982); `tick-comments-1` (review 6173's F3); and `update-kept-budget-1` (a time budget in the kept-version update
   suite, red once under load on wave 19's fast run and green on its re-run). From wave 20: `settings-pins-1` (#5192,
-  review 6244's F1 to F3) and `intent-unknown-word-1` (#5159). Kept as known limits: review 6173's F4 and
+  review 6244's F1 to F3) and `intent-unknown-word-1` (#5159). From wave 21, known limits in `settings-2c-1.md`: the account
+  door's pre-op checks spelled twice (review 6268's F6, kept with no new number after review 6356's F6), which rides the
+  next settings wave that touches that door, and Apply's armed path, pinned through Check (call 6405). Review 6365's A1
+  is optional hardening for a later settings wave. Kept as known limits: review 6173's F4 and
   review 6185's three task-note wording points on wave 19.
 - Kept as residuals in `bootstrap-2.md` (wave 8): A3 (the runbook's eleven-asset count is not tied to the release
   workflow), A11 (the "doctor exited 3" report string, kept because `rollout` matches it), A13, the TLS-only trust of
@@ -416,9 +435,16 @@ Definition of done (spec §5, copied verbatim in meaning):
 
 ## Next-wave brief
 
-State on 2026-12-18: settings S3 (#5163) has merged. Settings S4 (run 6250, #5201) is in review round 1 (run 6268),
-and merges `main` for one context-table row of the architecture spec before it lands. Waves left: 4 to 7 (the settings
-waves from S5, `defaults-2` and the final proof).
+State on 2026-12-18, evening: settings S4 (#5201) has merged. Settings S5 (run 6386, ticket `settings-3`) is building,
+with D-9961 to D-9963. Waves left: 3 to 6 (S5 to S9 and `defaults-2`, some of which may share a wave, and the final
+proof).
+
+S5's brief carries an order agreed with another programme for `ccd/ccrc`, whose claim is held there: S5 edits it under
+that order without taking the claim, and the coordinator relays any fix round of the holder's that touches the file.
+`settings-pins-1` and `intent-unknown-word-1` stay carried; neither touches S5's files.
+
+State on 2026-12-18, morning (kept for the record): settings S3 (#5163) had merged, and settings S4 (run 6250, #5201)
+was in review round 1 (run 6268), merging `main` for one context-table row of the architecture spec before it landed.
 
 S4's brief carried its two held-path orders: it edits the pool doors in `server/src/server.ts` and their test under
 the holder's claim, leaving that holder's import line, its 409 refusal, its projection comment and its test case as
