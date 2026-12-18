@@ -1103,7 +1103,7 @@ export type StallObservation =
  *  cap in an idle state, whose newest refusal is still `refusedAt`; Task 6n: and whose claimant is exactly `claimedBy`, a
  *  nonempty one, and whose `program` column is exactly `program`, so a candidate that went stale in either is `run-gone`
  *  BEFORE the duplicate check and cannot stamp anything on a stale identity). The re-measurement is the observation
- *  writer's own, on its one read of the run (`observedRunMatches`).
+ *  writer's own, on its one read of the run (`runIdentityDiff`).
  *
  *  The `active` and `episode` arms take an optional `expect` (run notice provenance, desktop polish wave 254): the
  *  recipient the caller read, one column of the run and its programme. Absent, the arm behaves as it always did; present,
@@ -6994,8 +6994,8 @@ export class CoordStore {
    *  the run and programme its transaction verified, to the observation row of its episode and to the producer's word
    *  (`RunNoticeWord`). Renamed from `insertAdmissionWakeMail` when the stall, landing and turn-report notices joined the
    *  admission wake. THE ONLY WRITER of `admission_wake_mail`, insert-only (a plain INSERT: no `OR IGNORE`, so a second row
-   *  for one mail throws on the primary key instead of vanishing), called by `rundefsTx.ts#bindRunNoticeMailTx` inside the
-   *  producer's transaction alone; it OPENS NO TRANSACTION (`tx` is not re-entrant). True when exactly one row was written.
+   *  for one mail throws on the primary key instead of vanishing), called by `rundefsTx.ts#bindRunNoticeMailTx` and `#sendRunNoticeTx` (its observation and
+   *  anchor forms) inside the producer's transaction alone; it OPENS NO TRANSACTION (`tx` is not re-entrant). True when exactly one row was written.
    *  A missing row for a mail means "no verified binding from this writer" and never "another producer": mail an older build
    *  wrote has none. */
   insertRunNoticeMail(mailId: number, runId: number, program: string, eventId: number, notice: RunNoticeWord): boolean {

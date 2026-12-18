@@ -7,8 +7,10 @@
 // `coord-policy-rings.test.ts` pins both halves.
 import { tx } from './tx.js';
 import { renderEnvelope } from './envelope.js';
-import type { RunRow, StallObservation } from './store.js';
-import type { RunNoticeWord, SystemMailSender } from './rundefs.js';
+import type { CoordStore, RunRow, StallObservation } from './store.js';
+import { runNoticeDecision } from './rundefs.js';
+import type { RunNoticeBind, RunNoticeMode, RunNoticeWord, SystemMailSender } from './rundefs.js';
+import type { HeldReason, UnboundReason } from './stall.js';
 import type { WatcherCoordPort } from './ports.js';
 import type { MailKind } from '../../../shared/api.js';
 import { readChecksRowDetail } from '../../../shared/landing.js';
@@ -60,13 +62,30 @@ export type SystemMailQueued =
  * as it did before the split. `queueStallNotice` is the body's second caller: it
  * dedupes on a `run_events` observation row instead, and opens its own
  * transaction, because `tx` is not re-entrant.
+ *
+ * The dedupe read (`hasOutstandingMail`) runs INSIDE the transaction, on both forms, so the check and the write cannot be
+ * split (no answer changes). With a binding (run notice provenance remaining, the anchor form) the body is `sendRunNoticeTx`
+ * instead: the mail is bound to the run's newest transition, sent unbound, or held, per the binding's mode. A duplicate is
+ * still `{queued: false}` with no `held` member, and writes no evidence.
  */
+// The binding form is declared first, so that `ReturnType<typeof queueSystemMail>` (the last overload) stays `SystemMailQueued`.
+export function queueSystemMail<M extends RunNoticeMode>(
+  coord: WatcherCoordPort,
+  run: Pick<RunRow, 'program' | 'wave' | 'waveOf'> | null,
+  m: SystemMailInput,
+  b: RunNoticeBinding<M>,
+): RunNoticeAnswer<M> | { queued: false };
 export function queueSystemMail(
   coord: WatcherCoordPort,
   run: Pick<RunRow, 'program' | 'wave' | 'waveOf'> | null,
-  m: { fromId: SystemMailSender; toId: string; runId: number | null;
-       kind: MailKind; subject: string; body: string },
-): SystemMailQueued {
+  m: SystemMailInput,
+): SystemMailQueued;
+export function queueSystemMail(
+  coord: WatcherCoordPort,
+  run: Pick<RunRow, 'program' | 'wave' | 'waveOf'> | null,
+  m: SystemMailInput,
+  b?: RunNoticeBinding,
+): SystemMailQueued | RunNoticeSent {
   // Review finding 33: don't requeue an identical outstanding system mail.
   // The calls in this file — `wave-brief` (dispatch), `wave-done-rejected`
   // (close, on a re-measurement refusal) and `wave-advance-rejected`
@@ -78,9 +97,59 @@ export function queueSystemMail(
   // (spec:236-237) and a fresh `feed_events` row — on EVERY retry, unbounded.
   // `recordRejection` (the caller's own audit log) is unaffected: this only
   // guards the MAIL queue, never the record of the refusal itself.
-  if (coord.hasOutstandingMail(m.fromId, m.runId, m.toId, m.subject)) return { queued: false };
-  const q = tx(coord.db, () => insertSystemMailTx(coord, run, m));
-  return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId };
+  return tx(coord.db, (): SystemMailQueued | RunNoticeSent => {
+    if (coord.hasOutstandingMail(m.fromId, m.runId, m.toId, m.subject)) return { queued: false };
+    if (b !== undefined) return sendRunNoticeTx(coord, b, run, m);
+    const q = insertSystemMailTx(coord, run, m);
+    return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId };
+  });
+}
+
+/** The mail `queueSystemMail` and `sendRunNoticeTx` take: as `insertSystemMailTx`'s own `m`. */
+type SystemMailInput = Parameters<typeof insertSystemMailTx>[2];
+
+/** A run notice's binding: `RunNoticeBind` and the store handle it reads the run's anchor through and writes its evidence with.
+ *  The handle is a `Pick` of the store, not of `WatcherCoordPort` (D-TBD-anchor-handle-pick): `runNoticeAnchor` joins the port
+ *  with the first watcher producer that builds a binding, because `rings/watcher-store-port.test.ts` reds a port member no
+ *  code in the watcher's scope reaches, and this helper sits outside that scope. A `WatcherCoordPort` is assignable here. */
+export interface RunNoticeBinding<M extends RunNoticeMode = RunNoticeMode> extends RunNoticeBind<M> {
+  readonly handle: Pick<CoordStore, 'runNoticeAnchor' | 'insertRunNoticeMail'>;
+}
+/** What `send-unbound` can answer: never held. */
+export type RunNoticeUnboundSent =
+  | { queued: true; mailId: number; deliveryId: number; eventId: number }
+  | { queued: true; mailId: number; deliveryId: number; unbound: UnboundReason };
+/** What `sendRunNoticeTx` answers in `hold`: the unbound arms, or nothing written and the reason it was held. */
+export type RunNoticeSent = RunNoticeUnboundSent | { queued: false; held: HeldReason };
+export type RunNoticeAnswer<M extends RunNoticeMode> = M extends 'send-unbound' ? RunNoticeUnboundSent : RunNoticeSent;
+
+/**
+ * The ANCHOR form of the run notice helper (run notice provenance remaining; spec 2026-12-15): reads the run's anchor once
+ * (`runNoticeAnchor`), asks `runNoticeDecision` what to do (F-8's order and the mode are decided there and nowhere else), and
+ * writes. `held` writes nothing. Otherwise it inserts the mail (`insertSystemMailTx`) and, only for a `bound` decision, the
+ * evidence row naming the run's newest transition (`insertRunNoticeMail`); an unbound mail carries its reason in the answer
+ * and no evidence. It throws, as `bindRunNoticeMailTx` does, when the writer answers false. It OPENS NO TRANSACTION (`tx` is
+ * not re-entrant): the caller holds one, so the read and the writes are one unit. `m.runId` may be null (a run-less notice
+ * bound to a run): the mail names none and the evidence names `b.runId`.
+ */
+export function sendRunNoticeTx<M extends RunNoticeMode>(
+  coord: Pick<WatcherCoordPort, 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>,
+  b: RunNoticeBinding<M>,
+  run: (Pick<RunRow, 'program'> & Partial<Pick<RunRow, 'wave' | 'waveOf'>>) | null,
+  m: SystemMailInput,
+): RunNoticeAnswer<M> {
+  const read = b.handle.runNoticeAnchor(b.runId);
+  const decision = runNoticeDecision(read, b.want, b.mode);
+  if (decision.send === 'held') return { queued: false, held: decision.held } as RunNoticeAnswer<M>;
+  const q = insertSystemMailTx(coord, run, m);
+  if (decision.send === 'unbound') {
+    return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, unbound: decision.unbound } as RunNoticeAnswer<M>;
+  }
+  // Bound: the decision is `bound` only for a present run, and the evidence names the programme that read measured.
+  if (read === null || !b.handle.insertRunNoticeMail(q.mailId, b.runId, read.program, decision.eventId, b.notice)) {
+    throw new Error(`${b.notice} notice of run ${b.runId}: the evidence row for mail ${q.mailId} was not written`);
+  }
+  return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, eventId: decision.eventId } as RunNoticeAnswer<M>;
 }
 
 /**
@@ -157,6 +226,10 @@ export function insertSystemMailTx(
  * the observation row, so a row that is not written withdraws the whole notice: it throws when the writer answers false (the
  * insert reports no change), and `tx` rolls the transaction back. It opens no transaction (`tx` is not re-entrant). A duplicate,
  * a refused or a run-less notice binds nothing and never calls it.
+ *
+ * This is the OBSERVATION form (the four landed words, whose evidence names their `run_events` observation row). The words
+ * that anchor to a run transition go through `sendRunNoticeTx`, the anchor form, which writes the same row through the same
+ * store member.
  */
 export function bindRunNoticeMailTx(
   coord: Pick<WatcherCoordPort, 'insertRunNoticeMail'>,
@@ -245,17 +318,31 @@ export function queueRunlessNotice(
   return tx(coord.db, () => queueRunlessNoticeTx(coord, n));
 }
 
+type RunlessPort = Pick<WatcherCoordPort, 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;
+type RunlessNotice = { toId: string; kind: MailKind; subject: string; body: string; readonly wake?: 'never' };
+
 /** `queueRunlessNotice`'s BODY (landing order wave 5i), extracted so the next-to-land cue can run it inside the landing
  *  transaction that also holds its health update. Same dedupe, same mail; it OPENS NO TRANSACTION (`tx` is not re-entrant),
  *  so each caller holds one around it. It takes the four members it uses and no more (unattended work U5-2: the unattended
- *  lane's digest, `unattendedStore.ts#mailUnattendedDigest`, hands it a port that reaches no run writer). */
+ *  lane's digest, `unattendedStore.ts#mailUnattendedDigest`, hands it a port that reaches no run writer).
+ *
+ *  With a binding (run notice provenance remaining, the anchor form) the mail is still run-less (its `runId` stays null and its
+ *  dedupe is the same), and its evidence row names the binding's run: bound, sent unbound with the reason, or held, per the
+ *  binding's mode, through `sendRunNoticeTx`. The port stays the four members; the binding brings its own handle. */
+// The binding form is declared FIRST: `ReturnType<typeof queueRunlessNoticeTx>` reads the LAST overload, which stays the
+// unbound form's answer, as every existing reader of that type expects.
+export function queueRunlessNoticeTx<M extends RunNoticeMode>(
+  coord: RunlessPort, n: RunlessNotice, b: RunNoticeBinding<M>,
+): RunNoticeAnswer<M> | { queued: false; why: 'duplicate' };
+export function queueRunlessNoticeTx(coord: RunlessPort, n: RunlessNotice): StallNoticeQueued;
 export function queueRunlessNoticeTx(
-  coord: Pick<WatcherCoordPort, 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>,
-  n: { toId: string; kind: MailKind; subject: string; body: string; readonly wake?: 'never' },
-): StallNoticeQueued {
+  coord: RunlessPort, n: RunlessNotice, b?: RunNoticeBinding,
+): StallNoticeQueued | RunNoticeSent {
   if (coord.hasMailWithSubject('operator', null, n.toId, n.subject)) return { queued: false, why: 'duplicate' };
-  const q = insertSystemMailTx(coord, null, { fromId: 'operator', toId: n.toId, runId: null,
-    kind: n.kind, subject: n.subject, body: n.body, ...(n.wake === undefined ? {} : { wake: n.wake }) });
+  const mail = { fromId: 'operator' as const, toId: n.toId, runId: null, kind: n.kind, subject: n.subject, body: n.body,
+    ...(n.wake === undefined ? {} : { wake: n.wake }) };
+  if (b !== undefined) return sendRunNoticeTx(coord, b, null, mail);
+  const q = insertSystemMailTx(coord, null, mail);
   return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, eventId: null };
 }
 

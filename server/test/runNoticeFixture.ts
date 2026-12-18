@@ -27,6 +27,14 @@ export function workingRun(s: CoordStore): number {
   return r.id;
 }
 
+/** A run at `planned`, never moved (no transition row), bound to its session with `setSession` and not at open (M1). */
+export function plannedRun(s: CoordStore, o: { sessionId?: string; claimedBy?: string } = {}): number {
+  const r = s.openRun({ program: 'prog-a', title: 'planned', project: 'project-a', wave: 1, waveOf: 1, claimedBy: o.claimedBy ?? COORD });
+  if (!('id' in r)) throw new Error('fixture: openRun refused');
+  s.setSession(r.id, o.sessionId ?? WORKER);
+  return r.id;
+}
+
 /** A run waiting at `merging` in a new live episode (the checks lane's fixture shape). */
 export function mergingRun(s: CoordStore): { runId: number; e: number } {
   const o = s.openRun({ program: 'prog-a', title: 'landing', project: 'project-a', wave: 2, waveOf: 2, claimedBy: COORD });
@@ -47,6 +55,9 @@ export interface EvidenceRow { mailId: number; runId: number; program: string; e
 /** Every evidence row, oldest mail first. */
 export const evidenceRows = (s: CoordStore): EvidenceRow[] => s.db.prepare(
   'SELECT mailId, runId, program, eventId, notice FROM admission_wake_mail ORDER BY mailId').all() as unknown as EvidenceRow[];
+
+/** The evidence rows of one mail (zero or one). */
+export const evidenceOf = (s: CoordStore, mailId: number): EvidenceRow[] => evidenceRows(s).filter((r) => r.mailId === mailId);
 
 const countOf = (s: CoordStore, table: string): number => (s.db.prepare(`SELECT count(*) AS c FROM ${table}`).get() as { c: number }).c;
 /** The rows a notice writes, counted: observation rows, mail, deliveries and evidence. */
@@ -87,6 +98,13 @@ export function wrapStore(real: CoordStore, wraps: Readonly<Record<string, Wrap>
     },
   });
 }
+
+/** What `runNoticeAnchor` answers. */
+export type AnchorRead = NonNullable<ReturnType<CoordStore['runNoticeAnchor']>>;
+/** A `Proxy` over the real store whose `runNoticeAnchor` answers `rewrite(realAnswer)`: another claimant, worker or
+ *  programme, or `null` for an absent run. The run itself is unchanged. */
+export const wrapAnchor = (real: CoordStore, rewrite: (read: AnchorRead | null) => AnchorRead | null): CoordStore =>
+  wrapStore(real, { runNoticeAnchor: (call, args) => rewrite(call(...args) as AnchorRead | null) });
 
 /** `wrap`, run on the first call only: later calls go straight to the real member. */
 export const once = (wrap: Wrap): Wrap => {

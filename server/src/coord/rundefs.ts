@@ -9,6 +9,10 @@ import { OVERLORD_IDENTITY } from '../roleOf.js';
 import { LANDING_WITHDRAW_NOTICE_WORDS } from '../../../shared/landingLine.js';
 import { DISPATCH_ABANDON_SUBJECT } from '../../../shared/dispatch-abandon.js';
 import { WAVE_BRIEF_SUBJECT } from './briefwatch.js';
+// A value import in a cycle (`stall.ts` imports `actsOnClaimant` from here): safe because `NO_WITNESS` is read only inside
+// `runNoticeDecision`'s body, never at module evaluation.
+import { NO_WITNESS } from './stall.js';
+import type { HeldReason, UnboundReason } from './stall.js';
 
 /**
  * Shared by `routes.ts` (the `POST /api/runs` open route, and
@@ -428,4 +432,41 @@ export function runIdentityDiff(
     if (r.column === 'sessionId' && row.sessionId !== r.id) return 'recipient';
   }
   return null;
+}
+
+/** A run notice's binding less its handle (the store it reads): the producer's word, the run its evidence names, the identity
+ *  it read the run with and what to do when the run no longer carries it. */
+export interface RunNoticeBind<M extends RunNoticeMode = RunNoticeMode> {
+  readonly notice: RunNoticeWord;
+  readonly runId: number;
+  readonly want: RunIdentityWant;
+  readonly mode: M;
+}
+
+/** What a notice does with its run read: bind to a transition, send unbound with the reason, or hold. */
+export type RunNoticeDecision =
+  | { send: 'bound'; eventId: number }
+  | { send: 'unbound'; unbound: UnboundReason }
+  | { send: 'held'; held: HeldReason };
+
+/** THE send decision of the anchor form (run notice provenance remaining), pure. F-8's order: an absent run or a programme
+ *  diff is `run-gone`, a recipient diff `recipient-changed`, and only a matching run with no transition row is `no-witness`.
+ *  `hold` holds the first two and sends the third unbound; `send-unbound` sends every reason unbound. */
+export function runNoticeDecision(
+  read: { program: string; claimedBy: string | null; sessionId: string | null; transitionId: number | null } | null,
+  want: RunIdentityWant,
+  mode: RunNoticeMode,
+): RunNoticeDecision {
+  let reason: UnboundReason | null = null;
+  if (read === null) reason = 'run-gone';
+  else {
+    const diff = runIdentityDiff(read, want);
+    if (diff === 'program') reason = 'run-gone';
+    else if (diff === 'recipient') reason = 'recipient-changed';
+  }
+  if (reason !== null) {
+    return mode === 'hold' ? { send: 'held', held: reason } : { send: 'unbound', unbound: reason };
+  }
+  if (read === null || read.transitionId === null) return { send: 'unbound', unbound: NO_WITNESS };
+  return { send: 'bound', eventId: read.transitionId };
 }
