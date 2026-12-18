@@ -198,12 +198,11 @@ The rest of that paragraph stands.
 
 ## Departures
 
-- **D-TBD-hook-pointer-zero.** The plan's Task 2 Step 4 reads a pointer id that is not a number as `undefined`. The
+- **D-9934** (`hook-pointer-zero`, defined in the plan's Deviations found). The plan's Task 2 Step 4 reads a pointer id that is not a number as `undefined`. The
   hook reads it as pointer 0 for `pointerdown`, `pointerup` and `pointercancel`, and as no pointer only for a click or a
   context menu. Why: the model keys each press by a number, and a press must have a key. Every pointer event a browser
   sends carries a number. Pointer events with no number, such as jsdom's `fireEvent.pointerDown` with no id, all become
-  one pointer, the one slot that `main` had, so the existing cases that send them keep their meaning. The coordinator
-  allocates the number at wave-done.
+  one pointer, the one slot that `main` had, so the existing cases that send them keep their meaning.
 - **Section-note words beyond the plan.** The plan's Task 3 Step 2 lists the new bold lead and two added sentences for
   section 1, and "the card each press is down on" with a pointer for section 5. The words above add these:
   - in section 1, the sentence on a click with no pointer id (jsdom, an engine that sends none);
@@ -220,4 +219,4 @@ Two of the plan's mutant expectations read differently once run, and both mutant
 - The plan expected M6 to redden "the E1 overwrite rows"; one jsdom row is that case (the Chrome file was not run for
   M6), and the model's two-presses row is red too.
 
-One deviation number is wanted, for D-TBD-hook-pointer-zero above.
+One deviation number was issued to this wave, D-9934, for the pointer-zero departure above.
