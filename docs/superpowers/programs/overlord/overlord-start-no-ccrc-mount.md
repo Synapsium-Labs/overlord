@@ -90,6 +90,23 @@ Each mutant is made in a scratch copy of the tree only (never in the branch). Su
 | M6 | the scenario fixture's ccrc `--plugin-dir` pair put back | `delegation-rig-w0`'s Overlord scenario case, and `kit-live-argv-scenario`'s launch.args case |
 | control | none | none: 253 passed, 1 skipped, 0 failed |
 
+## Measured before the push
+
+All through `ccrc test --`, vitest `--maxWorkers=2` (or 1 where noted), on the branch tip:
+
+- every `ccd-kit*` and `kit*` server test, `kit-live-argv-scenario` included, with `delegation-rig` and `delegation-rig-w0`:
+  38 files, 1821 passed, 1 skipped;
+- `growth-check` (armed against the base, `GROWTH_CHECK=1`), `growth-caps`, `ccd-contexts`, `ci-shellcheck-arch`, `anchors`,
+  `citations`, `oss-metadata` and `deviation-refs` (after fetching main): 8 files, 214 passed;
+- `rings/*`: 129 passed, 9 skipped. A first run under load 13 to 18 timed out 12 cases at 20 s, and one file's hook at 60 s;
+  re-run with one worker and a longer case timeout, and that file alone, all passed;
+- `single-definition`: 53 files passed at the first run and 12 files timed out at 20 s under load; those 12 re-run with a
+  240 s case timeout passed (857 passed);
+- `typecheck-tests`: 12 passed, run locally (the test box's checkout has no `pwa` install); `tsc --noEmit` of the server and
+  of the server tests: both exit 0;
+- `shellcheck-ratchet` is UNMEASURED: killed alone twice, exit 143 locally and exit 143 on the test box (the memory cap).
+  The merge queue runs it. This wave adds no new shell construct beyond one `[[ … ]] ||` guard and one `(( … )) ||` drop.
+
 ## Departures from the patch
 
 - The live arm's header comment is rewritten as its own sentence (task 3 (b)), where the patch had put a clause in the
