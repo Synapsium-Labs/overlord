@@ -14,16 +14,21 @@
    in the sentence's words as well, so no outcome is read out of colour alone.
 
    A row's control is one button, the dot, the sentence and the short time; 44px tall on a phone. A disagreement is
-   marked at rest by a notch in the attention tone at the dot's corner. An opened row is a raised panel under it, its
-   exact time first; in an event, what was observed and what was declared stand side by side (R3) and a disagreement
-   wears the attention pair, as the old rows did.
+   marked at rest by a solid disc in the attention tone at the dot's top right corner, ringed in its row's ground (the
+   sheet's, or the hovered or pressed control's, read off `--htl-ring`; in forced colours an outline in Canvas stands in
+   for the ring). An opened row is a raised panel under it, its exact time first; in an event, what was observed and
+   what was declared stand side by side (R3) and a disagreement wears the attention pair, as the old rows did.
 
    The timeline scrolls on its own, under the sheet's title, so opening on the newest event never scrolls the title
    away, and the sheet's body never scrolls at all. Its cap leaves the panel's own furniture (grabber, eyebrow, title,
    padding) room within the panel's cap. It reaches a ring's width past its content at the top and the sides, as the
    sheet's body does, and keeps the same room at its foot as padding inside its own box: a negative margin there would
-   overflow the body by that much. Its scroll padding keeps a row that Tab brings in a ring's width from its edge, so no
-   focus ring is clipped.
+   overflow the body by that much. While it is scrolled off its top (`data-scrolled`, set by HistoryTab.tsx), a row
+   passing under the sheet's title fades into its top edge over `--sp-3`, by a mask of alpha stops only: the mask
+   declares no colour, so the band shows the sheet's own ground behind the scroller, and no new token or theme value is
+   added. In forced colours the edge is plain. Its scroll padding keeps a row that Tab brings in clear of that fade and a
+   ring's width from its edge (the fade's height plus a ring's width at the top, a ring's width at the other three
+   sides), so no focus ring is clipped or faded.
 
    GROUNDS: `.htl` repeats the sheet's own ground beside its ink, and the opened panel paints --bg-raised beside its
    ink, so the contrast audit measures every ink here, the dots' and the mark's included, through the named-ancestor
@@ -34,13 +39,17 @@
   padding: var(--sp-1);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scroll-padding: var(--sp-1);
+  scroll-padding: calc(var(--sp-3) + var(--sp-1)) var(--sp-1) var(--sp-1);
 }
+/* While the timeline is scrolled off its top, a row passing under the sheet's title fades into its top edge. */
+.htl-scroll[data-scrolled='true'] { mask-image: linear-gradient(to bottom, transparent, black var(--sp-3)); }
 @media (min-width: 900px) {
   .htl-scroll { max-height: calc(100dvh - 2 * var(--sp-8) - 10rem); }
 }
 .htl {
   --htl-dot: 10px;
+  /* The ground a disagreement mark's ring takes: its row's, the sheet's at rest (a hovered or pressed control sets it). */
+  --htl-ring: var(--bg-sheet);
   /* The line's and the dots' z-indexes stay inside the timeline. */
   position: relative;
   isolation: isolate;
@@ -114,10 +123,10 @@
   .htl .htl-gap .htl-head { min-height: 48px; }
 }
 @media (hover: hover) {
-  .htl .htl-head:hover { color: var(--ink-primary); background: var(--bg-hover); }
+  .htl .htl-head:hover { color: var(--ink-primary); background: var(--bg-hover); --htl-ring: var(--bg-hover); }
   .htl .htl-gap:has(> .htl-head:hover)::before { background: var(--bg-hover); }
 }
-.htl .htl-head:active { color: var(--ink-primary); background: var(--bg-pressed); }
+.htl .htl-head:active { color: var(--ink-primary); background: var(--bg-pressed); --htl-ring: var(--bg-pressed); }
 .htl .htl-gap:has(> .htl-head:active)::before { background: var(--bg-pressed); }
 /* A focused control is lifted over the line and the first heading's mask, so its ring is whole. A row both focused
    and hovered or pressed then covers the line with its ground, a stated limit. */
@@ -160,9 +169,12 @@
   background: var(--bg-sheet);
 }
 /* A disagreement at rest: a small disc in the attention tone on the dot's top right corner, drawn by the row's control
-   (the dot sits at its start, centred), filled by a border in `currentColor` as the dots are. A ring of the sheet's own
-   ground keeps it apart from its dot by its edge as well as its tone, so it reads as a disc of its own on every dot, a
-   refused dot of its own tone included; with its ring it stays off the line, which ends 6px in. The word is said to a
+   (the dot sits at its start, centred), filled in `currentColor` by an inset shadow layer over a border-less box (no
+   background, so the contrast audit measures its ink on the row's ground; a 3.5px border would leave a one pixel hole
+   that the inset layer does not close). A ring in its row's own ground (`--htl-ring`, the
+   sheet's at rest, the hover's and the press's under the pointer) keeps it apart from its dot by its edge as well as its
+   tone, so it reads as a disc of its own on every dot, a refused dot of its own tone included; with its ring it stays
+   off the line, which ends 6px in. The word is said to a
    screen reader beside the sentence; nothing is added in plain view. */
 .htl .htl-event[data-corr='disagrees'] .htl-head::after {
   content: '';
@@ -173,10 +185,16 @@
   box-sizing: border-box;
   width: 7px;
   height: 7px;
-  border: 3.5px solid currentColor;
+  border: 0 solid currentColor;
   border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--bg-sheet);
+  box-shadow: inset 0 0 0 4px currentColor, 0 0 0 1.5px var(--htl-ring);
   color: var(--status-attention-text);
+}
+/* In forced colours the box-shadow is dropped, so a 4px border closes the disc (an 8px one, there only) in the forced ink
+   and an outline in Canvas keeps the mark apart from its dot; the timeline's edge is plain there, with no fade. */
+@media (forced-colors: active) {
+  .htl .htl-event[data-corr='disagrees'] .htl-head::after { border-width: 4px; outline: 1.5px solid Canvas; }
+  .htl-scroll[data-scrolled='true'] { mask-image: none; }
 }
 
 /* An opened event: a raised panel under its control, indented past the line. */

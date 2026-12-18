@@ -22,6 +22,11 @@
 // which no one can know before the stored row is read. No operator door consults the box token; the hand run's read is the one
 // door that does, and it asks no account gate (its caller has no session).
 //
+// THE PACKAGE STORE (Kit W24). A layer write is refused `version-not-concrete` for a package recorded at a version no staged tree
+// can match (`layerRefusalOf`), and, with a Live Kit launch row composing the layer, `kit-store` for an ADDED package the fleet box's
+// store does not stage (`layerStoreRefusalOf`; `kitArm.ts`). The census behind that is read only when the decider says the write
+// needs it (`layerStoreCheckNeededOf`), before any step-up and outside any hold; a check that cannot be made refuses.
+//
 // DECIDE IN L1, ACT HERE. The handlers read (the store, the census, the live fleet, the launch-profile lane's roles), ask the
 // deciders (`seededOf`, `roleLayersHeldOf`, `layerWidens`, `layerRefusalOf`, `layerSeedRefusalOf`, `seedOf`, `driftOf`, `decideKit`) and pass the verdict to the store's
 // writers, which are the only writers of a kit table (`kitStore.ts`). A store write that throws answers the table's
@@ -43,12 +48,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { FleetSession } from '../../../shared/api.js';
 import { FLEET_ROLES, isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
 import {
-  KIT_LAYER_SCOPES, type CensusHome, type GatewayRecordView, type KitDriftAnswer, type KitLayer, type KitLayerScope, type KitSeedAnswer,
+  KIT_LAYER_SCOPES, packageStoreOf, type CensusHome, type GatewayRecordView, type KitDriftAnswer, type KitLayer, type KitLayerScope, type KitSeedAnswer,
   type KitStoreAnswer, type LaunchCensusEntry,
 } from '../../../shared/kit.js';
 import { isWsProject } from '../../../shared/slug.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { KIT_HOMES_CAP } from '../ccdargv.js';
+import type { LaneArmLane } from '../../../shared/lane-arm.js';
+import type { LaneArmRead } from '../coord/laneArm.js';
 import type { RunCcd } from '../coord/ports.js';
 import { MAIL_TOKEN_HEADER, TOKEN_DETAIL, checkMailToken, type BoxTokenHolder } from '../coord/token.js';
 import type { FleetState } from '../fleetstate.js';
@@ -57,12 +64,14 @@ import { measuredWrapperOf, rowStanding, type RowStandingFacts } from '../sessio
 import { decideKit, layerRefusalOf, layerSeedRefusalOf, layerWidens, roleLayersHeldOf, seededOf, type KitStoreView } from './decideKit.js';
 import { driftHomesOf, driftOf, type DriftSession } from './driftOf.js';
 import { KIT_HAND_ROLE, kitHandRouteOf } from './handRoute.js';
+import { layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, STORE_UNMEASURED_DETAIL } from './kitArm.js';
+import { kitCensusFor, kitRowStatesOf } from './kitArmRead.js';
 import { pinnedFlowLayersOf, sessionFlowView, type FlowLayerReads } from './flowLayerRead.js';
 import { readHomeCensus } from './homeCensus.js';
 import { readLaunchCensus } from './launchCensus.js';
 import { kitPinViewIn, type KitPinFacts } from './kitRoute.js';
 import { applySeed, kitEvents, kitStoreView, setLayer, setSourceTrust, type KitRead } from './kitStore.js';
-import { seedExpectationMatches, seedExpectationOf, seedOf } from './seedOf.js';
+import { seedExpectationMatches, seedExpectationOf, seedOf, type SeedRefusal } from './seedOf.js';
 
 /** How many of the newest events `GET /api/kit` answers. */
 export const KIT_EVENTS_SHOWN = 50;
@@ -97,7 +106,19 @@ export interface KitRouteDeps {
    *  beside the role and project layers. Failure contract: each read answers its own `unreadable` (`flowLayerRead.ts`), never an empty
    *  list. Absent, or answering undefined (no coordination store): no flow reading, no `flowLayers` and no row `flow`, as before. */
   readonly flowReads?: () => FlowLayerReads | undefined;
+  /** One Shadow lanes row as stored (`CoordStore.laneArmSetting`; Kit W24): which Kit launch rows are Live decides whether a layer
+   *  write is asked of the package store. Failure contract: the row's own `absent` and `unreadable` answers. Read through
+   *  `laneArmRowViewOf`, the one reading of a row, an `unreadable` row (or an unknown token) is doubt, and doubt requires the
+   *  check (`kitArm.ts#layerStoreCheckNeededOf`); an `absent` row is Shadow. REQUIRED, so a composition that wires none does not compile. */
+  readonly laneArm: (lane: LaneArmLane) => LaneArmRead;
 }
+
+/** One sentence for each word the seed decider refuses with (the doors' `detail`). */
+const SEED_REFUSAL_DETAIL: Readonly<Record<SeedRefusal, string>> = {
+  'no-homes-read': 'no account home could be read, so there is nothing to seed from',
+  'store-unmeasured': STORE_UNMEASURED_DETAIL,
+  'store-unreadable': "the fleet box's package store could not be listed, so staged packages cannot be told from unstaged ones",
+};
 
 type View = Extract<KitRead<KitStoreView & { layers: readonly KitLayer[]; seededAt: number | null }>, { kind: 'read' }>['value'];
 
@@ -128,6 +149,9 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     else refuseRoute(reply, 'census-unreadable', { detail: c.detail });
     return null;
   };
+
+  /** The seed decider's refusal as the door's answer: the word is the decider's own, the status is the table's. */
+  const seedRefused = (reply: FastifyReply, refusal: SeedRefusal): FastifyReply => refuseRoute(reply, refusal, { detail: SEED_REFUSAL_DETAIL[refusal] });
 
   const storeWrite = (reply: FastifyReply, what: string, write: () => unknown): { ok: true; value: unknown } | { ok: false } => {
     try { return { ok: true, value: write() }; } catch (e) {
@@ -196,7 +220,7 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const line = await censusOf(reply);
     if (line === null) return reply;
     const plan = seedOf(line);
-    if ('kind' in plan) return refuseRoute(reply, 'no-homes-read', { detail: 'no account home could be read, so there is nothing to seed from' });
+    if ('kind' in plan) return seedRefused(reply, plan.refusal);
     return { ok: true, seeded: false, plan, expect: seedExpectationOf(plan), roleLayersHeld: roleLayersHeldOf(got.view.layers) } satisfies KitSeedAnswer;
   });
 
@@ -216,7 +240,7 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const line = await censusOf(reply);
     if (line === null) return reply;
     const plan = seedOf(line);
-    if ('kind' in plan) return refuseRoute(reply, 'no-homes-read', { detail: 'no account home could be read, so there is nothing to seed from' });
+    if ('kind' in plan) return seedRefused(reply, plan.refusal);
     const now = seedExpectationOf(plan);
     if (!seedExpectationMatches({ homesRead, homesUnread, digest }, now)) {
       return refuseRoute(reply, 'census-changed', { now: { homesRead: now.homesRead, homesUnread: now.homesUnread } });
@@ -245,6 +269,17 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const refusal = layerRefusalOf(after, got.view);
     if (refusal !== null) return refuseRoute(reply, refusal.word, { packages: refusal.packages });
     const before = got.view.layers.find((l) => l.scope === after.scope && l.key === after.key) ?? null;
+    // Kit W24 (D-9907): a write that ADDS a name to a layer a Live Kit launch row composes is asked of the fleet box's package store,
+    // read here (ccd over the agent link, outside any hold) only when the decider says it matters. A check that cannot be made refuses.
+    const rows = kitRowStatesOf(deps.laneArm);
+    if (layerStoreCheckNeededOf({ before, after, ...rows })) {
+      const c = await kitCensusFor(deps);
+      const verdict = c.kind === 'unread' ? c.verdict : layerStoreRefusalOf({ before, after, ...rows, store: got.view, hold: packageStoreOf(c.line) });
+      if (verdict.kind !== 'ok') {
+        const { word, detail, gaps } = layerStoreWordOf(verdict);
+        return refuseRoute(reply, word, word === 'kit-store' ? { detail, gaps } : { detail });
+      }
+    }
     const widens = layerWidens(before, after);
     const gate = widens ? deps.gate(req, reply, { cap: null, stepUp: true }) : first;
     if (!gate.pass) return reply;

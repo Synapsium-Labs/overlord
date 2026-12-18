@@ -9,7 +9,7 @@
 // again. The epoch is the row's id and the newest row is never deleted, so the comparison is by epoch, never by time.
 //
 // THE START LANE'S ARM (C85). The start lane may set a lane live only when the confirmed record ticked it, the lane is not spent
-// for that record, and the two Live doors' shared rule (`laneArm.ts#laneArmRowRefusal`) passes. A lane already live is marked
+// for that record, and the two Live doors' shared rule (`laneArm.ts#laneArmBaseRefusal`) passes. A lane already live is marked
 // spent without a write, so a lane the operator later sets back to shadow is never armed again under the same record.
 import { ANCHOR_SLOT_LANE, laneArmGate, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { ConsentLane } from '../../../shared/overlord-consent.js';
@@ -25,7 +25,7 @@ import {
 import { isW1aArmRow } from '../continuity/quiz.js';
 import type { PoolAnswerRead } from '../poolrule.js';
 import { classifyAddFailure } from '../workspaceCreate.js';
-import { laneArmRowRefusal, type LaneArmBaseline, type LaneArmRecordCount } from './laneArm.js';
+import { laneArmBaseRefusal, type LaneArmBaseline, type LaneArmRecordCount } from './laneArm.js';
 import { consentStartValuesOf, type AutoStartCountsRow, type AutoStartRowSeen, type ConsentRead } from './overlordConsent.js';
 import {
   createSteps, DESIGNATE_LANES, laneReadingOf, restartVerdict,
@@ -119,7 +119,8 @@ export function decideLaneArmStartLane(i: {
   if (!isW1aArmRow(i.lane)) return { kind: 'not-w1a' };
   const gate = i.gate === undefined ? laneArmGate(i.lane) : i.gate;
   if (gate !== null) return { kind: 'gated', reason: gate };
-  const refused = laneArmRowRefusal(i.lane, i.row, true, i.baseline, i.recorded);
+  // No Kit launch row is a W1a row (`not-w1a` answered above), so this lane asks the shared rule less its package store arm.
+  const refused = laneArmBaseRefusal(i.lane, i.row, true, i.baseline, i.recorded);
   if (refused !== null) return refused;
   if (!i.ticked) return { kind: 'not-ticked' };
   if (i.spent) return { kind: 'spent' };

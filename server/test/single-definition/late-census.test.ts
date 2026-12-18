@@ -1157,6 +1157,9 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     // Settings S3 (part 2c): renewal mode, the backstop and the update intent's deciders and acts.
     'server/src/continuity/renewalModeDecide.ts', 'server/src/continuity/renewalBackstopDecide.ts',
     'server/src/continuity/renewalSettings.ts', 'server/src/update/intentBody.ts', 'server/src/update/updateIntentSetting.ts',
+    // Settings S4: the accounts', the pools' and treat as public's deciders and writers.
+    'server/src/accounts/rosterFactsDecide.ts', 'server/src/accounts/settingWriters.ts', 'server/src/poolSettingDecide.ts',
+    'server/src/poolSettingWriters.ts', 'server/src/linking/policy.ts', 'server/src/linking/settingWriters.ts',
     ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
   ];
   /**
@@ -1257,6 +1260,9 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
       ['server/src/continuity/renewalModeDecide.ts', 'decideRenewalModeWrite'], ['server/src/continuity/renewalBackstopDecide.ts', 'decideBackstopWrite'],
       // The update intent's decision reads `from` through its pure moved check, which the act asks again before `setIntent`.
       ['server/src/update/intentBody.ts', 'updateIntentMoved'], ['server/src/update/intentBody.ts', 'updateIntentLiveOf'],
+      // Settings S4: the account, pool and treat-as-public deciders' moved checks.
+      ['server/src/accounts/rosterFactsDecide.ts', 'decideAccountEnabledWrite'], ['server/src/accounts/rosterFactsDecide.ts', 'decideCostliestWrite'],
+      ['server/src/poolSettingDecide.ts', 'decideAgainstLive'], ['server/src/linking/policy.ts', 'decideTreatAsPublicWrite'],
     ];
     for (const [f, sym] of callers) expect(callsIn(symbolOf(f, sym)).map((c) => c.name), `${f}#${sym}`).toContain('documentValue');
   });

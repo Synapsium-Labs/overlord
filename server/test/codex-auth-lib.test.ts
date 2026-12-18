@@ -2669,6 +2669,25 @@ describe.skipIf(!PY)('record_upstream: the upstream\'s state in the status file 
     '    return None if s is None else [s["state"], s["lastErrorCode"], s["lastRequestId"]]',
   ];
 
+  it('a late success cannot clear a newer pause, even with the same reason and request id', async () => {
+    const home = mkTmp('codex-auth-late-ok-');
+    const dir = laneDir(home);
+    plantBackendCredential(dir);
+    const steps = [
+      ...ST,
+      'def pause(): mod.record_upstream(args[0], state="limit-paused", code=None, request_id=None)',
+      'def clear(v): mod.record_upstream(args[0], state="ok", code=None, request_id=None, expected=v)',
+      'pause()',
+      'v = mod.status_version(args[0])',
+      'pause()',
+      'clear(v)',
+      'out(st(args[0]))',
+      'clear(mod.status_version(args[0]))',
+      'out(st(args[0]))',
+    ];
+    expect(await libLines(home, steps, { args: [dir] })).toEqual([['limit-paused', null, null], ['ok', null, null]]);
+  });
+
   it('record_upstream writes limit-paused, then ok clears it, and never clears needs-signin', async () => {
     const home = mkTmp('codex-auth-upstream-states-');
     const dir = laneDir(home);

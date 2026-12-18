@@ -570,6 +570,30 @@ describe('a move to a version with needs (Kit wave 19)', () => {
     expect(n(r.coord, 'flow_pin_moves')).toBe(2);
   });
 
+  // Kit W24, kit-flow-budget-1. Red when the move door loses the budget arm of the needs rule: the preview shows, and the apply moves the
+  // pin onto a version whose packages alone overflow the kit route (twelve 80-byte names: 1248 bytes; eight: 864).
+  it('the preview and the apply refuse a target whose packages alone overflow the kit route, flow-too-large, and move nothing', async () => {
+    const big = Array.from({ length: 12 }, (_, i) => `big-${String(i).padStart(2, '0')}`.padEnd(80, 'x'));
+    const requiring = (title: string, names: string[]): FlowDoc => ({ ...structuredClone(V2), title, requires: names.map((p) => ({ package: p, source: 'source-a' })) });
+    const { r } = needsRig(storeOf(...big));
+    r.coord.saveFlowDraft(r.flowId, requiring('too large', big), 7);
+    expect(r.coord.publishFlow(r.flowId, requiring('too large', big), 7)).toEqual({ ok: true, version: 6 });
+    r.coord.saveFlowDraft(r.flowId, requiring('fits', big.slice(0, 8)), 8);
+    expect(r.coord.publishFlow(r.flowId, requiring('fits', big.slice(0, 8)), 8)).toEqual({ ok: true, version: 7 });
+    report(r, 'next-work', 10);
+    const tooLarge = { ok: false, error: 'flow-too-large', detail: "this version's packages alone make a kit of 1248 bytes, over the launch limit of 1024" };
+    const pre = await preview(r, 6);
+    expect(pre.statusCode, pre.body).toBe(409);
+    expect(pre.json()).toEqual(tooLarge);
+    stepUp(r);
+    const applied = await apply(r, 6);
+    expect(applied.statusCode, applied.body).toBe(409);
+    expect(applied.json()).toEqual(tooLarge);
+    expect(n(r.coord, 'flow_pin_moves')).toBe(0);
+    expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 1 });
+    expect((await preview(r, 7)).statusCode).toBe(200);
+  });
+
   it('with no needsOf port the move to a version with needs goes ahead, as before', async () => {
     const r = rig();
     r.coord.saveFlowDraft(r.flowId, V4, 5);

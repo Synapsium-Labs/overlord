@@ -2064,6 +2064,8 @@ CCRC_HERE="$(cd "${CCRC_HERE%/*}" && pwd)"
   _inst_bundle_prep() { INST_RSYNC_NM=(--exclude node_modules); }; _inst_bundle_json() { :; }; _inst_bundle_modules() { INST_BUNDLE_MODULES=no; }; _inst_kept_node() { :; }; }
 . "$CCRC_HERE/lib/ccrc-graphify-engine.sh" 2>/dev/null || { _ge_field() { :; }; _ge_job_alive() { return 1; }; _ge_here_ready() { return 1; }; _ge_kit_skip() { return 1; }
   _inst_graphify_bg() { _ccrc_die "this tree's ccd/lib/ccrc-graphify-engine.sh could not be loaded — the code map's engine cannot be built"; }; }
+# The kit package store (Kit W24): a tree without the library degrades the one step, by name, and installs the rest.
+. "$CCRC_HERE/lib/ccrc-kit-store.sh" 2>/dev/null || { _kit_store_create() { echo "install: kit store: WARN — this tree's ccd/lib/ccrc-kit-store.sh could not be loaded; no package is staged"; return 1; }; _kit_store_stage() { return 0; }; }
 
 # ── THE NAMES A MESSAGE PRINTS FOR ccrc AND ccd ───────────────────────────
 # The rebrand to Overlord, phase 3, the text (spec 2026-11-29 §5). A message names `overlord` or `ovd` only where the
@@ -18302,6 +18304,7 @@ CCRC_INST_SPINE=(
   _inst_skills
   _inst_graphify_skill
   _inst_kit_ccrc
+  _inst_kit_store
   _inst_graph_always_on_off
   _inst_graph_noise
   _inst_graph_excludes
@@ -22616,6 +22619,16 @@ _inst_kit_ccrc() {
   printf '%s\n' "$v" > "$root/.current.$$" && mv -f -- "$root/.current.$$" "$root/current" \
     || { rm -f -- "$root/.current.$$"; _ccrc_die "could not name the ccrc package's current version"; }
   echo "install: kit: the ccrc package $v staged at ~/.cc-sessions/kit/ccrc/$v (no home written)"
+}
+
+# ── _inst_kit_store — the package store `~/.ccrc/kit`, filled from the lanes' own plugin caches (Kit W24, D-9903) ──────
+# ONE OWNER: `ccd/lib/ccrc-kit-store.sh` decides what is staged and why a version is not. This step creates the store and asks;
+# it writes into no home, never stops the install (a store that cannot be made, a roster that cannot be read, records that
+# cannot be written, `records-unwritable`, or staging stopped (rc 4: disk-full, disk-low or disk-unmeasured), is one degraded step, `kit-store`), and prints its lines on every run, an update's too, as `_inst_kit_ccrc` does. No backup row names the store.
+_inst_kit_store() {
+  if [ "$INST_ROLE" = server ]; then echo "install: kit store: skipped — a server-role box hosts no sessions"; return 0; fi
+  _kit_store_create && _kit_store_stage || INST_DEGRADED+=(kit-store)
+  return 0
 }
 
 # D' (spec §4): the exclude precondition needs a WRITER, or the sweep refuses
@@ -29667,12 +29680,13 @@ _set_du() {
   [[ "$out" =~ ^[0-9]{1,15}$ ]] || return 1
   printf '%s' "$out"
 }
-# `_set_df` — `<available bytes> <size bytes>` of the filesystem holding $HOME, from `df -Pk`; rc 1 when it could not say, or when a
+# `_set_df [path]` — `<available bytes> <size bytes>` of the filesystem holding the path (default $HOME; the kit store library passes
+# its store), from `df -Pk`; rc 1 when it could not say, or when a
 # figure would pass a safe integer (a 1 KiB block count of 13 digits or more: 12 digits times 1024 stays under 2^53 - 1).
 _set_df() {
   local out line re='^[^[:space:]]+[[:space:]]+([0-9]+)[[:space:]]+[0-9]+[[:space:]]+([0-9]+)[[:space:]]+[0-9]+%[[:space:]]'
-  if command -v nice >/dev/null 2>&1; then out="$(_plat_timeout 10 nice -n 19 df -Pk -- "$HOME" 2>/dev/null)" || return 1
-  else out="$(_plat_timeout 10 df -Pk -- "$HOME" 2>/dev/null)" || return 1; fi
+  if command -v nice >/dev/null 2>&1; then out="$(_plat_timeout 10 nice -n 19 df -Pk -- "${1:-$HOME}" 2>/dev/null)" || return 1
+  else out="$(_plat_timeout 10 df -Pk -- "${1:-$HOME}" 2>/dev/null)" || return 1; fi
   line="${out##*$'\n'}"
   [[ "$line" =~ $re ]] || return 1
   [ "${#BASH_REMATCH[1]}" -le 12 ] && [ "${#BASH_REMATCH[2]}" -le 12 ] || return 1

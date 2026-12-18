@@ -14,12 +14,14 @@
 //   An unknown extra field is tolerated and kept (additive wire); a missing or wrongly typed known field is not, with ONE
 //   exception: `ccrcSkills` is optional (absent from an older ccd, read as none), and present it must be a string list;
 //   `mcpSignIns` (Kit W5) is optional too, and present it must be `{ state, hosts }` (absent reads as `unmeasured`).
-//   The line's `ccrcPackage` (Kit W2) is optional the same way, and present it must be one of its three shapes.
+//   The line's `ccrcPackage` (Kit W2) is optional the same way, and present it must be one of its three shapes. So is its
+//   `packageStore` (Kit W24): present, one of its three shapes with names and versions inside the route grammar; absent reads
+//   as `unmeasured` (`packageStoreOf`), never as an empty store.
 // - It never throws: a runner that throws or rejects is `unreadable` with its message.
 import { CCD_ARGV, ccdCan, type CcdArgv } from '../ccdargv.js';
 import type { RunCcd } from '../coord/ports.js';
 import type { FleetState } from '../fleetstate.js';
-import { CENSUS_PARTS, KIT_SOURCE_KINDS, type CensusLine } from '../../../shared/kit.js';
+import { CENSUS_PARTS, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, KIT_SOURCE_KINDS, type CensusLine } from '../../../shared/kit.js';
 import { READ_FAILURES } from '../../../shared/agent-protocol.js';
 
 /** The answer: the parsed census, a ccd too old to have the verb, or why no census could be read. */
@@ -79,6 +81,19 @@ function ccrcPackageFault(p: unknown): boolean {
   return !(p.state === 'read' && isStr(p.version) && /^[0-9a-f]{12}$/.test(p.version) && isStrList(p.skills));
 }
 
+/** True when the census's `packageStore` (Kit W24, optional: an older ccd sends none) is not one of its three shapes. A package
+ *  name must fit the route grammar's name class and each version its version class: they name a directory under the store. */
+function packageStoreFault(p: unknown): boolean {
+  if (!isRec(p)) return true;
+  if (p.state === 'absent') return false;
+  if (p.state === 'unreadable') return !isStr(p.detail);
+  if (p.state !== 'read' || !Array.isArray(p.packages)) return true;
+  return p.packages.some(
+    (k: unknown) => !isRec(k) || !isStr(k.name) || !KIT_ROUTE_NAME_RE.test(k.name)
+      || !Array.isArray(k.versions) || k.versions.some((v: unknown) => !isStr(v) || !KIT_ROUTE_VERSION_RE.test(v)),
+  );
+}
+
 /** Why a parsed value is not the census line, or null when it is. */
 function lineFault(v: unknown): string | null {
   if (!isRec(v)) return 'shape: line is not an object';
@@ -87,6 +102,7 @@ function lineFault(v: unknown): string | null {
   if (v.ok !== true) return 'shape: field ok';
   if (!Array.isArray(v.homes)) return 'shape: field homes';
   if ('ccrcPackage' in v && ccrcPackageFault(v.ccrcPackage)) return 'shape: field ccrcPackage';
+  if ('packageStore' in v && packageStoreFault(v.packageStore)) return 'shape: field packageStore';
   for (let i = 0; i < v.homes.length; i++) {
     const h: unknown = v.homes[i];
     if (!isRec(h)) return `shape: homes[${i}] is not an object`;

@@ -1783,20 +1783,19 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
         expect(waited).toHaveLength(1);
         expect(waited[0]).toContain('continuity_renew_calls read failed: database is locked');
       });
-      // A coordinator's stay here is one of a streak of 1, below its item's streak, so no plain raise follows either way; the
-      // Overlord's item is owed at the first stay, so a plain raise on the failed pass would stand for the stay for good.
-      if (role === 'overlord') {
-        it('wave 399, review 6342 F1 (overlord): a streak read that fails in the lane waits the standing raise a pass and logs it, and the next pass raises the tailed item, not a plain one', async () => {
-          const f = await lostRaise(false, undefined, 0);
-          const one = rows(f);
-          expect(one).toHaveLength(1);
-          expect(one[0]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
-          expect(one[0]!.why).toContain('could not end the conversation (exit 6)');
-          const waited = f.logs.filter((l) => l.startsWith('ccrc-server: generations: ') && l.includes('standing raise waits for the next pass'));
-          expect(waited).toHaveLength(1);
-          expect(waited[0]).toContain('continuity_degrade_stays read failed: database is locked');
-        });
-      }
+      // Both roles: the Overlord's item is owed at its first stay, and a coordinator's degrade here is its third stay, exactly at
+      // `DEGRADE_ITEM_AFTER` (`atRest` seeds the two before it). So on the failed pass a plain raise would stand for the stay
+      // for good, whichever role it is.
+      it(`wave 399, review 6342 F1 (${role}): a streak read that fails in the lane waits the standing raise a pass and logs it, and the next pass raises the tailed item, not a plain one`, async () => {
+        const f = await lostRaise(false, undefined, 0);
+        const one = rows(f);
+        expect(one).toHaveLength(1);
+        expect(one[0]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
+        expect(one[0]!.why).toContain('could not end the conversation (exit 6)');
+        const waited = f.logs.filter((l) => l.startsWith('ccrc-server: generations: ') && l.includes('standing raise waits for the next pass'));
+        expect(waited).toHaveLength(1);
+        expect(waited[0]).toContain('continuity_degrade_stays read failed: database is locked');
+      });
     }
 
     it('wave 399, review 6318 F1 (a known limit, pinned as the lane answers it): an Overlord whose exit 6 went back to active, then whose next walk a lasting refusal degraded before any call with that raise lost too, is raised under the tailed head', async () => {

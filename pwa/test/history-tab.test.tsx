@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../shared/api';
 import { HistoryTab } from '../src/session/HistoryTab';
+import { exactWhen } from '../src/session/journalWords';
 import { SessionScreen } from '../src/screens/SessionScreen';
 // W2 Task S2d: the session menu's items and the model/effort chips are command doors, run by the one layer
 // `app.tsx` mounts above the screen; a case that drives them mounts it beside, as the app does.
@@ -97,9 +98,86 @@ describe('HistoryTab', () => {
     expect(disagrees!.getAttribute('data-corr')).toBe('disagrees');
     expect(disagrees!.querySelector('.htl-detail'), 'still closed').toBeNull();
     const spoken = disagrees!.querySelector('.htl-head .sr-only.htl-said-corr');
-    expect(spoken?.textContent, 'the disagreement is said at rest').toBe('disagrees');
+    // Wave 269 (F20): said at rest it names what disagrees, since "disagrees" alone has no subject beside a sentence;
+    // the opened chip, beside the two families it relates, keeps its one word.
+    expect(spoken?.textContent, 'the disagreement is said at rest').toBe('observed and declared disagree');
     expect(agrees!.hasAttribute('data-corr'), 'an agreeing row carries no mark').toBe(false);
     expect(agrees!.querySelector('.htl-said-corr')).toBeNull();
+    open(disagrees!);
+    expect(disagrees!.querySelector('.htl-corr[data-corr="disagrees"]')!.textContent, 'the opened chip keeps its word').toBe('disagrees');
+  });
+
+  it('opens with the timeline, and only it, at its end, and marks it scrolled until it is back at the top', async () => {
+    // Desktop polish wave 269 (F14, F17): the sheet opens on the newest event by writing the timeline's own scroll
+    // position, once and nowhere else; and while that scroller is not at its top it says so (`data-scrolled`), which the
+    // stylesheet reads to fade the row passing under the sheet's title. jsdom lays nothing out, so the scroll geometry is
+    // a stand-in: a get/set pair on Element.prototype that records each write's element class.
+    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+    const at = new WeakMap<Element, number>();
+    const writes: [string, number][] = [];
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: Element) { return at.get(this) ?? 0; },
+      set(this: Element, v: number) { at.set(this, v); writes.push([this.className, v]); },
+    });
+    Object.defineProperty(Element.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: Element) { return this.classList.contains('htl-scroll') ? 640 : 0; },
+    });
+    try {
+      stub({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 })], gaps: [] });
+      tab();
+      await firstEvent();
+      const scroller = document.querySelector<HTMLElement>('.htl-scroll')!;
+      expect(writes, 'only the timeline is scrolled, once, to its end').toEqual([['htl-scroll', 640]]);
+      expect(scroller.getAttribute('data-scrolled'), 'a timeline scrolled off its top says so').toBe('true');
+      scroller.scrollTop = 0;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute('data-scrolled'), 'back at its top it does not').toBe(false);
+    } finally {
+      if (scrollTop !== undefined) Object.defineProperty(Element.prototype, 'scrollTop', scrollTop);
+      if (scrollHeight !== undefined) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+    }
+  });
+
+  it('reopened, the timeline does not fade while its history is read again', async () => {
+    // Wave 269, fix round 1 (F1): the tab stays mounted while the sheet is closed, so a scrolled mark could outlive the
+    // scroller it described. Reopened, the sheet draws a fresh scroller at its top from the last history while the new
+    // read is pending, and that scroller is not scrolled, so nothing fades under the title. The scroll geometry is the
+    // same stand-in as the case above: each element starts at 0.
+    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+    const at = new WeakMap<Element, number>();
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: Element) { return at.get(this) ?? 0; },
+      set(this: Element, v: number) { at.set(this, v); },
+    });
+    Object.defineProperty(Element.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: Element) { return this.classList.contains('htl-scroll') ? 640 : 0; },
+    });
+    try {
+      const spy = stub({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 })], gaps: [] });
+      const { rerender } = tab();
+      await firstEvent();
+      const first = document.querySelector<HTMLElement>('.htl-scroll')!;
+      expect(first.getAttribute('data-scrolled'), 'opened at its end, it is scrolled').toBe('true');
+      rerender(<HistoryTab id="demo-quiet-basin" open={false} onClose={() => {}} />);
+      await waitFor(() => expect(document.querySelector('.htl-scroll'), 'closed, the timeline is gone').toBeNull());
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>(() => {}));
+      rerender(<HistoryTab id="demo-quiet-basin" open onClose={() => {}} />);
+      await waitFor(() => expect(document.querySelector('.htl-scroll')).not.toBeNull());
+      const again = document.querySelector<HTMLElement>('.htl-scroll')!;
+      expect(spy, 'the history is read again').toHaveBeenCalledTimes(2);
+      expect(again, 'a fresh scroller').not.toBe(first);
+      expect(again.scrollTop, 'at its top').toBe(0);
+      expect(again.hasAttribute('data-scrolled'), 'reopened at its top, it does not fade').toBe(false);
+    } finally {
+      if (scrollTop !== undefined) Object.defineProperty(Element.prototype, 'scrollTop', scrollTop);
+      if (scrollHeight !== undefined) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+    }
   });
 
   it('renders a gap as a stretch of the timeline with its span, not silence (D6)', async () => {
@@ -126,13 +204,10 @@ describe('HistoryTab', () => {
     open(row);
     open(hole);
     const when = (el: Element): string | null | undefined => el.querySelector('.htl-detail .htl-when')?.textContent;
-    const stamp = (ms: number): string => {
-      const d = new Date(ms);
-      const pad = (n: number): string => String(n).padStart(2, '0');
-      return `${pad(d.getHours())}:${pad(d.getMinutes())} · ${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${d.getFullYear()}`;
-    };
-    expect(when(row)).toBe(stamp(T0));
-    expect(when(hole)).toBe(stamp(T0 + 60_000));
+    // The words module's own `exactWhen` (journal-words.test.ts pins its literal format); a copy of its formatter here
+    // would pass whatever the format became.
+    expect(when(row)).toBe(exactWhen(T0));
+    expect(when(hole)).toBe(exactWhen(T0 + 60_000));
     expect(row.querySelector('.htl-detail .htl-when')!.closest('.sr-only'), 'drawn, not only spoken').toBeNull();
   });
 

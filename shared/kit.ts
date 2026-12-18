@@ -132,7 +132,9 @@ export interface FlowLayer {
 
 /** A flow's needs as the Flows screen reads them for a stored draft: read, or unreadable with the reason (never an empty list). */
 export type FlowNeedsView =
-  | { state: 'read'; needs: readonly FlowNeed[] }
+  /** `overBudget` (kit-flow-budget-1): the flow's met packages alone make a route of `bytes`, past the launch limit `max`. Absent
+   *  means not measured over: an older peer omits it. Its one reader is the Flows doors' `needsRefusalOf`. */
+  | { state: 'read'; needs: readonly FlowNeed[]; overBudget?: { bytes: number; max: number } }
   | { state: 'unreadable'; detail: string };
 
 /** One pinned flow version's layer: the flow, the programmes pinned to that version, and what it adds. On the Kit page (`flowLayers`)
@@ -324,6 +326,13 @@ export type CcrcPackageState =
   | { state: 'absent' }
   | { state: 'unreadable' };
 
+/** The package store on the fleet box (Kit W24): each package name and the concrete versions staged under it, or why none is
+ *  read. `absent` (no store on disk) and `unreadable` (it could not be listed) are two answers, never one. */
+export type PackageStoreState =
+  | { state: 'read'; packages: readonly { name: string; versions: readonly string[] }[] }
+  | { state: 'absent' }
+  | { state: 'unreadable'; detail: string };
+
 export interface CensusLine {
   v: 1;
   verb: 'kit-homes';
@@ -331,6 +340,13 @@ export interface CensusLine {
   homes: readonly CensusHome[];
   /** Optional: a ccd from before Kit W2 sends none. */
   ccrcPackage?: CcrcPackageState;
+  /** Optional: a ccd from before Kit W24 sends none; read it through `packageStoreOf`, which answers `unmeasured` then. */
+  packageStore?: PackageStoreState;
+}
+
+/** The one reader of a census line's `packageStore`: an absent field is `unmeasured`, never an empty store. */
+export function packageStoreOf(line: CensusLine): PackageStoreState | { state: 'unmeasured' } {
+  return line.packageStore === undefined ? { state: 'unmeasured' } : line.packageStore;
 }
 
 /** The state of one launch's own settings file, as `ccd kit-launches --all` read it (Kit W3 PR B): a census part's words. */
@@ -376,6 +392,14 @@ export const KIT_ROUTE_MAX_BYTES = 1024;
  *  `.` or `..`: ccd builds a plugin directory `<store>/<name>/<version>` from them, and either would step out of it. */
 export const KIT_ROUTE_NAME_RE = /^(?!\.{1,2}$)[a-z0-9._@-]{1,96}$/;
 export const KIT_ROUTE_VERSION_RE = /^(?!\.{1,2}$)[A-Za-z0-9._+-]{1,64}$/;
+/** A concrete version (Kit W24): a number with an optional pre-release or build suffix, or a lowercase commit sha of 7 to 40
+ *  hex digits. Words such as `unknown`, `main` and `latest` name no staged tree. Use `isConcreteKitVersion`, which also holds
+ *  the route grammar. */
+export const KIT_CONCRETE_VERSION_RE = /^(?:[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$/;
+/** True when `v` is a concrete version and also fits the route value's version class (so a 65-character number is refused). */
+export function isConcreteKitVersion(v: string): boolean {
+  return KIT_CONCRETE_VERSION_RE.test(v) && KIT_ROUTE_VERSION_RE.test(v);
+}
 
 /** A kit's entry list as the route value, the pin and a hand run's launch record all carry it, `name=version,…`: its one reader
  *  (Kit W4 fix round 1, review 4650 A2), which `server/src/kit/kitRoute.ts#parseKitRoute` and `shared/gateway.ts`'s launch-record
@@ -533,6 +557,13 @@ export interface DriftRow {
 
 // ─── The seed and the doors' read answers (Task B1: the console reads them, so the PWA imports no server file) ────────
 
+/** Why the seed left a majority package out of the layers (see `SeedPlan.leftOut`). */
+export type SeedLeftOutReason = 'untrusted-source' | 'version-not-concrete' | 'not-staged';
+/** The runtime list, derived from the type (`SESSION_ROLE_MAP`'s idiom): a reason added to the union without a key here is a
+ *  compile error, and a stray key is one too. The PWA's wire reader asks it, so an unknown reason is dropped, never guessed. */
+const SEED_LEFT_OUT_REASON_MAP: Record<SeedLeftOutReason, true> = { 'untrusted-source': true, 'version-not-concrete': true, 'not-staged': true };
+export const SEED_LEFT_OUT_REASONS: readonly SeedLeftOutReason[] = Object.keys(SEED_LEFT_OUT_REASON_MAP) as SeedLeftOutReason[];
+
 /** The seed's proposal, decided from one census by `seedOf` (`server/src/kit/seedOf.ts`) and served by `GET /api/kit/seed`. */
 export interface SeedPlan {
   homesRead: number;
@@ -544,10 +575,12 @@ export interface SeedPlan {
   /** The package names the role layers carry: enabled and installed in strictly more than half of the read homes, and whose
    *  source is trusted by the seed (a package of an untrusted source is in `leftOut` instead). */
   majority: readonly string[];
-  /** The packages the majority rule would have put in a layer but whose source is untrusted (no read home lists its marketplace,
-   *  or its key has no `@`), sorted by name. They stay in `packages`; no seeded layer names them, since `decideKit` would
-   *  refuse every kit that did (`untrusted-source`). */
-  leftOut: readonly { name: string; reason: 'untrusted-source' }[];
+  /** The packages the majority rule would have put in a layer but did not, sorted by name, each with its one reason.
+   *  `untrusted-source`: no read home lists its marketplace, or its key has no `@`; it stays in `packages`, and no seeded layer
+   *  names it, since `decideKit` would refuse every kit that did. `not-staged`: its source is trusted but the package store holds
+   *  no `name@version` of it; it stays in `packages` and is named by no layer. `version-not-concrete` (Kit W24): its chosen version
+   *  is a word such as `unknown` or `main`, which names no staged tree, so it is not recorded at all (it is not in `packages`). */
+  leftOut: readonly { name: string; reason: SeedLeftOutReason }[];
 }
 
 /** Preview identity: counts plus a digest of the seed's proposed store rows, not census or display metadata. */

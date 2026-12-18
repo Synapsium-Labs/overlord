@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { makeCcdHarness, seedAccountsSh, ccdSource, ghContainedEnv, type CcdHarness } from './ccdWsHelpers.js';
 import { parseOneLine, runCcdDocs } from './ccdDocsHelpers.js';
@@ -42,8 +43,8 @@ const mkdir = (acct: string, rel: string): string => {
   fs.mkdirSync(d, { recursive: true });
   return d;
 };
-const census = (): { run: ReturnType<typeof runCcdDocs>; line: CensusLine } => {
-  const run = runCcdDocs(h, ['kit-homes', '--all']);
+const census = (env: NodeJS.ProcessEnv = {}): { run: ReturnType<typeof runCcdDocs>; line: CensusLine } => {
+  const run = runCcdDocs(h, ['kit-homes', '--all'], env);
   expect(run.code, run.stderr).toBe(0);
   return { run, line: parseOneLine(run) as unknown as CensusLine };
 };
@@ -205,6 +206,158 @@ describe('ccd kit-homes: the census of a full home', () => {
       enabledPlugins: {}, installedPlugins: [], marketplaces: [], skills: [], ccrcSkills: [], agents: [], mcpServers: [], hooks: [],
       mcpSignIns: { state: 'absent', hosts: [] },
     });
+  });
+});
+
+describe('ccd kit-homes: the package store (Kit W24)', () => {
+  const store = (): string => path.join(h.home, '.ccrc', 'kit');
+  const plant = (rel: string): void => { fs.mkdirSync(path.join(store(), rel), { recursive: true }); };
+
+  it('no ~/.ccrc/kit: packageStore is absent', () => {
+    expect(census().line.packageStore).toEqual({ state: 'absent' });
+  });
+
+  it('an empty store reads with no packages', () => {
+    plant('');
+    expect(census().line.packageStore).toEqual({ state: 'read', packages: [] });
+  });
+
+  it('lists names sorted and versions sorted, and skips dot entries, files and a name outside the grammar', () => {
+    plant('pkg-b@src-b/2.0.0');
+    plant('pkg-b@src-b/1.0.0');
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/.stage.123');
+    plant('pkg-a@src-a/.1.0.0.list');
+    fs.writeFileSync(path.join(store(), 'pkg-a@src-a', '.1.0.0.sha256'), 'x\n');
+    plant('.stage.77/inner');
+    plant('Pkg-A/1.0.0');
+    plant('pkg-d@src-d/bad version');
+    fs.writeFileSync(path.join(store(), 'pkg-c@src-c'), 'a regular file\n');
+    expect(census().line.packageStore).toEqual({
+      state: 'read',
+      packages: [
+        { name: 'pkg-a@src-a', versions: ['1.0.0'] },
+        { name: 'pkg-b@src-b', versions: ['1.0.0', '2.0.0'] },
+      ],
+    });
+  });
+
+  it('a version directory named like a jq option (-x, -h, -rc1) lists, and the rest of the census still prints', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/-x');
+    plant('pkg-a@src-a/-h');
+    plant('pkg-a@src-a/-rc1');
+    const { line } = census();
+    expect(line.packageStore).toEqual({
+      state: 'read',
+      packages: [{ name: 'pkg-a@src-a', versions: ['-h', '-rc1', '-x', '1.0.0'] }],
+    });
+    expect(line.homes.map((x) => x.account)).toEqual(['acct-a', 'acct-b', 'acct-c']);
+  });
+
+  // `LANG` only (the shipped dispatcher keeps it): under an en_US locale the bash range `a-z` admits `é`, so a listing that
+  // matched the grammar without the C locale would pass a hand-made `pkgé@src-a` on to the server's ASCII regexes and make the
+  // whole census line unreadable.
+  const EN_US = (() => {
+    const p = spawnSync('locale', ['-a'], { encoding: 'utf8', timeout: 10_000 });
+    return String(p.stdout ?? '').split('\n').find((l) => /^en_US\.utf-?8$/i.test(l.trim()))?.trim();
+  })();
+  it.skipIf(EN_US === undefined)('under an en_US locale (skips without such a locale) a non-ASCII package name is refused, not listed, and the census line still reads', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkgé@src-a/1.0.0');
+    plant('pkg-c@src-c/1.0.0');
+    plant('pkg-c@src-c/2.0é');
+    // a clean environment, as the sibling cases in kit-store-stage.test.ts build theirs (fix round 5, F7): `runCcdDocs` spreads the
+    // runner's whole environment, and a runner `LC_ALL` or `LC_CTYPE` would override `LANG` and make this case unable to fail
+    const noLc = Object.fromEntries([...Object.keys(process.env), 'LC_ALL', 'LC_CTYPE'].filter((k) => k.startsWith('LC_')).map((k) => [k, undefined]));
+    const { line } = census({ ...noLc, LANG: EN_US as string });
+    expect(line.packageStore).toEqual({
+      state: 'read',
+      packages: [{ name: 'pkg-a@src-a', versions: ['1.0.0'] }, { name: 'pkg-c@src-c', versions: ['1.0.0'] }],
+    });
+    expect(line.homes.map((x) => x.account)).toEqual(['acct-a', 'acct-b', 'acct-c']);
+  });
+
+  it('a package with no version of the grammar is left out of the listing', () => {
+    plant('pkg-d@src-d/bad version');
+    plant('pkg-e@src-e');
+    plant('pkg-a@src-a/1.0.0');
+    expect(census().line.packageStore).toEqual({
+      state: 'read',
+      packages: [{ name: 'pkg-a@src-a', versions: ['1.0.0'] }],
+    });
+  });
+
+  it('a name directory that cannot be read makes the whole store unreadable, with a detail naming it and no absolute path', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-b@src-b/1.0.0');
+    const dir = path.join(store(), 'pkg-a@src-a');
+    fs.chmodSync(dir, 0o000);
+    cleanups.push(() => { fs.chmodSync(dir, 0o755); });
+    const ps = census().line.packageStore;
+    expect(ps?.state).toBe('unreadable');
+    const detail = (ps as { detail: string }).detail;
+    expect(detail).toContain('pkg-a@src-a');
+    expect(detail).not.toContain(h.home);
+  });
+
+  it('a version directory that cannot be searched makes the whole store unreadable, naming that version and no absolute path', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/1.1.0');
+    plant('pkg-b@src-b/1.0.0');
+    const dir = path.join(store(), 'pkg-a@src-a', '1.1.0');
+    fs.chmodSync(dir, 0o000);
+    cleanups.push(() => { fs.chmodSync(dir, 0o755); });
+    const ps = census().line.packageStore;
+    expect(ps?.state).toBe('unreadable');
+    const detail = (ps as { detail: string }).detail;
+    expect(detail).toContain('pkg-a@src-a/1.1.0');
+    expect(detail).not.toContain(h.home);
+  });
+
+  // The probe asks `-r && -x` of each version directory, and each half has its own case: root passes both tests on any mode, so
+  // these two skip there.
+  const asRoot = process.getuid?.() === 0;
+  it.skipIf(asRoot)('a version directory that is readable but cannot be searched (mode 0644) makes the store unreadable, naming that version', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/1.1.0');
+    const dir = path.join(store(), 'pkg-a@src-a', '1.1.0');
+    fs.chmodSync(dir, 0o644);
+    try {
+      const ps = census().line.packageStore;
+      expect(ps?.state).toBe('unreadable');
+      const detail = (ps as { detail: string }).detail;
+      expect(detail).toContain('pkg-a@src-a/1.1.0');
+      expect(detail).not.toContain(h.home);
+    } finally { fs.chmodSync(dir, 0o755); }
+  });
+
+  it.skipIf(asRoot)('a version directory that can be searched but not read (mode 0311) makes the store unreadable, naming that version', () => {
+    plant('pkg-a@src-a/1.0.0');
+    plant('pkg-a@src-a/1.1.0');
+    const dir = path.join(store(), 'pkg-a@src-a', '1.1.0');
+    fs.chmodSync(dir, 0o311);
+    try {
+      const ps = census().line.packageStore;
+      expect(ps?.state).toBe('unreadable');
+      const detail = (ps as { detail: string }).detail;
+      expect(detail).toContain('pkg-a@src-a/1.1.0');
+      expect(detail).not.toContain(h.home);
+    } finally { fs.chmodSync(dir, 0o755); }
+  });
+
+  it('a store directory with no permissions is unreadable, never absent', () => {
+    plant('pkg-a@src-a/1.0.0');
+    const kit = store();
+    fs.chmodSync(kit, 0o000);
+    cleanups.push(() => { fs.chmodSync(kit, 0o755); });
+    expect(census().line.packageStore?.state).toBe('unreadable');
+  });
+
+  it('a store that is not a directory is unreadable', () => {
+    fs.mkdirSync(path.join(h.home, '.ccrc'), { recursive: true });
+    fs.writeFileSync(store(), 'a file\n');
+    expect(census().line.packageStore?.state).toBe('unreadable');
   });
 });
 

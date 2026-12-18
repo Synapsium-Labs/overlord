@@ -355,6 +355,7 @@ class Stats:
         self.path = path
         self.lane = lane
         self._lock = threading.RLock()
+        self._errors = {}  # recent actual / predicted ratios by bounded route key, process-local
         self._write_lock = threading.Lock()  # one write at a time, held without self._lock (flush)
         self._dirty = False
         self._retry = False  # the next flush writes whatever FLUSH_S says: after a failed write, or a store event
@@ -551,6 +552,15 @@ class Stats:
             row["promptTokensMax"] = max(row["promptTokensMax"], input_tokens)
             row["promptTokensLast"] = input_tokens
             if image_count == 0 and not continued and _is_int(countable_bytes):
+                if input_tokens >= count.CALIBRATE_MIN_TOKENS and countable_bytes > 0:
+                    predicted = count.estimate(countable_bytes, row["bytesPerToken"])
+                    error = input_tokens / predicted
+                    key = self._slot(self._doc["routes"], _route_key(route, model))
+                    samples = self._errors.setdefault(key, [])
+                    samples.append(error)
+                    del samples[:-32]
+                    self._count("estimate-low-20pct" if error > 1.2 else "estimate-low-5pct" if error > 1.05
+                                else "estimate-high-5pct" if error < 0.95 else "estimate-close")
                 row["bytesPerToken"] = count.updated_ratio(row["bytesPerToken"], countable_bytes, input_tokens)
             self._dirty = True
 
@@ -689,6 +699,14 @@ class Stats:
             with self._lock:
                 self._doc["lastUpstreamRequestId"] = rid
                 self._dirty = True
+
+    def estimate_ratio(self, route: str, model: str, guarded: bool) -> float:
+        with self._lock:
+            base = self.ratio(route, model)
+            if not guarded:
+                return base
+            key = self._slot(self._doc["routes"], _route_key(route, model))
+            return base / count.margin(self._errors.get(key, []))
 
     def ratio(self, route: str, model: str) -> float:
         """D24's bytes per token for this route and model: the calibrated ratio, else the seed."""

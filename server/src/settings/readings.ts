@@ -12,13 +12,16 @@
 // A key whose owner has no reader this file can call yet answers `unreadable` with that reason, never a default: Export
 // shows it as `{"unreadable":true}` and lists it under `measured.unreadable` (G24). S1's task note lists them.
 import { readCcrcFileSwitches } from '../overridesRead.js';
+import { costliestClassOf } from '../accounts/rosterFactsDecide.js';
+import { disabledLanesOf } from '../limits.js';
+import { treatAsPublicOf } from '../linking/policy.js';
 import { resolvedAccountPool } from '../poolrule.js';
 import type { CcrcConfig } from '../config.js';
 import type { FleetIO } from '../io.js';
 import type { CoordStore } from '../coord/store.js';
 import type { DecisionArmingReads } from '../coord/decisionModelPort.js';
 import type { BoxSettingsHeld } from '../update/boxSettings.js';
-import type { BoxSettingSource } from '../../../shared/api.js';
+import type { BoxSettingSource, ProjectPoolWire } from '../../../shared/api.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
 import { ceilingOf } from '../coord/caps.js';
 import { measureCollectLaneRow } from '../collectLane.js';
@@ -81,10 +84,22 @@ export interface SettingsReadDeps {
    *  its mode says whether `fleet.workersCap` is the operator's override or derived, and its `cap` is the cap in force. Absent
    *  with no coordination store. This file never reads the stored number or the mode itself (`run-cap-derived.test.ts`). */
   readonly capNow: (() => CoordCapNow) | undefined;
+  /** The projects the console lists, with each one's pool tag (settings S4). Absent, the projects section is unreadable. */
+  readonly projects?: ProjectsSource;
+}
+
+/** The port the projects section is read through, declared by this consumer: the console's project listing and each project's
+ *  pool tag as the registry reads it (`pools.ts#poolFor`, keeping `untagged`, `malformed` and `unreadable` apart), or why the
+ *  projects could not be listed. `server.ts` fills it from `listProjects` and `readProjectPools`. Never rejects on purpose; a
+ *  throw is read as the listing's reason. */
+export interface ProjectsSource {
+  list(): Promise<{ readonly ok: true; readonly projects: readonly { readonly name: string; readonly pool: ProjectPoolWire }[] }
+    | { readonly ok: false; readonly why: string }>;
 }
 
 const NO_READER = 'no reader for it in this build (settings S1)';
 const NO_STORE = 'this server has no coordination store';
+const UNLISTED_REGISTRY = 'the fleet box\'s registry could not be listed';
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const val = (value: unknown, derived?: boolean): Reading => (derived === undefined ? { value } : { value, derived });
 const bad = (unreadable: string): Reading => ({ unreadable });
@@ -156,17 +171,39 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     }
   }
 
-  // Accounts: the roster, each pool resolved central-then-declared by the pool rule's one function.
+  // The registry listing, read once: an account's kill-switch marker (below), the retiring switches and the stops.
+  const listing = await d.io.readdirMeasured(d.cfg.registryDir).catch((e: unknown) => ({ ok: false as const, why: why(e) }));
+
+  // Accounts: the roster, each pool resolved central-then-declared by the pool rule's one function. Settings S4 (D-9665): on
+  // or off is the account's kill-switch marker in the registry listing, by the one narrowing of it (`disabledLanesOf`), and a
+  // listing that failed is unreadable, never on; the costliest class is the roster's `fableBilling`, by its one reading
+  // (`costliestClassOf`), where unset is the default.
   try {
     const edges = c === undefined ? new Map<string, readonly string[]>() : c.accountPoolEdges();
+    const off = listing.ok ? disabledLanesOf(listing.entries) : null;
     for (const a of d.cfg.roster.accounts) {
       const p = resolvedAccountPool(a.id, a, edges);
       put(['accounts', a.id, 'pool'], p.state === 'tagged' ? val(p.pools.length === 1 ? p.pools[0] : [...p.pools]) : val(null));
-      put(['accounts', a.id, 'enabled'], bad(NO_READER));
-      put(['accounts', a.id, 'costliestClassIncluded'], bad(NO_READER));
+      put(['accounts', a.id, 'enabled'], off === null ? bad(UNLISTED_REGISTRY) : val(!off.has(a.id)));
+      put(['accounts', a.id, 'costliestClassIncluded'], val(costliestClassOf(a.fableBilling)));
     }
   } catch (e) { unlisted.push({ keys: ['accounts'], why: why(e) }); }
-  unlisted.push({ keys: ['projects'], why: NO_READER });
+
+  // Projects (settings S4, D-9665): the console's project listing (`ProjectsSource`), each project's pool tag as the registry
+  // reads it, and treat as public by the linking row's one reading (`treatAsPublicOf`). A listing that failed, or a server
+  // given none, leaves the section unreadable, never empty; a pool file that cannot be read, or that holds no pool name, is
+  // that project's pool alone unreadable.
+  const projects = d.projects === undefined ? { ok: false as const, why: NO_READER }
+    : await d.projects.list().catch((e: unknown) => ({ ok: false as const, why: why(e) }));
+  if (!projects.ok) unlisted.push({ keys: ['projects'], why: projects.why });
+  else {
+    for (const p of projects.projects) {
+      const pool = p.pool;
+      put(['projects', p.name, 'pool'], pool.state === 'tagged' ? val(pool.name) : pool.state === 'untagged' ? val(null)
+        : bad(pool.state === 'malformed' ? 'the project\'s pool file holds no pool name' : 'the project\'s pool file could not be read'));
+      put(['projects', p.name, 'treatAsPublic'], store((s) => val(treatAsPublicOf(s.linkingOf(p.name)))));
+    }
+  }
 
   // The Overlord: its designation, its operator rung (the ladder store's own read, which the board and the rung door share)
   // and its start consent.
@@ -287,8 +324,7 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   }
   at('retiring.testBox.remote', bad(NO_READER));
 
-  // Registry markers and `~/.ccrc` switch files: the retiring switches and the stops, read only.
-  const listing = await d.io.readdirMeasured(d.cfg.registryDir).catch((e: unknown) => ({ ok: false as const, why: why(e) }));
+  // Registry markers and `~/.ccrc` switch files: the retiring switches and the stops, read only, from the listing read above.
   const markers = readSwitches(listing.ok ? listing.entries : null) as Record<string, string>;
   // The three verb-backed Automation rows are markers in that listing, read through `readSwitches` by the entry's own switch: a
   // registry that could not be listed is unreadable, never `clear`.
@@ -296,7 +332,7 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     const name = entryFor(path)?.switch;
     const state = name === undefined ? undefined : markers[name];
     if (state === undefined) at(path, bad(NO_READER));
-    else at(path, state === 'unmeasurable' ? bad('the fleet box\'s registry could not be listed') : val(spell(state === 'set')));
+    else at(path, state === 'unmeasurable' ? bad(UNLISTED_REGISTRY) : val(spell(state === 'set')));
   };
   markerRow('retiring.automation.scopeSweep', (set) => set);
   // The mapping's one owner is the door's decider (review 6231 F10).
@@ -309,7 +345,7 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     const storage = SWITCHES[name].storage as { kind?: string };
     const state = name in markers ? markers[name] : files !== null && name in files ? files[name] : undefined;
     if (state === undefined) at(e.path, bad(storage.kind === undefined ? NO_READER : `its ${storage.kind} storage has no reader in this build`));
-    else at(e.path, state === 'unmeasurable' ? bad('the fleet box\'s registry could not be listed') : val(state === 'set'));
+    else at(e.path, state === 'unmeasurable' ? bad(UNLISTED_REGISTRY) : val(state === 'set'));
   }
   for (const p of ['launchdClass', 'projectOrigins', 'historySize', 'digestHour', 'hibernateAfter']) at(`retiring.handFiles.${p}`, bad(NO_READER));
   return { rows, unlisted };
