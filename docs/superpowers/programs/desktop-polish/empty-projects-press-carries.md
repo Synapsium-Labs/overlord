@@ -111,15 +111,18 @@ Exact replacement text for `empty-projects-section.md`. This pull request does n
 
 **Section 1, item 1: the paragraph that begins "Nothing moves under the pointer".** Replace the whole paragraph with:
 
-> **Nothing the hold covers moves under the pointer** (review 4384 P1, review 4409 E3). While a press is down the hand
-> does not change: what the press and any focus it moved say is applied once its `click` has landed (on the next task,
-> after the click's own handlers). So a card the hand held moves on the first draw after the tap, when nothing is under
+> **Nothing the hold covers moves under the pointer** (review 4384 P1, review 4409 E3). No press changes the hand until
+> its own tap lands: what a press and any focus it moved say is applied once that press's `click` has landed (on the
+> next task, after the click's own handlers), and another pointer's tap meanwhile moves the hand but not the card this
+> press is down on. So a card the hand held moves on the first draw after the tap, when nothing is under
 > the pointer, and a tap on a row of the card below it opens that row. Before review 4384's round the hand moved at the
 > `pointerdown`, so the held card went into the section between the press and the release, the row below moved up by
 > its height, the release landed on another element and the click opened nothing (measured in a real Chrome on the
 > round's base). **Each pointer's press is its own** (review 4409 E1, E2, wave 271): a second finger, or a mouse or a
 > pen beside a finger, neither moves nor ends another pointer's press, and a click lands only its own pointer's press;
-> a keyboard's click lands none. **A touch scroll** that starts on another card changes nothing: the browser cancels
+> a keyboard's click lands none. Where a click carries no pointer id (jsdom, an engine that sends none), a pointer's
+> click lands the newest press, so with two presses down the older pointer's tap there lands the newer one's.
+> **A touch scroll** that starts on another card changes nothing: the browser cancels
 > the press (`pointercancel`), which is no act on a card, so the held card stays where it is through the scroll, and
 > the first tap after it lands where it is aimed; the card moves after that tap. A press that never ends in a click
 > leaves the hand as if there had been no press, and the card each press is down on is held until its tap lands (wave
@@ -135,7 +138,24 @@ already on.", with:
 > The card each press is down on joins the hand from the press until that press's tap lands or the press ends, beside
 > the card the hand was already on; since wave 271 each pointer's press is its own (`empty-projects-press-carries.md`).
 
+In the same paragraph, replace "Once the tap lands the hand is on the pressed card alone" with:
+
+> Once a press's tap lands the hand is on that press's card, beside the card of any other press still down
+
 The rest of that paragraph stands.
+
+## Open, not built
+
+- **A press whose release never comes.** Each pointer's press ends at its own `pointerup` (and click wait),
+  `pointercancel`, a context menu or the window's blur. On `main` the next press of any pointer replaced the one slot;
+  now a touch press whose `pointerup` and `pointercancel` both never arrive keeps its card held until the window's blur,
+  since a new touch takes a new pointer id. The pointer events spec promises one of the two, and no case reaches it. A
+  safeguard, if one is wanted: a primary touch or pen press ends every other press of its type. Not built here: it is a
+  new hold rule, and the wave's scope is the press tracking as ruled.
+- **Unmeasured orders.** Whether Firefox's or WebKit's tap click carries the press's own pointer id, and the pointer id
+  of Chrome's keyboard context menu, were not measured. If a tap's click names an id with no press down, that tap is
+  not landed by its click; its press ends after the click wait with what focus said. If the keyboard's context menu
+  names -1, it ends no press, and each press ends by its own release.
 
 ## Departures
 
