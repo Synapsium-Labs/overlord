@@ -2,6 +2,7 @@
 // refused 401 before any read; with a session, or with the box token and no session, it answers the document, which the
 // shared check accepts, and holds the revision's snapshot. Neutral names only: this repository is public.
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { mkdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import {
@@ -296,6 +297,24 @@ describe('a collection whose source is unmeasured is unreadable, never dropped (
     // This fixture has no fleet link, so the account door's own cap check refuses `unsupported`: an answer only the registered
     // S4 writer's `check` gives. With no writer the line would plan `do-it-there`.
     expect(lines[0]).toMatchObject({ verdict: 'refused', why: 'unsupported: unsupported' });
+  });
+  it('review 6356\'s F1 (call 6430): the composition root asks projectsListingVerdict, so a project entry the walk cannot read plans refused, unmeasured, never Do it there', async () => {
+    // A fixture projects root with one ordinary project and one entry the walk cannot list: a dangling symlink, which the
+    // walk's type probe (`lifecycle.ts`'s `unlistedEntry`) names unreadable whatever the user id. The registry is listed.
+    const home = mkTmp('ccrc-settings-s4-unread-project-');
+    mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+    mkdirSync(path.join(home, 'projects', 'project-a'), { recursive: true });
+    symlinkSync(path.join(home, 'projects', 'no-such-target'), path.join(home, 'projects', 'project-b'));
+    const a = await buildServer(testDeps(home));
+    app = a;
+    const { document } = (await a.inject({ method: 'GET', url: '/api/settings' })).json() as { document: SettingsDocument };
+    expect(isUnreadableMark(liveValueAt(document, 'projects'))).toBe(true);
+    const text = JSON.stringify({ version: 1, changes: [{ path: 'projects.project-b.pool', from: null, to: 'pool-a' }] });
+    const plan = await a.inject({ method: 'POST', url: '/api/settings/plan', payload: { text } });
+    expect(plan.statusCode).toBe(200);
+    const lines = (plan.json() as { plan: { lines: { path: string; verdict: string; why: string }[] } }).plan.lines;
+    expect(lines.map((l) => [l.path, l.verdict, l.why]))
+      .toEqual([['projects.project-b.pool', 'refused', 'unmeasured: a section above this key could not be read']]);
   });
   it('a collection the store measures as empty stays empty', async () => {
     const doc = await gatherWith({ box: { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) } });
