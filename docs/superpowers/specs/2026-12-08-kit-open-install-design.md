@@ -80,8 +80,11 @@ when it is unreadable.
 
 ## 3. Installing any package
 
-The operator installs a package from the console. The test box fetches and checks it, as K14 already decided, and the
-existing capture delivery copies it to the fleet box: there is still no download path on the fleet box.
+The operator installs a package from the console. The test box fetches and checks it, as K14 already decided, and
+once the operator confirms, the checked package is copied from the test box to the fleet box's package store: there is
+still no download path on the fleet box. (Corrected 2026-12-18, wave 25's plan: the capture delivery carries a Claude
+Code build's verdict, never package bytes, so the copy is its own server-run step over the test box's admin lane, the
+reverse of the build copy, and it refuses a package the operator has not confirmed.)
 
 ```mermaid
 flowchart LR
