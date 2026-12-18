@@ -3,7 +3,7 @@
 // (ccd/ccrc) is the install step that asks. Everything runs in a FIXTURE HOME with two lanes, never the live one.
 //
 // Condition A (the coordinator's yes): a second run copies nothing for a version the store holds and reads no kept copy's
-// content, held by a lane copy made unreadable. Condition B: no backup row names the store or `~/.ccrc` whole.
+// content, held by a lane copy made unreadable, and by the staged copy made unreadable with the digest tool counted. Condition B: no backup row names the store or `~/.ccrc` whole.
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -91,7 +91,7 @@ function flush(r: Rig, lane: Lane): void {
 
 interface Out { code: number | null; out: string; err: string; lines: string[] }
 
-function bash(r: Rig, body: string): Out {
+function bash(r: Rig, body: string, pathFirst = ''): Out {
   const script = [
     fnText(CCRC_TEXT, '_plat_sha256'),
     fnText(CCRC_TEXT, '_plat_mv_notdir'),
@@ -102,13 +102,22 @@ function bash(r: Rig, body: string): Out {
   ].join('\n');
   const p = spawnSyncGroup('bash', ['-c', script], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '', HOME: r.home, TMPDIR: r.home },
+    env: { PATH: `${pathFirst}${pathFirst === '' ? '' : ':'}${process.env.PATH ?? ''}`, HOME: r.home, TMPDIR: r.home },
     timeout: 120_000,
   });
   return { code: p.status, out: p.stdout, err: p.stderr, lines: p.stdout.split('\n').filter((l) => l !== '') };
 }
 
-const stage = (r: Rig, extra = ''): Out => bash(r, `_kit_store_create && _kit_store_stage\n${extra}`);
+const stage = (r: Rig, extra = '', pathFirst = ''): Out => bash(r, `_kit_store_create && _kit_store_stage\n${extra}`, pathFirst);
+
+/** A directory holding one stub named `tool`, first on a PATH: it runs `body` (a bash snippet), then (unless `body` exits) the real tool. */
+function stubDir(tool: string, body: string): string {
+  const dir = mkTmp('kit-stub-');
+  const real = (process.env.PATH ?? '').split(':').map((d) => path.join(d, tool)).find((p) => fs.existsSync(p));
+  if (real === undefined) throw new Error(`${tool} is not on the PATH`);
+  fs.writeFileSync(path.join(dir, tool), `#!/bin/bash\n${body}\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+  return dir;
+}
 
 const has = (o: Out, re: RegExp): boolean => o.lines.some((l) => re.test(l));
 const say = (nv: string, rest: string): RegExp => new RegExp(`^install: kit store: ${nv.replace(/[.+*?^${}()|[\]\\]/g, '\\$&')} ${rest}`);
@@ -293,7 +302,31 @@ describe('idempotence and what a kept copy costs (condition A)', () => {
     expect(hashTree(r.store)).toEqual(before);
   });
 
-  it.skipIf(canRead000)('a second run with every file of a kept copy unreadable (sizes unchanged) is still kept: no kept copy was read', () => {
+  it.skipIf(canRead000)('a second run with every file of the staged copy unreadable and the digest tool counted is kept with no digest call: no kept staged copy was read', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
+    expect(stage(r).code).toBe(0);
+    const counter = path.join(mkTmp('kit-count-'), 'calls');
+    fs.writeFileSync(counter, '');
+    const stub = stubDir('sha256sum', `echo call >> ${JSON.stringify(counter)}`);
+    const files: string[] = [];
+    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+    walk(path.join(r.store, 'pkg-a@src-a', '1.0.0'));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) fs.chmodSync(f, 0o000);
+    try {
+      const o = stage(r, '', stub);
+      expect(has(o, say('pkg-a@src-a@1.0.0', 'kept$')), o.out).toBe(true);
+      expect(o.lines.at(-1)).toMatch(/0 staged \(0 bytes\), 1 kept, 0 not staged/);
+      expect(o.err).toBe('');
+      expect(fs.readFileSync(counter, 'utf8')).toBe('');
+    } finally {
+      for (const f of files) fs.chmodSync(f, 0o644);
+    }
+  });
+
+  it.skipIf(canRead000)('a second run with every file of the lanes\' copy unreadable (sizes unchanged) is still kept: no lane copy was read', () => {
     const r = rig();
     const a = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
     plant(r, 'lane-b', 'pkg-a@src-a', '1.0.0');
