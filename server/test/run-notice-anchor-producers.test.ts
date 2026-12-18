@@ -24,7 +24,10 @@ import { configDirFor } from '../src/config.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import { DISPATCH_ABANDON_SUBJECT } from '../../shared/dispatch-abandon.js';
 import { WAVE_BRIEF_SUBJECT } from '../src/coord/briefwatch.js';
-import { COORD, WORKER, evidenceRows, newStore, plannedRun, readerOpenRun, readerSnapshot, inspectNoticeReaders, wrapAnchor, wrapStore, once, countsOf, type AnchorRead, type EvidenceRow } from './runNoticeFixture.js';
+import type { FastifyInstance } from 'fastify';
+import { buildServer } from '../src/server.js';
+import { COORD, WORKER, evidenceRows, newStore, plannedRun, readerOpenRun, readerSnapshot, inspectNoticeReaders, wrapAnchor, wrapStore, once, countsOf, workingRun, type AnchorRead, type EvidenceRow } from './runNoticeFixture.js';
+import { ID_GATE_TOKEN, seedRow } from './idGateFixture.js';
 import { seedRoster, testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -555,5 +558,98 @@ describe('the stale child mail to its coordinator (child-stale-reclaimed, send-u
     expect(deliveries(s)).toHaveLength(1);
     expect(evidenceRows(s)).toEqual([]);
     expect(unboundLines('child-stale-reclaimed')).toEqual([`ccrc-server: child-stale-reclaimed of run #${id} sent unbound (recipient-changed)`]);
+  });
+});
+
+// ---- the advance refusal (advance-refused, send-unbound), through its route ---------------------------------------------
+// `POST /api/runs/:id/advance` toward `awaiting-review` or `merging` re-measures the claim; a refusal is recorded, mailed to the
+// run's worker and answered 409 (Task 9, PR B). The route is the producer's entry (`advanceAct` is private to it), so each case
+// is driven over the production routes on a fixture HOME. The branch is somewhere other than the claim, so the answer is
+// `stale-tip`; an opted-in project with no lineage file answers `lineage-unmeasured` under its own subject.
+let routeApp: FastifyInstance | null = null;
+afterEach(async () => { await routeApp?.close(); routeApp = null; });
+
+const advanceBuild = async (state: 'working' | 'awaiting-review') => {
+  const home = mkTmp('ccrc-notice-advance-');
+  seedRow(home, WORKER, { project: 'project-a' });
+  const projects = mkTmp('ccrc-notice-advance-git-');
+  const refs = path.join(projects, 'project-a', '.git', 'refs', 'heads', 'ws');
+  mkdirSync(refs, { recursive: true });
+  writeFileSync(path.join(refs, WORKER), `${OTHER_TIP}\n`);
+  const coord = newStore('ccrc-notice-advance-store-');
+  const base = testDeps(home, async () => ({ ran: true, code: 0, stdout: '', stderr: '' }));
+  routeApp = await buildServer({ ...base, cfg: { ...base.cfg, projectsRoot: projects }, mailToken: ID_GATE_TOKEN, coord });
+  const id = workingRun(coord);
+  if (state === 'awaiting-review') expect(coord.advance(id, 'awaiting-review', 'test').ok).toBe(true);
+  const to = state === 'working' ? 'awaiting-review' : 'merging';
+  const optIn = (): void => {
+    const dir = path.join(home, '.cc-sessions', 'landing', 'project-a');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'enabled'), JSON.stringify({ v: 1, project: 'project-a', at: new Date(Date.now() - 5000).toISOString() }));
+  };
+  return { coord, id, optIn,
+    advance: () => routeApp!.inject({ method: 'POST', url: `/api/runs/${id}/advance`, headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN },
+      payload: { to, fingerprint: WORK_CLAIM.fingerprint } }) };
+};
+/** What the route answered today: a 409 whose reject is the refusal's code and detail, and nothing else. */
+const REFUSED = { ok: false, reject: { code: 'stale-tip', detail: expect.any(String) } };
+
+describe('the advance refusal mail (advance-refused, send-unbound)', () => {
+  for (const state of ['working', 'awaiting-review'] as const) {
+    it(`bound at ${state}: one evidence row naming the run and its newest transition; the route answers 409 as today`, async () => {
+      const b = await advanceBuild(state);
+      const before = readerSnapshot(b.coord, b.id);
+      const res = await b.advance();
+      expect(readerSnapshot(b.coord, b.id)).toStrictEqual(before);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toEqual(REFUSED);
+      expect(mails(b.coord)).toEqual([expect.objectContaining({ fromId: 'coordinator', toId: WORKER, runId: b.id, subject: 'wave-advance-rejected' })]);
+      expect(deliveries(b.coord)).toHaveLength(1);
+      expectOneEvidence(b.coord, { runId: b.id, program: 'prog-a', eventId: moveInto(b.coord, b.id, state), notice: 'advance-refused' }, mails(b.coord)[0]!.id);
+      expect(b.coord.rejections().map((r) => r.code)).toEqual(['stale-tip']);
+      expect(unboundLines('advance-refused')).toEqual([]);
+    });
+  }
+
+  it('the radar-timing answer is bound the same way, under its own subject', async () => {
+    const b = await advanceBuild('working');
+    b.optIn();
+    const res = await b.advance();
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ ok: false, reject: { code: 'lineage-unmeasured' } });
+    expect(mails(b.coord).map((m) => m.subject)).toEqual(['wave-advance-unmeasured']);
+    expectOneEvidence(b.coord, { runId: b.id, program: 'prog-a', eventId: moveInto(b.coord, b.id, 'working'), notice: 'advance-refused' }, mails(b.coord)[0]!.id);
+  });
+
+  it('changed recipient (S7, the killer of a recipient mutant and of a flip to hold): another worker bound -> the refusal is mailed, no evidence, one warn line, the same 409', async () => {
+    const b = await advanceBuild('working');
+    const real = b.coord.runNoticeAnchor.bind(b.coord);
+    vi.spyOn(b.coord, 'runNoticeAnchor').mockImplementation((runId) => otherWorker(real(runId)));
+    const res = await b.advance();
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual(REFUSED);
+    expect(mails(b.coord)).toEqual([expect.objectContaining({ toId: WORKER, subject: 'wave-advance-rejected' })]);
+    expect(deliveries(b.coord)).toHaveLength(1);
+    expect(evidenceRows(b.coord)).toEqual([]);
+    expect(unboundLines('advance-refused')).toEqual([`ccrc-server: advance-refused of run #${b.id} sent unbound (recipient-changed)`]);
+  });
+
+  it('dedupe: an identical outstanding mail sends nothing and writes no evidence; after an ack a new mail has its own; a refusal and an unmeasured answer are both outstanding', async () => {
+    const b = await advanceBuild('working');
+    expect((await b.advance()).statusCode).toBe(409);
+    const first = mails(b.coord)[0]!.id;
+    const counts = countsOf(b.coord);
+    const again = await b.advance();
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toEqual(REFUSED);
+    expect(countsOf(b.coord)).toEqual(counts);
+    expect(unboundLines('advance-refused')).toEqual([]);   // a duplicate logs nothing
+    ack(b.coord, first);
+    await b.advance();
+    expect(evidenceRows(b.coord).map((r) => r.mailId)).toEqual([first, mails(b.coord)[1]!.id]);
+    b.optIn();
+    await b.advance();
+    expect(mails(b.coord).map((m) => m.subject)).toEqual(['wave-advance-rejected', 'wave-advance-rejected', 'wave-advance-unmeasured']);
+    expect(evidenceRows(b.coord)).toHaveLength(3);
   });
 });

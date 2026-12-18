@@ -14,6 +14,12 @@ import { RUNS_EXPIRE_NEVER_STARTED_MARKER } from '../../shared/switches.js';
 import type { CoordStore } from '../src/coord/store.js';
 import type { ChildReclaimSweepVerdict } from '../src/childReclaimSweep.js';
 import { ASK_GRACE_MS } from '../src/askwindow.js';
+import type { FastifyInstance } from 'fastify';
+import { buildServer } from '../src/server.js';
+import { Bus } from '../src/bus.js';
+import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
+import { testDeps } from './helpers.js';
+import { mkTmp } from './tmpHelpers.js';
 import { COORD, WORKER, countsOf, evidenceRows, newStore, plannedRun, readerSnapshot, wrapAnchor, wrapStore, workingRun, type AnchorRead } from './runNoticeFixture.js';
 
 let warn: { mock: { calls: unknown[][] } };
@@ -302,5 +308,96 @@ describe('the close refused ask', () => {
     const out = route(s, [refused(s, run, { reason: 'absent-claimant', lives: false, held: false, claimant: null })]);
     expect(out.raised).toHaveLength(1);
     expect(countsOf(s)).toMatchObject({ mails: 0, deliveries: 0, evidence: 0 });
+  });
+});
+
+// ---- the end request's two answers: the coordinator's withdraw and the operator's decline (PR B, Task 9) ---------------------
+// Both mail the asker inside the item's own move (`moveItemWithMail`), `send-unbound`, bound to the run's newest transition and
+// its programme. They are driven through their production doors over a fixture HOME. The mails keep their run-less shape
+// (`runId` null, as today); the evidence names the run. No door answers a new word: each body is today's.
+let routeApp: FastifyInstance | null = null;
+afterEach(async () => { await routeApp?.close(); routeApp = null; });
+
+const as = (who: string): { byId: string; byUuid: string } => ({ byId: who, byUuid: `u-${who}` });
+const otherProgramme = (r: AnchorRead | null): AnchorRead | null => (r === null ? null : { ...r, program: 'prog-b' });
+
+async function answerRig() {
+  const home = mkTmp('ccrc-notice-answers-');
+  for (const id of [COORD, WORKER]) seedRow(home, id, { project: 'project-a' });
+  const coord = newStore('ccrc-notice-answers-store-');
+  routeApp = await buildServer({ ...testDeps(home, recorder().run), mailToken: ID_GATE_TOKEN, coord }, new Bus());
+  const raise = async (run: number, by: string): Promise<number> => {
+    const res = await routeApp!.inject({ method: 'POST', url: `/api/runs/${run}/end-request`,
+      headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN }, payload: { ...as(by), why: 'It can never finish.' } });
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { id: number }).id;
+  };
+  return { coord, raise,
+    withdraw: (id: number) => routeApp!.inject({ method: 'POST', url: `/api/items/${id}/withdraw`, headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN }, payload: as(COORD) }),
+    decline: (id: number) => routeApp!.inject({ method: 'POST', url: `/api/items/${id}/decline` }) };
+}
+/** The mails that tell an asker its request ended, with their senders. */
+const endedMail = (s: CoordStore, toId: string): { id: number; fromId: string; toId: string; runId: number | null; subject: string }[] =>
+  s.db.prepare("SELECT id, fromId, toId, runId, subject FROM mail WHERE subject LIKE 'end request: item %' AND toId = ? ORDER BY id").all(toId) as never;
+/** The evidence rows of one notice word. */
+const evidenceFor = (s: CoordStore, notice: string) => evidenceRows(s).filter((r) => r.notice === notice);
+
+const ANSWERS = [
+  { notice: 'end-request-withdrawn', verb: 'withdrawn', asker: WORKER, from: 'coordinator',
+    answer: (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.withdraw(id), body: { ok: true } },
+  { notice: 'end-request-declined', verb: 'declined', asker: COORD, from: 'operator',
+    answer: (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.decline(id), body: { ok: true, item: { state: 'dismissed' } } },
+] as const;
+
+describe.each(ANSWERS)('the end request $verb answer ($notice, send-unbound)', (a) => {
+  it('bound at working: the mail is run-less from the right sender, and one evidence row names the run and its newest transition', async () => {
+    const r = await answerRig();
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const before = readerSnapshot(r.coord, run);
+    const res = await a.answer(r, id);
+    expect(readerSnapshot(r.coord, run)).toStrictEqual(before);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject(a.body);
+    const told = endedMail(r.coord, a.asker);
+    expect(told).toEqual([expect.objectContaining({ fromId: a.from, toId: a.asker, runId: null, subject: `end request: item ${id}: run ${run} ${a.verb}` })]);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([{ mailId: told[0]!.id, runId: run, program: 'prog-a', eventId: newestMove(r.coord, run), notice: a.notice }]);
+    expect(unboundLines(a.notice)).toEqual([]);
+  });
+
+  it('no witness: a run opened at planned with its session bound mails the asker with no evidence and one warn line', async () => {
+    const r = await answerRig();
+    const run = plannedRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(endedMail(r.coord, a.asker)).toHaveLength(1);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+    expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (no-witness)`]);
+  });
+
+  it('programme compare (the killer of a flip to hold and of a dropped programme): another programme read -> the move and the mail are kept, no evidence, run-gone, the same body', async () => {
+    const r = await answerRig();
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const real = r.coord.runNoticeAnchor.bind(r.coord);
+    vi.spyOn(r.coord, 'runNoticeAnchor').mockImplementation((runId) => otherProgramme(real(runId)));
+    const res = await a.answer(r, id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject(a.body);
+    expect(r.coord.itemById(id)!.state).not.toBe('open');
+    expect(endedMail(r.coord, a.asker)).toHaveLength(1);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+    expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (run-gone)`]);
+  });
+
+  it('the recipient is not compared (its want is the programme alone): another claimant read still binds', async () => {
+    const r = await answerRig();
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const real = r.coord.runNoticeAnchor.bind(r.coord);
+    vi.spyOn(r.coord, 'runNoticeAnchor').mockImplementation((runId) => otherClaimant(real(runId)));
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(evidenceFor(r.coord, a.notice)).toHaveLength(1);
+    expect(unboundLines(a.notice)).toEqual([]);
   });
 });

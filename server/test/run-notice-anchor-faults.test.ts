@@ -351,3 +351,74 @@ describe.each([['review kept', reviewRig], ['close refused', closeRig]] as const
     });
   }
 });
+
+// ---- the advance refusal and the two end request answers, through their routes (PR B, Task 9) -------------------------------
+// Each fault is characterised first on main with the mail insert made to throw (`mail`, the baseline): the route answers an
+// error and nothing from the mail's own transaction is kept. The three anchor faults (the read, the evidence insert refused
+// before and after its write) must end the same way. The advance's rejection row is written ahead of its mail's transaction
+// and stands, as it does today (F-12); the item moves of a withdraw and a decline roll back with their mail.
+const OTHER_TIP = 'b'.repeat(40);
+const CLAIM = { branchTip: 'a'.repeat(40), prNumber: 7, prPhase: 'open', handoffCommit: 'a'.repeat(40) };
+const HEADERS = { 'x-ccrc-mail-token': ID_GATE_TOKEN };
+const as = (who: string): { byId: string; byUuid: string } => ({ byId: who, byUuid: `u-${who}` });
+const itemState = (s: CoordStore, id: number): string => s.itemById(id)!.state;
+
+/** A working run of `WORKER` for `COORD`, its branch somewhere other than the claim (so an advance is refused `stale-tip`), over
+ *  the production routes. */
+async function answerRig() {
+  const home = mkTmp('ccrc-notice-fault-answers-');
+  for (const id of [COORD, WORKER]) seedRow(home, id, { project: 'project-a' });
+  const projects = mkTmp('ccrc-notice-fault-answers-git-');
+  const refs = path.join(projects, 'project-a', '.git', 'refs', 'heads', 'ws');
+  mkdirSync(refs, { recursive: true });
+  writeFileSync(path.join(refs, WORKER), `${OTHER_TIP}\n`);
+  const s = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+  const base = testDeps(home, recorder().run);
+  const deps = { ...base, cfg: { ...base.cfg, projectsRoot: projects }, mailToken: ID_GATE_TOKEN, coord: s, push: { notify: async () => {} } as never };
+  const bus = new Bus();
+  const watcher = quietAtTestEnd(new FleetWatcher(deps, bus, 10_000));
+  app = await buildServer(deps, bus, watcher);
+  const run = workingRun(s);
+  const post = (url: string, payload?: Record<string, unknown>) => app!.inject({ method: 'POST', url, headers: HEADERS, ...(payload === undefined ? {} : { payload }) });
+  const raise = async (by: string): Promise<number> => {
+    const res = await post(`/api/runs/${run}/end-request`, { ...as(by), why: 'Cannot finish.' });
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { id: number }).id;
+  };
+  return { s, run, raise,
+    advance: () => post(`/api/runs/${run}/advance`, { to: 'awaiting-review', fingerprint: CLAIM }),
+    withdraw: (id: number) => post(`/api/items/${id}/withdraw`, as(COORD)),
+    decline: (id: number) => app!.inject({ method: 'POST', url: `/api/items/${id}/decline` }) };
+}
+
+describe('advance refusal route faults', () => {
+  for (const fault of ['mail', ...modes] as Fault[]) {
+    it(`${fault === 'mail' ? 'baseline' : 'anchor fault'} ${fault}: error response, no mail kept, the rejection row stands`, async () => {
+      const r = await answerRig();
+      const before = countsOf(r.s);
+      inject(r.s, fault);
+      const response = await r.advance();
+      expect(response.statusCode).toBe(500);
+      expect(countsOf(r.s)).toEqual(before);
+      expect(r.s.db.prepare('SELECT count(*) AS n FROM mail_rejections WHERE runId = ?').get(r.run)).toEqual({ n: 1 });
+      expect(r.s.run(r.run)).toMatchObject({ ok: true, run: { state: 'working' } });
+    });
+  }
+});
+
+describe.each([['withdraw', WORKER, (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.withdraw(id)],
+  ['decline', COORD, (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.decline(id)]] as const)('end request %s route faults', (_name, asker, answer) => {
+  for (const fault of ['mail', ...modes] as Fault[]) {
+    it(`${fault === 'mail' ? 'baseline' : 'anchor fault'} ${fault}: error response, the item and its mail roll back together`, async () => {
+      const r = await answerRig();
+      const id = await r.raise(asker);
+      const before = countsOf(r.s);
+      const state = itemState(r.s, id);
+      inject(r.s, fault);
+      const response = await answer(r, id);
+      expect(response.statusCode).toBe(500);
+      expect(countsOf(r.s)).toEqual(before);
+      expect(itemState(r.s, id)).toBe(state);
+    });
+  }
+});

@@ -79,7 +79,7 @@ import { coordinatorReadingOf } from './programmeCoordinatorReading.js';
 import { reclaimRun, type ReclaimRunDeps } from './reclaim.js';
 import { settleItems, type SettleItemsOutcome } from './items.js';
 import { MAIL_DISABLED_MARKER } from './rundefs.js';
-import { queueSystemMail } from './rundefsTx.js';
+import { queueSystemMail, warnUnboundNotice } from './rundefsTx.js';
 import { STALL_QUIET_MS } from './stall.js';
 import {
   STALL_NOTICE_WINDOW_MS, STALL_QUIET_MAX_MS, STALL_QUIET_MIN_MS, STALL_QUIET_STEP_MS, decideStallSettings,
@@ -2198,8 +2198,11 @@ export function registerCoordRoutes(
       );
       if (!measured.ok) {
         coord.recordRejection({ code: measured.code, runId: id, toId: run.sessionId, detail: measured.detail });
-        queueSystemMail(coord, run, { fromId: 'coordinator', toId: run.sessionId, runId: id,
-          kind: 'status', ...doneRejectionMail('advance', measured) });
+        const sent = queueSystemMail(coord, run, { fromId: 'coordinator', toId: run.sessionId, runId: id,
+          kind: 'status', ...doneRejectionMail('advance', measured) },
+        { notice: 'advance-refused', runId: id, want: { recipient: { column: 'sessionId', id: run.sessionId } },
+          mode: 'send-unbound', handle: coord });
+        warnUnboundNotice('advance-refused', id, sent);
         return reply.code(409).send({ ok: false, reject: { code: measured.code, detail: measured.detail } });
       }
       verdict = measured;
