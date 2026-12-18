@@ -20,7 +20,7 @@ import { clearSender } from '../src/inject/send.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import type { ChildReclaimSweepVerdict } from '../src/childReclaimSweep.js';
 import { childReclaimStaleTold } from '../src/coord/childReclaimStale.js';
-import type { ChildReclaimRequest } from '../src/coord/childReclaim.js';
+import { CHILD_RECLAIM_FEED_QUIET_NONE, reclaimChild, type ChildReclaimRequest } from '../src/coord/childReclaim.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { seedRoster, testDeps } from './helpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
@@ -328,6 +328,20 @@ describe('stale child notice faults', () => {
       expectNothing(s, before);
       expect(warning.mock.calls.map((c) => String(c[0])).some((line) => line.includes('reclaim stands'))).toBe(true);
       expect(s.run(id)).toMatchObject({ ok: true, run: { state: 'failed' } });
+      // No second send: the told step holds no memory, so the no-resend is the executor's. Once the reclaim finished the
+      // child's registry row is gone, and `reclaimChild` meets the same child as `gone`, which never reaches the told step.
+      clear(s, fault);
+      const home = mkTmp('ccrc-notice-fault-stale-gone-');
+      mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+      const calls: string[][] = [];
+      const base = testDeps(home, async (_cmd, args) => { calls.push(args); return { ran: true, code: 0, stdout: '', stderr: '' }; });
+      const again = await reclaimChild({ coord: s, io: base.io, cfg: base.cfg, runCcd: base.runCcd, viewers: { isVisible: () => false },
+        notifyLog: new NotifyLog(path.join(home, 'notify.json')),
+        fleetState: { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: ['ws-audit', 'ws-reclaim', 'reclaim-v1', 'actor-flags-v1'] } },
+      { ...request, trigger: 'close', deferExpired: false, deferredSinceMs: null, feedQuiet: CHILD_RECLAIM_FEED_QUIET_NONE, licenceGeneration: { kind: 'none' } });
+      expect(again).toEqual({ kind: 'gone', sessionId: WORKER });
+      expect(calls).toEqual([]);
+      expectNothing(s, before);
     });
   }
 });
