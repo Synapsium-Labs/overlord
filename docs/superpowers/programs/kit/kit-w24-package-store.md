@@ -19,7 +19,13 @@ No new ccd verb, no new server door and no capability token. A server newer than
 ## What the operator does before arming a Kit launch row (items 842, 958, 959, 979)
 
 1. Update the fleet box with `overlord rollout`, fleet box first as usual. The update installs the store and stages the
-   plugin versions the homes can prove. Its last lines say how many versions it staged and how many it kept.
+   plugin versions the homes can prove. The counts come from the kit store step's summary line, which is printed in the
+   middle of the update's output, not in its last lines (other install steps run after it):
+   `install: kit store: <n> staged (<bytes> bytes), <k> kept, <r> not staged at ~/.ccrc/kit (no home written)`. The
+   `<r> not staged` count matters most before arming: read each `install: kit store: <name>@<version> not staged —
+   <reason>` line above it. A version refused `copies-differ` or `store-differs` because its lanes hold different
+   `__pycache__` bytecode is refused again by every update until follow-up `kit-store-pycache-1` lands, so "stage it with
+   an update" will not help for it: remove it from the layer instead (step 3).
 2. Open Settings, then Debug, then Shadow lanes, and press Live on the row.
 3. If the row answers that packages are missing, open the Kit page. Then, for each package it names:
    - remove the package from the layer that names it; or
@@ -28,8 +34,10 @@ No new ccd verb, no new server door and no capability token. A server newer than
 4. A package recorded at a version that is not concrete (a branch name or a word such as `unknown`, anything outside the
    concrete grammar) must be removed from every layer that names it. The seed no longer records such a package, and a
    layer write that carries one is refused, but a layer written earlier may still name one.
-5. Press Live again. If the answer says the fleet box's ccd does not report the package store yet, the fleet box has not
-   been updated: go back to step 1.
+5. Press Live again. If the answer says "the fleet box's ccd does not report the package store yet: update the fleet
+   box", the fleet box has not been updated: go back to step 1. If it says the package store could not be listed and
+   names a directory under `~/.ccrc/kit`, that directory cannot be read or searched: fix its mode (0700) and press Live
+   again.
 
 ## 1. What changed, decision by decision
 
@@ -41,7 +49,7 @@ No new ccd verb, no new server door and no capability token. A server newer than
 | D-9906 | Live on a Kit launch row is refused `kit-store` while a layer the row composes names a package the store does not hold. It checks the role layer, every project layer and, for the reviewer and worker rows, the met packages of every pinned flow version. The decider is `kitArmVerdictOf`, inside `laneArmRowRefusal`, with a required kit read. The card door, the switch item act and the settings writer all ask it. A store that cannot be read refuses as unreadable, never as a pass (Decision 3). |
 | D-9907 | A layer write that adds a package a Live row composes is checked against the store with the same decider, so a later edit cannot bring back the spawn refusal the arming check prevents. A row whose state cannot be read counts as Live for this check. A narrowing write is never refused for the store (Decision 4). |
 | D-9908 | `kit-flow-budget-1`: Publish, the default door and Move refuse a flow version whose packages alone make a route over 1024 bytes (`flow-too-large`). One decider, `flowLayerBudgetOf`, measures it through the same route assembly as `encodeKitRoute`; `needsRefusalOf` reads it. |
-| D-9909 | A growth waiver for the new library (Decision 6). The staging rules are all new code, so the library measures +180 net code lines while `ccd/ccrc` stays under its limit. |
+| D-9909 | A growth waiver for the new library (Decision 6). The staging rules are all new code, so the library measures +185 net code lines (+180 before fix round 2's records-unwritable check; the waiver's `maxDelta` is 185) while `ccd/ccrc` stays under its limit. |
 
 ## 2. The guards, and what went red
 
@@ -59,7 +67,10 @@ Each guard shipped with a test that goes red when the guard is removed, measured
 | 3 | Rule 4, commit prefix | The commit-mismatch case fails. |
 | 3 | Rule 5, a version in the store is kept | Seven cases fail: second run, mode 000, a gained file, the digest decides, a tampered digest, the same-size limit, and 1.1.0 beside 1.0.0. |
 | 3 | Rule 6, copies must agree | The copies-differ and the link-target cases fail. |
-| 3 | A kept copy is listed, never digested | Three cases fail, including the mode-000 case of condition A. |
+| 3 | A kept copy is listed, never digested | Three cases fail, including the lanes' mode-000 case of condition A. |
+| fix 2 (F1) | No kept STAGED copy is read | With `_kit_tree_digest` of the staged version inserted at the top of `_kit_store_have`, the staged-copy mode-000 case fails on its digest-call count (the mutant hides its own stderr, so the count is what catches it). Measured red, then green with the mutant reverted. |
+| fix 2 (F2) | A version directory ccd cannot read and search makes the store unreadable | The mode-000 version-directory case in the census suite fails: the version read as held. |
+| fix 2 (F8) | An unwritable records file is `records-unwritable`, rc 3, degraded | Both cases fail: a failing `sort` read as `0 staged`, and an unwritable work directory read as `lane-unreadable`. |
 | 3 | Condition B, no backup row names the store | Each of three added rows (the store, `~/.ccrc` whole, a whole-tree copy) gives one violation in the test. |
 | 4 | Name and version stricter than the route grammar | The `..@..`, `-x@src-a` and `1.0-..` records fail. |
 | 4 | Stale work areas are swept | The stale-area case fails. |
@@ -91,8 +102,14 @@ The tests, all in `server/test/kit-store-stage.test.ts`:
 
 - "a second run keeps every staged version, copies nothing, and reads as 0 staged (0 bytes)" checks the printed counts,
   that each version directory keeps its inode, and that the whole store hashes the same before and after.
-- "a second run with every file of a kept copy unreadable (sizes unchanged) is still kept: no kept copy was read" proves
-  that no content was read: every file is set to mode 000 and the copy is still kept.
+- "a second run with every file of the lanes' copy unreadable (sizes unchanged) is still kept: no lane copy was read"
+  proves that no lane copy's content was read: every file of one lane's copy is set to mode 000 and the version is still
+  kept.
+- "a second run with every file of the staged copy unreadable and the digest tool counted is kept with no digest call: no
+  kept staged copy was read" (added in fix round 2, review 6339 F1) proves the same for the copy in the store: every
+  staged file is set to mode 000, a counting stub for the hashing tool is first on PATH for the second run, and the run
+  prints `kept`, no stderr and zero digest calls. Measured red with the reviewer's mutant (a digest of the staged version
+  at the top of `_kit_store_have`), on the digest-call count, and green with it reverted.
 
 ## 4. Condition B: what was measured
 
@@ -111,9 +128,16 @@ homes.
 
 - **Rule 5's size listing has a blind spot.** A same-name, same-size content change in a kept copy is not detected without
   a digest. The staged bytes stay as they were, so a pinned session keeps its bytes. The test "the stated limit: a
-  same-size change to a kept copy is not seen" pins the behaviour. A dotted version is not immutable upstream (4 of 58
-  versions measured differ in content once the runtime markers are left out), so the real fix is to record the content
-  digest in the catalogue: follow-up `kit-store-digest-1`.
+  same-size change to a kept copy is not seen" pins the behaviour. The fix is to record the content digest in the
+  catalogue: follow-up `kit-store-digest-1`.
+- **Lanes' `__pycache__` bytecode differs, so some Python plugin versions are never staged.** Only the three top-level
+  runtime markers are left out of the listing and the digest. A plugin whose hooks ran in several lanes carries each
+  lane's `__pycache__/*.pyc`, compiled by different interpreter versions, so the copies differ: 4 of the 48 name@version
+  review 6339 measured are refused `copies-differ` at first staging or `store-differs` later. That is the real cause
+  (the plan's earlier "a dotted version is not immutable upstream" was wrong). No live session is affected. A layer that
+  names such a version stays refused `not-staged` at arming, and the seed leaves it out. Every update refuses it again,
+  so the operator reads the install's `not staged — <reason>` lines and removes it from the layer (operator step 1 and
+  step 3), until follow-up `kit-store-pycache-1` lands.
 - **Staging is stricter than the route grammar.** A name may not start with `-` or `.`, and a version may not contain
   `..`, because both become directory names and a dot name is invisible to the census. A route-valid package that breaks
   these rules is simply not staged. That fails closed: the seed lists it `not-staged`, and compose finds it absent. The
@@ -131,8 +155,23 @@ homes.
 - **The lane-arm door and the layer door word one condition twice.** The lane-arm door answers a store it could not measure as
   409 `kit-store` with no gaps, while the layer door answers `store-unmeasured` (409) or `store-unreadable` (503). The detail
   tells them apart, and a transient census failure reads as a 409 state on the lane-arm door (final review M6).
-- **A version directory that cannot be searched reads as held.** `_kit_store_list` lists it, and the compose's `-d` agrees, so
-  the two are consistent; only a name directory that cannot be searched is tested as unreadable (final review M7).
+- **The launch still tests a version directory with `-d` only.** Since fix round 2 the census (`_kit_store_list`) answers a
+  version directory ccd cannot read and search as `unreadable`, naming it, so arming is refused `store-unreadable`. The
+  live compose (`_kit_live_compose`) was left as it was: it tests `-d`, so a row already Live whose version directory is
+  later made unsearchable still launches with it. Staging makes every version directory under a 0700 store, so only a
+  hand `chmod` makes one.
+- **doctor --fix's kit-store arm is not operator-only.** A session can run `overlord doctor --fix`, and its kit-store arm
+  stages what the lanes prove. It stages only bytes every lane already holds and runs, the same set an update stages, so
+  this is an accepted limit (review 6339 F4). The design's "written only by the store's own ccd verb, bytes from the
+  capture delivery" is superseded by the install-time writer until wave 25 (D-9903).
+- **A link inside a package is staged as a link with its target unchanged.** The digest records the target text, so two
+  lanes with different targets differ, but a target outside the version directory (absolute, or climbing with `..`) can
+  still change after staging, and a launch reads through it. "A version directory is never rewritten" is true of the
+  directory, not of what such a link points to. It is the same UNIX user, so no boundary is crossed (review 6339 F5).
+- **A failed append to the records file reads as `lane-unreadable`.** Fix round 2 checks the records file's truncate and
+  its sort, which answer `records-unwritable`, return 3 and mark the run degraded. An append that fails inside the lane
+  loop (a disk that fills mid-run) still reads as that lane's `lane-unreadable`: it fails closed, nothing is staged
+  from that lane.
 
 ## 6. Follow-ups
 
@@ -141,6 +180,7 @@ homes.
 | `kit-store-flow-doors-1` | By the coordinator's ruling: the Flows default door and a move do not check the fleet box's store while a Kit row is Live. A flow whose met package is catalogued but not staged is still refused at that run's spawn. |
 | `kit-store-digest-1` | The catalogue records a version, not its content digest. A seed could record the staged digest so a pin binds bytes. This also closes the size-listing limit in section 5. |
 | `kit-store-collect-1` | Nothing removes a version that no pin and no layer names (wave 25 or later). |
+| `kit-store-pycache-1` | Prune `__pycache__` at every depth in the listing, the digest and the copy, with a test that goes red when the prune is removed, so a version whose lanes differ only in bytecode stages (review 6339 F3). |
 
 ## 7. Deferred minors for the review
 

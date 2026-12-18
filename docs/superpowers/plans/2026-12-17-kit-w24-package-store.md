@@ -52,7 +52,10 @@ What the 17 rostered homes hold: 323 install records, 58 distinct `name@version`
   today, but the seed recorded one on 2026-12-07.
 - **Copies of one `name@version` differ between homes.** 17 of the 58 differ by file list. Claude Code writes three
   runtime markers into a cached version: `.in_use/`, `.links_materialized` and `.orphaned_at`. With those excluded, 4 of
-  the 58 still differ in content (`hooks/` or another code folder): a dotted version is not immutable upstream.
+  the 58 still differ in content (`hooks/` or another code folder). Corrected by review 6339: the difference is each
+  lane's `__pycache__/*.pyc` bytecode (the lanes ran the hooks under different interpreter versions), not a changed
+  upstream release. 4 of the 48 name@version the reviewer measured are refused `copies-differ` or `store-differs` for it
+  (follow-up `kit-store-pycache-1`).
 
 **What a backup copies (condition B, measured in ccd/ccrc at this plan's base).** `ccrc update`'s backup step and
 `overlord backup` run one function, `_upd_backup`. It copies by a list, never `~/.ccrc` whole: the coord.db snapshot and
@@ -238,8 +241,10 @@ A lane whose `installed_plugins.json` is absent adds nothing; one that cannot be
   - an `installPath` outside `plugins/cache/`: `install-path-mismatch`.
   - a second run: every staged version `kept`, nothing copied (the directory's inode unchanged), and its summary reads
     `0 staged (0 bytes), <k> kept`.
-  - a second run after every file of a kept copy in one lane is made unreadable (mode 000, sizes unchanged): still
-    `kept`, so no kept copy's content was read (condition A).
+  - a second run after every file of one lane's copy of a kept version is made unreadable (mode 000, sizes unchanged):
+    still `kept`, so no lane copy's content was read (condition A).
+  - a second run after every file of the STAGED copy is made unreadable, with the hashing tool counted: `kept`, no
+    stderr and no digest call, so no kept staged copy was read (condition A; added in fix round 2, review 6339 F1).
   - a lane copy of a staged version that gains a file: that copy is digested, `store-differs`, the directory unchanged.
   - condition B: the body of `_upd_backup_set` and `_upd_backup` (cut from ccd/ccrc as text) names no row whose source
     is the store or `~/.ccrc` whole; the case goes red when such a row is added.
@@ -426,13 +431,17 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
 - `kit-store-flow-doors-1`: the Flows default door and a move do not check the fleet box's store while a Kit row is Live;
   a flow whose met package is catalogued but not staged is still refused at that run's spawn.
 - `kit-store-digest-1`: the catalogue records a version, not its content digest; a seed could record the staged digest so
-  a pin binds bytes, since a dotted version is not immutable upstream (measured above).
+  a pin binds bytes, closing the size listing's same-size blind spot.
 - `kit-store-collect-1`: nothing removes a version no pin and no layer names (wave 25 or later).
+- `kit-store-pycache-1`: prune `__pycache__` at every depth in the listing, the digest and the copy, with a test that goes
+  red when the prune is removed, so a version whose lanes differ only in bytecode stages (review 6339 F3).
 
 ## Deviations found
 
 - **D-9903** — Install and update create `~/.ccrc/kit` (0700) and stage every installed plugin version they can prove,
   rather than only what a layer names (Decision 1); doctor's `kit-store` check finds an absent store.
+  Design spec lines 225-226 and 290-292 ("written only by the store's own `ccd` verb", bytes from the capture delivery)
+  are superseded by this install-time writer until wave 25's capture delivery.
 - **D-9904** — The server measures the store through `ccd kit-homes --all`'s new optional `packageStore` field; absent is
   `unmeasured`, never empty (Decision 2).
 - **D-9905** — A concrete version is an allow grammar (`KIT_CONCRETE_VERSION_RE`), refused at the seed and at a layer
@@ -442,6 +451,6 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
 - **D-9907** — A layer write that adds a package a Live row composes is checked against the store (Decision 4).
 - **D-9908** — `kit-flow-budget-1`: one budget decider in `needsRefusalOf`, read by Publish, the default and Move.
 - **D-9909** — A growth waiver for the new `ccd/lib/ccrc-kit-store.sh` (Task 3, Decision 6): the staging rules live in the
-  library, which is all new code (+180 net code lines after Task 4 and the final review's link refusal grew it; the waiver's `maxDelta` is 180), so that
+  library, which is all new code (+180 net code lines after Task 4 and the final review's link refusal grew it, +185 after fix round 2's records-unwritable check; the waiver's `maxDelta` is 185), so that
   ccd/ccrc stays under its limit.
 - The block's eighth number was not used: it is left undefined, and this plan does not write it.
