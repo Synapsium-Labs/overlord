@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LifecycleDec, LifecycleObs } from '../../shared/api';
 import { LC_ACT_UNKNOWN, LIFECYCLE_ACTS, LIFECYCLE_GAP_REASONS, LIFECYCLE_OUTCOMES } from '../../shared/api';
 import {
-  ACT_VERB, ACT_WORD, GAP_REASON_WORD, OUTCOME_WORD, actWord, agoWord, dayWord, declaredWords, eventCorroboration,
+  ACT_VERB, ACT_WORD, CORROBORATION_WORD, GAP_REASON_WORD, HISTORY_WORDS, OUTCOME_WORD, actWord, agoWord, dayWord, declaredWords, eventCorroboration,
   eventSentence, exactWhen, gapLine, observedWords, outcomeTone, outcomeWord,
 } from '../src/session/journalWords';
 
@@ -108,6 +108,13 @@ describe('journalWords: the timeline\'s time, day and gap words (desktop polish 
     expect(gapLine({ ...base, reason: 'shrank', lostFrom: 0, lostTo: 300 })).toBe("Gap in the box's record · 300 B lost");
     expect(gapLine({ ...base, reason: 'rotated-away', lostFrom: null, lostTo: null })).toBe("Gap in the box's record · size unknown");
     for (const r of LIFECYCLE_GAP_REASONS) expect(GAP_REASON_WORD[r], `no word for gap reason ${r}`).toBeTruthy();
+  });
+
+  it('a disagreement said at rest names what disagrees; the opened chip keeps its one word', () => {
+    // Desktop polish wave 269 (F20): the screen-reader-only words on a closed row say WHAT disagrees, and the opened
+    // chip beside the two families keeps "disagrees".
+    expect(HISTORY_WORDS.saidDisagrees).toBe('observed and declared disagree');
+    expect(CORROBORATION_WORD.disagrees).toBe('disagrees');
   });
 
   it('what was observed and what was declared, each said whole, never merged (R3)', () => {

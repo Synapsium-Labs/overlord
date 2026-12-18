@@ -19,8 +19,9 @@
 // re-fetches each time it opens — history grows while the sheet is closed,
 // and a stale timeline defeats the point — and it opens scrolled to the
 // newest event. The timeline scrolls on its own under the sheet's title, so
-// the title stays in view.
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+// the title stays in view, and a row passing under that title fades into the
+// timeline's top edge (`data-scrolled`) instead of being sliced.
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../../shared/api';
 import { lcRefusalWord } from '../../../shared/api'; // @anchor history-refusal-import
@@ -65,7 +66,7 @@ function Row({ kind, outcome, disagrees = false, sentence, at, now, children }: 
       >
         <span className="htl-dot" aria-hidden="true" />
         <span className="htl-sentence">{sentence}</span>
-        {disagrees && <span className="sr-only htl-said-corr">{CORROBORATION_WORD.disagrees}</span>}
+        {disagrees && <span className="sr-only htl-said-corr">{W.saidDisagrees}</span>}
         <When at={at} now={now} />
       </button>
       {open && (
@@ -122,6 +123,15 @@ export function HistoryTab({ id, open, onClose }: {
   const [result, setResult] = useState<LifecycleQueryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timeline = useRef<HTMLDivElement | null>(null);
+  // Whether the timeline is scrolled off its top: while it is, its top edge fades (`data-scrolled`, history-timeline.css).
+  const [scrolled, setScrolled] = useState(false);
+  // The mark is read from each scroller as it mounts. This tab stays mounted while the sheet is closed, so a reopened
+  // sheet draws a fresh scroller at its top from the last history; without this it would carry the old mark and fade
+  // under the title until the new read lands (wave 269, fix round 1, F1).
+  const timelineRef = useCallback((el: HTMLDivElement | null) => {
+    timeline.current = el;
+    if (el !== null) setScrolled(el.scrollTop > 0);
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -157,7 +167,10 @@ export function HistoryTab({ id, open, onClose }: {
   // no focus, so the sheet's own focus holds.
   useLayoutEffect(() => {
     const el = timeline.current;
-    if (open && result !== null && el !== null) el.scrollTop = el.scrollHeight;
+    if (open && result !== null && el !== null) {
+      el.scrollTop = el.scrollHeight;
+      setScrolled(el.scrollTop > 0);
+    }
   }, [open, result]);
 
   let bodyNode: ReactNode;
@@ -191,7 +204,10 @@ export function HistoryTab({ id, open, onClose }: {
       else days.push({ key, at: item.at, items: [item] });
     }
     bodyNode = (
-      <div className="htl-scroll" ref={timeline}>
+      <div
+        className="htl-scroll" ref={timelineRef} data-scrolled={scrolled ? 'true' : undefined}
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
+      >
         <ol className="htl htl-days">
           {days.map((day) => (
             <li key={day.key}>

@@ -1,10 +1,12 @@
 // The session's History sheet as a vertical timeline (desktop polish wave 230; the session overview card design, section
 // 2.8, "History becomes a timeline"), in a real Chrome over the production build. The sheet opens from the session
-// header's More menu on a fixture journal of twenty events over three days, with one gap and one disagreement:
+// header's More menu on a fixture journal of twenty events over three days, with one gap and two disagreements (a done
+// row and a refused one):
 //   * one line runs down the left and every event draws a dot on it, its colour by the event's outcome;
 //   * a gap draws as a DASHED stretch of the line, with its span in words, never silence;
-//   * a disagreement is marked at rest, a small disc in the attention tone on its dot's corner, ringed in the sheet's
-//     ground and clear of the line, on a done dot and on a refused dot of its own tone;
+//   * a disagreement is marked at rest, a solid disc in the attention tone on its dot's corner, ringed in its row's
+//     ground (the sheet's, or a hovered or pressed row's) and clear of the line, on a done dot and on a refused dot of
+//     its own tone, and apart from its dot in forced colours;
 //   * a tap, or Enter, opens an event in place, where what was observed and what was declared stand side by side, a
 //     disagreement in the attention tone, and the exact time in plain view; the same control folds it again;
 //   * the sheet opens scrolled to the newest event with its title still in view; only the timeline scrolls, never the
@@ -36,6 +38,17 @@ const named = (v: AppView): string => `${v.skin}, ${v.theme}, ${v.width}px${v.sc
 // device pixels (desktop polish wave 262, the seam between two rows).
 const LINE_VIEWS: AppView[] = [...VIEWS, ...[REFINED, INSTRUMENT].map((skin) => ({ skin, theme: PHOSPHOR, width: 390, scale: 1.5 }))];
 const PRESS_VIEWS: AppView[] = VIEWS.filter((v) => v.width < 900);
+// The timeline's top edge (desktop polish wave 269, F14): a row passing under the sheet's title fades over this many CSS px
+// (the stylesheet's `--sp-3`), and a focus ring reaches this far past a control (`outline-width + outline-offset`, base.css,
+// read in the scroll case, never assumed).
+const FADE_PX = 12;
+const RING_REACH = 4;
+// The most a faded edge row's peak may stand off the fade's own proportion, in RGB distance: measured at 6.4 on a pixel of
+// the bare ground (the theme's own texture composites a little differently under a mask), against 45 to 365 for an unfaded row.
+const MASK_SLACK = 12;
+// The disagreement mark's case: the same views, and both skins at a phone's width on a 2x screen, where the mark's 7px disc
+// falls on whole device pixels (desktop polish wave 269).
+const MARK_VIEWS: AppView[] = [...VIEWS, ...[REFINED, INSTRUMENT].map((skin) => ({ skin, theme: PHOSPHOR, width: 390, scale: 2 }))];
 
 // ---- the fixture: one session, neutral names ----------------------------------------------------------------------
 const NOW_S = Math.floor(Date.now() / 1000);
@@ -183,14 +196,22 @@ async function expectTapFloor(sheet: Locator, floor: { event: number; gap: numbe
 
 /** The colour a token resolves to inside the timeline, read off a probe, so a check can pin a tone and not only a
  *  difference (review fix round 1, F4). */
-const tone = (page: Page, token: string): Promise<string> => page.evaluate((t) => {
-  const probe = document.createElement('span');
-  probe.style.color = `var(${t})`;
-  document.querySelector('.htl')!.appendChild(probe);
-  const colour = getComputedStyle(probe).color;
-  probe.remove();
-  return colour;
-}, token);
+const tone = async (page: Page, token: string): Promise<string> => {
+  const read = await page.evaluate((t) => {
+    const htl = document.querySelector('.htl')!;
+    // A token the timeline does not define makes `var(--x)` invalid at computed-value time, so the probe reads the
+    // inherited ink instead, and a check against it would pass or fail for the wrong reason (wave 269, F16a).
+    const defined = getComputedStyle(htl).getPropertyValue(t).trim() !== '';
+    const probe = document.createElement('span');
+    probe.style.color = `var(${t})`;
+    htl.appendChild(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return { defined, colour };
+  }, token);
+  expect(read.defined, `${token} is defined in the timeline`).toBe(true);
+  return read.colour;
+};
 
 // ---- the line, read from the pixels a person sees (desktop polish wave 262) --------------------------------------------
 // A box-model read says where the line's boxes are; a person sees pixels. `lineColumn` takes real screenshots of the
@@ -396,7 +417,10 @@ async function lineColumn(page: Page): Promise<LineColumn> {
     const at = Math.min(s, maxScroll);
     const scrollTop = await scrollTo(page, at);
     const g = await geometry(page);
-    const y0 = 2 * Math.ceil(g.clientTop / 2);
+    // Off its top the timeline fades its top FADE_PX by design (desktop polish wave 269); steps overlap by at least 40 px, so
+    // after the 12 px band 28 px or more remain: what the band hides was read unfaded by the step before, and the read starts
+    // under it.
+    const y0 = 2 * Math.ceil((g.clientTop + (scrollTop > 0 ? FADE_PX : 0)) / 2);
     const rows = await readRows(page, geo, { scrollTop, clientTop: g.clientTop }, y0, Math.floor(g.clientTop + g.clientH - y0));
     // A content row seen by two steps keeps the lower of its two readings.
     for (const row of rows) { const was = seen.get(row.r); if (was === undefined || row.t < was.t) seen.set(row.r, row); }
@@ -486,6 +510,66 @@ async function press(ctx: BrowserContext, page: Page, head: Locator, x: number, 
   return { via: 'touch', release: async () => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); } };
 }
 
+/** A disagreeing row's mark (its control's `::after`) and its dot, in CSS px of the page: the mark's centre and right edge,
+ *  the dot's centre. */
+const markGeo = (row: Locator): Promise<{ cx: number; cy: number; right: number; dotX: number; dotY: number }> => row.evaluate((el) => {
+  const head = el.querySelector('.htl-head')!;
+  const s = getComputedStyle(head, '::after');
+  const hr = head.getBoundingClientRect();
+  const dot = el.querySelector('.htl-dot')!.getBoundingClientRect();
+  const left = hr.left + parseFloat(s.left);
+  const top = hr.top + parseFloat(s.top);
+  return {
+    cx: left + parseFloat(s.width) / 2, cy: top + parseFloat(s.height) / 2, right: left + parseFloat(s.width),
+    dotX: dot.left + dot.width / 2, dotY: dot.top + dot.height / 2,
+  };
+});
+
+/** Every device pixel within 1.5 CSS px of a CSS point of the page, read from one 6 by 6 CSS px screenshot (the clip starts on
+ *  an even CSS px, so it lands on a whole device pixel at 1x, 1.5x and 2x). */
+async function discPixels(page: Page, cx: number, cy: number): Promise<Rgb[]> {
+  const x0 = 2 * Math.floor((cx - 1.5) / 2);
+  const y0 = 2 * Math.floor((cy - 1.5) / 2);
+  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: 6, height: 6 } }));
+  const k = img.width / 6;
+  const out: Rgb[] = [];
+  for (let py = 0; py < img.height; py++) {
+    for (let px = 0; px < img.width; px++) {
+      if (Math.hypot(x0 + (px + 0.5) / k - cx, y0 + (py + 0.5) / k - cy) > 1.5) continue;
+      const i = (py * img.width + px) * 3;
+      out.push([img.rgb[i]!, img.rgb[i + 1]!, img.rgb[i + 2]!]);
+    }
+  }
+  return out;
+}
+
+/** The colour a system colour keyword resolves to, read off a probe inside the timeline (as `tone` reads a token). */
+const systemColour = (page: Page, keyword: string): Promise<string> => page.evaluate((k) => {
+  const probe = document.createElement('span');
+  probe.style.color = k;
+  document.querySelector('.htl')!.appendChild(probe);
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+}, keyword);
+
+/** How far a keyboard focus ring reaches past its control, in CSS px: its `outline-width` plus its `outline-offset`, read off
+ *  the first row's control while it shows a ring. Focus is asked to show it (`focusVisible`); a Chrome that ignores the
+ *  option shows no ring, and the control is then reached by a real Tab from the sheet's close control (the keyboard path).
+ *  Moves focus and so scrolls the timeline: read it last. */
+async function ringReach(page: Page, sheet: Locator): Promise<number> {
+  const first = sheet.locator('.htl-event .htl-head').first();
+  await first.evaluate((el) => (el as HTMLElement).focus({ focusVisible: true } as FocusOptions));
+  if (!await first.evaluate((el) => el.matches(':focus-visible'))) {
+    await first.evaluate((el) => (el as HTMLElement).blur());
+    const close = sheet.locator('.sheet-close').first();
+    if (await close.count() > 0) await close.focus(); else await sheet.focus();
+    for (let i = 0; i < 40 && !await first.evaluate((el) => el === document.activeElement); i++) await page.keyboard.press('Tab');
+  }
+  expect(await first.evaluate((el) => el.matches(':focus-visible')), "the first row's control shows a focus ring").toBe(true);
+  return first.evaluate((el) => { const s = getComputedStyle(el); return parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset); });
+}
+
 describe('the History sheet is a vertical timeline (desktop polish wave 230)', () => {
   for (const view of VIEWS) {
     it(`${named(view)}: a line down the left, a dot per event coloured by its outcome, a gap as a dashed stretch`, async () => {
@@ -528,8 +612,9 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(gapLine.style, 'the gap is a dashed stretch').toBe('dashed');
         expect(gapLine.height).toBeGreaterThan(16);
         expect(await gap.locator('.htl-sentence').textContent()).toBe("Gap in the box's record · 3 kB lost");
-        // A disagreement is marked at rest (review fix round 1, F2): the disagreeing row's control draws a notch in the
-        // attention tone beside its dot, and no other row draws one.
+        // A disagreement is marked at rest (review fix round 1, F2; a disc since wave 269): the control of each disagreeing
+        // row, a done row and a refused one, draws a disc in the attention tone on its dot's corner, and no other row
+        // draws one.
         const attention = await tone(page, '--status-attention-text');
         const ground = await tone(page, '--bg-sheet');
         const marks = await sheet.locator('.htl-event').evaluateAll((els) => els.map((el) => {
@@ -538,13 +623,18 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           // The timeline's own line (a row's `::before` no longer draws, and reads `auto`).
           const htl = el.closest('.htl')!;
           const line = getComputedStyle(htl, '::before');
-          // The mark's ring: the box-shadow's colour and its spread, the last length it names.
-          const ring = /^(rgba?\([^)]*\))\s.*?(-?[\d.]+)px$/.exec(s.boxShadow);
+          // The mark's ring: the last box-shadow layer's colour and its spread, the last length it names (the layer before it
+          // is the disc's inset fill, wave 269).
+          const ring = /^.*(rgba?\([^)]*\))\s.*?(-?[\d.]+)px$/.exec(s.boxShadow);
+          // The disc's fill: the first box-shadow layer, inset, its colour and its spread (wave 269, fix round 1, F4: the
+          // border is 0 wide, so its colour says nothing about what is drawn).
+          const fill = /^(rgba?\([^)]*\))((?:\s+-?[\d.]+px){4})\s+inset\b/.exec(s.boxShadow);
           const markLeft = head.getBoundingClientRect().left + parseFloat(s.left) - (ring === null ? 0 : parseFloat(ring[2]!));
           const lineRight = htl.getBoundingClientRect().left + parseFloat(line.left) + parseFloat(line.borderLeftWidth);
           return {
             corr: el.getAttribute('data-corr'), outcome: el.getAttribute('data-outcome'),
-            drawn: s.content !== 'none' && parseFloat(s.width) > 0, colour: s.borderTopColor,
+            drawn: s.content !== 'none' && parseFloat(s.width) > 0, fillColour: fill?.[1] ?? null,
+            fillSpread: fill === null ? 0 : parseFloat(fill[2]!.trim().split(/\s+/).pop()!), radius: parseFloat(s.width) / 2,
             ringColour: ring?.[1] ?? null, ringSpread: ring === null ? 0 : parseFloat(ring[2]!), clearsLine: markLeft >= lineRight,
           };
         }));
@@ -553,7 +643,8 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           ['disagrees', 'done'], ['disagrees', 'refused'],
         ]);
         for (const m of drawn) {
-          expect(m.colour, 'the mark is in the attention tone').toBe(attention);
+          expect(m.fillColour, 'the mark is filled in the attention tone').toBe(attention);
+          expect(m.fillSpread, 'the fill reaches the centre of the disc').toBeGreaterThanOrEqual(m.radius);
           // Review fix round 2 (F13): a ring of the sheet's own ground keeps the mark apart from its dot, even a dot of
           // the mark's own tone, and the mark with its ring stays off the line.
           expect(m.ringColour, "the mark's ring is drawn in the sheet's ground").toBe(ground);
@@ -576,22 +667,28 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
     });
 
     it(`${named(view)}: opens scrolled to the newest event, with the sheet's title still in view`, async () => {
-      const { ctx, sheet, errors } = await openHistory(view);
+      const { ctx, page, sheet, errors } = await openHistory(view);
       try {
         const seen = await sheet.evaluate((el) => {
           const within = (r: DOMRect, box: DOMRect): boolean => r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
           const last = [...el.querySelectorAll('.htl-event')].pop()!.getBoundingClientRect();
           const timeline = el.querySelector('.htl-scroll')!;
           const body = el.querySelector('.sheet-body')!.getBoundingClientRect();
-          const title = [...el.querySelectorAll('h2, [id]')].find((n) => n.textContent === 'What happened here')!.getBoundingClientRect();
+          const titleEl = [...el.querySelectorAll('h2, [id]')].find((n) => n.textContent === 'What happened here')!;
+          const title = titleEl.getBoundingClientRect();
           const sheetBody = el.querySelector('.sheet-body')!;
           return {
             newest: within(last, timeline.getBoundingClientRect()) && within(last, body),
-            title: title.height > 0 && within(title, body),
+            // `checkVisibility` with both options: a title hidden by `display`, `visibility` (or `content-visibility`) or made
+            // transparent by `opacity` keeps a box that lies within the body, which a box read alone would call in view, and
+            // the bare call catches `display` only (measured: it answers true for `visibility:hidden`, `opacity:0` and
+            // `content-visibility:hidden`). Wave 269, F25.
+            title: titleEl.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && title.height > 0 && within(title, body),
             scrolled: timeline.scrollTop,
             overflows: timeline.scrollHeight > timeline.clientHeight + 1,
             bodyOverflow: sheetBody.scrollHeight - sheetBody.clientHeight,
-            scrollPadding: parseFloat(getComputedStyle(timeline).scrollPaddingTop) || 0,
+            scrollPadding: ['Top', 'Right', 'Bottom', 'Left'].map((side) => parseFloat(getComputedStyle(timeline)[`scrollPadding${side}` as 'scrollPaddingTop']) || 0),
+            paddingBottom: parseFloat(getComputedStyle(timeline).paddingBottom) || 0,
           };
         });
         expect(seen.newest, 'the newest event is in view when the sheet opens').toBe(true);
@@ -602,7 +699,89 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         // Review fix round 2 (F12, F15): only the timeline scrolls, the sheet's body never does, and a row brought in
         // by Tab keeps its focus ring's room from the scroller's edge.
         expect(seen.bodyOverflow, "the sheet's body has nothing to scroll").toBe(0);
-        expect(seen.scrollPadding, 'the timeline keeps a focus ring of room when it scrolls a row in').toBeGreaterThanOrEqual(3);
+        // Wave 269 (F22): the ring's reach is READ off the first control, and the four scroll paddings are held to it, the top
+        // to the fade's height as well, so a row brought in at the top is clear of the fade and of its own ring.
+        expect(await ringReach(page, sheet), "a focus ring reaches 4px past its control (the shared ring, base.css)").toBe(RING_REACH);
+        const [top, right, bottom, left] = seen.scrollPadding as [number, number, number, number];
+        expect(top, 'a row brought in at the top is clear of the fade and its ring').toBeGreaterThanOrEqual(FADE_PX + RING_REACH);
+        expect(Math.min(right, bottom, left), 'the timeline keeps a focus ring of room on every side when it scrolls a row in').toBeGreaterThanOrEqual(RING_REACH);
+        expect(seen.paddingBottom, "the timeline's foot keeps a ring's room").toBeGreaterThanOrEqual(RING_REACH);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    // Desktop polish wave 269 (F14): a row passing under the sheet's title is not sliced at the timeline's top edge; it fades
+    // into the sheet's ground over `FADE_PX`, while the timeline is scrolled off its top, and only then.
+    it(`${named(view)}: a row passing under the title fades into the timeline's edge, never sliced`, async () => {
+      const { ctx, page, sheet, errors } = await openHistory(view);
+      try {
+        const scroller = sheet.locator('.htl-scroll');
+        const maskOf = (): Promise<string> => scroller.evaluate((el) => getComputedStyle(el).maskImage);
+        const edge = await scroller.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const top = r.top + el.clientTop;
+          const cut = [...el.querySelectorAll('.htl-day, .htl-head')].filter((n) => {
+            const b = n.getBoundingClientRect();
+            return b.top < top - 0.01 && b.bottom > top + 0.01;
+          }).length;
+          return { top, left: r.left + el.clientLeft, width: el.clientWidth, scrolled: el.scrollTop, cut };
+        });
+        expect(edge.scrolled, 'the timeline opens scrolled').toBeGreaterThan(0);
+        expect(edge.cut, 'a row is cut at the top edge at open (the fixture still exercises it)').toBeGreaterThan(0);
+        // The 2 CSS px just under the clip top, the scroller's full width: nothing in them is drawn at full ink. A row's ink
+        // stands hundreds of RGB units off the ground, so a bound of a few units would fail any fade that is linear over
+        // `FADE_PX`; each pixel is instead held to the mask's own share of where the same pixel stands unfaded.
+        const x0 = 2 * Math.ceil(edge.left / 2);
+        const y0 = 2 * Math.ceil(edge.top / 2);
+        const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: 2 * Math.floor((edge.left + edge.width - x0) / 2), height: 2 } }));
+        const ground = rgbOf(await tone(page, '--bg-sheet'));
+        // The same pixels with the mask taken off: what the edge would show unfaded.
+        const plainStyle = await page.addStyleTag({ content: '.htl-scroll { mask-image: none !important; }' });
+        const plain = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: img.width, height: 2 } }));
+        await plainStyle.evaluate((el) => (el as Element).remove());
+        const away = (px: { rgb: number[] }, i: number): number => distance([px.rgb[3 * i]!, px.rgb[3 * i + 1]!, px.rgb[3 * i + 2]!], ground);
+        let ink = 0;
+        let worst = Infinity;
+        for (let row = 0; row < plain.height; row++) {
+          // Per device row, by its peak: text and its anti-aliasing fall on different pixels with and without a mask, so a
+          // pixel is not compared with its own twin. The mask's alpha at the bottom of the row is the most it lets through,
+          // so the faded peak may stand that share of the unfaded peak off the ground.
+          const alpha = Math.min(1, (y0 + (row + 1) * (2 / plain.height) - edge.top) / FADE_PX);
+          let plainPeak = 0;
+          let fadedPeak = 0;
+          for (let c = 0; c < plain.width; c++) {
+            plainPeak = Math.max(plainPeak, away(plain, row * plain.width + c));
+            fadedPeak = Math.max(fadedPeak, away(img, row * img.width + c));
+          }
+          ink = Math.max(ink, plainPeak);
+          worst = Math.min(worst, alpha * plainPeak + MASK_SLACK - fadedPeak);
+        }
+        expect(ink, 'the edge read holds ink to fade (the fixture still exercises it)').toBeGreaterThan(3 * MASK_SLACK);
+        expect(worst, 'a row cut at the top edge fades into it (nothing drawn at full ink on the edge)').toBeGreaterThanOrEqual(0);
+        expect(await maskOf(), "the timeline's top edge fades while scrolled").not.toBe('none');
+        // The fade's length, read off the computed gradient (Chrome serialises it as `linear-gradient(rgba(0, 0, 0, 0),
+        // rgb(0, 0, 0) 12px)`): its opaque stop stands `FADE_PX` down from the edge, so the scroll padding above is held
+        // to the fade the stylesheet really draws.
+        const stop = /^linear-gradient\(rgba\(0, 0, 0, 0\), rgb\(0, 0, 0\) ([\d.]+)px\)$/.exec(await maskOf());
+        expect(stop, 'the mask is a gradient from transparent to opaque with one length').not.toBeNull();
+        expect(parseFloat(stop![1]!), `the fade runs ${FADE_PX}px of the edge`).toBe(FADE_PX);
+        // Back at its top the timeline has nothing passing under the title, and does not fade.
+        await scrollTo(page, 0);
+        expect(await maskOf(), 'at its top the timeline does not fade').toBe('none');
+        expect(await scroller.getAttribute('data-scrolled'), 'at its top the timeline is not marked scrolled').toBeNull();
+        // Forced colours (call 6213): the edge is plain there, whatever the scroll.
+        await scrollTo(page, 1_000_000);
+        expect(await scroller.getAttribute('data-scrolled'), 'scrolled to its end the timeline is marked scrolled').toBe('true');
+        await page.emulateMedia({ forcedColors: 'active' });
+        await page.waitForTimeout(200);
+        try {
+          expect(await maskOf(), "in forced colours the timeline's edge does not fade").toBe('none');
+          expect(await scroller.getAttribute('data-scrolled'), 'still scrolled in forced colours').toBe('true');
+        } finally {
+          await page.emulateMedia({ forcedColors: 'none' });
+        }
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -616,12 +795,17 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         const seen = await sheet.evaluate((el) => {
           const body = el.querySelector('.sheet-body')!;
           const timeline = el.querySelector('.htl-scroll')!;
+          const titleEl = [...el.querySelectorAll('h2, [id]')].find((n) => n.textContent === 'What happened here')!;
+          const title = titleEl.getBoundingClientRect();
+          const box = body.getBoundingClientRect();
           return {
             body: body.scrollHeight - body.clientHeight, timeline: timeline.scrollHeight - timeline.clientHeight,
-            scrolled: timeline.scrollTop + body.scrollTop,
+            title: titleEl.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && title.height > 0 && title.top >= box.top - 1 && title.bottom <= box.bottom + 1,
           };
         });
-        expect(seen, 'neither the sheet nor the timeline has anything to scroll').toEqual({ body: 0, timeline: 0, scrolled: 0 });
+        expect({ body: seen.body, timeline: seen.timeline }, 'neither the sheet nor the timeline has anything to scroll').toEqual({ body: 0, timeline: 0 });
+        expect(seen.title, "the sheet's title is in view when everything fits").toBe(true);
+        expect(await sheet.locator('.htl-scroll').evaluate((el) => getComputedStyle(el).maskImage), 'when everything fits nothing fades').toBe('none');
         await page.mouse.move(1, 1);
         const col = await lineColumn(page);
         expect(col.breaks, 'one stretch when everything fits').toEqual([]);
@@ -893,6 +1077,82 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         await ctx.close();
       }
     }, 120_000);
+  }
+
+  // The disagreement mark (desktop polish wave 269, F21, F23, F26): a solid disc, ringed in its own row's ground (the sheet's
+  // at rest, the hover's or the press's under the pointer), and apart from its dot in forced colours. The two marked rows are
+  // the done swap and the refused archive; each is read with the pointer off the sheet, and hovered (a desk only) and
+  // pressed on its own control.
+  for (const view of MARK_VIEWS) {
+    it(`${named(view)}: the disagreement mark is a solid disc, ringed in its row's ground, and stays apart from its dot in forced colours`, async () => {
+      const { ctx, page, sheet, errors } = await openHistory(view);
+      try {
+        await page.mouse.move(1, 1);
+        const attention = rgbOf(await tone(page, '--status-attention-text'));
+        const sheetGround = await tone(page, '--bg-sheet');
+        const hoverGround = await tone(page, '--bg-hover');
+        const pressedGround = await tone(page, '--bg-pressed');
+        expect.soft(distance(rgbOf(sheetGround), rgbOf(hoverGround)), "the hover ground is not the sheet's ground here").toBeGreaterThanOrEqual(6);
+        expect.soft(distance(rgbOf(sheetGround), rgbOf(pressedGround)), "the pressed ground is not the sheet's ground here").toBeGreaterThanOrEqual(6);
+        const rows = (['done', 'refused'] as const).map((outcome) => ({ outcome, row: sheet.locator(`.htl-event[data-corr="disagrees"][data-outcome="${outcome}"]`) }));
+        const centred = async (row: Locator) => {
+          await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await page.waitForTimeout(150);
+          return markGeo(row);
+        };
+        for (const { outcome, row } of rows) {
+          expect(await row.count(), `the fixture has one ${outcome}, disagreeing row`).toBe(1);
+          const head = row.locator('.htl-head');
+          const label = `the ${outcome} row`;
+          // F21: no hole at the mark's centre.
+          const at = await centred(row);
+          const stray = (await discPixels(page, at.cx, at.cy)).filter((p) => distance(p, attention) > 24);
+          expect.soft(stray, `${label}: the mark is a solid disc (no hole at its centre)`).toEqual([]);
+          // F23: the ring takes the ground of its own row, read 0.75 CSS px beside the mark's right edge. This hover and press
+          // read proves the ring takes the row's ground; the at-rest "ring is drawn in the sheet's ground" assertion (the
+          // first case) proves the ring is drawn at all.
+          const ring = async (ground: string): Promise<string> => {
+            const g = await markGeo(row);
+            return nearest(await pixelAt(page, g.right + 0.75, g.cy), { sheet: sheetGround, row: ground });
+          };
+          const box = (await head.boundingBox())!;
+          const px = box.x + box.width * 0.6;
+          const py = box.y + box.height / 2;
+          if (view.width >= 900) {
+            await page.mouse.move(px, py);
+            await page.waitForTimeout(250);
+            expect.soft(await ring(hoverGround), `${label}: the mark's ring takes the hovered row's ground`).toBe('row');
+            await page.mouse.move(1, 1);
+            await page.waitForTimeout(150);
+          }
+          const held = await press(ctx, page, head, px, py);
+          expect(await head.evaluate((el) => el.matches(':active')), `${label}: the press holds :active`).toBe(true);
+          await page.waitForTimeout(150);
+          expect.soft(await ring(pressedGround), `${label}: the mark's ring takes the pressed row's ground`).toBe('row');
+          await held.release();
+          await page.mouse.move(1, 1);
+          await page.waitForTimeout(150);
+        }
+        // F26: in forced colours the mark stays apart from its dot, and is drawn.
+        await page.emulateMedia({ forcedColors: 'active' });
+        await page.waitForTimeout(200);
+        try {
+          const forced = { canvas: await systemColour(page, 'Canvas'), ink: await systemColour(page, 'CanvasText') };
+          expect.soft(distance(rgbOf(forced.canvas), rgbOf(forced.ink)), 'Canvas and CanvasText read apart').toBeGreaterThanOrEqual(100);
+          for (const { outcome, row } of rows) {
+            const at = await centred(row);
+            const between = await pixelAt(page, (at.cx + at.dotX) / 2, (at.cy + at.dotY) / 2);
+            expect.soft(nearest(between, forced), `the ${outcome} row: in forced colours the mark stays apart from its dot`).toBe('canvas');
+            expect.soft(nearest(await pixelAt(page, at.cx, at.cy), forced), `the ${outcome} row: in forced colours the mark is drawn`).toBe('ink');
+          }
+        } finally {
+          await page.emulateMedia({ forcedColors: 'none' });
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }, 180_000);
   }
 
   // The pictures, and the characters drawn at rest: nothing asserted that the build before the timeline lacks.
