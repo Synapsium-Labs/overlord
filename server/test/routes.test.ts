@@ -187,7 +187,7 @@ function knownIdCalls(): KnownIdCall[] {
 }
 
 describe('HTTP pool-reader policy census', () => {
-  it('keeps all five consumers on a callback-started ten-second aggregate deadline', () => {
+  it('keeps all six consumers on a callback-started ten-second aggregate deadline', () => {
     const { src, routes } = serverRouteSources();
     const expected = [
       { method: 'GET', routePath: '/api/fleet', reader: 'readProjectPools' },

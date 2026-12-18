@@ -276,6 +276,27 @@ describe('a collection whose source is unmeasured is unreadable, never dropped (
     expect(plan.statusCode).toBe(200);
     expect((plan.json() as { plan: { lines: { path: string }[] } }).plan.lines.map((l) => l.path)).toEqual([entry.path]);
   });
+  it('review 6268\'s F5 (call 6403): the composition root registers the S4 account writers, so Check answers the account door\'s own word, never Do it there', async () => {
+    // Apply refuses `auth-off` while sign-in is dark, as this fixture runs, so the pin is Check: it reads the same writer table
+    // `buildServer` fills, and plans `do-it-there` for a key with no writer.
+    const a = await buildServer(testDeps(mkTmp('ccrc-settings-s4-registered-')));
+    app = a;
+    const { document } = (await a.inject({ method: 'GET', url: '/api/settings' })).json() as { document: SettingsDocument };
+    const accounts = liveValueAt(document, 'accounts') as Record<string, Record<string, unknown>>;
+    const id = Object.keys(accounts).find((k) => !isUnreadableMark(accounts[k]!['costliestClassIncluded']));
+    if (id === undefined) throw new Error('no account with a readable costliest class in the export');
+    const path = `accounts.${id}.costliestClassIncluded`;
+    const now = documentValue(SETTINGS_CATALOGUE.find((e) => e.path === 'accounts.<id>.costliestClassIncluded')!, liveValueAt(document, path));
+    const paste = structuredClone(document) as unknown as { accounts: Record<string, Record<string, unknown>> };
+    paste.accounts[id]!['costliestClassIncluded'] = now !== true;
+    const plan = await a.inject({ method: 'POST', url: '/api/settings/plan', payload: { text: JSON.stringify(paste, null, 2) } });
+    expect(plan.statusCode).toBe(200);
+    const lines = (plan.json() as { plan: { lines: { path: string; verdict: string }[] } }).plan.lines;
+    expect(lines.map((l) => l.path)).toEqual([path]);
+    // This fixture has no fleet link, so the account door's own cap check refuses `unsupported`: an answer only the registered
+    // S4 writer's `check` gives. With no writer the line would plan `do-it-there`.
+    expect(lines[0]).toMatchObject({ verdict: 'refused', why: 'unsupported: unsupported' });
+  });
   it('a collection the store measures as empty stays empty', async () => {
     const doc = await gatherWith({ box: { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) } });
     expect(doc['boxes']).toEqual({});
