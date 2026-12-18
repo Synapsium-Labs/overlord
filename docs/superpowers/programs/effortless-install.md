@@ -70,7 +70,7 @@ Definition of done (spec §5, copied verbatim in meaning):
 | 19 | Follow-up: the fleet watcher's tick catches its own errors, so one bad read cannot end the server process (ticket `fleet-tick-catch-1`, run 6148, plan `2026-12-16-fleet-tick-catch.md`) | #5134 | done: merged 2026-12-16 at ca8db85ffc (head 0643586488) after review runs 6173 and 6185 and one fix round; full run 49863565430. Three lanes that `tick()` starts without waiting joined it (call 5933). `watch.ts` was held by another programme's claim, whose holder agreed to three named edits without the claim (call 5936). D-9742 is its (call 6002) | settings |
 | 20 | Settings S3: the other Automation rows, the workers cap, the update intent's fleet fields and the renewal backstop (ticket `settings-2b`, run 6186) | #5163 | done: merged 2026-12-17 at f2dd206f96 (head 440d20df38) after review runs 6231 and 6244 and one fix round; full run 50008097021, whose Linux legs were green (the macOS legs and `full-suite` red, advisory). It also moved the Shadow lanes place word to the Debug page (call 6038). Review 6244 found nothing blocking; its F1 to F3 ride follow-up `settings-pins-1` (#5192, call 6147). D-9851 is its | settings |
 | 21 | Settings S4: the accounts and projects keys in the settings file (ticket `settings-2c`, run 6250) | #5201 | done: merged 2026-12-18 at 52c16e75dd (head 3dd1bdae42) after review runs 6268, 6356 and 6365 and two fix rounds; full run 50341792275, whose Linux legs were green (the macOS legs advisory). It left the merge queue once, on a test runner teardown error in a file it does not touch, and was queued again at the same head (call 6497). Review 6365 found nothing blocking; its A1 is optional hardening for a later settings wave (call 6473). D-9896 to D-9898 are its | settings |
-| 22 | Settings S5: `ccrc settings set` and its guards (ticket `settings-3`, run 6386) | | building: dispatched 2026-12-18; D-9961 to D-9963 issued | settings |
+| 22 | Settings S5: `ccrc settings set` and its guards (ticket `settings-3`, run 6386) | | building: dispatched 2026-12-18; three D-numbers issued, defined in its plan when it lands | settings |
 | 23 on | Settings S6 to S9 and `defaults-2`, as the settings plan orders them; S8 stays narrow (item 1167) | | planned | settings |
 
 ## Decisions & deviations
@@ -435,9 +435,9 @@ Definition of done (spec §5, copied verbatim in meaning):
 
 ## Next-wave brief
 
-State on 2026-12-18, evening: settings S4 (#5201) has merged. Settings S5 (run 6386, ticket `settings-3`) is building,
-with D-9961 to D-9963. Waves left: 3 to 6 (S5 to S9 and `defaults-2`, some of which may share a wave, and the final
-proof).
+State on 2026-12-18, evening: settings S4 (#5201) has merged. Settings S5 (run 6386, ticket `settings-3`) is building
+with three D-numbers issued, which its plan defines. Waves left: 3 to 6 (S5 to S9 and `defaults-2`, some of which
+may share a wave, and the final proof).
 
 S5's brief carries an order agreed with another programme for `ccd/ccrc`, whose claim is held there: S5 edits it under
 that order without taking the claim, and the coordinator relays any fix round of the holder's that touches the file.
