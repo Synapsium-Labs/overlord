@@ -4,9 +4,10 @@
 // entry over a real store in a fixture HOME. Per producer: bound, every state section 6 lists, sends nothing, moved after the
 // decision, changed recipient (the case that kills a flip of the mode to `hold`: held, it sends nothing) and dedupe.
 //
-// One seam is stubbed: the close's two measurements (`verifyDone`, `verifyReviewDone`) answer a forced refusal when a case sets
-// one, and pass through otherwise. A work close that refuses on a real `pr-state` read needs a git root and a registry per
-// state; the notice's provenance is decided by the run row, not by which measurement refused.
+// Nothing is stubbed in the close: the real `verifyDone` and `verifyReviewDone` run over a fixture registry and git refs. A
+// branch tip other than the claim's refuses `stale-tip` / `stale-review`; the opted-in project's marker with no lineage file
+// answers `lineage-unmeasured`. "Moved after the decision" moves the run inside the first fleet call (the `pr-state` ask) or,
+// for the review close, the first io read after the tip check.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,26 +24,13 @@ import { configDirFor } from '../src/config.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import { DISPATCH_ABANDON_SUBJECT } from '../../shared/dispatch-abandon.js';
 import { WAVE_BRIEF_SUBJECT } from '../src/coord/briefwatch.js';
-import { COORD, WORKER, evidenceRows, newStore, plannedRun, wrapAnchor, wrapStore, countsOf, type AnchorRead, type EvidenceRow } from './runNoticeFixture.js';
+import { COORD, WORKER, evidenceRows, newStore, plannedRun, wrapAnchor, wrapStore, once, countsOf, type AnchorRead, type EvidenceRow } from './runNoticeFixture.js';
 import { seedRoster, testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
-const forced = vi.hoisted(() => ({
-  done: null as null | (() => unknown),
-  review: null as null | (() => unknown),
-}));
-vi.mock('../src/coord/fingerprint.js', async (orig) => {
-  const m = await orig<typeof import('../src/coord/fingerprint.js')>();
-  return {
-    ...m,
-    verifyDone: (...a: Parameters<typeof m.verifyDone>) => (forced.done === null ? m.verifyDone(...a) : Promise.resolve(forced.done())),
-    verifyReviewDone: (...a: Parameters<typeof m.verifyReviewDone>) => (forced.review === null ? m.verifyReviewDone(...a) : Promise.resolve(forced.review())),
-  };
-});
-
 let warn: { mock: { calls: unknown[][] } };
 beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
-afterEach(() => { forced.done = null; forced.review = null; vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 /** The `sent unbound` log lines of the notice, counted. */
 const unboundLines = (notice: string): string[] => warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes(`${notice} of run #`) && l.includes('sent unbound'));
@@ -75,13 +63,45 @@ type WorkState = (typeof STATES)[number];
 
 const closeBuild = () => {
   const home = mkTmp('ccrc-notice-close-');
+  const reg = path.join(home, '.cc-sessions');
+  mkdirSync(reg, { recursive: true });
+  const projects = mkTmp('ccrc-notice-close-git-');
   const coord = newStore('ccrc-notice-close-store-');
-  const base = testDeps(home, async () => ({ ran: true, code: 0, stdout: '', stderr: '' }));
-  const depsOf = (c: CoordStore): CloseRunDeps => ({ coord: c, io: base.io, cfg: base.cfg, runCcd: base.runCcd });
+  /** What the next fleet call does first (the `pr-state` ask of `verifyDone`). */
+  const hooks: { onFleet: (() => void) | null; onRead: (() => void) | null } = { onFleet: null, onRead: null };
+  const runner: Runner = async () => { const h = hooks.onFleet; hooks.onFleet = null; h?.(); return { ran: true, code: 0, stdout: '', stderr: '' }; };
+  const base = testDeps(home, runner);
+  const cfg = { ...base.cfg, projectsRoot: projects };
+  /** The io the close reads through; `onRead` runs once, before the first report stat (the review's first read past the tip). */
+  const io = { ...base.io, statMeasured: (async (...a: Parameters<typeof base.io.statMeasured>) => {
+    const h = hooks.onRead; hooks.onRead = null; h?.();
+    return base.io.statMeasured(...a);
+  }) as typeof base.io.statMeasured };
+  const depsOf = (c: CoordStore): CloseRunDeps => ({ coord: c, io, cfg, runCcd: base.runCcd });
+  const refFor = (session: string, tip: string): void => {
+    const refs = path.join(projects, 'project-a', '.git', 'refs', 'heads', 'ws');
+    mkdirSync(refs, { recursive: true });
+    writeFileSync(path.join(refs, session), `${tip}\n`);
+  };
+  const seed = (session: string): void => {
+    const fields: Record<string, string> = { wrapper: 'claude', project: 'project-a', workdir: `/w/${session}`, uuid: `u-${session}`,
+      started: '1', workspace: session, branch: `ws/${session}`, base: 'origin/main' };
+    for (const [k, v] of Object.entries(fields)) writeFileSync(path.join(reg, `${session}.${k}`), v);
+    refFor(session, OTHER_TIP);   // by default the live branch is NOT the claim: the close refuses stale
+  };
+  /** The live branch is the claim: the tip check passes and a close reaches its next measurement. */
+  const tipIsClaim = (session = WORKER): void => refFor(session, TIP);
+  /** The project opts in to the radar's lineage and no lineage file exists: a stale claim answers `lineage-unmeasured`. */
+  const optIn = (): void => {
+    const dir = path.join(reg, 'landing', 'project-a');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'enabled'), JSON.stringify({ v: 1, project: 'project-a', at: new Date(Date.now() - 5000).toISOString() }));
+  };
   /** A work run claimed by COORD and dispatched to `session`, moved on to `state`. */
   const workRun = (state: WorkState, session = WORKER, wave = 1): number => {
     const r = coord.openRun({ program: 'prog-a', title: 't', project: 'project-a', wave, waveOf: 3, claimedBy: COORD });
     if (!('id' in r)) throw new Error('openRun refused');
+    seed(session);
     coord.markDispatched(r.id, session, session, `ws/${session}`, false);
     for (const to of STATES.slice(0, STATES.indexOf(state) + 1)) {
       const ok = to === 'merging' ? coord.advance(r.id, to, 'coordinator', mergingAtDetail(TIP, 42, 'live')).ok : coord.advance(r.id, to, 'test').ok;
@@ -97,11 +117,9 @@ const closeBuild = () => {
     for (const to of ['dispatched', 'working'] as const) if (!coord.advance(r.id, to, 'test').ok) throw new Error(`fixture advance to ${to} refused`);
     return r.id;
   };
-  return { coord, depsOf, workRun, reviewRun };
+  return { coord, depsOf, workRun, reviewRun, hooks, tipIsClaim, optIn };
 };
-
-const REJECT = { ok: false, code: 'stale-tip', detail: 'the branch moved' };
-const UNMEASURED = { ok: false, code: 'lineage-unmeasured', detail: 'not-yet-measured' };
+const OTHER_TIP = 'b'.repeat(40);
 const WORK_CLAIM = { fingerprint: { branchTip: TIP, prNumber: 7, prPhase: 'open', handoffCommit: TIP }, final: true };
 const REVIEW_CLAIM = { fingerprint: { reviewedTip: TIP, report: REPORT } };
 
@@ -110,7 +128,6 @@ describe('the work close refusal mail (work-close-refused, send-unbound)', () =>
     it(`bound at ${state}: one evidence row naming the run and its newest transition`, async () => {
       const b = closeBuild();
       const id = b.workRun(state);
-      forced.done = () => REJECT;
       const out = await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
       expect(out).toMatchObject({ ok: false });
       expect(mails(b.coord)).toEqual([expect.objectContaining({ fromId: 'coordinator', toId: WORKER, runId: id, subject: 'wave-done-rejected' })]);
@@ -123,27 +140,30 @@ describe('the work close refusal mail (work-close-refused, send-unbound)', () =>
   it('the radar-timing answer is bound the same way, under its own subject', async () => {
     const b = closeBuild();
     const id = b.workRun('working');
-    forced.done = () => UNMEASURED;
+    b.optIn();
     await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
     expect(mails(b.coord).map((m) => m.subject)).toEqual(['wave-done-unmeasured']);
     expectOneEvidence(b.coord, { runId: id, program: 'prog-a', eventId: moveInto(b.coord, id, 'working'), notice: 'work-close-refused' }, mails(b.coord)[0]!.id);
   });
 
-  it('moved after the decision: the run moves dispatched -> working during the measurement; the evidence names the move into working', async () => {
+  it('moved after the decision: the tip check passes, so the first fleet call (the pr-state ask) moves the run dispatched -> working, then answers no line; the evidence names the move into working', async () => {
     const b = closeBuild();
     const id = b.workRun('dispatched');
+    b.tipIsClaim();
     const before = moveInto(b.coord, id, 'dispatched');
-    forced.done = () => { expect(b.coord.advance(id, 'working', 'test').ok).toBe(true); return REJECT; };
-    await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
+    b.hooks.onFleet = () => { expect(b.coord.advance(id, 'working', 'test').ok).toBe(true); };
+    const out = await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
+    expect(out).toMatchObject({ ok: false, code: 'pr-unmeasurable' });
+    expect(b.hooks.onFleet).toBeNull();
     const move = moveInto(b.coord, id, 'working');
     expect(move).toBeGreaterThan(before);
+    expect(mails(b.coord).map((m) => m.subject)).toEqual(['wave-done-rejected']);
     expectOneEvidence(b.coord, { runId: id, program: 'prog-a', eventId: move, notice: 'work-close-refused' }, mails(b.coord)[0]!.id);
   });
 
   it('changed recipient (the killer of a flip to hold): another worker bound -> the mail and its delivery go, no evidence, one warn line', async () => {
     const b = closeBuild();
     const id = b.workRun('working');
-    forced.done = () => REJECT;
     await closeRun(b.depsOf(wrapAnchor(b.coord, otherWorker)), id, WORK_CLAIM, 'coordinator');
     expect(mails(b.coord)).toHaveLength(1);
     expect(deliveries(b.coord)).toHaveLength(1);
@@ -154,16 +174,16 @@ describe('the work close refusal mail (work-close-refused, send-unbound)', () =>
   it('dedupe: an identical outstanding mail sends nothing and writes no evidence; after an ack a new mail has its own; a refusal and an unmeasured answer are both outstanding', async () => {
     const b = closeBuild();
     const id = b.workRun('working');
-    forced.done = () => REJECT;
     await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
     const first = mails(b.coord)[0]!.id;
     const counts = countsOf(b.coord);
     await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
     expect(countsOf(b.coord)).toEqual(counts);
+    expect(unboundLines('work-close-refused')).toEqual([]);   // a duplicate logs nothing
     ack(b.coord, first);
     await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
     expect(evidenceRows(b.coord).map((r) => r.mailId)).toEqual([first, mails(b.coord)[1]!.id]);
-    forced.done = () => UNMEASURED;
+    b.optIn();
     await closeRun(b.depsOf(b.coord), id, WORK_CLAIM, 'coordinator');
     expect(mails(b.coord).map((m) => m.subject)).toEqual(['wave-done-rejected', 'wave-done-rejected', 'wave-done-unmeasured']);
     expect(evidenceRows(b.coord)).toHaveLength(3);
@@ -175,7 +195,6 @@ describe('the review close refusal mail (review-close-refused, send-unbound)', (
     const b = closeBuild();
     const work = b.workRun('working');
     const review = b.reviewRun(work);
-    forced.review = () => ({ ok: false, code: 'stale-review', detail: 'the reviewed tip moved' });
     const out = await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
     expect(out).toMatchObject({ ok: false });
     expect(mails(b.coord)).toEqual([expect.objectContaining({ toId: 'reviewer-a', runId: review, subject: 'review-done-rejected' })]);
@@ -187,24 +206,27 @@ describe('the review close refusal mail (review-close-refused, send-unbound)', (
   it('the unmeasured answer goes under review-done-unmeasured, bound the same way', async () => {
     const b = closeBuild();
     const review = b.reviewRun(b.workRun('working'));
-    forced.review = () => UNMEASURED;
+    b.optIn();
     await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
     expect(mails(b.coord).map((m) => m.subject)).toEqual(['review-done-unmeasured']);
     expect(evidenceRows(b.coord)).toHaveLength(1);
   });
 
-  it('moved after the decision: the review run moves on during the measurement; the evidence names that move', async () => {
+  // A review run has no working -> working edge, so its move is working -> failed (the reviewer dies mid-measurement).
+  it('moved after the decision: the tip check passes, the first read past it moves the review run working -> failed, then finds no report; the evidence names that move', async () => {
     const b = closeBuild();
     const review = b.reviewRun(b.workRun('working'));
-    forced.review = () => { expect(b.coord.advance(review, 'failed', 'test').ok).toBe(true); return { ok: false, code: 'stale-review', detail: 'x' }; };
-    await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
+    b.tipIsClaim();
+    b.hooks.onRead = () => { expect(b.coord.advance(review, 'failed', 'test').ok).toBe(true); };
+    const out = await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
+    expect(out).toMatchObject({ ok: false, code: 'report-unreadable' });
+    expect(b.hooks.onRead).toBeNull();
     expectOneEvidence(b.coord, { runId: review, program: 'prog-a', eventId: moveInto(b.coord, review, 'failed'), notice: 'review-close-refused' }, mails(b.coord)[0]!.id);
   });
 
   it('changed recipient (the killer of a flip to hold): the mail and its delivery go, no evidence, one warn line', async () => {
     const b = closeBuild();
     const review = b.reviewRun(b.workRun('working'));
-    forced.review = () => ({ ok: false, code: 'stale-review', detail: 'x' });
     await closeRun(b.depsOf(wrapAnchor(b.coord, otherWorker)), review, REVIEW_CLAIM, 'coordinator');
     expect(mails(b.coord)).toHaveLength(1);
     expect(deliveries(b.coord)).toHaveLength(1);
@@ -215,7 +237,6 @@ describe('the review close refusal mail (review-close-refused, send-unbound)', (
   it('dedupe: outstanding -> nothing; after an ack a new mail with its own evidence; the refusal and the unmeasured answer are both outstanding', async () => {
     const b = closeBuild();
     const review = b.reviewRun(b.workRun('working'));
-    forced.review = () => ({ ok: false, code: 'stale-review', detail: 'x' });
     await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
     const first = mails(b.coord)[0]!.id;
     const counts = countsOf(b.coord);
@@ -224,7 +245,7 @@ describe('the review close refusal mail (review-close-refused, send-unbound)', (
     ack(b.coord, first);
     await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
     expect(evidenceRows(b.coord)).toHaveLength(2);
-    forced.review = () => UNMEASURED;
+    b.optIn();
     await closeRun(b.depsOf(b.coord), review, REVIEW_CLAIM, 'coordinator');
     expect(mails(b.coord).map((m) => m.subject)).toEqual(['review-done-rejected', 'review-done-rejected', 'review-done-unmeasured']);
     expect(evidenceRows(b.coord)).toHaveLength(3);
@@ -294,6 +315,19 @@ describe('the wave brief (wave-brief, send-unbound)', () => {
     expect(out).toMatchObject({ ok: true, resumed: true, briefQueued: false });
     expect(mails(b.coord)).toEqual([]);
     expect(evidenceRows(b.coord)).toEqual([]);
+  });
+
+  it('moved after the decision: the run moves dispatched -> working right after the dispatch commit; the evidence names the move into working', async () => {
+    const b = dispatchBuild();
+    const id = b.open(1);
+    const moving = wrapStore(b.coord, { dispatchRun: (call, args, self) => {
+      const answer = call(...args);
+      expect(self.advance(id, 'working', 'test').ok).toBe(true);
+      return answer;
+    } });
+    expect(await dispatchRun(b.depsOf(moving), id, 'go', undefined)).toMatchObject({ ok: true, briefQueued: true });
+    expect(moveInto(b.coord, id, 'working')).toBeGreaterThan(moveInto(b.coord, id, 'dispatched'));
+    expectOneEvidence(b.coord, { runId: id, program: 'prog-a', eventId: moveInto(b.coord, id, 'working'), notice: WAVE_BRIEF_SUBJECT }, mails(b.coord)[0]!.id);
   });
 
   it('changed recipient (the killer of a flip to hold): another worker bound -> the brief and its delivery go, no evidence, one warn line', async () => {
@@ -391,10 +425,12 @@ describe('the dead-dispatch abandon mail (dispatch-abandoned, send-unbound)', ()
 
     const outstanding = abandonBuild();
     const idA = outstanding.stalled();
-    await outstanding.pass(planted(outstanding, () => {}));
+    const out = await outstanding.pass(planted(outstanding, () => {}));
+    expect(out.abandoned).toEqual([{ runId: idA, claimedBy: COORD, mailed: true }]);   // the abandon happened, its mail was the duplicate
+    expect(outstanding.coord.run(idA)).toMatchObject({ ok: true, run: { state: 'failed' } });
     expect(mails(outstanding.coord)).toHaveLength(1);
     expect(evidenceRows(outstanding.coord)).toEqual([]);
-    expect(idA).toBeGreaterThan(0);
+    expect(unboundLines(DISPATCH_ABANDON_SUBJECT)).toEqual([]);
 
     const acked = abandonBuild();
     const idB = acked.stalled();
@@ -430,6 +466,19 @@ describe('the stale child mail to its coordinator (child-stale-reclaimed, send-u
       expectOneEvidence(s, { runId: id, program: 'prog-a', eventId: moveInto(s, id, into!), notice: 'child-stale-reclaimed' }, mails(s)[0]!.id);
     });
   }
+
+  it('moved after the decision: the run fails between the coordinator read and the send; the evidence names that move', async () => {
+    const s = newStore();
+    const id = runThrough(s, ['dispatched', 'working']);
+    const moving = wrapStore(s, { run: once((call, args, self) => {
+      const read = call(...args);
+      expect(self.advance(id, 'failed', 'test').ok).toBe(true);
+      return read;
+    }) });
+    await childReclaimStaleTold(staleDeps(moving), staleReq(id));
+    expect(mails(s)).toHaveLength(1);
+    expectOneEvidence(s, { runId: id, program: 'prog-a', eventId: moveInto(s, id, 'failed'), notice: 'child-stale-reclaimed' }, mails(s)[0]!.id);
+  });
 
   it('a planned run has no transition: the mail goes unbound as no-witness, with one warn line and no evidence', async () => {
     const s = newStore();

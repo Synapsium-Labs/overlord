@@ -1108,9 +1108,10 @@ export async function dispatchRun(
     // nothing here for the answer to change.
     // Run notice provenance: the brief is bound to the run's newest transition. `send-unbound`: a run that moved on or
     // changed hands still gets its brief, unbound, with one log line (the brief is the worker's whole assignment).
-    warnUnboundNotice(WAVE_BRIEF_SUBJECT, id, queueSystemMail(coord, run, { fromId: 'coordinator', toId: sessionId, runId: id,
-      kind: 'status', subject: WAVE_BRIEF_SUBJECT, body },
-    { notice: WAVE_BRIEF_SUBJECT, runId: id, want: { recipient: { column: 'sessionId', id: sessionId } }, mode: 'send-unbound', handle: coord }));
+    const sent = queueSystemMail(coord, run,
+      { fromId: 'coordinator', toId: sessionId, runId: id, kind: 'status', subject: WAVE_BRIEF_SUBJECT, body },
+      { notice: WAVE_BRIEF_SUBJECT, runId: id, want: { recipient: { column: 'sessionId', id: sessionId } }, mode: 'send-unbound', handle: coord });
+    warnUnboundNotice(WAVE_BRIEF_SUBJECT, id, sent);
   }
 
   return { ok: true, id, sessionId, resumed, clearedAt, briefQueued, clearError,
