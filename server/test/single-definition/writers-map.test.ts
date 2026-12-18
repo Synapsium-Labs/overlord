@@ -552,7 +552,8 @@ describe(TABLES_PIN, () => {
       // after-r1 write. The programme's row: the judged pass and the unmeasured count (the count-only pass shares the latter's
       // writer). The history: one row a change of the step-side word, from the open and from a kept pass.
       coord_unattended_episodes: ['endInTx', 'keepInTx', 'markUnattendedRungs', 'noteCarryAfter', 'openInTx'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
-      coord_unattended_programmes: ['judgeUnattendedProgramme', 'noteUnmeasured'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      // A1 (review 6326 F1): `noteWatchDisabled` stamps the time the generations pass saw the stall watch disabled, an UPDATE only.
+      coord_unattended_programmes: ['judgeUnattendedProgramme', 'noteUnmeasured', 'noteWatchDisabled'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
       coord_unattended_step_words: ['server/src/coord/unattendedStore.ts#noteStepWord'],
       // The start scope record (coordinator unattended work M2-3, spec §13): one writer, idempotent on its key, which the renewal
       // lane's `startScopesOf` calls at a coordinator's mint and at each compaction end it first reads, and the unattended lane's
