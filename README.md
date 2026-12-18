@@ -86,6 +86,8 @@ Then open http://127.0.0.1:7788/. To reach it from your phone, set a passphrase 
 `overlord passwd`, then run `overlord expose`: it puts Overlord behind HTTPS and turns
 sign-in on.
 
+For a transparent, draggable companion on Windows, macOS and Linux, see the [optional desktop launcher](desktop/README.md).
+
 Overlord is young and moves fast. Expect rough edges, and tell us about them.
 
 Overlord was called ccrc until 2026-12. The old names keep working: `ccrc`, `ccd` and
