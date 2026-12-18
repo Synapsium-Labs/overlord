@@ -1562,9 +1562,19 @@ def _bounded_upstream(code: Optional[str], request_id: Optional[str],
     return bounded_code, rid
 
 
+def status_version(auth_dir: str) -> Optional[Tuple[int, int, int]]:
+    """Identify an atomic status replacement even if both JSON documents are identical."""
+    try:
+        info = os.lstat(paths_for(auth_dir).status)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mtime_ns
+
+
 def record_upstream(auth_dir: str, *, state: Optional[str], code: Optional[str], request_id: Optional[str],
-                    wait_s: Optional[float] = None) -> Optional[str]:
-    """Record what an upstream answer says about the lane in its status file. Best effort; never touches the network.
+                    wait_s: Optional[float] = None, expected: Optional[Tuple[int, int, int]] = None) -> Optional[str]:
+    """With expected set, only update the observed status generation under the writer lock.
+    Record what an upstream answer says about the lane in its status file. Best effort; never touches the network.
 
     `state` is `ok`, `limit-paused`, `ineligible` or None (any other value is a ValueError, raised before anything is
     read: a programming error). Under `held(auth_dir, wait_s)` (RECORD_WAIT_S, read when called, by default), the
@@ -1598,6 +1608,8 @@ def record_upstream(auth_dir: str, *, state: Optional[str], code: Optional[str],
             if r.credential != "present":
                 return None
             bounded_code, rid = _bounded_upstream(code, request_id, _secrets_of(auth_dir))
+            if expected is not None and status_version(auth_dir) != expected:
+                return rid
             prev = read_status(auth_dir)
             if prev is None:
                 current = "ok"  # type: object

@@ -130,6 +130,7 @@ Every constant is read when it is used, so the test driver's `consts` reach it.
 """
 
 import errno
+import hashlib
 import hmac
 import http.client
 import http.server
@@ -412,9 +413,9 @@ def lane_window(config_dir: str) -> int:
 
 
 def overflow_answer(e: errors.BridgeError, req: inbound.NeutralRequest, st: stats.Stats,
-                    config_dir: str) -> errors.BridgeError:
+                    config_dir: str, guarded: bool = False) -> errors.BridgeError:
     """D-6415: the overflow row with its numbers, the upstream request id kept, and the refusal in the stats file."""
-    n = count.estimate(req.countable_bytes, st.ratio(ROUTE, req.model), req.image_count)
+    n = count.estimate(req.countable_bytes, st.estimate_ratio(ROUTE, req.model, guarded), req.image_count)
     window = lane_window(config_dir)
     m = min(window, int(math.floor(n * OVERFLOW_FRACTION / 1000)) * 1000)
     st.refusal(ROUTE, req.model, n, window)
@@ -539,8 +540,12 @@ def _fresh(lib: object, token: Optional[str], now: float) -> bool:
 
 
 # ── the upstream feed ────────────────────────────────────────────────────────────────────────────────────────────
+FEED_CHUNKS = 64
+FEED_CHUNK_BYTES = 16384
+
+
 class _Feed:
-    """A reader thread over one upstream body: it parses each chunk and hands the events over, so the request's
+    """A reader thread over one upstream body: it queues at most 1 MiB of wire bytes so the request's
     thread can wait with a deadline. `end` is None while the body is open, else `eof`, `timeout` or `error`.
 
     `stop` closes the connection at once, from the request's thread: `backend.Upstream.close` shuts the socket down
@@ -551,7 +556,10 @@ class _Feed:
     def __init__(self, up: backend.Upstream) -> None:
         self._up = up
         self._cond = threading.Condition()
-        self._events = []  # type: List[sse.SseEvent]
+        self._chunks = []  # type: List[bytes]
+        self._parser = sse.SseParser()  # used only on the consumer thread
+        self.high_water = 0
+        self.blocked = False
         self.end = None  # type: Optional[str]
         self._stopped = False
         self._closed = False
@@ -559,24 +567,24 @@ class _Feed:
         self._thread.start()
 
     def _run(self) -> None:
-        parser = sse.SseParser()
         end = "eof"
         try:
             for chunk in self._up.chunks:
-                if self._stopped:
-                    break
-                parsed = parser.feed(chunk)
-                if parsed:
+                for offset in range(0, len(chunk), FEED_CHUNK_BYTES):
                     with self._cond:
-                        self._events.extend(parsed)
+                        while len(self._chunks) >= FEED_CHUNKS and not self._stopped:
+                            self.blocked = True
+                            self._cond.wait()
+                        if self._stopped:
+                            return
+                        self._chunks.append(chunk[offset:offset + FEED_CHUNK_BYTES])
+                        self.high_water = max(self.high_water, len(self._chunks))
                         self._cond.notify_all()
-            parsed = parser.close()
         except backend.UpstreamTimeout:
-            end, parsed = "timeout", []
-        except Exception:  # a reset, a closed connection: the stream ends here, and the reducer calls it truncated
-            end, parsed = "error", []
+            end = "timeout"
+        except Exception:
+            end = "error"
         with self._cond:
-            self._events.extend(parsed)
             self.end = end
             self._cond.notify_all()
         self._close()
@@ -595,15 +603,23 @@ class _Feed:
         """Read no more, and close the connection now."""
         with self._cond:
             self._stopped = True
+            self._cond.notify_all()
         self._close()
 
     def take(self, timeout: float) -> Tuple[List[sse.SseEvent], Optional[str]]:
         """The events parsed since the last call, waiting up to `timeout` for one, and the end (None while open)."""
         with self._cond:
-            if not self._events and self.end is None and timeout > 0:
+            if not self._chunks and self.end is None and not self._stopped and timeout > 0:
                 self._cond.wait(timeout)
-            out, self._events = self._events, []
-            return out, self.end
+            chunks, self._chunks = self._chunks, []
+            end = self.end
+            self._cond.notify_all()
+        out = []  # type: List[sse.SseEvent]
+        for chunk in chunks:
+            out.extend(self._parser.feed(chunk))
+        if end == "eof":
+            out.extend(self._parser.close())
+        return out, end
 
 
 def client_closed(connection: socket.socket) -> bool:
@@ -664,6 +680,78 @@ class _Flight:
 
 
 # ── one request ──────────────────────────────────────────────────────────────────────────────────────────────────
+class PrefixProbe:
+    """Correlate reported removals with earlier wire inputs without logging content or item IDs.
+
+    Only leading reasoning items have a known original prefix: later items can follow output the bridge
+    has to reconstruct. Keep bounded, process-keyed fingerprints of the former. Compare a replay before
+    adding it to the running history digest. No reconstruction or filtering on the request path.
+    """
+
+    LIMIT = 4096
+
+    def __init__(self) -> None:
+        self._salt = os.urandom(32)
+        self._lock = threading.Lock()
+        self._origins = {}  # type: Dict[bytes, Tuple[bytes, ...]]
+
+    def _digest(self, value: object) -> bytes:
+        return hashlib.blake2b(backend.encode_body({"v": value}), key=self._salt, digest_size=16).digest()
+
+    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None]) -> None:
+        changes = response.get("input_transformations")
+        removed = set()
+        for entry in changes if isinstance(changes, list) else []:
+            if reducer.transformation_key(entry) != "reasoning:removed:prefix_mismatch":
+                continue
+            rid = entry.get("id")
+            if isinstance(rid, str) and rid:
+                removed.add(rid)
+            else:
+                tally("prefix-probe:unlinked")
+
+        def key(item: dict) -> bytes:
+            return self._digest([body["prompt_cache_key"], body["model"], item["id"], item["encrypted_content"]])
+
+        def identifiable(item: dict) -> bool:
+            return all(isinstance(item.get(k), str) and item[k] for k in ("id", "encrypted_content"))
+
+        items = body["input"]
+        developer = items[0] if items and items[0].get("role") == "developer" else None
+        fixed = (self._digest([body.get("instructions"), developer]),
+                 self._digest([body["tools"], body["tool_choice"], body["parallel_tool_calls"]]))
+        history = hashlib.blake2b(key=self._salt, digest_size=16)
+        full = history.copy()
+        for item in items:
+            if item is developer:
+                continue
+            reasoning = item.get("type") == "reasoning"
+            if reasoning and identifiable(item) and isinstance(changes, list):
+                token = key(item)
+                with self._lock:
+                    original = self._origins.get(token)
+                reported = item["id"] in removed
+                removed.discard(item["id"])
+                reason = "unknown"
+                if original is not None:
+                    current = fixed + (history.digest(), full.digest())
+                    fields = ("instructions", "tools", "history", "reasoning")
+                    reason = next((name for name, a, b in zip(fields, original, current) if a != b), "stable")
+                tally(("prefix-probe:" if reported else "prefix-control:") + reason)
+            digest = self._digest(item)
+            if not reasoning:
+                history.update(digest)
+            full.update(digest)
+        for _ in removed:
+            tally("prefix-probe:unlinked")
+        if output and output[0].get("type") == "reasoning" and identifiable(output[0]):
+            token = key(output[0])
+            with self._lock:
+                self._origins[token] = fixed + (history.digest(), full.digest())
+                if len(self._origins) > self.LIMIT:
+                    del self._origins[next(iter(self._origins))]
+
+
 class TurnStates:
     """D-8623: each Claude Code turn's captured `x-codex-turn-state`, in memory only, keyed by `inbound.turn_key`'s
     hash: at most TURN_STATES_MAX turns, the least recently used dropped first, and cleared whenever the credential
@@ -746,6 +834,7 @@ class _State(NamedTuple):
     turns: TurnStates  # D-8623
     idle: _IdleFlush  # D-8624
     record: reqrecord.RequestRecord  # D-8619
+    prefixes: PrefixProbe
 
 
 def _json_answer(status: int, payload: object, headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str],
@@ -805,6 +894,7 @@ class _Request:
         self.history = None  # type: object
         self.cache_key = ""
         self._turn = None  # type: Optional[Tuple[Optional[str]]]
+        self.probe_body = None  # type: Optional[dict]
         self.fell_back = False
         self.marks = frozenset()  # type: frozenset
         self.carried = ()  # type: Tuple[str, ...]
@@ -892,6 +982,9 @@ class _Request:
         self.state.stats.request_id(bounded)
 
     # ── the count ──
+    def _guarded(self) -> bool:
+        return os.path.isfile(os.path.join(self.state.cfg.lane_dir, "bridge-context-guard"))
+
     def count_tokens(self) -> Tuple[int, Dict[str, str], bytes]:
         st = self.state
         data = self.body()
@@ -899,7 +992,8 @@ class _Request:
         req = inbound.from_anthropic(data, self.h.headers, names=st.stats, output_config=output_config,
                                      lookup=st.store.get)
         st.stats.outcome("countTokens")
-        n = count.estimate(req.countable_bytes, st.stats.ratio(ROUTE, req.model), req.image_count)
+        ratio = st.stats.estimate_ratio(ROUTE, req.model, self._guarded())
+        n = count.estimate(req.countable_bytes, ratio, req.image_count)
         return _json_answer(200, {"input_tokens": n})
 
     # ── the message ──
@@ -940,7 +1034,9 @@ class _Request:
         reading = self.reading()
         lib = self.lib
         prev_status = None
+        version = None
         try:
+            version = lib.status_version(cfg.auth_dir)
             prev_status = lib.read_status(cfg.auth_dir)
         except Exception as x:
             log_exception(x)
@@ -953,7 +1049,7 @@ class _Request:
             result = self._one_response(turn, reading, out)
             if isinstance(result, errors.BridgeError):
                 if result.kind == "overflow":
-                    result = overflow_answer(result, req, st.stats, cfg.config_dir)
+                    result = overflow_answer(result, req, st.stats, cfg.config_dir, self._guarded())
                 out.error(result)
                 self.settle(_count_failure(st.stats, out, result))
                 return
@@ -969,14 +1065,18 @@ class _Request:
                 if continued >= CONTINUE_MAX:
                     st.stats.outcome("continuation-cap")
                     self.settle("continuation-cap")
-                    stop = "end_turn"
-                else:
-                    continued += 1
-                    st.stats.outcome("continuations")
-                    self.settle("continuations")
-                    items = items + red.output_items
-                    out.continuation()
-                    continue
+                    # A partial answer is never a completed task. Do not replay the whole message.
+                    failure = _local_error(502, errors.API_ERROR, "continuation-cap: upstream turn unfinished",
+                                           retry=False)
+                    out.error(failure)
+                    _count_failure(st.stats, out, failure)
+                    return
+                continued += 1
+                st.stats.outcome("continuations")
+                self.settle("continuations")
+                items = items + red.output_items
+                out.continuation()
+                continue
             break
         usage = reducer.anthropic_usage(reducer.Usage(last.input, last.cached, last.cache_write, output_sum))
         st.stats.usage(ROUTE, req.model, req.countable_bytes, last.input, image_count=req.image_count,
@@ -993,9 +1093,9 @@ class _Request:
         else:
             out.finish(stop, usage)
         state = prev_status.get("state") if isinstance(prev_status, dict) else None
-        if state in (errors.STATE_LIMIT_PAUSED, errors.STATE_INELIGIBLE):
+        if version is not None and state in (errors.STATE_LIMIT_PAUSED, errors.STATE_INELIGIBLE):
             try:
-                lib.record_upstream(cfg.auth_dir, state="ok", code=None, request_id=None)
+                lib.record_upstream(cfg.auth_dir, state="ok", code=None, request_id=None, expected=version)
             except Exception as x:
                 log_exception(x)
 
@@ -1037,6 +1137,7 @@ class _Request:
         body = backend.build_body(turn, instructions_form=backend.instructions_form(st.cfg.lane_dir),
                                   reasoning_context=add.reasoning_context, verbosity=add.verbosity,
                                   service_tier=add.service_tier)
+        self.probe_body = body if os.path.isfile(os.path.join(st.cfg.lane_dir, "bridge-prefix-probe")) else None
         echo = None  # D-8623: the turn's captured state, only with the marker
         if backend.TURN_STATE_MARKER in marks and self.turn_key() is not None:
             echo = st.turns.get(self.turn_key(), getattr(reading, "account_id", None))
@@ -1264,6 +1365,7 @@ class _Request:
         first_at = end_at = None  # type: Optional[float]  (D-8618: the first output released, the terminal seen)
         reasoning_at = None  # type: Optional[float]  (D-8633: the reducer's reasoning_lead last grew)
         lead = 0
+        terminal_response = None
         try:
             while True:
                 now = time.monotonic()
@@ -1278,6 +1380,8 @@ class _Request:
                     last_event = now
                     red.feed(ev)
                     if red.terminal is not None:
+                        if self.probe_body is not None and ev.data is not None:
+                            terminal_response = ev.data.get("response")
                         break
                 if red.terminal is not None and end_at is None:
                     end_at = now
@@ -1304,8 +1408,17 @@ class _Request:
                     out.ping()
         finally:
             feed.stop()
+            if feed.blocked:
+                st.stats.outcome("feed-backpressure")
+            elif feed.high_water >= FEED_CHUNKS // 2:
+                st.stats.outcome("feed-half-full")
             self._observe(turn, red, ans, first_at, end_at, reasoning_at)  # every return, the errors too (D-8618)
         term = red.finish()
+        if self.probe_body is not None and red.diagnostics is not None and isinstance(terminal_response, dict):
+            try:
+                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome)
+            except Exception:
+                st.stats.outcome("prefix-probe:error")
         released = red.release()
         if released:
             out.blocks(released)
@@ -1466,7 +1579,7 @@ def serve(cfg: BridgeConfig, hooks: Hooks) -> int:
     idle = _IdleFlush(st)
     requests = reqrecord.RequestRecord(cfg.lane_dir, cfg.requests_path, st.outcome, log_line)  # D-8619
     state = _State(cfg, hooks, st, rs, flight, auth, backend.user_agent(cfg.ccrc_version), TurnStates(), idle,
-                   requests)
+                   requests, PrefixProbe())
     try:
         httpd = _make_server_class(hooks.server_class)(("127.0.0.1", cfg.port), _make_handler(state))
     except OSError as e:
