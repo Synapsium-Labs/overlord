@@ -717,16 +717,17 @@ describe('_inst_kit_store', () => {
       const r = rig();
       plantTwo(r);
       const cp = cpCounting(r, 0);
-      // it would answer plenty of room after its sleep, so a read with no deadline stages both versions
-      const script = "#!/bin/bash\nsleep 20 >/dev/null\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfixture 1000000000 1 999999999 1%% /\\n'\n";
+      // it would answer plenty of room after its sleep, so a read with no deadline stages both versions; the sleep is far past
+      // the 10 s bound and the elapsed check is loose, so the case tells a deadline from none without timing a loaded box tightly
+      const script = "#!/bin/bash\nsleep 300 >/dev/null\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfixture 1000000000 1 999999999 1%% /\\n'\n";
       const t0 = Date.now();
       const o = stage(r, 'echo "rc=$?"', `${cp.stub}:${dfDir(script)}`);
       expect(has(o, say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
       expect(has(o, say('pkg-b@src-b@1.0.0', `not staged ${DASH} disk-unmeasured$`)), o.out).toBe(true);
       expect(cp.calls()).toBe(0);
       expect(o.out).toContain('rc=4');
-      expect(Date.now() - t0).toBeLessThan(19_000);
-    }, 60_000);
+      expect(Date.now() - t0).toBeLessThan(50_000);
+    }, 90_000);
   });
 
   it('no usable roster warns, adds kit-store to INST_DEGRADED once, and stages nothing', () => {
