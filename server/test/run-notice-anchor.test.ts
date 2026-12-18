@@ -163,7 +163,7 @@ describe('runNoticeDecision (pure)', () => {
 });
 
 const NOTICE = 'advance-refused' as const;
-const bindingOf = <M extends RunNoticeMode>(handle: RunNoticeBinding['handle'],runId: number, mode: M, want: RunIdentityWant): RunNoticeBinding<M> =>
+const bindingOf = <M extends RunNoticeMode>(handle: RunNoticeBinding['handle'], runId: number, mode: M, want: RunIdentityWant): RunNoticeBinding<M> =>
   ({ notice: NOTICE, runId, want, mode, handle });
 const mailOf = (runId: number | null, subject = 'subject-a', fromId: 'operator' | 'coordinator' = 'operator') =>
   ({ fromId, toId: COORD, runId, kind: 'status' as const, subject, body: 'body-a' });
@@ -336,6 +336,16 @@ describe('queueRunlessNoticeTx with a binding', () => {
     expect(tx(real.db, () => queueRunlessNoticeTx(real, n('runless-b'), ub)))
       .toStrictEqual({ queued: true, mailId: expect.any(Number), deliveryId: expect.any(Number), unbound: 'recipient-changed' });
     expect(countsOf(real)).toMatchObject({ mails: 2, evidence: 1 });
+  });
+
+  it('9. a hold-mode mismatch answers held and writes nothing', () => {
+    const real = store();
+    const id = workingRun(real);
+    const moved = (r: AnchorRead | null) => r && { ...r, claimedBy: 'coord-b' };
+    const before = countsOf(real);
+    expect(tx(real.db, () => queueRunlessNoticeTx(real, n(), bindingOf(wrapAnchor(real, moved), id, 'hold', claimantWant))))
+      .toStrictEqual({ queued: false, held: 'recipient-changed' });
+    expect(countsOf(real)).toEqual(before);
   });
 
   it('11. the runless port is exactly four members, and a send-unbound answer has no held member (types)', () => {

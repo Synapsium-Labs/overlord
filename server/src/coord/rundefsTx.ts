@@ -97,6 +97,8 @@ export function queueSystemMail(
   // (spec:236-237) and a fresh `feed_events` row — on EVERY retry, unbounded.
   // `recordRejection` (the caller's own audit log) is unaffected: this only
   // guards the MAIL queue, never the record of the refusal itself.
+  // The dedupe read is inside the transaction on purpose: check and write are one unit, so a duplicate now takes the write
+  // lock once (it used to return without it).
   return tx(coord.db, (): SystemMailQueued | RunNoticeSent => {
     if (coord.hasOutstandingMail(m.fromId, m.runId, m.toId, m.subject)) return { queued: false };
     if (b !== undefined) return sendRunNoticeTx(coord, b, run, m);
@@ -105,8 +107,9 @@ export function queueSystemMail(
   });
 }
 
-/** The mail `queueSystemMail` and `sendRunNoticeTx` take: as `insertSystemMailTx`'s own `m`. */
-type SystemMailInput = Parameters<typeof insertSystemMailTx>[2];
+/** The mail `queueSystemMail` takes, as it always did: no `wake`, `deliverTo` or `requestId` (its dedupe key ignores them).
+ *  `sendRunNoticeTx` and the run-less helper take `insertSystemMailTx`'s wider `m`, which this is assignable to. */
+type SystemMailInput = { fromId: SystemMailSender; toId: string; runId: number | null; kind: MailKind; subject: string; body: string };
 
 /** A run notice's binding: `RunNoticeBind` and the store handle it reads the run's anchor through and writes its evidence with.
  *  The handle is a `Pick` of the store, not of `WatcherCoordPort` (D-TBD-anchor-handle-pick): `runNoticeAnchor` joins the port
@@ -136,7 +139,7 @@ export function sendRunNoticeTx<M extends RunNoticeMode>(
   coord: Pick<WatcherCoordPort, 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>,
   b: RunNoticeBinding<M>,
   run: (Pick<RunRow, 'program'> & Partial<Pick<RunRow, 'wave' | 'waveOf'>>) | null,
-  m: SystemMailInput,
+  m: Parameters<typeof insertSystemMailTx>[2],
 ): RunNoticeAnswer<M> {
   const read = b.handle.runNoticeAnchor(b.runId);
   const decision = runNoticeDecision(read, b.want, b.mode);
@@ -146,7 +149,8 @@ export function sendRunNoticeTx<M extends RunNoticeMode>(
     return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, unbound: decision.unbound } as RunNoticeAnswer<M>;
   }
   // Bound: the decision is `bound` only for a present run, and the evidence names the programme that read measured.
-  if (read === null || !b.handle.insertRunNoticeMail(q.mailId, b.runId, read.program, decision.eventId, b.notice)) {
+  if (read === null) throw new Error(`${b.notice} notice of run ${b.runId}: a bound decision over an absent run (runNoticeDecision never answers it)`);
+  if (!b.handle.insertRunNoticeMail(q.mailId, b.runId, read.program, decision.eventId, b.notice)) {
     throw new Error(`${b.notice} notice of run ${b.runId}: the evidence row for mail ${q.mailId} was not written`);
   }
   return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, eventId: decision.eventId } as RunNoticeAnswer<M>;
