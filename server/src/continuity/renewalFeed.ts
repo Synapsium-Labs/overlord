@@ -341,17 +341,18 @@ const KILL_FAILED_WHY = 'ccd could not end its conversation';
  *  6's words and the tail (`actsOfStep`, `renewalItemHead`), so this raises none (R3-1: one item per degrade); that raise is
  *  held back only by an earlier stay's item with the same tailed head (review 5833 F1). Every other outcome raises exit 6's own
  *  item; only the Overlord's says where the generation went (its `killed` words), and a coordinator's carries exit 6's words
- *  and its role's how lines. Exit 6 is reported on the role's item programme, except in four arms (review 5843 A, and the
- *  fourth found by the review of its fix round):
- *  1. The degrade's raise is lost (a crash or a throwing raise) and no earlier item stands: the lane's standing raise reports
- *     the degrade later without exit 6's words (a coordinator's only once its streak owes an item), and a late proof settles it.
- *  2. The degrade's raise is lost while an earlier degrade item of the session stands: the standing check finds that item, so
- *     nothing reports exit 6.
- *  3. A role with no item home, or a coordinator whose programme cannot be read: only a log line, once per generation.
- *  4. Exit 6's own item is lost on a step that does not degrade: the standing raise is planned for a `degraded` generation
- *     only, so nothing raises it again.
- *  The standing check's deciders take the stay's tail (wave 396: `degradeStayTailed`, `degradedItemStanding`'s `tailed`),
- *  which closes the first two once the lane passes it; until then all four stand. */
+ *  and its role's how lines. Exit 6 is reported on the role's item programme. Review 5843 A (and the review of its fix round)
+ *  found four arms where it was not; the first two are closed since the lane passes the stay's tail (wave 399:
+ *  `degradeStayTailed`, `degradedItemStanding`'s `tailed`), and two are kept:
+ *  1. Closed: the degrade's raise is lost (a crash or a throwing raise) and no earlier item stands. The lane's standing raise
+ *     is the tailed one, owed at once for either role, under the tailed head and with exit 6's words. A pass whose streak or
+ *     tail read fails in the lane waits instead of raising a plain item that would stand for the stay (review 6342 F1).
+ *  2. Closed: the degrade's raise is lost while an earlier degrade item of the session stands. A tailed stay asks the tailed
+ *     head, so that item does not hide exit 6 and the standing raise is the tailed one beside it.
+ *  3. Kept: a role with no item home, or a coordinator whose programme cannot be read: only a log line, once per generation
+ *     and item head (wave 399), so exit 6's own line still prints after a degrade's.
+ *  4. Kept: exit 6's own item is lost on a step that does not degrade: the standing raise is planned for a `degraded`
+ *     generation only, so nothing raises it again. */
 export function answerActs(answer: RenewResult, fed: AnswerFed): readonly RenewalAct[] {
   if (answer.kind !== 'kill-failed') return [];
   const after = killAfterOf(fed);
@@ -812,7 +813,8 @@ export function degradeItemStands(items: readonly RenewalItemRead[], sessionId: 
 
 /** The `renew` answer a renewal's items follow (review 2149 F5): its newest answered try's, from its calls in try order. A try
  *  claimed and never answered is passed over, so exit 6 followed by a claim with no answer keeps exit 6 (fix round 1 of wave
- *  363, F4). */
+ *  363, F4). The one reader of the rule: the lane's step reads a clearing renewal's `about` by it (`generationsPass`), and the
+ *  standing check's tail reads exit 6 by it (`degradeStayTailed`), since wave 399. */
 export const newestAnswerAbout = (calls: readonly { readonly answer: string | null }[]): ItemAbout | undefined =>
   itemAboutOf([...calls].reverse().find((c) => c.answer !== null)?.answer ?? null);
 
@@ -820,7 +822,7 @@ export const newestAnswerAbout = (calls: readonly { readonly answer: string | nu
  *  (`continuityStore.ts#renewEpisodeBefore` of the millisecond after it, since a degrade can be written in the millisecond its
  *  renewal began; null when no walk claimed a call), that episode's calls in try order
  *  (`renewCallsOf`, null when there is no episode to read), and the session's noted stays (`degradeStaysOf`). A read that
- *  failed is `{ ok: false }`, kept apart from null. */
+ *  failed is `{ ok: false }`, kept apart from null, and answers `unread` (`StayTail`). */
 export interface StayTailRead {
   readonly episode: { readonly ok: true; readonly episode: number | null } | { readonly ok: false };
   readonly calls: { readonly ok: true; readonly calls: readonly { readonly answer: string | null }[] } | { readonly ok: false } | null;
@@ -829,17 +831,25 @@ export interface StayTailRead {
   readonly stayAt: number;
 }
 
+/** A degraded stay's tail as the lane read it (wave 399, review 6318 F2): it followed exit 6 (`tailed`), it did not (`untailed`:
+ *  no renewal before it, or one whose newest answer was not exit 6), or a read it needs failed (`unread`). Three words, so a
+ *  failed read never passes for no tail: the lane waits the standing re-plan a pass on `unread` and logs it. */
+export type StayTail = 'tailed' | 'untailed' | 'unread';
+
 /** Did this stay of a degraded generation follow exit 6 (wave 396: the stay whose degrade carries `UNIT_STOPPED_TAIL`)? No row
  *  records the cause a step degraded on, so it is read from the generation's newest renewal at or before the stay: its
  *  newest answered try is exit 6 (`newestAnswerAbout`, the rule the lane's step reads its `about` by), and no noted stay of the
  *  generation lies between that episode and this stay (a later walk that degraded again, out of `draining` or before any call,
- *  followed no answer of its own). A read that failed, or no episode, is no tail: the standing re-plan then keeps the streak's
- *  rule, as before this wave, and never puts exit 6's words on a degrade the server cannot show followed it. */
-export function degradeStayTailed(r: StayTailRead): boolean {
-  if (!r.episode.ok || r.episode.episode === null || r.calls === null || !r.calls.ok) return false;
+ *  followed no answer of its own). No episode is `untailed`: the standing re-plan then keeps the streak's rule, as before wave
+ *  396, and never puts exit 6's words on a degrade the server cannot show followed it. A read that failed is `unread`, its own
+ *  word (wave 399), never `untailed`: answered as no tail, a raise on that pass would stand for the stay for good without exit
+ *  6's words. */
+export function degradeStayTailed(r: StayTailRead): StayTail {
+  if (!r.episode.ok || (r.calls !== null && !r.calls.ok)) return 'unread';
+  if (r.episode.episode === null || r.calls === null) return 'untailed';
   const episode = r.episode.episode;
-  if (r.stays.some((s) => s.genId === r.genId && s.stayAt > episode && s.stayAt < r.stayAt)) return false;
-  return newestAnswerAbout(r.calls.calls) === 'kill-failed';
+  if (r.stays.some((s) => s.genId === r.genId && s.stayAt > episode && s.stayAt < r.stayAt)) return 'untailed';
+  return newestAnswerAbout(r.calls.calls) === 'kill-failed' ? 'tailed' : 'untailed';
 }
 
 /** Does an item stand for a stay that followed exit 6 (wave 396)? The act's own per-stay rule for a degrade after exit 6
@@ -865,7 +875,8 @@ export function degradedStayItemStands(items: readonly RenewalItemRead[], sessio
  *  programme, and none stands. Wave 396: a stay that followed exit 6 (`tailed`, `degradeStayTailed`) is owed its item at once,
  *  as the act's per-stay rule owes it (`degradeTakesStreak`), its `stands` is `tailedItemStands`, and its raise is the tailed
  *  one (`none-tailed`). A tailed stay not yet noted that an item already stands for is re-planned as a plain one: the act then
- *  notes it and tells the session, and raises what the streak owes, as before this wave. */
+ *  notes it and tells the session, and raises what the streak owes, as before this wave. `tailed` is true for the word
+ *  `tailed` alone; an `unread` tail never reaches this or the deciders beside it, because the lane waits that pass (wave 399). */
 export function degradedItemStanding(f: { readonly noted: boolean; readonly owed: boolean; readonly program: boolean; readonly stands: boolean;
   readonly tailed?: boolean }): ItemStanding {
   const none: ItemStanding = f.tailed === true ? 'none-tailed' : 'none';
