@@ -63,25 +63,42 @@ _tba_kit_refuse() {   # <code> <log words> — the log line, then the answer
 }
 
 # `tar -tvf` of <tar>: rc 0 when every member may be unpacked, rc 1 on the first that may not (`BAD_WHY` says why, for the log), rc 2 when
-# tar cannot list it. Names are read through `--quoting-style=escape`, so one member is one line; a name or target with a backslash
-# (so with an escaped byte) is refused, as is any line this does not read in full: a line it cannot read is a refusal, never a pass.
+# tar cannot list it. Only a plain, uncompressed tar is read (the first header must carry the `ustar` magic: a compressed archive does not,
+# and tar would otherwise decompress it on its own). The listing is `--numeric-owner`, so the owner column is always `<uid>/<gid>`
+# and no owner or group name can shift the columns the name is cut from (S1). Names are read through `--quoting-style=escape`, so one
+# member is one line: a byte at or above 0x80 prints as an octal escape `\2xx` or `\3xx` (a UTF-8 name, I1) and is taken as a name
+# byte; any other backslash (a control character, a DEL byte, a backslash of the name's own) is refused, as is any line this does not
+# read in full: a line it cannot read is a refusal, never a pass. The members' sizes and count are held to the check's own bounds
+# (64 MiB of files, 2,000 entries) before anything is unpacked (S2).
 _tba_kit_members_ok() {
-  local LC_ALL=C listing line type rest name target seg up seen depth top p n lre='^([-dlhcbpsCDMmgtL])[rwxsStT-]{9}[+.@]? +[^ ]+ +[0-9]+ +[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} (.*)$'
+  local LC_ALL=C listing line type rest name target seg up seen depth top p n size count=0 bytes=0 lre='^([-dlhcbpsCDMmgtL])[rwxsStT-]{9}[+.@]? +[0-9]+/[0-9]+ +([0-9]+) +[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} (.*)$'
   local -a parts
   local -A links=()
   BAD_WHY=""
-  listing="$(tar --quoting-style=escape -tvf "$1" 2>/dev/null)" || return 2
+  [ "$(head -c 262 "$1" 2>/dev/null | tail -c 5)" = ustar ] || { BAD_WHY="not a plain uncompressed tar"; return 1; }
+  listing="$(tar --numeric-owner --quoting-style=escape -tvf "$1" 2>/dev/null)" || return 2
   [ -n "$listing" ] || return 2
   while IFS= read -r line; do
     if ! [[ "$line" =~ $lre ]]; then BAD_WHY="a line tar printed is not one this reads"; return 1; fi
-    type="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"; target=""
+    type="${BASH_REMATCH[1]}"; size="${BASH_REMATCH[2]}"; rest="${BASH_REMATCH[3]}"; target=""
     case "$type" in -|d|l) ;; *) BAD_WHY="a member of kind $type"; return 1 ;; esac
+    if [ "$type" != d ]; then
+      count=$(( count + 1 ))
+      [ "$count" -le 2000 ] || { BAD_WHY="more than 2000 entries"; return 1; }
+    fi
+    if [ "$type" = - ]; then
+      [ "${#size}" -le 12 ] || { BAD_WHY="a member of more than 64 MiB of bytes"; return 1; }
+      bytes=$(( bytes + size ))
+      [ "$bytes" -le 67108864 ] || { BAD_WHY="more than 67108864 bytes of files"; return 1; }
+    fi
     if [ "$type" = l ]; then
       n="${rest//' -> '/}"
       [ $(( ${#rest} - ${#n} )) = 4 ] || { BAD_WHY="a link whose target is not plain"; return 1; }
       name="${rest%% -> *}"; target="${rest#* -> }"
     else name="$rest"; fi
-    [[ "$name$target" != *\\* ]] || { BAD_WHY="a name with an escaped byte"; return 1; }
+    n="$name$target"; n="${n//\\[23][0-7][0-7]/}"
+    [[ "$n" != *\\* ]] || { BAD_WHY="a name with a control character or a backslash"; return 1; }
+    name="${name//\\[23][0-7][0-7]/x}"; target="${target//\\[23][0-7][0-7]/x}"
     case "$name" in .|./) [ "$type" = d ] && continue; BAD_WHY="the root is not a directory"; return 1 ;; esac
     name="${name#./}"; name="${name%/}"
     [ -n "$name" ] && [[ "$name" != /* && "$name" != *//* && "/$name/" != */../* && "/$name/" != */./* ]] || { BAD_WHY="a name that leaves the package folder"; return 1; }
@@ -110,6 +127,50 @@ _tba_kit_members_ok() {
       links[$name]=1
     fi
   done <<<"$listing"
+}
+
+# The unpacked tree, read again by the filesystem's own names (S1): whatever the listing said, every entry is a package directory at the
+# top, a directory, a regular file or a link, no name holds a control character, and no link leaves its package folder: a target is
+# relative, its `..` a leading run no longer than the link's own depth inside the package, and a target that resolves (`cd -P`) lies
+# under the package's real folder. rc 0 or 1 (`BAD_WHY`). Linux only, like the verb.
+_tba_kit_tree_ok() {   # <tree dir>
+  local LC_ALL=C t="$1" p rel top inpkg tgt q seg up seen depth proot real sl lst="${1%/*}/walk.list"
+  local -a parts
+  BAD_WHY=""
+  # a directory the archive made unreadable is made readable first (the tree is this user's own, a link is not followed), and a walk
+  # that fails is a refusal, never an empty pass
+  chmod -R u+rwX -- "$t" 2>/dev/null || :
+  find "$t" -mindepth 1 -print0 >"$lst" 2>/dev/null || { BAD_WHY="the unpacked tree cannot be walked"; return 1; }
+  while IFS= read -r -d '' p; do
+    rel="${p#"$t"/}"
+    [[ "$rel" != *[[:cntrl:]]* ]] || { BAD_WHY="an unpacked name holds a control character"; return 1; }
+    top="${rel%%/*}"
+    if [ "$top" = "$rel" ]; then
+      { [ -d "$p" ] && [ ! -L "$p" ]; } || { BAD_WHY="an unpacked top-level entry is not a directory"; return 1; }
+      continue
+    fi
+    if [ -L "$p" ]; then
+      tgt="$(readlink -- "$p")" || { BAD_WHY="an unpacked link cannot be read"; return 1; }
+      [[ -n "$tgt" && "$tgt" != /* && "$tgt" != *[[:cntrl:]]* ]] || { BAD_WHY="an unpacked link with an absolute, empty or control-character target"; return 1; }
+      inpkg="${rel#*/}"; sl="${inpkg//[!\/]/}"; depth=${#sl}
+      up=0; seen=0
+      IFS=/ read -ra parts <<<"$tgt"
+      for seg in "${parts[@]}"; do
+        if [ "$seg" = .. ]; then
+          [ "$seen" = 0 ] || { BAD_WHY="an unpacked link that climbs after descending"; return 1; }
+          up=$(( up + 1 ))
+        elif [ "$seg" != . ]; then seen=1; fi
+      done
+      [ "$up" -le "$depth" ] || { BAD_WHY="an unpacked link that climbs out of its package"; return 1; }
+      proot="$(cd -P -- "$t/$top" 2>/dev/null && pwd -P)" || { BAD_WHY="an unpacked package folder cannot be read"; return 1; }
+      if [ -d "$p" ]; then q="$tgt"; else q="${tgt%/*}"; [ "$q" != "$tgt" ] || q=.; fi
+      if real="$(cd -P -- "${p%/*}" 2>/dev/null && cd -P -- "$q" 2>/dev/null && pwd -P)"; then
+        case "$real/" in "$proot"/*) ;; *) BAD_WHY="an unpacked link that resolves outside its package"; return 1 ;; esac
+      fi
+    elif [ -d "$p" ] || [ -f "$p" ]; then :
+    else BAD_WHY="an unpacked entry that is not a file, a directory or a link"; return 1
+    fi
+  done <"$lst"
 }
 
 # The sha256 of the unpacked tree's listing: each package's `_kit_tree_listing` lines prefixed `<name>/`, packages in `LC_ALL=C` order
@@ -162,8 +223,10 @@ _tba_kit_pull_body() {
   esac
   rc=0
   mkdir -m 700 -- "$tree" || rc=1
-  [ "$rc" != 0 ] || ( umask 022; tar -xf "$tar" --no-same-owner --no-same-permissions -C "$tree" ) >/dev/null 2>&1 || rc=1
+  # the unpack keeps a size limit in force (a file may not grow past the check's own bound, S2)
+  [ "$rc" != 0 ] || ( ulimit -S -f $(( TBA_KIT_PULL_MAX_BYTES / 1024 )) 2>/dev/null || exit 1; umask 022; tar -xf "$tar" --no-same-owner --no-same-permissions -C "$tree" ) >/dev/null 2>&1 || rc=1
   [ "$rc" = 0 ] || { _tba_kit_refuse kit-place-failed "$id: tar could not unpack the package"; return 0; }
+  _tba_kit_tree_ok "$tree" || { _tba_kit_refuse kit-member-refused "$id: $BAD_WHY"; return 0; }
   got="$(_tba_kit_listing_sha "$tree")" || got=""
   [ "$got" = "$lsum" ] || { _tba_kit_refuse kit-listing-mismatch "$id: the unpacked listing differs"; return 0; }
   # place: one package at a time, in name order; `_kit_store_place` is the only thing here that reaches the store

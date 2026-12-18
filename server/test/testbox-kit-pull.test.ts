@@ -9,6 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import {
   appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync, lstatSync, statSync,
 } from 'node:fs';
@@ -58,7 +59,10 @@ function buildPkgDir(dir: string, pkgs: Pkgs): string {
       writeFileSync(join(dest, rel), body, { mode: 0o644 });
       chmodSync(join(dest, rel), 0o644);
     }
-    for (const [rel, target] of Object.entries(p.links ?? {})) symlinkSync(target, join(dest, rel));
+    for (const [rel, target] of Object.entries(p.links ?? {})) {
+      mkdirSync(path.dirname(join(dest, rel)), { recursive: true, mode: 0o755 });
+      symlinkSync(target, join(dest, rel));
+    }
   }
   return pkg;
 }
@@ -85,14 +89,15 @@ const PKG_S: Pkg = { files: { '.claude-plugin/plugin.json': `{"name":"skill-a","
 const TWO: Pkgs = { 'pkg-a@market-a': PKG_A, 'skill-a@owner-a-repo-a': PKG_S };
 
 /** A ustar archive written by hand: `[name, type, o]` members, then the two zero blocks. */
-function ustar(members: { name: string; type?: string; body?: string; link?: string }[]): Buffer {
+function ustar(members: { name: string; type?: string; body?: string; link?: string; uname?: string; gname?: string }[]): Buffer {
   const blocks: Buffer[] = [];
   for (const m of members) {
     const body = Buffer.from(m.body ?? '');
     const h = Buffer.alloc(512);
     const put = (off: number, s: string): void => { h.write(s, off, 'latin1'); };
     put(0, m.name);
-    put(100, '0000644\0'); put(108, '0000000\0'); put(116, '0000000\0');
+    put(265, m.uname ?? ''); put(297, m.gname ?? '');
+    put(100, m.type === '5' ? '0000755\0' : '0000644\0'); put(108, '0000000\0'); put(116, '0000000\0');
     put(124, `${body.length.toString(8).padStart(11, '0')}\0`); put(136, '00000000000\0');
     put(148, '        '); put(156, m.type ?? '0'); put(157, m.link ?? '');
     put(257, 'ustar\0'); put(263, '00');
@@ -296,6 +301,135 @@ describe.skipIf(!LINUX)('ccrc testbox-admin kit-pull: the fleet side, against a 
     const m = make({ 'pkg-a@market-a': { files: { 'd/f.txt': 'f\n', 'g.txt': 'g\n' }, links: { 'd/up': '../g.txt', 'd/same': 'f.txt', top: 'd' } } });
     expect(json(pull(h, m, m.tar))['ok']).toBe(true);
     expect(readlinkSync(join(h.store, 'pkg-a@market-a', VERSION, 'd', 'up'))).toBe('../g.txt');
+  });
+
+  // ── fix round 1 (I1, S1, S2) ──
+  /** A hand-written tar, with the listing hash of the directories the package would unpack to (the runner's own functions). */
+  function evil(members: Parameters<typeof ustar>[0], pkgs: Pkgs): Made {
+    const tar = join(mkTmp('kit-pull-evil-'), 'package.tar');
+    writeFileSync(tar, ustar(members));
+    const dir = mkTmp('kit-pull-evil-dirs-');
+    return { tar, sum: sha(readFileSync(tar)), lsum: listingShaOf(buildPkgDir(dir, pkgs), Object.keys(pkgs)) };
+  }
+  const NAMES_UTF8: Record<string, string> = {
+    'é.md': 'e acute\n', 'e.md': 'e\n', 'Z.md': 'Z\n', 'z.md': 'z\n', 'ä/x.txt': 'a umlaut\n', '日本語.txt': 'ja\n', 'ｱ.txt': 'half-width\n',
+    '😀.txt': 'astral\n', 'x -> y.txt': 'an arrow in a file name\n', 'dir name/f g.txt': 'spaces\n',
+  };
+
+  it('I1: a UTF-8 file name, an astral name, a file name holding " -> " and a link target with spaces are unpacked and placed, in the runner\'s listing order', () => {
+    const h = fixture();
+    const m = make({ 'pkg-a@market-a': { files: NAMES_UTF8, links: { ln: 'dir name/f g.txt', 'ü-link': 'é.md' } } });
+    const r = pull(h, m, m.tar);
+    expect(placedOf(r), r.out + r.err).toEqual([{ name: 'pkg-a@market-a', version: VERSION, outcome: 'staged' }]);
+    const at = join(h.store, 'pkg-a@market-a', VERSION);
+    expect(readFileSync(join(at, 'é.md'), 'utf8')).toBe('e acute\n');
+    expect(readFileSync(join(at, '😀.txt'), 'utf8')).toBe('astral\n');
+    expect(readFileSync(join(at, 'x -> y.txt'), 'utf8')).toBe('an arrow in a file name\n');
+    expect(readlinkSync(join(at, 'ln'))).toBe('dir name/f g.txt');
+    expect(readlinkSync(join(at, 'ü-link'))).toBe('é.md');
+  });
+
+  it('I1: a name with a backslash, a newline or a DEL byte is still refused (only bytes at or above 0x80 pass as escapes)', () => {
+    for (const bad of ['pkg-a@market-a/a\\\\b', 'pkg-a@market-a/a\nb', 'pkg-a@market-a/a\x7fb', 'pkg-a@market-a/a\\303b']) {
+      const h = fixture();
+      const m = evil([D('./'), D('pkg-a@market-a/'), { name: bad, body: 'x' }], { 'pkg-a@market-a': {} });
+      expect(json(pull(h, m, m.tar)), JSON.stringify(bad)).toEqual({ ok: false, code: 'kit-member-refused' });
+      expect(readdirSync(h.store)).toEqual([]);
+    }
+  });
+
+  it('S1: an owner or group name that shifts the listing columns cannot hide a link that climbs out (the checked name is the extracted name)', () => {
+    const h = fixture();
+    // `tar -tv` of this member, read by name, put "y/g 5 2000-01-01 00:00 <name>" after the owner column and gave the link a deeper path
+    const m = evil(
+      [D('./'), D('pkg-a@market-a/'), { name: 'pkg-a@market-a/l', type: '2', link: '../x', uname: 'x 1 2000-01-01 00:00 y', gname: 'g' }],
+      { 'pkg-a@market-a': { links: { l: '../x' } } },
+    );
+    const before = hashTree(h.store);
+    expect(json(pull(h, m, m.tar))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(hashTree(h.store)).toEqual(before);
+  });
+
+  it('S1: an owner name holding a space on a harmless member changes nothing: it is read by number and placed', () => {
+    const h = fixture();
+    const m = evil(
+      [D('./'), D('pkg-a@market-a/'), { name: 'pkg-a@market-a/f.txt', body: 'x\n', uname: 'a b', gname: 'c d' }],
+      { 'pkg-a@market-a': { files: { 'f.txt': 'x\n' } } },
+    );
+    expect(placedOf(pull(h, m, m.tar))).toEqual([{ name: 'pkg-a@market-a', version: VERSION, outcome: 'staged' }]);
+  });
+
+  it('S1: a link that escapes its package after the unpack is refused by the walk of the unpacked tree, whatever the listing said, and nothing is placed', () => {
+    const h = fixture();
+    const m = evil(
+      [D('./'), D('pkg-a@market-a/'), { name: 'pkg-a@market-a/l', type: '2', link: '../x' }],
+      { 'pkg-a@market-a': { links: { l: '../x' } } },
+    );
+    const before = hashTree(h.store);
+    // the member check is replaced by one that passes everything: only the walk of the tree stands
+    expect(json(pull(h, m, m.tar, {}, { pre: '_tba_kit_members_ok() { return 0; }; ' }))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(hashTree(h.store)).toEqual(before);
+    expect(readFileSync(h.lg, 'utf8')).toMatch(/kit-pull: refused kit-member-refused \(.*an unpacked link/);
+  });
+
+  it('S1: a link through a directory link that resolves outside the package is refused by the walk too', () => {
+    const h = fixture();
+    const m = evil(
+      [D('./'), D('pkg-a@market-a/'), D('pkg-a@market-a/d/'), { name: 'pkg-a@market-a/d/up', type: '2', link: '../..' }],
+      { 'pkg-a@market-a': { links: { 'd/up': '../..' } } },
+    );
+    expect(json(pull(h, m, m.tar, {}, { pre: '_tba_kit_members_ok() { return 0; }; ' }))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it('S2: a compressed tar is refused before it is listed or unpacked', () => {
+    const h = fixture();
+    const good = make({ 'pkg-a@market-a': PKG_A });
+    const gz = join(mkTmp('kit-pull-gz-'), 'package.tar');
+    writeFileSync(gz, gzipSync(readFileSync(good.tar)));
+    const m = { sum: sha(readFileSync(gz)), lsum: good.lsum };
+    const calls = join(h.home, 'tar-calls');
+    expect(json(pull(h, m, gz, {}, { pre: 'tar() { printf "%s\\n" "$*" >> "$HOME/tar-calls"; command tar "$@"; }; ' }))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(existsSync(calls) ? readFileSync(calls, 'utf8') : '').not.toMatch(/ -xf | -x /);
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it('S2: a tar of more than 2,000 entries is refused before any unpack', () => {
+    const h = fixture();
+    const members: Parameters<typeof ustar>[0] = [D('./'), D('pkg-a@market-a/')];
+    for (let i = 0; i < 2001; i++) members.push({ name: `pkg-a@market-a/f${i}`, body: '' });
+    const m = evil(members, { 'pkg-a@market-a': {} });
+    const calls = join(h.home, 'tar-calls');
+    const r = pull(h, m, m.tar, {}, { pre: 'tar() { printf "%s\\n" "$*" >> "$HOME/tar-calls"; command tar "$@"; }; ' });
+    expect(json(r)).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(readFileSync(h.lg, 'utf8')).toMatch(/refused kit-member-refused \(.*2000/);
+    expect(readFileSync(calls, 'utf8')).not.toMatch(/ -xf | -x /);
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it('S2: members that add up to more than 64 MiB are refused before any unpack, and 2,000 entries exactly still pass', () => {
+    const h = fixture();
+    const big = make({ 'pkg-a@market-a': { files: { 'a.bin': 'x'.repeat(40 * 1024 * 1024), 'b.bin': 'y'.repeat(30 * 1024 * 1024) } } });
+    const r = pull(h, big, big.tar, {}, { pre: 'tar() { printf "%s\\n" "$*" >> "$HOME/tar-calls"; command tar "$@"; }; ' });
+    expect(json(r)).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(readFileSync(h.lg, 'utf8')).toMatch(/refused kit-member-refused \(.*bytes/);
+    expect(readFileSync(join(h.home, 'tar-calls'), 'utf8')).not.toMatch(/ -xf | -x /);
+    expect(readdirSync(h.store)).toEqual([]);
+    const h2 = fixture();
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 2000; i++) files[`f${i}`] = '';
+    const edge = make({ 'pkg-a@market-a': { files } });
+    expect(json(pull(h2, edge, edge.tar))['ok']).toBe(true);
+  });
+
+  it('S2: a size limit stays in force while tar unpacks', () => {
+    const h = fixture();
+    const m = make({ 'pkg-a@market-a': PKG_A });
+    const rec = 'tar() { case " $* " in *" -xf "*) ulimit -S -f >> "$HOME/ulimit-seen";; esac; command tar "$@"; }; ';
+    expect(json(pull(h, m, m.tar, {}, { pre: rec }))['ok']).toBe(true);
+    const seen = readFileSync(join(h.home, 'ulimit-seen'), 'utf8').trim();
+    expect(seen).toMatch(/^[0-9]+$/);
+    expect(Number(seen)).toBeLessThanOrEqual(100 * 1024);
   });
 
   it('a listing that differs is kit-listing-mismatch and nothing is placed', () => {
