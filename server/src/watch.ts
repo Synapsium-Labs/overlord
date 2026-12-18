@@ -736,6 +736,14 @@ function failureDetail(res: CcdResult): string {
     ...(first !== undefined && last !== first ? [`last: ${redactCommand(last!).slice(0, 160)}`] : [])].join('; ');
 }
 
+/** The resumption rows' gate (A1-1): the one resolver `stallResolveNow` asks, read without its notes, latch or fallback record,
+ *  so the generations lane never spends the boot trace or moves the settings view's seam. A throw follows the box files, as
+ *  `stallResolveNow`'s fallback does. A module-level function, never a method (the plan's Global constraints; review 6326 F5). */
+function stallDisabledOf(store: Pick<WatcherCoordPort, 'stallSettings'>, names: readonly string[]): boolean {
+  const box = stallBoxArmingOf(names, names.includes(MAIL_DISABLED_MARKER));
+  try { return resolveStallWatch(box, parseStallSettings(store.stallSettings())).arming.disabled; } catch { return box.disabled; }
+}
+
 export class FleetWatcher {
   private timer: NodeJS.Timeout | null = null;
   private readonly frameLatch = changeLatch<string>();   // the `fleet` frame's byte-equality guard
@@ -6592,7 +6600,7 @@ export class FleetWatcher {
         log: (line) => console.warn(line), retried: this.generationsRetried, emptyTries: this.generationsEmptyTries,
         renewalRefusals: this.generationsRenewalRefusals, readyListOf, gapMs: STALL_CLOCK_GAP_MS, compactionSkips: this.generationsCompactionSkips,
         // A1-1: the resumption rows' gate; no listing reads `unread`, a marker or a level of Off chosen in Settings reads `disabled`.
-        stallDisabled: names === undefined ? 'unread' : this.stallDisabledOf(coord, names) ? 'disabled' : 'enabled',
+        stallDisabled: names === undefined ? 'unread' : stallDisabledOf(coord, names) ? 'disabled' : 'enabled',
         latch: w1.latch,
         holdsSettled: this.generationsHoldsSettled }, {
         registry: records.map((r) => ({ id: r.id, uuid: r.unmeasured.includes('uuid') ? null : r.uuid,
@@ -7583,14 +7591,6 @@ export class FleetWatcher {
       this.lastFallback = { at: Date.now(), reason };
       return { arming: { ...stallArmingOf(names), mailDisabled, mailMode: mailTurnModeOf(names) }, quietMs: STALL_QUIET_MS, levelSource: 'files' };
     }
-  }
-
-  /** The resumption rows' gate (A1-1): the one resolver `stallResolveNow` asks, read without its notes, latch or fallback
-   *  record, so the generations lane never spends the boot trace or moves the settings view's seam. A throw follows the box
-   *  files, as `stallResolveNow`'s fallback does. */
-  private stallDisabledOf(store: WatcherCoordPort, names: readonly string[]): boolean {
-    const box = stallBoxArmingOf(names, names.includes(MAIL_DISABLED_MARKER));
-    try { return resolveStallWatch(box, parseStallSettings(store.stallSettings())).arming.disabled; } catch { return box.disabled; }
   }
 
   /** The warn latch and the boot trace (§8), for one read that resolved. A read that does not apply warns once per
