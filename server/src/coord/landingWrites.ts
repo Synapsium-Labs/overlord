@@ -160,7 +160,9 @@ export type LandingMutationDecision =
           recipient: LandingRecipient; dependants: { entry: LandingEntry; recipient: LandingDependantRecipient }[] } };
 /** Who a withdrawal tells (D-9050): a run's `claimedBy`, or a run-less entry's recorded creation claimant; failing those,
  *  nobody, with the reason. A dependant whose own association does not read keeps the facts' word, `unreadable`. */
-export type LandingRecipient = { kind: 'session'; toId: string } | { kind: 'none'; reason: 'unclaimed' | 'unrecorded' };
+export type LandingRecipient = { kind: 'session'; toId: string; runId: number | null } | { kind: 'none'; reason: 'unclaimed' | 'unrecorded' };
+// `runId` is the run the recipient was read from (its `claimedBy`), and `null` when it came from the creation record:
+// the notice binds to a run only in the first case (change 7, send-unbound).
 export type LandingDependantRecipient = LandingRecipient | { kind: 'unreadable' };
 
 const refuse = (error: Extract<LandingMutationDecision, { ok: false }>['error']): LandingMutationDecision => ({ ok: false, error });
@@ -274,9 +276,9 @@ function decideWithdraw(command: Extract<LandingAuthorityCommand, { kind: 'withd
   const coordinator = association(entry.id);
   if (coordinator.kind === 'unreadable') return refuse('run-unreadable');
   const recipientOf = (id: number, c: Coordinator): LandingRecipient => {
-    if (c.kind === 'run') return c.claimedBy === null ? { kind: 'none', reason: 'unclaimed' } : { kind: 'session', toId: c.claimedBy };
+    if (c.kind === 'run') return c.claimedBy === null ? { kind: 'none', reason: 'unclaimed' } : { kind: 'session', toId: c.claimedBy, runId: c.runId };
     const created = facts.creations.find((x) => x.id === id);
-    return created === undefined ? { kind: 'none', reason: 'unrecorded' } : { kind: 'session', toId: created.setBy };
+    return created === undefined ? { kind: 'none', reason: 'unrecorded' } : { kind: 'session', toId: created.setBy, runId: null };
   };
   // Direct dependants only: every non-terminal entry whose READABLE dependencies name the target. One whose edges do not
   // read is not listed (its edges are unknown, and its display state keeps it out of the line already).
@@ -417,7 +419,7 @@ const PAUSE_KEYS = ['project', 'paused'] as const;
 
 /** One notice of a withdrawal: its word, the entry it is about (the withdrawn one, or the dependant), its recipient, the
  *  PR its subject names, the identity tuple the store hashes and its body. */
-export interface LandingWithdrawNotice { word: (typeof LANDING_WITHDRAW_NOTICE_WORDS)[number]; entryId: number; toId: string; pr: number; identity: string; body: string }
+export interface LandingWithdrawNotice { word: (typeof LANDING_WITHDRAW_NOTICE_WORDS)[number]; entryId: number; toId: string; runId: number | null; pr: number; identity: string; body: string }
 
 /** The withdrawal's notices, from values (D-9050): one to the entry's coordinator and one to each direct dependant's, each
  *  with the identity tuple the store hashes and its body. No clock, no hash. A recipient of kind `none` or `unreadable`
@@ -432,7 +434,7 @@ export function landingWithdrawNoticesOf(f: { project: string; mutation: Extract
     const back = e.runId !== null
       ? 'It comes back by a retreat of its run from merging to working (when it is still at merging) and then a new advance to merging.'
       : 'It is a run-less entry and cannot come back yet (follow-up landing-runless-reentry): POST /api/landing/entries refuses it landing-entry-exists.';
-    out.push({ word: 'landing-withdrawn', entryId: e.id, toId, pr: e.pr, identity: JSON.stringify(['landing-withdrawn', 1, project, e.id, e.pr, seq, toId]),
+    out.push({ word: 'landing-withdrawn', entryId: e.id, toId, runId: m.recipient.runId, pr: e.pr, identity: JSON.stringify(['landing-withdrawn', 1, project, e.id, e.pr, seq, toId]),
       body: [`The operator withdrew ${project} #${e.pr} (entry ${e.id}, state ${e.state}, pinned at ${e.pinnedSha}) at ${isoOf(f.at)}, journal seq ${seq}.`,
         'Nothing chose a successor, and any entry that waited on this one keeps waiting.',
         `Do not land this PR at that pin. On a project that composes candidates, drop its candidate refs from your own shell (ccd land-candidate --project ${project} --pr ${e.pr} --drop, spec §5.5 step 4).`,
@@ -441,7 +443,7 @@ export function landingWithdrawNoticesOf(f: { project: string; mutation: Extract
   for (const d of m.dependants) {
     if (d.recipient.kind !== 'session') continue;
     const toId = d.recipient.toId;
-    out.push({ word: 'landing-held', entryId: d.entry.id, toId, pr: d.entry.pr,
+    out.push({ word: 'landing-held', entryId: d.entry.id, toId, runId: d.recipient.runId, pr: d.entry.pr,
       identity: JSON.stringify(['landing-held', 1, project, d.entry.id, d.entry.pr, e.id, seq, toId]),
       body: [`${project} #${d.entry.pr} waits on #${e.pr}, which the operator withdrew, and will not land while that edge stands.`,
         `Any attributed session may release it by declaring its order again without #${e.pr} (POST /api/landing/order), a deliberate act the feed records.`,

@@ -17,7 +17,10 @@ import { HIBERNATE_DISABLED_MARKER } from '../src/coord/hibernate.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
-import { COORD, evidenceRows, mergingRun, wrapStore, type AnchorRead } from './runNoticeFixture.js';
+import {
+  COORD, CONTROL_HEAD_SHA, LANDING_HC, LP, countsOf, evidenceOf, evidenceRows, landingMerging, landingNoRunEntry, landingStore, mergingRun,
+  wrapStore, type AnchorRead,
+} from './runNoticeFixture.js';
 
 const ID = 'demo-quiet-basin';
 const T1 = '2026-09-23T11:30:00Z';
@@ -200,5 +203,87 @@ describe('landing notices bind in hold mode', () => {
     expect(m.map((x) => x.subject).sort()).toEqual([dequeuedSubject(42, T1), dequeuedSubject(42, T2)].sort());
     expect(evidenceRows(f.real).map((r) => r.mailId).sort()).toEqual(m.map((x) => x.id).sort());
     f.stop();
+  });
+});
+
+// ---- Task 7: the withdrawal's notices, bound in send-unbound mode (change 7), through the store's authority write ----
+describe('the landing door notices bind in send-unbound mode', () => {
+  const pinnedAtOf = (s: CoordStore, pr: number): number => {
+    const r = s.readLanding(LP);
+    if (!r.ok) throw new Error('fixture landing read refused');
+    return r.facts.entries.find((e) => e.pr === pr)!.pinnedAt;
+  };
+  const entryIdOf = (s: CoordStore, pr: number): number => {
+    const r = s.readLanding(LP);
+    if (!r.ok) throw new Error('fixture landing read refused');
+    return r.facts.entries.find((e) => e.pr === pr)!.id;
+  };
+  const withdrawCmd = (pr: number, pinnedAt: number) => ({ kind: 'withdraw' as const, project: LP, pr, pinnedAt, setBy: 'operator' as const, actor: 'flag-off' });
+  const mail = (s: CoordStore) => s.db.prepare("SELECT id, toId, runId, subject FROM mail WHERE subject LIKE 'landing-%' ORDER BY id").all() as
+    { id: number; toId: string; runId: number | null; subject: string }[];
+  /** A second run at `merging`, its entry (PR 8) after the first run's (PR 7). */
+  function dependantRun(s: CoordStore): number {
+    const opened = s.openRun({ program: 'prog-b', title: 't', project: LP, wave: 1, waveOf: 2, claimedBy: 'coord-b' });
+    if (!('id' in opened)) throw new Error('fixture openRun refused');
+    s.setSession(opened.id, 'lane-b-project-a-ws2');
+    for (const to of ['dispatched', 'working', 'awaiting-review'] as const) if (!s.advance(opened.id, to, 'test').ok) throw new Error(`fixture advance ${to}`);
+    if (!s.advanceLanding({ runId: opened.id, to: 'merging', causedBy: 'coordinator',
+      landing: { kind: 'pin', head: CONTROL_HEAD_SHA, pr: 8, mode: 'off', handoffCommit: LANDING_HC } }).ok) throw new Error('fixture pin refused');
+    const o = s.writeLandingAuthority({ kind: 'order', project: LP, pr: 8, setBy: 'lane-b', afterIds: [entryIdOf(s, 7)] }, 5000);
+    if (!o.ok) throw new Error(`fixture order refused: ${o.error}`);
+    return opened.id;
+  }
+
+  it('the withdrawn notice and each held notice are bound to their own entry\'s run, and the mail runId stays null', () => {
+    const s = landingStore();
+    const r1 = landingMerging(s, 'coord-a');
+    const r2 = dependantRun(s);
+    const done = s.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(s, 7)), 9000);
+    expect(done).toMatchObject({ ok: true });
+    const m = mail(s);
+    expect(m.map((x) => [x.toId, x.runId, x.subject.split(':')[0]])).toEqual([['coord-a', null, 'landing-withdrawn'], ['coord-b', null, 'landing-held']]);
+    expect(evidenceRows(s)).toEqual([
+      { mailId: m[0]!.id, runId: r1, program: 'prog-a', eventId: s.runNoticeAnchor(r1)!.transitionId, notice: 'landing-withdrawn' },
+      { mailId: m[1]!.id, runId: r2, program: 'prog-b', eventId: s.runNoticeAnchor(r2)!.transitionId, notice: 'landing-held' }]);
+  });
+
+  it('a run-less entry (its creation claimant) and a run-less dependant give mail and no evidence', () => {
+    const s = landingStore();
+    landingNoRunEntry(s, 'creator-a');
+    const done = s.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(s, 7)), 9000);
+    expect(done).toMatchObject({ ok: true });
+    expect(mail(s).map((x) => [x.toId, x.runId])).toEqual([['creator-a', null]]);
+    expect(evidenceRows(s)).toEqual([]);
+  });
+
+  it('a changed recipient: each notice still answers queued, the authority write completes, with a mail and no evidence', () => {
+    const real = landingStore();
+    const r1 = landingMerging(real, 'coord-a');
+    dependantRun(real);
+    // The store calls the notices function on itself, so the wrap runs unbound: the anchor read inside the write drifts.
+    const drifted = wrapStore(real, { runNoticeAnchor: (call, args) => {
+      const r = call(...args) as AnchorRead | null;
+      return r === null ? r : { ...r, claimedBy: 'coord-z' };
+    } }, 'unbound');
+    const done = drifted.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(real, 7)), 9000);
+    expect(done).toMatchObject({ ok: true });
+    if (!done.ok || !('notices' in done)) throw new Error('withdraw refused');
+    expect(done.notices.map((n) => n.kind)).toEqual(['queued', 'queued']);
+    expect(mail(real)).toHaveLength(2);
+    expect(evidenceRows(real)).toEqual([]);
+    expect(evidenceOf(real, mail(real)[0]!.id)).toEqual([]);
+    expect(r1).toBeGreaterThan(0);
+  });
+
+  it('a replay of the withdrawal queues no mail and writes no evidence', () => {
+    const s = landingStore();
+    landingMerging(s, 'coord-a');
+    dependantRun(s);
+    expect(s.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(s, 7)), 9000)).toMatchObject({ ok: true });
+    const before = countsOf(s);
+    s.db.prepare('UPDATE landing_journal_cursor SET appliedSeq = appliedSeq - 1 WHERE id = 1').run();
+    expect(s.replayLandingJournal()).toMatchObject({ ok: true, applied: 1 });
+    expect(countsOf(s)).toEqual(before);
+    expect(evidenceRows(s)).toHaveLength(2);
   });
 });

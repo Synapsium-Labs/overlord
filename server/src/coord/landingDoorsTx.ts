@@ -61,7 +61,10 @@ export function queueLandingDoorNoticesTx(coord: WatcherCoordPort,
   const queued = new Map<string, LandingNoticeOutcome>();
   for (const n of notices) {
     const subject = `${n.word}:#${n.pr}:${createHash('sha256').update(n.identity).digest('hex')}`;
-    const q = queueRunlessNoticeTx(coord, { toId: n.toId, kind: 'status', subject, body: n.body });
+    const notice = { toId: n.toId, kind: 'status' as const, subject, body: n.body };
+    // The decision is the pure function's (`runId` is null for a creation-record recipient); this only passes it on.
+    const q = n.runId === null ? queueRunlessNoticeTx(coord, notice)
+      : queueRunlessNoticeTx(coord, notice, { notice: n.word, runId: n.runId, want: { recipient: { column: 'claimedBy', id: n.toId } }, mode: 'send-unbound', handle: coord });
     if (!q.queued) throw new Error(`landing: a withdrawal notice answered ${q.why}`);
     queued.set(`${n.word} ${n.entryId}`, { word: n.word, entryId: n.entryId, kind: 'queued', toId: n.toId, mailId: q.mailId, deliveryId: q.deliveryId });
   }
