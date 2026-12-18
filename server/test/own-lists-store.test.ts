@@ -5,6 +5,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openCoordDb } from '../src/coord/db.js';
 import { MIGRATIONS } from '../src/coord/schema.js';
 import { CoordStore } from '../src/coord/store.js';
@@ -59,9 +60,33 @@ describe('claude_build_own_lists: the migration', () => {
     const cols = (c.db.prepare('PRAGMA table_info(claude_build_own_lists)').all() as { name: string; pk: number }[]);
     expect(cols.map((x) => x.name)).toEqual([
       'build', 'digest', 'role', 'version', 'word', 'skills', 'agents', 'builtInTypes', 'evidence', 'at', 'attempts', 'lastAttemptAt', 'notSent',
-      'faults', 'faultVersion',
+      'faults', 'faultVersion', 'unreads', 'unreadVersion',
     ]);
     expect(cols.filter((x) => x.pk > 0).map((x) => x.name)).toEqual(['build', 'digest']);
+  });
+  // Review 6176 F2 (Overlord wave 400): the unread bound's two columns, one later entry, no backfill.
+  it('the unread bound\'s two columns are one later entry, and a row written before it reads unreads 0 and no stamp', () => {
+    const ADD = /ALTER TABLE claude_build_own_lists ADD COLUMN unreads\b/;
+    const slots = MIGRATIONS.flatMap((m, i) => (ADD.test(m) ? [i + 1] : []));
+    expect(slots).toHaveLength(1);
+    expect(slots[0]!).toBeGreaterThan(SLOT);
+    expect(MIGRATIONS[slots[0]! - 1]!).toMatch(/ALTER TABLE claude_build_own_lists ADD COLUMN unreadVersion TEXT/);
+    expect(MIGRATIONS[slots[0]! - 1]!).not.toMatch(/\b(UPDATE|INSERT)\b/);
+    // A database built from the historical prefix (every entry before it), holding a row, then opened by this build.
+    const file = path.join(mkTmp('ccrc-own-lists-unread-migration-'), 'coord.db');
+    const raw = new DatabaseSync(file);
+    raw.exec('BEGIN');
+    for (let v = 0; v < slots[0]! - 1; v++) raw.exec(MIGRATIONS[v]!);
+    raw.exec(`PRAGMA user_version = ${slots[0]! - 1}`);
+    raw.exec('COMMIT');
+    raw.prepare(`INSERT INTO claude_build_own_lists (build, digest, role, attempts, lastAttemptAt, faults, faultVersion) VALUES (?, ?, 'overlord', 1, 1000, 1, ?)`)
+      .run('2.1.100', D1, VER);
+    raw.close();
+    const after = new CoordStore(openCoordDb(file));
+    opened.push(after);
+    expect(after.claudeBuildOwnListRows()).toEqual([expect.objectContaining({
+      build: '2.1.100', attempts: 1, lastAttemptAt: 1000, faults: 1, faultVersion: VER, unreads: 0, unreadVersion: null,
+    })]);
   });
 });
 
@@ -97,41 +122,41 @@ describe('claude_build_own_lists: the fault count (the retry bound, review 6098 
   const faultsOf = (c: CoordStore): unknown => { const r = c.claudeBuildOwnListRows()[0]!; return [r.faults, r.faultVersion]; };
   it('a sent try that the lane calls a fault, under one version, counts 1, then 2', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'fault');
     expect(faultsOf(c)).toEqual([1, VER]);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, 'fault');
     expect(faultsOf(c)).toEqual([2, VER]);
   });
   it('a sent try that is no fault is an attempt and counts none: neither the count nor the version moves', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, false);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'none');
     const [first] = c.claudeBuildOwnListRows();
     expect(first).toMatchObject({ attempts: 1, lastAttemptAt: 1000, notSent: null, faults: 0, faultVersion: null });
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, false);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, 'none');
     expect(faultsOf(c)).toEqual([1, VER]);
     expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ attempts: 3, lastAttemptAt: 3000 });
   });
   it('a sent try under another version restarts at 1', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, 'fault');
     expect(faultsOf(c)).toEqual([1, OTHER]);
   });
   it('a not-sent try changes neither, whatever fault it is told', () => {
     const c = store();
     const why = Object.keys(DELIVERY_NOT_SENT_MAP)[0] as keyof typeof DELIVERY_NOT_SENT_MAP;
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, why, OTHER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, why, OTHER, 'fault');
     expect(faultsOf(c)).toEqual([1, VER]);
-    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 2000, why, VER, true);
+    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 2000, why, VER, 'fault');
     const r = c.claudeBuildOwnListRows().find((x) => x.build === '2.1.101')!;
     expect([r.faults, r.faultVersion]).toEqual([0, null]);
   });
   it('a faults value that is not a non-negative safe integer reads 0 (whole, like faultVersion)', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'fault');
     for (const bad of [1.5, 'x']) { // the table's CHECK keeps a negative out, and a REAL or TEXT value is what it lets through
       setRaw(c, 'faults', bad, '2.1.100');
       expect(c.claudeBuildOwnListRows()[0]!.faults, String(bad)).toBe(0);
@@ -141,8 +166,8 @@ describe('claude_build_own_lists: the fault count (the retry bound, review 6098 
   });
   it('a stored result sets faults to 0 and leaves the version', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, 'fault');
     c.recordOwnLists(rowFor('2.1.100', D1, { word: 'unclean', skills: null, agents: null, builtInTypes: null }), 3000);
     expect(faultsOf(c)).toEqual([0, VER]);
   });
@@ -155,18 +180,89 @@ describe('claude_build_own_lists: the fault count (the retry bound, review 6098 
   });
 });
 
+describe('claude_build_own_lists: the unread count (the unread bound, review 6176 F2)', () => {
+  const OTHER = 'fedcba9876543210';
+  const unreadsOf = (c: CoordStore, build = '2.1.100'): unknown => {
+    const r = c.claudeBuildOwnListRows().find((x) => x.build === build)!;
+    return [r.unreads, r.unreadVersion];
+  };
+  it('an unread sent try, under one version, counts 1, then 2, and is an attempt that counts no fault', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'unread');
+    expect(unreadsOf(c)).toEqual([1, VER]);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, 'unread');
+    expect(unreadsOf(c)).toEqual([2, VER]);
+    expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ attempts: 2, lastAttemptAt: 2000, notSent: null, faults: 0, faultVersion: null });
+  });
+  it('an unread under another version restarts at 1 and stamps that version', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'unread');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, 'unread');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, 'unread');
+    expect(unreadsOf(c)).toEqual([1, OTHER]);
+  });
+  it('a fault and a sent try of no outcome leave the count and its version; an unread leaves the faults', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'unread');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', OTHER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, 'none');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 4000, 'sent', OTHER);
+    expect(unreadsOf(c)).toEqual([1, VER]);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 5000, 'sent', OTHER, 'unread');
+    expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ unreads: 1, unreadVersion: OTHER, faults: 1, faultVersion: OTHER, attempts: 5 });
+  });
+  it('a not-sent try changes neither, whatever outcome it is told', () => {
+    const c = store();
+    const why = Object.keys(DELIVERY_NOT_SENT_MAP)[0] as keyof typeof DELIVERY_NOT_SENT_MAP;
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'unread');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, why, OTHER, 'unread');
+    expect(unreadsOf(c)).toEqual([1, VER]);
+    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 2000, why, VER, 'unread');
+    expect(unreadsOf(c, '2.1.101')).toEqual([0, null]);
+  });
+  it('a stored result of any word sets the count to 0 and leaves its version', () => {
+    for (const word of ['listed', 'unclean'] as const) {
+      const c = store();
+      c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'unread');
+      c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, 'unread');
+      c.recordOwnLists(word === 'listed' ? rowFor('2.1.100') : rowFor('2.1.100', D1, { word, skills: null, agents: null, builtInTypes: null }), 3000);
+      expect(unreadsOf(c), word).toEqual([0, VER]);
+    }
+  });
+  it('the operator\'s reset leaves the count and its version', () => {
+    const c = store();
+    for (let t = 1; t <= 3; t += 1) c.markOwnListsAttempt('2.1.100', D1, 'overlord', t * 1000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 4000, 'sent', VER, 'unread');
+    expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(true);
+    expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ faults: 0, lastAttemptAt: null, unreads: 1, unreadVersion: VER });
+  });
+  it('an unreads value that is not a non-negative safe integer reads 0, and an unreadVersion that is not a string reads null', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'unread');
+    for (const bad of [1.5, 'x']) { // the table's CHECK keeps a negative out, and a REAL or TEXT value is what it lets through
+      setRaw(c, 'unreads', bad, '2.1.100');
+      expect(c.claudeBuildOwnListRows()[0]!.unreads, String(bad)).toBe(0);
+    }
+    expect(() => setRaw(c, 'unreads', -1, '2.1.100')).toThrow();
+    setRaw(c, 'unreads', 2, '2.1.100');
+    expect(c.claudeBuildOwnListRows()[0]!.unreads).toBe(2);
+    c.db.exec("UPDATE claude_build_own_lists SET unreadVersion = x'0102'");
+    expect(c.claudeBuildOwnListRows()[0]!.unreadVersion).toBeNull();
+  });
+});
+
 describe('claude_build_own_lists: the operator\'s reset (own lists W3 step 1)', () => {
   it('sets faults to 0 and clears the retry clock, keeping the version, the attempts and the why', () => {
     const c = store();
-    for (let t = 1; t <= 3; t += 1) c.markOwnListsAttempt('2.1.100', D1, 'overlord', t * 1000, 'sent', VER, true);
+    for (let t = 1; t <= 3; t += 1) c.markOwnListsAttempt('2.1.100', D1, 'overlord', t * 1000, 'sent', VER, 'fault');
     expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(true);
     expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ faults: 0, lastAttemptAt: null, faultVersion: VER, attempts: 3 });
   });
   it('touches only the named (build, digest) row', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
-    c.markOwnListsAttempt('2.1.100', D2, 'overlord', 1000, 'sent', VER, true);
-    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.100', D2, 'overlord', 1000, 'sent', VER, 'fault');
+    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 1000, 'sent', VER, 'fault');
     expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(true);
     expect(raw(c, 'faults', '2.1.100', D2)).toBe(1);
     expect(raw(c, 'lastAttemptAt', '2.1.100', D2)).toBe(1000);
@@ -209,7 +305,7 @@ describe('claude_build_own_lists: the whole-or-null read', () => {
     c.recordOwnLists(rowFor('2.1.100'), 10);
     expect(c.claudeBuildOwnListRows()).toEqual([{
       build: '2.1.100', digest: D1, role: 'overlord', version: VER, word: 'listed', skills: ['s1', 's2'], agents: ['a1'], builtInTypes: ['t1'],
-      evidence: EVIDENCE, at: 10, attempts: 0, lastAttemptAt: null, notSent: null, faults: 0, faultVersion: null,
+      evidence: EVIDENCE, at: 10, attempts: 0, lastAttemptAt: null, notSent: null, faults: 0, faultVersion: null, unreads: 0, unreadVersion: null,
     }]);
   });
   it('a refused row reads back with null lists and its word', () => {
