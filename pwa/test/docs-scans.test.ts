@@ -265,14 +265,21 @@ const MOCKUP_MODULES_FRAME_NAME = 'mermaidPageModule';
  *  file's first use of the entry, so a second import of the same name is a hit too. */
 function frameNamesHit(use: ModuleUse, firstUse: boolean): boolean {
   if (!firstUse) return true;
+  // A re-export, an import-equals and a dynamic import are not import declarations. This check narrows `n` for the checker; at
+  // run time a node of those kinds has no `importClause`, so the next line would answer the same, and no planted form can tell
+  // the two apart. `use.value` and `use.dynamic` are not read: `import type` is `clause.isTypeOnly`, `export type` and `import()`
+  // are not import declarations, so each would only repeat a check below (measured: deleting it left every case green).
   const n = use.node;
-  if (!use.value || use.dynamic || !ts.isImportDeclaration(n)) return true;
+  if (!ts.isImportDeclaration(n)) return true;
   const clause = n.importClause;
-  if (clause === undefined || clause.name !== undefined || clause.isTypeOnly) return true;
+  if (clause === undefined || clause.isTypeOnly) return true;
   const bindings = clause.namedBindings;
-  if (bindings === undefined || !ts.isNamedImports(bindings) || bindings.elements.length !== 1) return true;
-  const el = bindings.elements[0];
-  if (el === undefined) return true;
+  if (bindings === undefined || !ts.isNamedImports(bindings)) return true;
+  if (clause.name !== undefined) return true;
+  // `[first, ...more]` rather than `elements.length !== 1` then `elements[0]`, so no branch stands that no form can reach
+  // (`noUncheckedIndexedAccess` would make the index read `| undefined`, and a length check before it would leave that dead).
+  const [el, ...more] = bindings.elements;
+  if (el === undefined || more.length > 0) return true;
   return el.isTypeOnly || el.propertyName !== undefined || el.name.text !== MOCKUP_MODULES_FRAME_NAME;
 }
 
@@ -551,31 +558,56 @@ describe('clause W8a: the reader library has its homes (M8.10 amended, M8.21)', 
     expect(names(readerScan(dir).hits, 'library:').sort()).toEqual(rels.map((rel) => `${rel} library:/frame`).sort());
   });
 
-  it("W130 point 6 planted: in the modules file a second name, a namespace, a default, a type import, an alias, a re-export, a dynamic import or a second import from the frame entry is red", () => {
-    const home = 'src/docs/mockup/modules.ts';
-    const homeFile = (dir: string): string => path.join(dir, ...home.split('/'));
+  // The modules file's one frame import, as it stands, and the copy of it a case plants over. Each form below REPLACES this line, so
+  // each is the file's first use of the frame entry and the rule's own per-form checks decide it, not its "second use" check. The
+  // scan reads syntax, not types: a form that drops `mermaidPageModule` leaves it unbound in the copy, which the scan does not mind.
+  const MODULES_HOME = 'src/docs/mockup/modules.ts';
+  const REAL_FRAME_IMPORT = "import { mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';";
+  const FRAME_FORMS: ReadonlyArray<readonly [string, string]> = [
+    ['the real import growing a second name', "import { mermaidPageModule, parseAppearance } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;"],
+    ['a second name first', "import { parseAppearance, mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;"],
+    ['another name alone', "import { parseAppearance } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;"],
+    ['an empty list', "import {} from '@synapsium-labs/pinax-lib/frame';"],
+    ['a side-effect import', "import '@synapsium-labs/pinax-lib/frame';"],
+    ['a namespace', "import * as planted from '@synapsium-labs/pinax-lib/frame';\nvoid planted;"],
+    ['a default alone', "import planted from '@synapsium-labs/pinax-lib/frame';\nvoid planted;"],
+    ['a default and the name', "import planted, { mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;"],
+    ['a type import of another name', "import type { Appearance } from '@synapsium-labs/pinax-lib/frame';\nexport type Planted = Appearance;"],
+    ['a type import of the one name', "import type { mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';"],
+    ['the one name as a type element', "import { type mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';"],
+    ['the name aliased', "import { mermaidPageModule as planted } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;"],
+    ['another name aliased to the one name', "import { parseAppearance as mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';"],
+    ['an import-equals', "import planted = require('@synapsium-labs/pinax-lib/frame');\nvoid planted;"],
+    ['a re-export', "export { parseAppearance } from '@synapsium-labs/pinax-lib/frame';"],
+    ['a star re-export', "export * from '@synapsium-labs/pinax-lib/frame';"],
+    ['a type re-export', "export type { Appearance } from '@synapsium-labs/pinax-lib/frame';"],
+    ['a dynamic import', "export const planted = () => import('@synapsium-labs/pinax-lib/frame');"],
+  ];
+  /** The copy's modules file, with its one frame import line replaced by `replacement` (or followed by it, when `keep`); the line
+   *  is asserted to occur exactly once, so a moved or reworded import fails this case rather than planting nothing. */
+  function plantFrameImport(dir: string, replacement: string, keep = false): void {
+    const file = path.join(dir, ...MODULES_HOME.split('/'));
+    const real = readFileSync(file, 'utf8');
+    expect(real.split(REAL_FRAME_IMPORT).length - 1, 'the modules file holds its one frame import line, exactly once').toBe(1);
+    writeFileSync(file, real.replace(REAL_FRAME_IMPORT, keep ? `${REAL_FRAME_IMPORT}\n${replacement}` : replacement));
+  }
+
+  it.each(FRAME_FORMS)('W130 point 6 planted: in the modules file, %s in place of the frame import is red', (_what, text) => {
     const dir = treeCopy();
-    const real = readFileSync(homeFile(dir), 'utf8');
-    const forms: ReadonlyArray<readonly [string, string]> = [
-      ['a second name', "import { mermaidPageModule, parseAppearance } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;\n"],
-      ['a second name first', "import { parseAppearance, mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;\n"],
-      ['another name alone', "import { parseAppearance } from '@synapsium-labs/pinax-lib/frame';\nvoid parseAppearance;\n"],
-      ['a namespace', "import * as planted from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
-      ['a default and the name', "import planted, { mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
-      ['a type import', "import type { Appearance } from '@synapsium-labs/pinax-lib/frame';\nexport type Planted = Appearance;\n"],
-      ['the name aliased', "import { mermaidPageModule as planted } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
-      ['a re-export', "export { parseAppearance } from '@synapsium-labs/pinax-lib/frame';\n"],
-      ['a star re-export', "export * from '@synapsium-labs/pinax-lib/frame';\n"],
-      ['a dynamic import', "export const planted = () => import('@synapsium-labs/pinax-lib/frame');\n"],
-      ['the one name again', "import { mermaidPageModule as planted } from '@synapsium-labs/pinax-lib/frame';\nvoid planted;\n"],
-    ];
-    for (const [what, text] of forms) {
-      // The real file already holds the one import, first; each form is added after it, so each is a use that is wrong in itself or a second.
-      writeFileSync(homeFile(dir), `${real}\n${text}`);
-      expect(names(readerScan(dir).hits, 'library:'), what).toEqual([`${home} library:frame-names`]);
-    }
-    // The file as it stands is clean, so the rule is not red for want of its own import.
-    writeFileSync(homeFile(dir), real);
+    plantFrameImport(dir, text);
+    expect(names(readerScan(dir).hits, 'library:')).toEqual([`${MODULES_HOME} library:frame-names`]);
+  });
+
+  it('W130 point 6 planted: in the modules file a second, identical import of the one name after the real one is red', () => {
+    // The one form that is the file's second use and right in itself: the rule's "first use" check alone decides it.
+    const dir = treeCopy();
+    plantFrameImport(dir, REAL_FRAME_IMPORT, true);
+    expect(names(readerScan(dir).hits, 'library:')).toEqual([`${MODULES_HOME} library:frame-names`]);
+  });
+
+  it('W130 point 6 planted: the modules file as it stands, copied, is clean, so the planted cases are not red for want of its own import', () => {
+    const dir = treeCopy();
+    expect(readFileSync(path.join(dir, ...MODULES_HOME.split('/')), 'utf8')).toContain(REAL_FRAME_IMPORT);
     expect(names(readerScan(dir).hits, 'library:')).toEqual([]);
   });
 
