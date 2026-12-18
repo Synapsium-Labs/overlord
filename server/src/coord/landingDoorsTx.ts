@@ -55,7 +55,8 @@ export function landingAppendParses(text: string, record: LandingJournalRecord, 
 /** The withdrawal's notices (D-9050), inside the authority writer's transaction: each built notice through
  *  `queueRunlessNoticeTx` (subject `<word>:#<pr>:<64 hex of the identity>`, kind `status`, from `operator`), and one outcome
  *  per recipient of the decision, in its order: the entry's, then each direct dependant's. A `duplicate` cannot happen (the
- *  identity carries the record's unique seq), so it throws, and the store rolls the write back and classifies the phase. */
+ *  identity carries the record's unique seq), so it throws, and the store rolls the write back and classifies the phase.
+ *  A notice with a run is passed a send-unbound binding to its entry's run, and a run-less one none. */
 export function queueLandingDoorNoticesTx(coord: WatcherCoordPort,
   m: Extract<Extract<LandingMutationDecision, { ok: true }>['mutation'], { kind: 'withdraw' }>, notices: LandingWithdrawNotice[]): LandingNoticeOutcome[] {
   const queued = new Map<string, LandingNoticeOutcome>();

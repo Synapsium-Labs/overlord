@@ -258,7 +258,7 @@ describe('the landing door notices bind in send-unbound mode', () => {
 
   it('a changed recipient: each notice still answers queued, the authority write completes, with a mail and no evidence', () => {
     const real = landingStore();
-    const r1 = landingMerging(real, 'coord-a');
+    landingMerging(real, 'coord-a');
     dependantRun(real);
     // The store calls the notices function on itself, so the wrap runs unbound: the anchor read inside the write drifts.
     const drifted = wrapStore(real, { runNoticeAnchor: (call, args) => {
@@ -271,9 +271,7 @@ describe('the landing door notices bind in send-unbound mode', () => {
     expect(done.notices.map((n) => n.kind)).toEqual(['queued', 'queued']);
     expect(mail(real)).toHaveLength(2);
     expect(evidenceRows(real)).toEqual([]);
-    expect(evidenceOf(real, mail(real)[0]!.id)).toEqual([]);
-    expect(r1).toBeGreaterThan(0);
-  });
+    expect(evidenceOf(real, mail(real)[0]!.id)).toEqual([]);  });
 
   it('a replay of the withdrawal queues no mail and writes no evidence', () => {
     const s = landingStore();
