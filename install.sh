@@ -66,6 +66,7 @@ CCRC_RELEASE_OWNER="Synapsium-Labs"
 CCRC_RELEASE_REPO="overlord"
 # Keep the same historical signing identity as the updater for older releases.
 # The bootstrap itself verifies the transport checksum only.
+# shellcheck disable=SC2034  # read by ccd/ccrc's copy; held equal by the source pin
 CCRC_RELEASE_ALSO_REPO="ccrc-pwa"
 
 # ── The release-host bounds — the updater's five knobs, same names, same values.
