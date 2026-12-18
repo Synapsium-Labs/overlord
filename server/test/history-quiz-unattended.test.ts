@@ -93,6 +93,8 @@ const made = () => {
   if (!fs.existsSync(m)) fs.writeFileSync(m, '');
 };
 if (step.mkdir === true) made();
+// wave 401 fix round 1 (review 6349 F3): the runner's state file as this spawn finds it on disk, kept for the case to read
+if (step.stateAtSpawn === true) fs.writeFileSync(path.join(home, 'state-at-spawn.json'), fs.readFileSync(path.join(home, '.ccrc', 'quiz', 'unattended.json')));
 // the week's account record (run 3538), as the real arms writes it before its first spawn, through the real composer; a
 // step that stands for a refusal before the real one's --out exists says noRecord
 if (sub === 'arms' && flag('account') !== null && step.noRecord !== true) {
@@ -2006,10 +2008,13 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
 
   it('task 2: the week\'s first pilot is counted, and its row saved, before its spawn, and carries the release it was counted on', async () => {
     const b = mkBox();
-    // the stub reads the row the runner saved before it spawned (its pilots list), as the real driver would find it on disk
-    b.plan({ arms: [{ ...REFUSE('pilot-failed'), writes: [pinIn(join(b.root, 'weeks', WEEK), 'v1.0.1')] }] });
+    // the stub keeps the state file as its spawn finds it on disk (fix round 1, review 6349 F3): the count must stand there
+    b.plan({ arms: [{ ...REFUSE('pilot-failed'), stateAtSpawn: true, writes: [pinIn(join(b.root, 'weeks', WEEK), 'v1.0.1')] }] });
     setRelease(b, 'v1.0.1');
     await b.tick();
+    const atSpawn = JSON.parse(readFileSync(join(b.home, 'state-at-spawn.json'), 'utf8')) as R;
+    expect(atSpawn.weeks[WEEK], 'saved before the spawn: the driver finds the count on disk').toMatchObject({
+      state: 'running', pilots: [{ release: 'v1.0.1', at_ms: NOW, out: first(b) }] });
     const c = armsCalls(b)[0]!;
     expect(flagOf(c, 'pilot-release'), 'the counted release rides the spawn').toBe('v1.0.1');
     expect(flagOf(c, 'pilot-key-sha256'), 'a first pilot is counted with no key: its pin names it').toBeNull();
@@ -2129,6 +2134,32 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
     expect(outs(b), 'the week\'s one budget: no third attempt').toEqual([first(b), a2(b), a2(b)]);
   });
 
+  // fix round 1 (review 6349 F1): the release analogue of key-taken, for an attempt counted with no key
+  it.skipIf(process.getuid?.() === 0)('window (a), a keyless fresh attempt: a kill before its pin, the box then back on the release the week already piloted: nothing spawns, the list stands, the week stays closed', async () => {
+    const b = mkBox();
+    // attempt 1 pins v1.0.1 and closes release-moved; the keyless fresh attempt (call 3133) is killed before its pin
+    b.plan({ arms: [{ ...REFUSE('release-moved'), writes: [pinIn(first(b), 'v1.0.1')] }, { chmodRoot: true }] });
+    setRelease(b, 'v1.0.1');
+    await b.tick();
+    setRelease(b, 'v1.0.2');
+    await killedTick(b, NOW + HOUR);
+    const counted = (b.state() as R).weeks[WEEK].pilots;
+    expect(counted, 'fixture: attempt 2 counted keyless on v1.0.2, unrun').toEqual([
+      { release: 'v1.0.1', key: KEY(BUILD('v1.0.1')), at_ms: NOW, out: first(b) },
+      { release: 'v1.0.2', at_ms: NOW + HOUR, out: a2(b) }]);
+    expect(existsSync(join(a2(b), 'quiz', 'arms-release.json')), 'fixture: no pin, so no pilot ran').toBe(false);
+    setRelease(b, 'v1.0.1');
+    await b.tick({ now: NOW + 2 * HOUR, deps: { isAlive: () => false } });
+    expect(armsCalls(b).length, 'no spawn: a second pilot on v1.0.1 never starts').toBe(2);
+    const w = (b.state() as R).weeks[WEEK];
+    expect(w.pilots, 'the list as counted: nothing counted, nothing filled').toEqual(counted);
+    expect(w).toMatchObject({ state: 'failed', word: 'release-moved', out: a2(b) });
+    expect(readFileSync(join(b.root, 'journal.log'), 'utf8')).toMatch(/the pilot in \S+\.a2 is not run: the release read now \(v1\.0\.1\) is one another pilot/);
+    setRelease(b, 'v1.0.3');
+    await b.tick({ now: NOW + 3 * HOUR });
+    expect(armsCalls(b).length, 'the week\'s one budget: no third attempt').toBe(2);
+  });
+
   it('countPilotOf: what is counted before a spawn on a directory with no pin, as a table (pure)', () => {
     const out = '/q/weeks/W.a2';
     const k = (b: string): R => KEY(b);
@@ -2140,6 +2171,12 @@ describe('the runner acts on reopenOf: a closed week runs its fresh attempt in a
     const keyless = { release: 'v1', at_ms: 1, out };
     expect(of({ pilots: [keyless] }, 'v1', null)).toEqual({ flags: { 'pilot-release': 'v1' }, why: 'bound' });
     expect(of({ pilots: [keyless] }, 'v2', null)).toEqual({ pilots: [{ release: 'v2', at_ms: 9, out }], flags: { 'pilot-release': 'v2' }, why: 'recounted' });
+    expect(of({ pilots: [keyless] }, '', null), 'an empty release passes none').toEqual({ pilots: [{ release: '', at_ms: 9, out }], flags: {}, why: 'recounted' });
+    const ran = { release: 'v0', key: k('b1'), at_ms: 0, out: '/q/weeks/W' };
+    expect(of({ pilots: [ran, keyless] }, 'v0', null), 'a keyless count on a release another pilot ran on').toEqual({ flags: {}, why: 'release-taken' });
+    expect(of({ pilots: [ran, keyless] }, 'v2', null), 'on another release').toEqual({ pilots: [ran, { release: 'v2', at_ms: 9, out }], flags: { 'pilot-release': 'v2' }, why: 'recounted' });
+    const unrun = { release: null, pin: 'absent', at_ms: 0, out: '/q/weeks/W' };
+    expect(of({ pilots: [unrun, keyless] }, null, null), 'an unreadable release is no release another pilot ran on').toEqual({ pilots: [unrun, { release: null, at_ms: 9, out }], flags: {}, why: 'recounted' });
     const older = { release: 'v0', key: k('b1'), at_ms: 0 };
     const keyed = { release: 'v1', key: k('b2'), at_ms: 1, out };
     expect(of({ pilots: [older, keyed] }, 'v1', now('b2'))).toEqual({ flags: { 'pilot-release': 'v1', 'pilot-key-sha256': sha('b2') }, why: 'bound' });
