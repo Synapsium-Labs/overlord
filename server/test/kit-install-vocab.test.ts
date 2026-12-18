@@ -114,7 +114,7 @@ const checkOf = (): KitCheck => {
     source: { name: 'market-a', location: 'owner-a/market-a' },
     packages: [{
       name: 'pkg-a@market-a', plugin: 'pkg-a', version: '1.0.0', bytes: 13, files: 2, wrapped: false,
-      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [] },
+      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [] },
       templates: [{ path: 'flows/flow-a.json', text: 'hey' }],
     }],
     tarSha256: SHA, tarBytes: 2048,
@@ -125,6 +125,11 @@ const checkOf = (): KitCheck => {
 describe('readKitCheck', () => {
   it('reads a check and returns an equal value', () => {
     expect(readKitCheck(checkOf())).toEqual(checkOf());
+  });
+  it('reads unread keys and returns them as sent', () => {
+    const c = checkOf();
+    const withKeys = { ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: ['lspServers', 'outputStyles'] } }] };
+    expect(readKitCheck(withKeys)).toEqual(withKeys);
   });
   it('refuses an extra field at every level', () => {
     const c = checkOf();
@@ -161,6 +166,15 @@ describe('readKitCheck', () => {
       listing: kitListingText([{ name: 'pkg-a@market-a@market-a', lines: ['a.md 3'] }]),
     })],
     ['a source name off the store grammar', (c: KitCheck) => ({ ...c, source: { ...c.source, name: '-m' } })],
+    ['a package with no unreadKeys', (c: KitCheck) => {
+      const { unreadKeys: _u, ...rest } = c.packages[0]!.parts;
+      return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
+    }],
+    ['unreadKeys that is not a list', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: 'x' } }] })],
+    ['an unread key with a control character', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: ['a\nb'] } }] })],
+    ['more unread keys than a part list may hold', (c: KitCheck) => ({
+      ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: Array.from({ length: 2001 }, (_x, i) => `k${i}`) } }],
+    })],
     ['a part name with a control character', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, skills: ['a\nb'] } }] })],
   ])('refuses %s', (_why, mut) => {
     expect(readKitCheck(mut(checkOf()))).toBeNull();

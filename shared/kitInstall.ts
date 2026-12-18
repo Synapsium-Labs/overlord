@@ -148,9 +148,11 @@ export const KIT_INSTALL_TTL_MS = 24 * 3_600_000;
 // ─── The check ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What a checked package carries, by name only (never a command, a URL or an argument). `scripts` are the executable files
- *  the package ships. */
+ *  the package ships. `unreadKeys` are the manifest and marketplace-entry keys the check does not read (sorted, de-duplicated):
+ *  whatever they declare is not listed above, so the confirm screen warns on a non-empty list as it warns on a hook. */
 export interface KitCheckedParts {
   skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[];
+  unreadKeys: string[];
 }
 
 /** One package the box checked. `name` is the store name `<plugin>@<source>`, `plugin` the plugin's own name. `wrapped` is true
@@ -220,11 +222,12 @@ function readNames(v: unknown): string[] | null {
 }
 
 function readParts(v: unknown): KitCheckedParts | null {
-  if (!isObj(v) || !hasExactly(v, ['skills', 'agents', 'commands', 'hookEvents', 'mcpServers', 'scripts'])) return null;
+  if (!isObj(v) || !hasExactly(v, ['skills', 'agents', 'commands', 'hookEvents', 'mcpServers', 'scripts', 'unreadKeys'])) return null;
   const skills = readNames(v['skills']); const agents = readNames(v['agents']); const commands = readNames(v['commands']);
   const hookEvents = readNames(v['hookEvents']); const mcpServers = readNames(v['mcpServers']); const scripts = readNames(v['scripts']);
-  if (!skills || !agents || !commands || !hookEvents || !mcpServers || !scripts) return null;
-  return { skills, agents, commands, hookEvents, mcpServers, scripts };
+  const unreadKeys = readNames(v['unreadKeys']);
+  if (!skills || !agents || !commands || !hookEvents || !mcpServers || !scripts || !unreadKeys) return null;
+  return { skills, agents, commands, hookEvents, mcpServers, scripts, unreadKeys };
 }
 
 /** One package of a check whose source is `sourceName`: its name is exactly `<plugin>@<sourceName>`, so a package can never be
