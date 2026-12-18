@@ -235,6 +235,25 @@ export function headerTickMs(status: SessionStatus | null, session: FleetSession
   return headerBucket(liveStatus(status, session), session) === 'working' ? 1_000 : 30_000;
 }
 
+/** Whether the session title is a toggle button (review 4838 G2): only while there is something to toggle or somewhere
+ *  the keyboard already is. It is a button while it is cut (a tap shows it whole), while it is open (so the tap that closes
+ *  it, and the focus a keyboard has on it, stay on one node), and while it holds focus (so the ring is not swapped away under
+ *  the keyboard); otherwise it is plain text, no control. Pure: the layout is read by `useTitleCut`. */
+export function titleToggle(s: { open: boolean; cut: boolean; focused: boolean }): boolean {
+  return s.open || s.cut || s.focused;
+}
+
+/** Whether a click on the title's toggle button toggles it (review 4838 G5): a drag across the title's text selects it and
+ *  ends in a click, and a double click selects a word; neither is a tap. `detail` is the click's count (0 for Enter and
+ *  Space, which click with no pointer, so they always toggle); `selectionInTitle` is a non-collapsed selection with an end
+ *  inside the button. Only the repeat is refused, never the first click: the first click of a mouse double click (detail 1)
+ *  toggles and the second (detail 2) does not, so a double click opens a cut title and selects the word; and a fast second
+ *  tap on Android inside the double-tap interval (detail 2) is ignored. Pure: the DOM reads are `HeaderTitleText`'s. */
+export function titleClickToggles(c: { detail: number; selectionInTitle: boolean }): boolean {
+  if (c.detail > 1) return false;
+  return !(c.detail >= 1 && c.selectionInTitle);
+}
+
 /**
  * The words of the quiet state, gated (D-5296, D-6325): `withCoordinatorWords` for a row whose parent holds its
  * question, and only while the row's bucket reads `working`. THE ONE DERIVATION: the header's chip and the ask

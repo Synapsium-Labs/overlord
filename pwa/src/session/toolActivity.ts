@@ -5,8 +5,8 @@
 // and its latest call's one-line summary (`toolSummary`). Opened, it is one row per call, in transcript order, in every
 // set: no run group in between (desktop polish wave 228, spec 2026-12-01 §3.1 R2-B; until then Refined's `groupToolRun`
 // drew a second disclosure inside the first). A stretch of ONE call is that call's own row (`oneCall`): its title is the
-// call in plain words, and opened it draws the call's input and result in place, so one call is one disclosure, not three
-// nested ones.
+// call in plain words, and opened it draws the call in place, its card with no row of its own: a call's input and
+// result, an answered ask's card, or an unanswered ask's outcome. So one call is one disclosure, not three nested ones.
 //
 // PER STRETCH, NOT PER TURN (`docs/superpowers/programs/desktop-polish/chat-readability.md`). A turn's prose stays
 // visible, in order, outside every disclosure, so one disclosure for a whole turn would have to stand either above

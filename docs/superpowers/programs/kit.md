@@ -67,22 +67,24 @@ this choice.
 | 17 | Flows: Move a programme to a newer flow version (Q1) | #5055 | done (merged 2026-12-15) | flows-live |
 | 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | #5113 | done (merged 2026-12-16) | flows-live |
 | 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | #5156 | done (merged 2026-12-17) | flow-layer |
-| 20 | Flows W7: harness support levels and the policy hook | — | planned | flows-reach |
-| 21 | Flows W8: managed flows | — | planned | flows-reach |
+| 20 | Flows W7: harness support levels and the policy hook | — | waiting on the harness adapter seam (#274; run 6271 planned, item 1301) | flows-reach |
+| 21 | Flows W8: managed flows | — | planned (after wave 20: its copy rule reads wave 20's policy hook) | flows-reach |
 | 22 | W5a.0: measure Atlassian's `twg` CLI for the gateway's CLI arm (the operator's steer of 2026-12-04) | #4252 | done (merged 2026-12-06) | gateway |
 | 23 | W5a: the gateway's `twg` arm (K17, §5.1) | — | planned | gateway |
-| 24 | The package store: install creates the store under the ccrc home and stages every package a live layer names; a layer naming a package the store cannot hold is refused at the seed or at arming | — | planned (runs beside the Flows waves) | launch-kit |
+| 24 | The package store: install creates the store under the ccrc home and stages every package a live layer names; a layer naming a package the store cannot hold is refused at the seed or at arming | — | running (run 6272, opened 2026-12-17) | open-install |
 | B | The binding fix (spec `2026-12-08-kit-open-install-design.md` §2): a renewed coordinator keeps its programme, a same-id hand-over takes the current conversation, and a Hand over button | #4554, #4636 | done (merged 2026-12-09; a plain PR built by the coordinator's subagent, the operator's go-ahead of 2026-12-08) | unblock |
 | 25 | Install a package: the door, the test box fetch and check, the confirm screen (that spec §3) | — | planned (waits on 24) | open-install |
 | 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | — | planned (waits on 25) | open-install |
 | 27 | The Overlord's kit acts: the entrusted layer acts, and the command's kit rows built here to the Overlord design's H8, passkey-confirmed (§5) | — | planned (waits on 26) | open-install |
-| 28 | Projects P2's checks: the plan verbs' text check reads every team key that speaks for a ticket; dispatch passes a run's project only when it holds the run's repository, and ccd's pool reader checks the same | — | running (run 6220, opened 2026-12-17; runs before wave 20) | projects-checks |
+| 28 | Projects P2's checks: the plan verbs' text check reads every team key that speaks for a ticket; dispatch passes a run's project only when it holds the run's repository, and ccd's pool reader checks the same | #5190 | done (merged 2026-12-17) | projects-checks |
 
 Waves 22 and 23 were added after the operator's steer of 2026-12-04 (Atlassian through its CLI). They run in
 the gateway epic, so the plan has 23 waves. Wave 24 was added on 2026-12-07 after the Kit launch incident, so the plan has 24 waves. Waves 7 to 12 land PRs already built for Flows. Each is brought onto today's main in a new PR from its own workspace.
 The stacked PR it supersedes is closed once it lands. Waves 1 to 6 and 7 onward run side by side, because they touch
 different files.
 Wave 28 was added on 2026-12-17 (item 1292 (b)) and runs after wave 19 and before wave 20, so the plan has 28 waves.
+Wave 24 runs before wave 20 (call 6202): wave 20 waits for the harness adapter seam (#274), which the Flows design says
+it does not build, and nothing of the seam is on main. Waves 24 to 27 are the plan's `open-install` epic since 2026-12-17.
 
 ## Decisions & deviations
 
@@ -348,11 +350,36 @@ Wave 28 was added on 2026-12-17 (item 1292 (b)) and runs after wave 19 and befor
 - 2026-12-17, the operator chose item 1292 (b): kit takes a small fix wave for two Projects P2 checks, after wave 19 and
   before wave 20 (goals modification 237). It is wave 28, run 6220, with a six-number deviation block issued at dispatch (named once its plan lands). Call 6097 routes it
   on the matrix's spec'd-plan worker row as written, not raised as waves 17 to 19 were: two bounded checks in known files.
-- Asked of the operator and not yet answered: item 1217 (the three new done-conditions), and whether the plain kit row
-  reading `live` is intended, since this ledger holds every Kit launch row in shadow until wave 24.
+- 2026-12-17, wave 28 (run 6220, task note `kit/projects-team-pool-fix.md`, D-9886 to D-9891, D-9891 spare) landed as
+  #5190 at `316be2b342` (merge `ede88612f9`, release v0.0.1885), through the merge queue.
+  - Calls on its plan: 6117 (big: ccd reads a project's repositories from a sibling file of the same pool-sync pull, no
+    verb, token or file of its own; a live session whose project does not hold its repository is moved by the normal
+    gated auto-pool swap, no hold built; item 1297 asks the operator to add missing repositories first) and 6122 (the
+    growth waiver D-9889 for `ccd/lib/pool-set.sh`). Call 6155 agreed the order with the effortless-install peer on the
+    shared pool door handlers.
+  - Reviews 6252, 6258 and 6264 each corrected how the note and plan described the existing swap tick's movement, not
+    the code. Calls 6165, 6173 and 6185 (big) accepted the movement each time and had the words corrected. Call 6185
+    raised the review-round cap to 6 by the coordinator's lift, for one words-only round. Call 6186 (big) landed a
+    known limit as D-9890 (below).
+  - Review 6266 (round 4) found no important finding and six minor wording ones. Call 6196 landed the head as reviewed
+    and corrected F1 to F6 in the note and plan on this ledger PR.
+- 2026-12-17, wave 20 cannot open: the Flows design's wave 7 waits for the harness adapter seam (#274, open, nothing on
+  main) and does not build it. Call 6202 (big) runs wave 24 next and keeps run 6271 planned for wave 20. Item 1301 asks
+  the operator whether waves 20 and 21 stay in kit waiting on the seam (recommended) or leave it. Neither is in the
+  definition of done.
+- 2026-12-17, wave 24 (run 6272, ticket `kit-w24-package-store`, an eight-number deviation block issued at dispatch and named once its plan lands) was dispatched with
+  `kit-flow-budget-1` in its scope, routed one step up (Opus xhigh): it spans install, ccd, the seed, the arming door
+  and the Flows doors.
+- The Overlord's session ruled items 1217, 842 and 1297 (a) on 2026-12-17 under the operator's delegation; each still
+  needs the operator's own act in the console (ratify, the two Shadow lanes steps, adding repositories to projects).
+- Asked of the operator and not yet answered: whether the plain kit row reading `live` is intended, since this ledger
+  holds every Kit launch row in shadow until wave 24.
 
 ## Carried constraints
 
+- `projects-d9890` (wave 28's known limit, D-9890): a session row with a `.product` and no `.project` gives
+  `_product_pool_source` an empty repository, which reads `untagged` where it should read unmeasured. The fix is a ccd
+  change (an empty repository read as unmeasured) past `ccd/lib/pool-set.sh`'s growth waiver, owed in a later wave.
 - `kit-flow-budget-1` rides wave 24 and is owed before any Kit launch row goes Live: Publish, the default door and a move
   refuse a version whose flow layer alone cannot fit `KIT_ROUTE_MAX_BYTES` (wave 19's note, §7).
 - Wave 25 owes, from wave 19's note §7: the package template source's adapter, with a failure arm (an unreadable
@@ -422,24 +449,21 @@ Wave 28 was added on 2026-12-17 (item 1292 (b)) and runs after wave 19 and befor
 
 ## Next-wave brief
 
-Wave 28 (Projects P2's checks). Ticket `projects-team-pool-fix`, epic `projects-checks`. Opened 2026-12-17 as run 6220
-and dispatched the same day, with a six-number deviation block (named once its plan lands). Waves left after it: 7 to 9 (20, 21, 23, 24, 25, 26
-and 27).
-- **Plan first.** The worker reads the Projects P2 plan (`docs/superpowers/plans/2026-12-16-projects-p2.md`: its owner
-  table, D-9814 and call P-d), the programme console design (`docs/superpowers/specs/2026-12-15-programme-console-design.md`)
-  and CLAUDE.md's account-pools paragraph, writes a new dated plan and mails it for the coordinator's yes before any code.
-- **The text check.** `textRefusal` (`server/src/coord/planRoutes.ts`), through `textFactOfTeam`
-  (`server/src/linear/planSyncPolicy.ts`), judges a text against every distinct team key that speaks for it, the project's
-  and the ticket's own, and refuses on the first refusal; one key, or two equal keys, answers as today. Every caller of
-  `textFactOfTeam` and `textFactsOf` is measured, and the fix goes through the one decider.
-- **The project at dispatch.** `--product` is passed only when the run's repository is one of the project's
-  repositories, decided in L1; otherwise nothing is sent and a run event is journalled beside
-  `product-omitted:no-product-argv-cap`. ccd's reader of `$REG/<id>.product` uses the project's pool only when the
-  session's repository is one of that project's. If ccd cannot read a project's repositories today, the plan proposes
-  the smallest shape and the coordinator rules before it is built. An unreadable or malformed answer stays undecidable,
-  never untagged. No new ccd verb; old and new ccd and server each answer sensibly, and any capability token is named.
-- **Each fix ships with a test that goes red with it removed, measured.** Characterization first where code moves.
-- **Public wording:** both changes are described as corrections to what each check reads.
-- **Guards:** SAFETY and the pools paragraph; R7; no edit of `ccd/coordinator-skill/`; fixture HOMEs only.
-- **Routing:** the spec'd-plan worker row as written (call 6097): Opus high; Sonnet subagents at high effort; Haiku
-  scouts; workflow mode off; compact 40.
+Wave 24 (the package store). Ticket `kit-w24-package-store`, epic `open-install`. Opened 2026-12-17 as run 6272 and
+dispatched the same day, with an eight-number deviation block (named once its plan lands). Waves left after it: 6 to 8 (23, 25, 26 and 27; 20 and 21
+wait on the harness adapter seam).
+- **Plan first.** The worker reads this ledger's 2026-12-07 entries, the Kit design (the store, the pin, K10, K14) and
+  the open-install spec §1, §3 and §9, writes a new dated plan and mails it for the coordinator's yes before any code.
+- **Install creates the store** on every box role that composes kits; an absent store after install is a doctor finding.
+- **Install stages what a live layer names**, from what the fleet box already holds, never a download, proving the bytes
+  are the version named; a package it cannot stage is reported by name and the rest go on.
+- **A layer naming a package the store cannot hold is refused at the seed and at arming**, never at every spawn; a version
+  that is not concrete is refused; arming a Kit launch row Live is refused while a layer it composes names a package the
+  store lacks; `absent` and `unreadable` stay apart.
+- **`kit-flow-budget-1`:** Publish, the default door and a move refuse a flow version whose flow layer alone cannot fit
+  `KIT_ROUTE_MAX_BYTES`, through one decider.
+- **Out of scope:** the install door, the test box fetch, the confirm screen (wave 25); arming any row Live.
+- **Guards:** SAFETY (fixture HOMEs only; no session writes the live store); R7; no new ccd verb for coordination; the
+  growth check's waiver procedure.
+- **Routing:** the spec'd-plan worker row raised one step: Opus xhigh; Sonnet subagents at high effort; Haiku scouts;
+  workflow mode off; compact 40.

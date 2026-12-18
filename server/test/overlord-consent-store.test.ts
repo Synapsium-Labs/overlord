@@ -270,9 +270,11 @@ describe('the migrations from a database at the face-names version (review 4869 
     // 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
     db.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     db.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
+    db.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
+    db.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     db.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     db.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
-    db.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
+    db.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2 (190's two unread-bound columns go with it)
     db.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
     db.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     db.exec('DROP TABLE flow_pin_moves;');

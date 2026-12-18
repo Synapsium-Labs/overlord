@@ -484,6 +484,13 @@ describe('plan verbs judge a ticket by its own project', () => {
     expect(plan.planOf('prog-a').epics[0]!.tickets[0]!.title).toBe('clean');
   });
 
+  it('a text naming the project\'s own tracker id is refused with the class and the ids in the detail (D-9886 characterization)', async () => {
+    modes();
+    const res = await put(withTicket({ project: 'project-b', title: 'tracker id: KEY-1' }));
+    expect([res.statusCode, errorOf(res)]).toEqual([409, 'linear-text-public']);
+    expect((res.json() as { detail?: string }).detail).toBe('tracker id: KEY-1');
+  });
+
   it('ticket-move to a public project re-judges the stored title and body', async () => {
     modes();
     expect((await put(withTicket({ title: T }))).statusCode).toBe(200);

@@ -1,6 +1,7 @@
 // The Runs & claims tab's words (desktop polish wave 235; plan 2026-12-05 §3 and §4). The Break refusal table has one case per
 // row, the word this build does not hold included (the coordinator's ruling on the plan).
 import { describe, expect, it } from 'vitest';
+import { CLAIM_STATES } from '../../shared/api';
 import { ApiError } from '../src/lib/apiError';
 import {
   BREAK_REFUSAL_TEXT, agoWords, breakQuestion, breakRefusalOf, breakSentence, finishedHeading, handoffWords, reviewsWords, roundsWords,
@@ -22,6 +23,14 @@ describe('the Break refusal table', () => {
   it('claim-terminal with any other state, or none', () => {
     expect(refused(409, { ok: false, error: 'claim-terminal', state: 'retired-later' })).toBe('This claim had already ended.');
     expect(refused(409, { ok: false, error: 'claim-terminal' })).toBe('This claim had already ended.');
+  });
+  it('every claim state but live has a sentence of its own', () => {
+    for (const s of CLAIM_STATES.filter((c) => c !== 'live')) {
+      const sentence = refused(409, { ok: false, error: 'claim-terminal', state: s });
+      expect(typeof sentence).toBe('string');
+      expect(sentence).not.toBe(BREAK_REFUSAL_TEXT.ended);
+      expect(sentence).toBe(BREAK_REFUSAL_TEXT[s as keyof typeof BREAK_REFUSAL_TEXT]);
+    }
   });
   it('unknown-claim', () => {
     expect(refused(404, { ok: false, error: 'unknown-claim' })).toBe('The server has no claim with this number.');

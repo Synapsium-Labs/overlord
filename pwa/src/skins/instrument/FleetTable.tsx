@@ -28,7 +28,9 @@
 // `needs-only` mode (no fold, no footer, the project in its kicker), and a child never draws as a row of its own: it is
 // in its box's tray while it asks the operator, and nowhere otherwise. Needs you holds the boxes that need the operator,
 // then the rows in no programme that do; Programmes the other boxes; the rest are today's groups over the rows in no
-// programme. Every head counts what its group draws, a box as one. A row's run and its cross-project chip are read
+// programme. Every open programme has a row (left-panel-programme-first, call 5810): a coordinator's second programme and an
+// orphaned one, which have no box, are measured by the panel model (`programmePanel`, run once here) and drawn as their
+// kicker alone, among the boxes in `StatusViewGroup.programmes`' order. Every head counts what its group draws, a box as one. A row's run and its cross-project chip are read
 // through `fleetTree`'s groups, the card the server placed it on, exactly as the project card reads them (D-5527), so
 // the two modes agree on them. Its orphan marker is the same `orphanNote`, given the card's runs too, but asked about
 // `keepers` (the coordinators of the boxes that keep their workers) where the project card passes its live rows. The
@@ -76,10 +78,12 @@ import { ClassChooser } from '../../fleet/ClassChooser';
 import { FleetCards } from '../../fleet/FleetCards';
 import { useFleetChrome } from '../../fleet/FleetChrome';
 import { useFleetFlows } from '../../fleet/FleetFlows';
-import { useFolded } from '../../fleet/foldState';
+import { useFolded, useRollupPrefs } from '../../fleet/foldState';
 import { cardsOf, childRunContext, fleetTree, workingOn, type FleetTreeGroup } from '../../fleet/fleetTree';
 import { orphanNote } from '../../fleet/orphanWords';
-import { ProgrammeBox } from '../../fleet/ProgrammeBox';
+import { ProgrammeBox, ProgrammeRowKicker } from '../../fleet/ProgrammeBox';
+import { fleetBoxes, programmePanel, type PanelProgramme } from '../../fleet/programmePanel';
+import { useFleetProgrammeCards } from '../../fleet/FleetProgrammes';
 import type { ProgHue } from '../../fleet/programmeBoxes';
 import { boundOpenRun, isRunClosed } from '../../fleet/runWords';
 import { SessionLine } from '../../fleet/SessionLine';
@@ -87,8 +91,10 @@ import { markAllSeenLabel, useMarkSeen } from '../../fleet/markSeen';
 import { NewProjectDoor } from '../../fleet/NewProjectDoor';
 import { PoolLag, poolLagText } from '../../fleet/poolLag';
 import { openRunAt, openSession } from '../../fleet/openers';
+import { HELD_OPEN_QUESTION_WORD } from '../../fleet/rollup';
 import {
-  statusGroupLabel, statusView, statusViewTotal, type BoxClock, type StatusBox, type StatusGroupId, type StatusViewGroup,
+  statusGroupLabel, statusKept, statusView, statusViewTotal, type BoxClock, type StatusBox, type StatusGroupId, type StatusProgramme,
+  type StatusViewGroup,
 } from '../../fleet/statusGroups';
 import { useBoxClock } from '../../fleet/useBoxClock';
 import { ackAll, acksSnapshot, subscribeAcks } from '../../lib/seen';
@@ -219,7 +225,9 @@ function ProjectCards({ selectedId, chooser }: { selectedId: string | null; choo
         sessions={sessions} acks={acks} ackAll={ackAll}
         {...(chooser ? { lead: <ClassChooser rowHeight /> } : {})}
       />
-      <FleetCards selectedId={selectedId} onOpen={openSession} />
+      {/* By repository, on purpose: the programme-led list is Refined's (left-panel-programme-first), and this mode keeps
+          today's cards whatever the fleet holds. */}
+      <FleetCards selectedId={selectedId} onOpen={openSession} lead="projects" />
     </>
   );
 }
@@ -261,8 +269,24 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
   // By id, once per fleet: what `sessions.find` answered, without a scan per row.
   const sessionById = useMemo(() => new Map(sessions.map((s) => [s.id, s] as const)), [sessions]);
   const lookup = useCallback((id: string): FleetSession | null => sessionById.get(id) ?? null, [sessionById]);
-  const groups = useMemo(() => statusView(sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock),
-    [sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock]);
+  // Every open programme has a row here (call 5810): the panel model runs once, and the programmes with no box of their own, a
+  // coordinator's second programme and an orphaned one, are handed to the view beside its boxes. The led ones are the view's
+  // own boxes (`fleetBoxes`, G3's gone-box rule), so they are left out.
+  const [rollupPrefs] = useRollupPrefs();
+  // The cards come from the screen's one read (`useFleetProgrammeCards`); with no provider, a table rendered alone, there are none.
+  const openProgrammes = useFleetProgrammeCards();
+  // A closed Programmes group still draws two keeps (fix round 1, F2, call 5885; wave 270, K1): the panel's
+  // `programmesKept` (a stalled programme, or one drawing the open session in the panel's model; the panel runs with the
+  // open session, and the group matches its entries to that one answer), and a box that draws the open session, which
+  // `statusKept` reads from the box itself because the panel can rank that box's programme Needs you.
+  const { others, kept } = useMemo((): { others: readonly PanelProgramme[]; kept: readonly PanelProgramme[] } => {
+    if (openProgrammes === undefined || openProgrammes.length === 0) return { others: [], kept: [] };
+    const panel = programmePanel(openProgrammes, sessions, chrome.projects.knownProjects, acks, treeGroups,
+      fleetBoxes(treeGroups, lookup, frameSeen, clock), lookup, frameSeen, clock, rollupPrefs, selectedId);
+    return { others: [...panel.needs, ...panel.programmes].filter((p) => p.kind !== 'led'), kept: panel.programmesKept };
+  }, [openProgrammes, sessions, chrome.projects.knownProjects, acks, treeGroups, lookup, frameSeen, clock, rollupPrefs, selectedId]);
+  const groups = useMemo(() => statusView(sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others),
+    [sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others]);
   // Read by key, never compared: the group a key names is the model's answer (instrument-shell's scan).
   const byId = new Map<StatusGroupId, StatusViewGroup>(groups.map((g) => [g.id, g] as const));
   // Where a worker's coordinator is drawn in this view: a box that keeps its workers. The orphan marker asks this in place
@@ -309,6 +333,14 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
     />
   );
 
+  // A programme of a group: a led one is its box, above; a second or orphaned one has no row of its own, so it is its kicker
+  // alone, in the box's frame (the project is its repositories' line, `except` null).
+  const programme = (e: StatusProgramme): ReactNode => {
+    if (e.kind === 'box') return box(e.box);
+    const p = e.programme;
+    return <ProgrammeRowKicker key={`prog:${p.card.row.slug}`} programme={p} />;
+  };
+
   // Needs you drawing anything is held open, whatever is stored (D-6088 rule 5; the model's `held`); every other group
   // follows its fold.
   const isOpen = (g: StatusViewGroup): boolean => g.held || g.folds === folded.has(foldKey(g.id));
@@ -352,7 +384,7 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
                 <CountBadge aria-label={`${g.unseen} new`}>{g.unseen} new</CountBadge>
               </>
             )}
-            {hold && <span className="sr-only">held open: a question here is waiting on you</span>}
+            {hold && <span className="sr-only">{HELD_OPEN_QUESTION_WORD}</span>}
           </BareRow>
           {g.unseen > 0 && (
             // The group is IN the name, as the chips' is: three badged groups are not three buttons named alike.
@@ -367,7 +399,11 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
             </Button>
           )}
         </div>
-        {open && g.boxes.map(box)}
+        {/* A closed Programmes group still draws its stalled programmes, what the panel's kept list holds (a programme
+            drawing the open session in the panel's model) and any box that draws the open session, read from the box
+            itself (the rule that a fold never hides them, fix round 1, F2; wave 270, K1); its count stays the whole
+            group's. */}
+        {(open ? g.programmes : g.id === 'programmes' ? statusKept(g.programmes, kept, selectedId) : []).map(programme)}
         {open && g.sessions.length > 0 && <ul className="ins-rows">{g.sessions.map((s) => row(s))}</ul>}
       </section>
     );

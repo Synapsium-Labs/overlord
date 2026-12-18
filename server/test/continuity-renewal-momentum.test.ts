@@ -154,7 +154,7 @@ interface RigOpts {
 
 /** `readyListOf` as production binds it (plan Task M2-3): over `unattendedWiring.ts#readyListFor`, with the pause marker from `names`. */
 const readyListBound = (world: World, names: readonly string[]) => (_session: string, program: string, now: number) =>
-  readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), paused: names.includes(COORDINATOR_PAUSE_MARKER) }, program, now);
+  readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause: names.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear' }, program, now);
 
 /** A live coordinator at rest, proven, with its programme bound and (by default) one live thread note. Its generation is minted by
  *  the lane from a start, then stepped to `active`, as `continuity-renewal-acts.test.ts#atRest` does. The lane reads the session as a
@@ -306,7 +306,7 @@ async function settle(r: Rig, n = 3): Promise<void> {
 
 /** The programme's ready list as the lane reads it now (the same composition production binds), for a case's own preconditions. */
 function readyOf(r: Rig): { keys: string[]; hasCurrentPhase: boolean; unsequenced: number } {
-  const l = readyListFor(r.s as never, { plan: r.world.plan, verdicts: verdictsReadOf(undefined), paused: false }, PROG, r.wall());
+  const l = readyListFor(r.s as never, { plan: r.world.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, PROG, r.wall());
   if (l.kind !== 'read') throw new Error(`fixture: the ready list reads ${l.kind}`);
   return { keys: l.ready.map((s) => s.ticketKey), hasCurrentPhase: l.hasCurrentPhase, unsequenced: l.counts.unsequenced };
 }

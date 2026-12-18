@@ -220,7 +220,7 @@ import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
-import { classifyAddFailure, planCreate, planCreateProduct, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
+import { classifyAddFailure, planCreate, planCreateProduct, productArgvOf, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
 import type { LinkingMode } from '../../shared/linking.js';
 import { classifyProjectAddFailure, planProjectAdd } from './projectAdd.js';
 import type { ProjectAddAnswer } from '../../shared/projectAdd.js';
@@ -2667,10 +2667,11 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     workState: (id: string, incarnation: string, runId: number | null) => { if (deps.coord === undefined) return { ok: false as const }; const r = workStateEntriesOf(deps.coord.db, id, incarnation, runId); return r.ok ? { ok: true as const, state: workStateOf(r.entries, r.unreadable) } : { ok: false as const }; },
     workStateLive: () => { try { return deps.coord !== undefined && laneArmRowViewOf(WORK_STATE_LANE, deps.coord.laneArmSetting(WORK_STATE_LANE)).live; } catch { return false; } },
     // The card's ready list (coordinator unattended work R1): the stall lane's one composition (`readyListFor`) at the card's
-    // time, with the fleet pause read from the registry listing; null while the listing cannot be read (the pause unread).
-    readyLists: async (now: number) => { const coord = deps.coord; const listed = coord === undefined ? null : await deps.io.readdirMeasured(deps.cfg.registryDir);
-      return coord === undefined || listed === null ? null : { pause: !listed.ok ? 'unread' : listed.entries.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear',
-        listOf: (program: string, paused: boolean) => readyListFor(coord, { plan: deps.plan, verdicts: verdictsReadOf(watcher?.runVerdicts.all()), paused }, program, now) } as const; },
+    // time, with the fleet pause's word read from the registry listing (`unread` when it cannot be listed, which `readyStepsOf`
+    // answers itself); null only on a server with no store to read.
+    readyLists: async (now: number) => { const coord = deps.coord; if (coord === undefined) return null; const listed = await deps.io.readdirMeasured(deps.cfg.registryDir);
+      const pause = !listed.ok ? 'unread' as const : listed.entries.includes(COORDINATOR_PAUSE_MARKER) ? 'set' as const : 'clear' as const;
+      return { listOf: (program: string) => readyListFor(coord, { plan: deps.plan, verdicts: verdictsReadOf(watcher?.runVerdicts.all()), pause }, program, now) }; },
   };
   const continuitySetterStamp = (id: string) => incarnationOf({ io: deps.io, registryDir: deps.cfg.registryDir }, id);
   // The work state's doors (collaboration section 3, Task 4): a session's own typed state, beside the continuity routes.
@@ -4036,6 +4037,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     if (productPlan.kind === 'refuse') return refuseRoute(reply, productPlan.refusal.error, productPlan.refusal.extra);
     const product = productPlan.kind === 'product' ? productPlan.product : null;
     if (product !== null && (deps.coord === undefined || !productsStoreOver(deps.coord.db).exists(product))) return refuseRoute(reply, 'unknown-product');
+    // D-9887: a project is named only for one of its own repositories; `productArgvOf` decides, before any ccd run.
+    // The literal `true`: `planCreateProduct` already refused a box without `product-argv-v1` (501), so only membership is asked here.
+    if (product !== null && deps.coord !== undefined
+      && productArgvOf({ product, repositories: deps.coord.productRepositoriesOf(product) }, project, true).omitted === 'repository-not-in-product') {
+      return refuseRoute(reply, 'repository-not-in-product');
+    }
     // NAMED WORKSPACES (S5): what to do with `name`/`wrapper` is `planCreate`'s (L1, `workspaceCreate.ts`), decided
     // before any argv exists; this handler only acts on it. `plain` is today's create, below, untouched.
     const plan = planCreate(project, body, {
@@ -4347,7 +4354,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const nowS = Math.floor(Date.now() / 1000);
     // THE PRODUCTS (Projects P2, call P-a; D-9812, D-9813): each operator's project, the repository whose tag is its pool
     // (`poolOf`) and its repositories, ADDITIVE: an older `ccd-pool-sync` reads `accounts` only and ignores this key, and the
-    // newer one writes it to `$REG/product-pools`, never into the account document. A read that throws omits the key rather
+    // newer one writes it to two files of their own, `$REG/product-pools` (each project's source) and `$REG/product-repos`
+    // (each project's repositories, which says whether a project holds a session's repository), never into the account
+    // document. A read that throws omits the key rather
     // than failing the route: the account document must never be held hostage by the projects, and a fleet box with no
     // products projection places every session by its repository, as before projects.
     let products: ReturnType<typeof productPoolSources> | undefined;

@@ -13,7 +13,7 @@
 // shell would carry the variable down to every child, so `withoutClaudeCode` takes it out of the environment for the one
 // synchronous moment the child is started (an `execFile` reads the environment as it spawns), and puts it back.
 import { isRegistryId, type ChildReclaimGeneration, type RouteFields } from '../../../shared/api.js';
-import { OVERLORD_PROJECT, type OverlordModelClass } from '../../../shared/overlord-designation.js';
+import { OVERLORD_PROJECT, OVERLORD_TITLE, type OverlordModelClass } from '../../../shared/overlord-designation.js';
 import {
   CCD_ARGV, WS_TITLE_CAP, WS_WRAPPER_CAP, capSupported, ccdCan, type ActorFlags, type CcdArgv,
 } from '../ccdargv.js';
@@ -26,9 +26,6 @@ import type { CcdResult, RunCcd } from './ports.js';
 import { redactCommand } from './redact.js';
 import { classifyAddFailure } from '../workspaceCreate.js';
 import type { BodyAnswer, CreateAnswer, KeepAwakeAnswer, OverlordBody, StopAnswer } from './overlordRoutes.js';
-
-/** The Overlord's display title, passed to `ws-add --title` (the named create's mark, which the sweep exempts). */
-const OVERLORD_TITLE = 'Overlord';
 
 /** `$REG/<id>.generation`, as `childReclaimGenerationRead` answers it (L0's one shape): the value, a proven absence, or a
  *  read that failed. */

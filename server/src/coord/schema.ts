@@ -5933,6 +5933,66 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE admission_wake_mail ADD COLUMN notice TEXT NOT NULL DEFAULT 'admission-wake';
   `,
+
+  // ── 188: user_version 187 -> 188 ──────────────────────────────────────────
+  // D-9885: the run series' second index. `CoordStore.seriesRows` reads a session's runs as
+  // `sessionId … OR claimedBy …`, and only the worker arm had an index (`runs_by_session`), so every one-session series read
+  // (`bindingRunsOf`: the generations, renewal, coordinator-ball, card and lease lanes ask it per session) scanned the whole
+  // `runs` table. With both arms indexed SQLite plans the OR as a MULTI-INDEX OR: measured on a copy of one fleet's runs,
+  // 98 one-session reads 220 ms before, 47 ms after; the tick's batched read of every session is unchanged (about 35 ms,
+  // dominated by the rows it returns). ONE INDEX, no column: an older build opening a file at this `user_version` takes
+  // `db.ts` rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE
+  // before merge (it must print 187 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX runs_by_claimed ON runs (claimedBy);
+  `,
+
+  // ── 189: user_version 188 -> 189 ──────────────────────────────────────────
+  // Coordinator unattended work, A1 (spec 2026-12-12 §13): the resumption record. One row a start of a coordinator in one bound
+  // programme (`kind` start: its start kind and time, the ready count recorded then, the session's next start `untilAt`, the first
+  // move's time and the word that says it cannot be measured; `settledAt`: the first pass past its `untilAt` that found no move, after
+  // which the row is never asked again), a turn end (`kind` turn-end: `at` the turn's start, `untilAt` its stop, `counted`), or a
+  // gap (`kind` gap: a span the lane did not observe, `at` the programme's previous judgement and `untilAt` the pass that found it,
+  // `unmeasuredWhy` the word; no turn is judged across it). No scope column: each row reads its scope from `coord_start_scopes` by
+  // its own key. Three partial unique indexes are the keys: a start on (session, program, startKind, at), a turn end on (session,
+  // program, at), a gap on (program, at); the other partial indexes serve the hot reads (the fill list, the open rows, the
+  // compaction cursor). And `coord_unattended_programmes.watchDisabledAt`: the newest time the generations pass saw the stall watch
+  // disabled while the programme was bound, so a gap that spans it carries `stall-watch-disabled` (review 6326 F1). ONE writer
+  // module, `unattendedStore.ts`. No CHECK. ONE NEW TABLE AND ITS INDEXES, AND ONE COLUMN: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names them; its INSERTs into the programme table name their own columns, so its
+  // rows read the column unset. The slot is POSITIONAL (main may be ahead); whoever lands
+  // later renumbers; RE-MEASURE before merge (it must print 188 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_unattended_resumption (
+    id INTEGER PRIMARY KEY, session TEXT NOT NULL, program TEXT NOT NULL, kind TEXT NOT NULL, startKind TEXT NOT NULL, at INTEGER NOT NULL,
+    untilAt INTEGER, readyCount INTEGER, firstMoveAt INTEGER, unmeasuredWhy TEXT, counted INTEGER, settledAt INTEGER);
+  CREATE UNIQUE INDEX coord_unattended_resumption_start ON coord_unattended_resumption (session, program, startKind, at) WHERE kind = 'start';
+  CREATE UNIQUE INDEX coord_unattended_resumption_turn ON coord_unattended_resumption (session, program, at) WHERE kind = 'turn-end';
+  CREATE UNIQUE INDEX coord_unattended_resumption_gap ON coord_unattended_resumption (program, at) WHERE kind = 'gap';
+  CREATE INDEX coord_unattended_resumption_at ON coord_unattended_resumption (session, at);
+  CREATE INDEX coord_unattended_resumption_fill ON coord_unattended_resumption (session, program, at)
+    WHERE kind = 'start' AND firstMoveAt IS NULL AND unmeasuredWhy IS NULL AND settledAt IS NULL;
+  CREATE INDEX coord_unattended_resumption_open ON coord_unattended_resumption (session, at) WHERE kind = 'start' AND untilAt IS NULL;
+  CREATE INDEX coord_unattended_resumption_cursor ON coord_unattended_resumption (session, startKind, at) WHERE kind = 'start';
+  ALTER TABLE coord_unattended_programmes ADD COLUMN watchDisabledAt INTEGER;
+  `,
+
+  // ── 190: user_version 189 -> 190 ──────────────────────────────────────────
+  // The own-lists unread bound (Overlord wave 400, review 6176 F2): `claude_build_own_lists.unreads` counts the sent tries whose
+  // answer this side's reader refused (`unread`; `shared/ownListsLane.ts#ownListsTryOutcome`) since the last stored result, under
+  // recipe version `unreadVersion`, beside `faults` and `faultVersion` and in their idiom. The one writer is still
+  // `coord/claudeBuildOwnListsStore.ts`; `shared/ownListsLane.ts#nextOwnListsJob` reads them. NO BACKFILL: a row written before
+  // this entry reads `unreads` 0 and no stamp, which the decider counts as none, as it does a row stamped under another version.
+  // TWO COLUMNS only: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them; its writes
+  // name their own columns, so its rows keep the defaults. The slot is POSITIONAL (main may be ahead); whoever lands later
+  // renumbers; RE-MEASURE before merge (it must print 189 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE claude_build_own_lists ADD COLUMN unreads INTEGER NOT NULL DEFAULT 0 CHECK (unreads >= 0);
+  ALTER TABLE claude_build_own_lists ADD COLUMN unreadVersion TEXT;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

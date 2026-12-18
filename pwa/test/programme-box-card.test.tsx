@@ -6,7 +6,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { INSTRUMENT, REFINED, type SkinId } from '@ccrc/ui';
-import type { FleetSession, RunSummary, UpdatesView } from '../../shared/api';
+import type { FleetSession, ProgrammeRow, ProgrammesAnswer, RunSummary, UpdatesView } from '../../shared/api';
+import { BoxKicker } from '../src/fleet/ProgrammeBox';
+import { FleetProgrammesRead } from '../src/screens/FleetProgrammesRead';
+import type { ProgrammeKickerFacts } from '../src/fleet/programmePanel';
+import type { ProgrammesReader } from '../src/screens/usePrograms';
 import { fleetTree } from '../src/fleet/fleetTree';
 import { NO_ROLLUP_PREFS, rollupFleet, type RollupPrefs } from '../src/fleet/rollup';
 import { ProjectCard } from '../src/fleet/ProjectCard';
@@ -17,7 +21,7 @@ import { resetAcks } from '../src/lib/seen';
 import { matchRoute } from '../src/lib/routes';
 import { setSkin } from '../src/lib/skin';
 import { SKIN_SETS } from '../src/skins';
-import { createFleetStore, useFleetStore } from '../src/stores/fleet';
+import { createFleetStore, useFleetStore, type FleetStore } from '../src/stores/fleet';
 import { renderFleet } from './fleetHost';
 import { itemView, waitingView } from './ledgersFixture';
 import { withRunBinding } from './runBindingFixture';
@@ -31,6 +35,21 @@ vi.mock('../src/fleet/useHoldView', async (load) => {
   const real = await load<typeof import('../src/fleet/useHoldView')>();
   return { useHoldView: (...args: Parameters<typeof real.useHoldView>): void => { holdKeys.push(args[1]); real.useHoldView(...args); } };
 });
+
+// The list leads with programmes (left-panel-programme-first, wave 250) when the screen mounts its programmes read, and then a
+// box is in the Programmes group, which no project card's fold rolls up. A case about the CARD's fold of a box (the rollup keeps
+// a stalled box on a folded card and counts the rest; the card's view-hold key) is about the list `lead="projects"` draws, which
+// Instrument's project mode still draws. It calls `cardsLeadList()`, which mounts the screen without the read (the list's own
+// `lead: 'projects'` arm). The programme-led list's own fold and hold key are pinned in `fleet-programme-lead.test.tsx`.
+const programmeRead = vi.hoisted(() => ({ mounted: true }));
+vi.mock('../src/screens/FleetProgrammesRead', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/screens/FleetProgrammesRead')>();
+  return {
+    FleetProgrammesRead: (props: Parameters<typeof real.FleetProgrammesRead>[0]) =>
+      programmeRead.mounted ? <real.FleetProgrammesRead {...props} /> : props.children,
+  };
+});
+const cardsLeadList = (): void => { programmeRead.mounted = false; };
 
 /** project-c: a coordinator with three workers (`w1` asks the operator, `w2` works, `w3` idles) and two sessions
  *  in no programme. */
@@ -66,6 +85,7 @@ const labels = (root: Element): string[] =>
   [...root.querySelectorAll('.sess-line .sess-label')].map((e) => e.textContent ?? '');
 
 beforeEach(() => {
+  programmeRead.mounted = true;
   window.localStorage.clear();
   resetAcks();
 });
@@ -358,6 +378,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('a folded card shows its box once it stalls with no frame, and counts the rest (review 1152 F2)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - QUIET + MIN);
     // Every session idle for hours: the project is inactive, so the rollup folds its card and keeps no moving box.
@@ -437,6 +458,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('the clock wakes at the rollup\'s window end when it comes before a box\'s boundary (F4)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - 10 * MIN);   // the box's boundary is 110 minutes out
     // Nobody working; the coordinator's last change was 25 minutes ago, so the card rolls up in 5 minutes.
@@ -478,6 +500,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('a folded card that gains a stalled box with no frame changes its view-hold key, from `project-c:-0` to `project-c:-1` (D-6090; F1, F5)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - QUIET + MIN);
     const sessions = f.sessions.map((x) => ({ ...x, status: 'idle' as const, bucket: 'idle' as const }));
@@ -492,6 +515,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('a folded card\'s view-hold key holds across a frame that changes no kept box, whatever the clock read (F5)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - QUIET + MIN);
     const sessions = f.sessions.map((x) => ({ ...x, status: 'idle' as const, bucket: 'idle' as const }));
@@ -762,5 +786,102 @@ describe('every programme box opens its view and links its spec (PL10, D26 amend
     expect(c.querySelectorAll('.pg-kicker button')).toHaveLength(1);
     fireEvent.click(chip);
     expect(location.pathname + location.search).toBe('/programmes/all/waiting?programme=port-api');
+  });
+});
+
+// Wave 250, Task 6 Step 2: the kicker reads the board's progress (`programmeProgress`) through a leaf of its own, names the
+// repositories the programme's runs work in, and, for a programme with no box row, the coordinator it has.
+describe('the box kicker (left-panel-programme-first)', () => {
+  const boardRow = (done: number, waveOf: number | null = 8): ProgrammeRow => ({
+    slug: 'port-api', title: 'Port the API', currentWave: null, waveOf, claimedBy: 'coord',
+    waves: { working: 0, waiting: 0, queued: 0, done, failed: 0 }, lastMoveAt: null, ending: null,
+  });
+  const answer = (...programmes: ProgrammeRow[]): ProgrammesAnswer =>
+    ({ ok: true, programmes, closedToday: { operator: 0, sweep: 0, coordinator: 0 } });
+  const newStore = (): FleetStore => createFleetStore({
+    makeSocket: () => ({ onopen: null, onmessage: null, onclose: null, onerror: null, close(): void {} }) as unknown as WebSocket,
+  });
+  const settle = async (): Promise<void> => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
+
+  /** The card of `fleet()` drawn under a provider whose read answers `programmes`. */
+  async function drawUnder(programmes: ProgrammeRow[]): Promise<HTMLElement> {
+    const { sessions, runs } = fleet();
+    const read = vi.fn<ProgrammesReader>(async () => answer(...programmes));
+    const tree = fleetTree(withRunBinding(sessions, runs), [], runs);
+    const g = tree.find((x) => x.project === 'project-c')!;
+    const rollup = rollupFleet(tree, NO_ROLLUP_PREFS, NOW, null).cards.get('project-c');
+    const { container } = render(
+      <FleetProgrammesRead store={newStore()} read={read}>
+        <ProjectCard group={g} rollup={rollup} runs={g.runs} abroad={g.abroad} nowMs={NOW} boxNow={NOW}
+          onOpen={noop} onActions={noop} onToggleChildren={noop} />
+      </FleetProgrammesRead>,
+    );
+    await settle();
+    return container;
+  }
+
+  it('reads "3 of 8 waves done" and draws the bar at 38% when the board has the programme', async () => {
+    const kicker = (await drawUnder([boardRow(3)])).querySelector('.pg-kicker')!;
+    expect(kicker.querySelector('.pg-count')?.textContent).toBe('3 of 8 waves done');
+    expect(kicker.querySelector<HTMLElement>('.pg-bar > i')?.style.width).toBe('38%');
+  });
+
+  it('keeps the frame\'s "3/6 waves" with no provider and while the board has no row for it', async () => {
+    const { sessions, runs } = fleet();
+    const bare = drawCard(sessions, runs, 'project-c').querySelector('.pg-kicker .pg-count')?.textContent;
+    expect(bare).toBe('3/6 waves');
+    cleanup();
+    const under = (await drawUnder([])).querySelector('.pg-kicker .pg-count')?.textContent;
+    expect(under).toBe('3/6 waves');
+  });
+
+  it('names no repository on its own card when every run is there, and the others when a run is elsewhere', async () => {
+    const { sessions, runs } = fleet();
+    expect(drawCard(sessions, runs, 'project-c').querySelector('.pg-repos')).toBeNull();
+    cleanup();
+    const away = runs.map((r, i) => (i === 0 ? { ...r, project: 'project-b' } : r));
+    const c = drawCard(sessions, away, 'project-c');
+    expect(c.querySelector('.pg-kicker .pg-repos')?.textContent).toBe('project-b');
+  });
+
+  const facts = (over: Partial<ProgrammeKickerFacts> = {}): ProgrammeKickerFacts => ({
+    slug: 'billing', title: 'Billing', hue: 'violet', frame: { wave: 2, waveOf: 5 }, waiting: null,
+    repos: ['project-a', 'project-b'], lastMoveAt: NOW - 12 * MIN, coordinatorWords: null, ...over,
+  });
+
+  it('names the repositories less the card\'s own project, or all of them with none to leave out', () => {
+    const { container, rerender } = render(<BoxKicker facts={facts()} state="moving" except="project-a" now={NOW} />);
+    expect(container.querySelector('.pg-repos')?.textContent).toBe('project-b');
+    rerender(<BoxKicker facts={facts()} state="moving" except={null} now={NOW} />);
+    expect(container.querySelector('.pg-repos')?.textContent).toBe('project-a · project-b');
+    rerender(<BoxKicker facts={facts({ repos: ['project-a'] })} state="moving" except="project-a" now={NOW} />);
+    expect(container.querySelector('.pg-repos')).toBeNull();
+  });
+
+  it('a second programme names its coordinator and lead, with its move after the words', () => {
+    const { container } = render(
+      <BoxKicker facts={facts({ coordinatorWords: 'coordinated by coord-p, under port-api' })} state="moving" except={null} now={NOW} />,
+    );
+    const line = container.querySelector('.pg-coordline')!;
+    expect(line.textContent).toBe('coordinated by coord-p, under port-api' + 'moved 12m ago');
+    expect(line.querySelector('.pg-coordwords')?.textContent).toBe('coordinated by coord-p, under port-api');
+    expect(line.querySelector('.pg-moved')?.textContent).toBe('moved 12m ago');
+  });
+
+  it('an orphan reads "coordinator gone" when given, and draws no coordinator line for a programme that has a box row', () => {
+    const { container, rerender } = render(
+      <BoxKicker facts={facts({ coordinatorWords: 'coordinator gone', lastMoveAt: null })} state="stalled" except={null} now={NOW} />,
+    );
+    expect(container.querySelector('.pg-coordline')?.textContent).toBe('coordinator gone');
+    rerender(<BoxKicker facts={facts()} state="moving" except={null} now={NOW} />);
+    expect(container.querySelector('.pg-coordline')).toBeNull();
+  });
+
+  it('a stalled second programme words its move as the box does', () => {
+    const { container } = render(
+      <BoxKicker facts={facts({ coordinatorWords: 'coordinated by coord-p, under port-api', lastMoveAt: NOW - 3 * HOUR })}
+        state="stalled" except={null} now={NOW} />,
+    );
+    expect(container.querySelector('.pg-coordline .pg-moved')?.textContent).toBe('no move 3h');
   });
 });

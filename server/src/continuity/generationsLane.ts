@@ -115,13 +115,14 @@ import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
-  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, itemAboutOf, renewalFeed, itemProgrammeOf, renewalPermit,
-  RENEWAL_ITEM_HOME, degradeItemOwed, degradeItemStands, degradeStayNoted, degradeStreakOf, degradedItemStanding, renewalSessionPrefix,
+  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
+  RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
+  renewalSessionPrefix,
   renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
-import { openUnsuspendedCountOf, type ReadyList } from '../coord/unattended.js';
-import { moveScopeOf, startKeyOf, type StartSource } from '../coord/moveScope.js';
+import { COMPACTION_UNREAD, compactionJournalUnread, openUnsuspendedCountOf, resumptionUnmeasured, startRowOf, type ReadyList } from '../coord/unattended.js';
+import { moveScopeOf, readyHalfOf, startKeyOf, type StartSource } from '../coord/moveScope.js';
 import { currentFor } from '../coord/questions.js';
 import { idleNudgeDisabled, idleNudgeRowHold, type CompactionTail } from '../idlenudge.js';
 
@@ -144,6 +145,8 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'renewRequestsAfter' | 'operatorMarks' | 'advanceMarkQuiet' | 'bindingsOf' | 'renewalModeSetting'
   // D-9771: the session's degrade streak, read for a degraded generation's standing re-plan
   | 'degradeStaysOf'
+  // wave 399: a degraded stay's tail, the newest renewal episode at or before the stay, whose calls say whether it followed exit 6
+  | 'renewEpisodeBefore'
   // renewal readings PR H: the account hold's one write here, and the sandbox check's read of the newest start's report
   | 'holdAccount' | 'startLoadsOfNewestStart'
   // D-9495, review A5: the go-live rebind asked again for an active generation whose programme is still stale
@@ -153,10 +156,14 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   // Plan M2-3: the start scope record's writes and the wake's gather (spec §10.4, §11.4 and §13)
   | 'activeBoundProgrammesOf' | 'stepWordsAt' | 'firstMoveSince' | 'noteStartScope' | 'startScopeOf' | 'newestCompactionScopeAt'
   | 'outcomeBefore' | 'startById' | 'hasNotice' | 'currentAsksFor' | 'handoverBefore'
-  // Review 6023 F4: the wake's queued hold reads the outstanding deliveries, whose state test is in the query
-  | 'outstandingMailFor'
+  // Review 6023 F4: the wake's queued hold asks the store whether any delivery is queued; the state test is in its query
+  | 'hasQueuedMailFor'
   // Own lists W3: the hold's expected surface reads the Overlord's own lists through `overlordExpectedSurface`
-  | 'claudeBuildOwnLists'>;
+  | 'claudeBuildOwnLists'
+  // Plan A1-1: the start rows of the resumption measure (`resumptionRowsOf`), their programme's word and the compaction cursor
+  | 'openResumption' | 'noteResumptionUnmeasured' | 'unattendedProgrammeOf' | 'openResumptionsOf' | 'newestCompactionResumptionAt'
+  // Review 6326 F1: the stall watch seen disabled, for the gap row's word (`watchDisabledSeenOf`)
+  | 'noteWatchDisabled'>;
 
 /** What the registry says of one row at the pass: its current conversation (null: unreadable), its account and its child
  *  mark. */
@@ -240,6 +247,11 @@ export interface GenerationsDeps {
    *  passes, never a decision's durable state. A restart re-asks, and the hold's write answers `changed: false` for a start it
    *  has seen. Absent: no start is asked and no hold is written. */
   readonly holdsSettled?: Set<number>;
+  /** Each coordinator's skipped-line count the previous pass's compaction journal read held (A1-1, `compactionJournalUnread`): a memo
+   *  kept by the caller across passes, never a decision's durable state. Only a count that rises above it blinds the session's open
+   *  start rows; a session's first sight seeds it and marks nothing (a line skipped while the server was down is not seen: a known
+   *  limit). Absent: no skipped-line blinding (a journal read `unreadable` still blinds). */
+  readonly compactionSkips?: Map<string, number>;
   /** The go-live rebind's retry lines already logged (D-9495, review A5; the throttle #4542 gave its renewal carry for #4537,
    *  review 5445 F5, kept when D-9495 replaced that carry): a memo kept by the caller across passes, never a decision's durable
    *  state. A line a retry answers (a refusal, or a move the binding's writer refused) is logged when it first stands and
@@ -250,6 +262,13 @@ export interface GenerationsDeps {
    *  store; the watcher binds `unattendedWiring.ts#readyListFor`. Every store reader is called through `coord`, never
    *  through this. Absent: no wake is owed, and a scope row stores the episode half with `readyRead: 'no-ready-list'`. */
   readonly readyListOf?: (session: string, program: string, now: number) => ReadyList;
+  /** Plan A1-1: the stall watch's gate for the resumption start rows (`unattended.ts#startRowOf`), as `watch.ts#sweepGenerations`
+   *  binds it from the one stall settings resolver: `disabled` writes bound-only rows, `unread` (no registry listing this pass) too,
+   *  with its own word. Absent reads as unread, never as enabled. */
+  readonly stallDisabled?: 'disabled' | 'enabled' | 'unread';
+  /** Plan A1-1: the stall pass's clock gap (`STALL_CLOCK_GAP_MS`), handed over for `resumptionUnmeasured`'s `no-recent-pass`; absent
+   *  reads 0, so no programme row counts as judged recently. */
+  readonly gapMs?: number;
 }
 
 /** The empty-try memo: by generation id, then by round kind, the `emptyTryKey` of the newest try that had no question. */
@@ -340,6 +359,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
   const { coord, clock } = deps;
   const D: GenerationsDeciders = { renewalDue, softRenewalMay, generationStep, renewalFeed, renewalPermit, pendingDeadlineOf, ...deps.decide };
   const now = clock.wall();
+  watchDisabledSeenOf(deps, now);
   const live = laneArmRowViewOf(CONTINUITY_LANE, coord.laneArmSetting(CONTINUITY_LANE), (deps.gate ?? laneArmGate)(CONTINUITY_LANE)).live;
   const skipped = zeroSkips();
   const gaps: (ObservedGap & { identity: string })[] = [];
@@ -805,7 +825,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     if (clearingCalls !== null && !clearingCalls.ok) { fail('generations', clearingCalls.detail, `generation ${g.id}'s renewal step waits for the next pass, and`); continue; }
     const tries = clearingCalls === null ? [] : clearingCalls.calls;
     const unanswered = tries.find((c) => c.try === g.attempts && c.answer === null);
-    const about = itemAboutOf([...tries].reverse().find((c) => c.answer !== null)?.answer ?? null);
+    const about = newestAnswerAbout(tries);
     const events = D.renewalFeed({
       state: eff.state, deadlineAt: eff.deadlineAt, now, due, drained: r?.drain?.held === false,
       handoverAt: handover !== null && handover.ok ? handoverSince(handover.handover?.at ?? null, g.enteredAt) : null, renudged: g.renudged,
@@ -837,6 +857,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // its stay in `active` or its newest manual compaction may owe (spec §10.4 and §11.4).
     if (g.role === 'coordinator') {
       compactionScopesOf(deps, g, r, now);
+      compactionResumptionsOf(deps, g, r, now);
       if (live && effectiveGeneration(g, live).state === 'active') {
         try {
           const wake = wakeActsOf(deps, g, r, input.names, now);
@@ -848,8 +869,13 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // A degraded generation's item is re-planned on every pass while it stays degraded and no item stands for this stay on its
     // programme, in any state (review 2149 F3; wave 352: an item the operator answered stands), so a raise that failed or threw
     // is tried again; the acts check again before they raise.
+    // Wave 399 (review 6318 F2, review 6342 F1): a stay's tail or streak that could not be read waits this whole standing re-plan a
+    // pass and says so, as the sibling reads do. That re-plan also notes a stay the act never noted and mails its degrade notice,
+    // for every role, so those wait the pass too; the rest of the generation's walk goes on, since it reads neither.
     if (effectiveGeneration(g, live).state === 'degraded') {
-      for (const act of standingActs('degraded', itemStandingOf(coord, g, now))) planned.push({ target: targetOf(g), act });
+      const standing = itemStandingOf(coord, g, now);
+      if (!standing.ok) fail('generations', standing.detail, `generation ${g.id}'s standing raise waits for the next pass, and nothing is planned for it`);
+      else for (const act of standingActs('degraded', standing.standing)) planned.push({ target: targetOf(g), act });
     }
     // A renewal's calls are its episode's: the time this generation entered `clearing` (slug renew-calls-keyed-by-episode).
     const calls = effectiveGeneration(g, live).state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
@@ -891,11 +917,10 @@ export function startScopesOf(deps: ScopeDeps, session: string, start: StartSour
     for (const b of coord.activeBoundProgrammesOf()) {
       if (b.coordinator !== session) continue;
       const ready = deps.readyListOf === undefined ? null : deps.readyListOf(session, b.program, scopeReadAt);
-      const read = ready !== null && ready.kind === 'read' ? ready : null;
-      const scope = moveScopeOf(read === null ? [] : read.ready.map((s) => s.ticketId), coord.stepWordsAt([b.program], episodesAt).map((w) => w.ticketId),
-        read === null || read.hasCurrentPhase || read.counts.unsequenced === 0);
-      const readyRead = ready === null ? 'no-ready-list' : ready.kind === 'read' ? null : ready.kind === 'held' ? 'held' : ready.why;
-      coord.noteStartScope({ session, program: b.program, startKind: key.startKind, at: key.at, scope, readyRead, scopeReadAt });
+      // The ready half's reading is `moveScope.ts#readyHalfOf`, shared with the unattended lane's turn scope (one reading, two writers).
+      const half = readyHalfOf(ready);
+      const scope = moveScopeOf(half.tickets, coord.stepWordsAt([b.program], episodesAt).map((w) => w.ticketId), half.hasCurrentPhase);
+      coord.noteStartScope({ session, program: b.program, startKind: key.startKind, at: key.at, scope, readyRead: half.readyRead, scopeReadAt });
     }
   } catch (e) {
     deps.log(`ccrc-server: generations: ${session}'s start scope (${key.startKind} at ${key.at}) was not stored: ${errText(e)}`);
@@ -904,10 +929,61 @@ export function startScopesOf(deps: ScopeDeps, session: string, start: StartSour
 
 /** A mint's scope rows, keyed after the mint's transaction from the outcome stored on the generation it replaced (call 5273's
  *  rule: never `MintInput.outcome`, and a first mint, which replaced none, reads `unmeasured`). */
-function mintScopesOf(deps: ScopeDeps, identity: string, session: string, genId: number, startReportedAt: number, now: number): void {
+function mintScopesOf(deps: ScopeDeps & ResumptionDeps, identity: string, session: string, genId: number, startReportedAt: number, now: number): void {
   const before = deps.coord.outcomeBefore(identity, genId);
   if (!before.ok) { deps.log(`ccrc-server: generations: ${session}'s start scope was not stored: ${before.detail}`); return; }
-  startScopesOf(deps, session, { by: 'mint', outcome: before.outcome, startReportedAt }, now, now);
+  const start: StartSource = { by: 'mint', outcome: before.outcome, startReportedAt };
+  // The scope's episode half is the history at the start's own time, as the count is (review m-b): a step that stood ready at the
+  // start and moved before this pass is in it. The ready-list half is this pass's, the gap spec §13 names.
+  startScopesOf(deps, session, start, startReportedAt, now);
+  // The resumption rows (plan A1-1): the SAME source, so the pair is the scope row's; the count is the history at the start's own time.
+  resumptionRowsOf(deps, session, start, startReportedAt, now);
+}
+
+type ResumptionDeps = Pick<GenerationsDeps, 'coord' | 'log' | 'stallDisabled' | 'gapMs' | 'compactionSkips'>;
+
+/** The resumption record's start rows (spec §13, plan A1-1): for each programme `activeBoundProgrammesOf` binds to `session` (never
+ *  the open-run claims, never `coordinatorProgrammes`), one row keyed by `startKeyOf`, the pair M2's scope row carries. What the row
+ *  says is decided in L1 (`startRowOf`: the gate first, then the programme's word, `no-scope`, `scope-unread`); this reads and
+ *  writes. A counted row's `readyCount` is `openUnsuspendedCountOf` over `stepWordsAt([program], countAt)`, the step-side history at
+ *  the start's own time (`countAt`), so a coordinator-side word never lowers it and a dispatch after the start does not either; a
+ *  bound-only row takes no count. Idempotent on the key. A write that throws is logged, never thrown, and the next programme goes on. */
+export function resumptionRowsOf(deps: ResumptionDeps, session: string, start: StartSource, countAt: number, now: number): void {
+  const { coord } = deps;
+  const key = startKeyOf(start);
+  const said = (b: string, e: unknown): void => deps.log(`ccrc-server: generations: ${session}'s resumption row for ${b} (${key.startKind} at ${key.at}) was not stored: ${errText(e)}`);
+  let bound: ReturnType<ResumptionDeps['coord']['activeBoundProgrammesOf']>;
+  try { bound = coord.activeBoundProgrammesOf(); } catch (e) { said('its programmes', e); return; }
+  for (const b of bound) {
+    if (b.coordinator !== session) continue;
+    try {
+      const row = startRowOf(deps.stallDisabled, () => ({
+        programmeWord: resumptionUnmeasured(coord.unattendedProgrammeOf(b.program), deps.gapMs ?? 0, now),
+        scope: coord.startScopeOf(session, b.program, key.startKind, key.at),
+      }));
+      const readyCount = row.counted ? openUnsuspendedCountOf(coord.stepWordsAt([b.program], countAt)) : null;
+      coord.openResumption({ session, program: b.program, key, readyCount, unmeasuredWhy: row.word });
+    } catch (e) { said(b.program, e); }
+  }
+}
+
+/** Review 6326 F1 (spec §13's last bullet): while the stall watch reads disabled, the stall pass judges nothing, so the gap its
+ *  next judged pass finds could not tell why. This pass runs while the watch is disabled, so it records the cause while it can
+ *  still see it: each bound programme's row takes this pass's time (`noteWatchDisabled`), and the gap that spans it carries
+ *  `stall-watch-disabled` (`unattended.ts#gapRowOf`). An unread gate records nothing (the gap keeps `no-recent-pass`). A write
+ *  that throws is logged, never thrown, and the next programme goes on. */
+function watchDisabledSeenOf(deps: ResumptionDeps, now: number): void {
+  if (deps.stallDisabled !== 'disabled') return;
+  let bound: ReturnType<ResumptionDeps['coord']['activeBoundProgrammesOf']>;
+  try { bound = deps.coord.activeBoundProgrammesOf(); } catch (e) {
+    deps.log(`ccrc-server: generations: the stall watch's disabled reading was not recorded (its programmes): ${errText(e)}`);
+    return;
+  }
+  for (const b of bound) {
+    try { deps.coord.noteWatchDisabled(b.program, now); } catch (e) {
+      deps.log(`ccrc-server: generations: the stall watch's disabled reading was not recorded for ${b.program}: ${errText(e)}`);
+    }
+  }
 }
 
 /** The ends in a generation's journal: `post` lines of the main thread, oldest first. */
@@ -921,6 +997,37 @@ const compactionEndsOf = (r: GenReadings | undefined): readonly { at: number; tr
 function compactionScopesOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined, now: number): void {
   const cursor = deps.coord.newestCompactionScopeAt(g.sessionId) ?? g.startReportedAt;
   for (const l of compactionEndsOf(r)) if (l.at > cursor) startScopesOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
+}
+
+/** The compaction ends' resumption rows (plan A1-1, ruling P3): the rows keep their OWN cursor, the newest compaction row of the
+ *  session in `coord_unattended_resumption` (or with none the generation's start), never M2's scope cursor. A line AT the recorded
+ *  cursor is read again (`>=`): the cursor is the session's newest row, written for each bound programme one by one, so a programme
+ *  whose write threw on that line is tried again next pass, and a programme already written is a no-op on its key. With no row
+ *  recorded the generation's start stays excluded (`>`). It runs after `compactionScopesOf`, so each row finds the scope row of its own
+ *  key; the count is the history at the line's time. Then, a journal that read unmeasured (`compactionJournalUnread`) may hide an end
+ *  that bounds a start: each open start row of the session takes the word `compaction-unread` by its compare-and-set, which a row that
+ *  already carries a word refuses. The skipped count is remembered per session across passes (`compactionSkips`): only a count that
+ *  rose is a new skipped line. */
+function compactionResumptionsOf(deps: ResumptionDeps, g: GenRow, r: GenReadings | undefined, now: number): void {
+  const { coord } = deps;
+  // Shadow code never stops the live pass (final review m-c): the cursor read and the memo are guarded as the mark loop below is.
+  let recorded: number | null;
+  let previous: number | undefined;
+  try {
+    recorded = coord.newestCompactionResumptionAt(g.sessionId);
+    previous = deps.compactionSkips?.get(g.sessionId);
+    if (r !== undefined && r.compactions.kind === 'lines') deps.compactionSkips?.set(g.sessionId, r.compactions.skipped);
+  } catch (e) {
+    deps.log(`ccrc-server: generations: ${g.sessionId}'s compaction resumption cursor was not read: ${errText(e)}`);
+    return;
+  }
+  for (const l of compactionEndsOf(r)) if (recorded === null ? l.at > g.startReportedAt : l.at >= recorded) resumptionRowsOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
+  if (r === undefined) return;
+  const read = r.compactions;
+  if (!compactionJournalUnread(read, previous)) return;
+  try { for (const row of coord.openResumptionsOf(g.sessionId)) coord.noteResumptionUnmeasured(row.id, COMPACTION_UNREAD); } catch (e) {
+    deps.log(`ccrc-server: generations: ${g.sessionId}'s open start rows were not marked ${COMPACTION_UNREAD}: ${errText(e)}`);
+  }
 }
 
 /** `wakeFactsOf`: the facts `wakeOwed` decides one trigger on, read through `coord` and the one ready-list field. It reads no
@@ -962,12 +1069,10 @@ export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
       moved,
     });
   }
-  // Review 6023 F4, narrowed, not closed (review 6070 F4): the read is the outstanding deliveries (queued, delivered and
-  // abandoned; the state test in the query), so a queued one behind 100 or more newer ACKED rows still holds. The window is
-  // still `CARD_MAIL_MAX` outstanding rows, filtered to `queued` here: a queued delivery behind 100 or more newer outstanding or
-  // abandoned rows is missed. The cure is a reader with `state = 'queued'` in its query, in `store.ts`.
+  // Review 6023 F4, closed (review 6070 F4): the reader holds the `queued` state test in its query and answers for any
+  // delivery of the recipient, so a queued one behind any number of newer outstanding, abandoned or acked rows still holds.
   let queued: WakeFacts['queued'];
-  try { queued = coord.outstandingMailFor(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'); } catch (e) { queued = unmeasured('its deliveries', e); }
+  try { queued = coord.hasQueuedMailFor(id); } catch (e) { queued = unmeasured('its deliveries', e); }
   const resumeIn = (h: ReturnType<GenerationsCoord['handoverOf']>): boolean => h.ok && h.handover !== null && (h.handover.note.resume ?? '') !== '';
   const notes = coord.liveNotes(g.identity);
   return {
@@ -1027,20 +1132,38 @@ function softRenewalsInWindowOf(coord: Pick<GenerationsCoord, 'softRenewalsOf'>,
 /** Where a degraded generation's item stands (`ItemStanding`), decided by `degradedItemStanding` (D-9771) from what this reads:
  *  whether this stay is noted (its notice claimed), the session's streak (`degradeStaysOf`) and whether it owes the role's item,
  *  the role's item programme (`renewalFeed.ts#itemProgrammeOf`, wave 361; the one reader the acts' raise and settle ask too),
- *  and whether an item stands for the streak (`degradeItemStands`). A streak that cannot be read re-plans the act, which reports
- *  it. This only reads the rows. */
-function itemStandingOf(coord: Pick<GenerationsCoord, 'itemsTitledFrom' | 'bindingRunsOf' | 'run' | 'degradeStaysOf'>, g: GenRow, now: number): ItemStanding {
+ *  and whether an item stands for this stay (`degradedStayItemStands`). Since wave 399 it also reads the stay's tail
+ *  (`degradeStayTailed`: whether the stay followed exit 6) and passes it to the three deciders, so a degrade after exit 6 owes
+ *  and re-raises the item that carries exit 6's words, as the act does (arms 1 and 2 of wave 396). A tail or a streak that could
+ *  not be read answers `{ ok: false }` with the read's detail, which the pass logs and waits on, never a standing worked out as
+ *  if no exit 6 came before (review 6342 F1 for the streak). This only reads the rows. */
+function itemStandingOf(
+  coord: Pick<GenerationsCoord, 'itemsTitledFrom' | 'bindingRunsOf' | 'run' | 'degradeStaysOf' | 'renewEpisodeBefore' | 'renewCallsOf'>,
+  g: GenRow, now: number,
+): { readonly ok: true; readonly standing: ItemStanding } | { readonly ok: false; readonly detail: string } {
+  // A streak that cannot be read waits the pass as an unread tail does (review 6342 F1): planned as no stay, the act's own read a
+  // moment later could raise the plain item, which would then stand for a stay that followed exit 6 for good.
   const read = coord.degradeStaysOf(g.sessionId);
-  if (!read.ok) return degradedItemStanding({ noted: false, owed: false, program: false, stands: false });
+  if (!read.ok) return { ok: false, detail: read.detail };
+  // The newest episode at or before the stay: a degrade can be written in the millisecond its renewal began.
+  const episode = coord.renewEpisodeBefore(g.id, g.enteredAt + 1);
+  const calls = episode.ok && episode.episode !== null ? coord.renewCallsOf(g.id, episode.episode) : null;
+  const tail = degradeStayTailed({ episode, calls, stays: read.rows, genId: g.id, stayAt: g.enteredAt });
+  if (tail === 'unread') return { ok: false, detail: !episode.ok ? episode.detail : calls !== null && !calls.ok ? calls.detail : 'unread' };
+  const tailed = tail === 'tailed';
   const streak = degradeStreakOf(read.rows, { genId: g.id, stayAt: g.enteredAt, at: now });
   const home = RENEWAL_ITEM_HOME[g.role];
-  const owed = home !== null && degradeItemOwed(home.raiseAfter, streak);
+  const owed = home !== null && degradeItemOwed(home.raiseAfter, streak, tailed);
   const program = owed ? itemProgrammeOf(coord, g) : undefined;
   const prefix = renewalSessionPrefix(g.sessionId);
-  return degradedItemStanding({
-    noted: degradeStayNoted(read.rows, g.id, g.enteredAt), owed, program: program !== undefined,
-    stands: program !== undefined && degradeItemStands(coord.itemsTitledFrom(program, g.sessionId, prefix), g.sessionId, streak.since),
-  });
+  return {
+    ok: true,
+    standing: degradedItemStanding({
+      noted: degradeStayNoted(read.rows, g.id, g.enteredAt), owed, program: program !== undefined, tailed,
+      stands: program !== undefined && degradedStayItemStands(coord.itemsTitledFrom(program, g.sessionId, prefix), g.sessionId,
+        { n: g.n, stayAt: g.enteredAt, since: streak.since, tailed }),
+    }),
+  };
 }
 
 /** A generation's state, as `onStep` names the state a step left. */

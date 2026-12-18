@@ -269,7 +269,7 @@ interface RigOpts {
 }
 
 const readyListBound = (world: World, names: readonly string[]) => (_session: string, program: string, now: number) =>
-  readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), paused: names.includes('coordinator-paused') }, program, now);
+  readyListFor(world.coord as never, { plan: world.plan, verdicts: verdictsReadOf(undefined), pause: names.includes('coordinator-paused') ? 'set' : 'clear' }, program, now);
 
 async function rig(o: RigOpts = {}): Promise<Rig> {
   const world = await World.create();
@@ -440,7 +440,7 @@ function addReadyTicket(r: Rig, key: string): number {
   return id;
 }
 const readyKeys = (r: Rig): string[] => {
-  const l = readyListFor(r.s as never, { plan: r.world.plan, verdicts: verdictsReadOf(undefined), paused: false }, PROG, r.wall());
+  const l = readyListFor(r.s as never, { plan: r.world.plan, verdicts: verdictsReadOf(undefined), pause: 'clear' }, PROG, r.wall());
   if (l.kind !== 'read') throw new Error(`fixture: the ready list reads ${l.kind}`);
   return l.ready.map((x) => x.ticketKey);
 };
@@ -615,11 +615,13 @@ describe('the writer and the reader meet for a FIRST mint (review 6023 F1, plan 
 // The wake's facts reads (review 6023 F4 and F5, follow-up uw-wake-facts-reads)
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-/** A delivery to the coordinator from a worker, queued, through the store's own writers; `acked` lands and acks it. */
-function mailToCoord(r: Rig, subject: string, acked: boolean): void {
+/** A delivery to the coordinator from a worker, queued, through the store's own writers; `acked` lands and acks it, and
+ *  `landed` lands it and leaves it outstanding (delivered, not acked). */
+function mailToCoord(r: Rig, subject: string, acked: boolean, landed = false): void {
   const m = r.s.insertMail({ fromId: WORKER, fromUuid: WORKER_UUID, toId: COORD, runId: null, kind: 'status', subject, body: 'b', artifacts: [] });
   const d = r.s.queueDelivery(m.id, COORD, 'envelope');
-  if (acked) { r.s.markDelivered(d.id, r.wall()); r.s.markAcked(d.id, r.wall()); }
+  if (acked || landed) r.s.markDelivered(d.id, r.wall());
+  if (acked) r.s.markAcked(d.id, r.wall());
 }
 /** The stay wake's trigger of the live generation, as `wakeActsOf` builds it for a first mint. */
 function stayTrigger(r: Rig): Parameters<typeof wakeFactsOf>[3] {
@@ -631,7 +633,7 @@ function stayTrigger(r: Rig): Parameters<typeof wakeFactsOf>[3] {
 }
 const factsNow = (r: Rig) => wakeFactsOf(r.deps(), r.gen(), calm(FREE), stayTrigger(r), [], r.wall());
 
-describe('the queued hold reads the outstanding deliveries, its state test in the query (F4)', () => {
+describe('the queued hold reads the queued deliveries, its state test in the query (F4)', () => {
   it('a delivery queued to the coordinator BEHIND 101 newer acked deliveries still holds the wake: nothing is typed', async () => {
     const r = await rig();
     mailToCoord(r, 'old and still queued', false);
@@ -640,6 +642,22 @@ describe('the queued hold reads the outstanding deliveries, its state test in th
     expect(factsNow(r)?.queued).toBe(true);
     await settle(r);
     expect(typed(r)).toEqual([]);
+  });
+
+  it('a delivery queued BEHIND 101 newer OUTSTANDING (delivered, not acked) deliveries still holds the wake: the state test is in the query', async () => {
+    const r = await rig();
+    mailToCoord(r, 'old and still queued', false);
+    for (let i = 0; i < 101; i += 1) mailToCoord(r, `newer ${i}`, false, true);
+    expect(r.s.outstandingMailFor(COORD, 100).some((m) => m.state === 'queued')).toBe(false);   // outside the newest-100 window
+    expect(factsNow(r)?.queued).toBe(true);
+    await settle(r);
+    expect(typed(r)).toEqual([]);
+  });
+
+  it('CONTROL: 102 outstanding deliveries none of them queued: queued reads false', async () => {
+    const r = await rig();
+    for (let i = 0; i < 102; i += 1) mailToCoord(r, `landed ${i}`, false, true);
+    expect(factsNow(r)?.queued).toBe(false);
   });
 
   it('CONTROL: the same 102 deliveries all acked: one nudge', async () => {
@@ -668,7 +686,7 @@ describe('a failed read answers unmeasured, never a throw and never a reading (F
   it('the mail reader fails: queued reads unmeasured, the wake holds queued with detail unmeasured, and a pass types none', async () => {
     const fail = new Set<string>();
     const r = await rig({ fail });
-    fail.add('outstandingMailFor');
+    fail.add('hasQueuedMailFor');
     const f = factsNow(r);
     expect(f?.queued).toBe('unmeasured');
     expect(feed.wakeOwed(f!)).toEqual({ kind: 'hold', why: 'queued', detail: 'unmeasured' });
@@ -682,14 +700,14 @@ describe('a failed read answers unmeasured, never a throw and never a reading (F
     const fail = new Set<string>();
     const r = await rig({ fail });
     fail.add('firstMoveSince');
-    fail.add('outstandingMailFor');
+    fail.add('hasQueuedMailFor');
     const before = r.logs.length;
     const f = factsNow(r);
     expect(f?.programmes.map((p) => p.moved)).toEqual(['unmeasured']);
     expect(f?.queued).toBe('unmeasured');
     expect(r.logs.slice(before)).toEqual([
       `ccrc-server: generations: ${COORD}'s wake read ${PROG}'s moves as unmeasured: fixture: firstMoveSince failed`,
-      `ccrc-server: generations: ${COORD}'s wake read its deliveries as unmeasured: fixture: outstandingMailFor failed`,
+      `ccrc-server: generations: ${COORD}'s wake read its deliveries as unmeasured: fixture: hasQueuedMailFor failed`,
     ]);
   });
 

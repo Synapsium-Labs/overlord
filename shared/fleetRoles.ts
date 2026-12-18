@@ -61,6 +61,10 @@ export interface LaunchSurface {
   readonly tools: readonly string[];
   /** `permissions.deny`, merged into the one `--settings`. */
   readonly deny: readonly string[];
+  /** Built-ins a build offers whatever `--tools` names (`UNLISTED_BUILT_INS`), each also spread into `deny` (Overlord wave 402).
+   *  The sandbox check holds one of them offered only while `deny` names that whole tool: offered, it can never run. Not
+   *  rendered into the row, so the row's digest does not move with it. */
+  readonly unlistedBuiltIns: readonly string[];
   /** `--agents`: the declared reader types, each with one tool and its model. Empty renders no `--agents` flag. */
   readonly readerTypes: Readonly<Record<string, { readonly description: string; readonly prompt: string;
     readonly model: 'sonnet'; readonly tools: readonly string[] }>>;
@@ -70,6 +74,9 @@ export interface LaunchSurface {
   readonly settingSources: readonly ('project' | 'local')[];
   /** The skills the session may list beside Claude Code's own. */
   readonly skills: readonly string[];
+  /** Claude Code's own skills for a signed-in account (`SIGNED_IN_OWN_SKILLS`, Overlord wave 402): each held when loaded and never
+   *  required, by exact name. The own-lists capture runs on an API-key account and never sees them. Not rendered into the row. */
+  readonly signedInSkills: readonly string[];
   /** Skills ccd links into the workspace: the skill's name, and its target under `~/.cc-sessions`. */
   readonly stagedSkills: Readonly<Record<string, string>>;
   /** The workspace memory file ccd links: its target under `~/.cc-sessions`. */
@@ -132,8 +139,21 @@ const ANCESTOR_INSTRUCTION_EXCLUDES = ['**/.claude*/CLAUDE.md', '**/.claude*/rul
  *  (D-9807): the fleet's current builds offer `EndConversation` to the Overlord's interactive start beside `--tools Agent,Skill`
  *  (every start report of 2026-12-15), and the sandbox check's closed tool list failed every Overlord start on it. A deny rule naming the whole tool takes it out
  *  of the offered list (measured on 2.1.348: `--tools Agent,Skill` with `Skill` denied offers `Task` alone). Claude Code has
- *  no deny-by-default rule for a built-in it adds later, so a new one fails the check closed until it is named here. */
+ *  no deny-by-default rule for a built-in it adds later, so a new one fails the check closed until it is named here.
+ *  NOT FOR `EndConversation` ON 2.1.351 (Overlord wave 402): the Overlord's start of 2026-12-17 on a signed-in account was still
+ *  offered `EndConversation` while its settings denied it, so the deny keeps the tool from running but not off the offered list.
+ *  Each name here is therefore also the surface's `unlistedBuiltIns`, which the sandbox check holds offered while the deny names
+ *  it, and a built-in a later build adds still fails the check until it is named here. */
 const UNLISTED_BUILT_INS = ['EndConversation'] as const;
+/** Claude Code's own skills for a signed-in account (Overlord wave 402): the Overlord's start of 2026-12-17 on Claude Code 2.1.351
+ *  listed these eight beside the own lists' twelve, under `--setting-sources project`, and the account's home supplied none of them
+ *  (its enabled plugins hold none, and the user source is off). The own-lists capture runs on an API-key account, so it never
+ *  lists them. The sandbox check holds each one when loaded and never requires it, by exact name, never a pattern; a skill a later
+ *  build adds still fails the check until it is named here. `claude-approvals`, `eval-builder`, `schedule`, `ship-local` and
+ *  `steward` are skills the build ships. The source of the three `artifact-*` names inside the build is UNMEASURED: the wave's read
+ *  of the build was refused, and none of its built-in plugin ids is named for artifacts. */
+const SIGNED_IN_OWN_SKILLS = ['artifact-capabilities', 'artifact-design', 'artifact-diagramming', 'claude-approvals', 'eval-builder',
+  'schedule', 'ship-local', 'steward'] as const;
 /** Built-in plugins kept off a surfaced start, each id with the tool server it registers (D-9864). The Overlord's last failed
  *  start (Claude Code 2.1.348) was offered `mcp__easel__chart` from a tool server `easel`, which the built-in plugin
  *  `cc-plugin-easel@builtin` (it ships inside the Claude Code binary and registers for a signed-in account) adds past
@@ -141,11 +161,11 @@ const UNLISTED_BUILT_INS = ['EndConversation'] as const;
  *  plugin's id set to `false` in `--settings` removes a built-in's registration (shown on `cc-plugin-diff@builtin`). The rig
  *  cannot make `easel` itself appear (its fixture is an API-key account), so proof on `easel` is owed to the first signed-in
  *  start. A row renders each id as `enabledPlugins: false` and each server as a `deniedMcpServers` entry. */
-const PLUGINS_OFF: Readonly<Record<string, string>> = { 'cc-plugin-easel@builtin': 'easel' };
+export const PLUGINS_OFF: Readonly<Record<string, string>> = { 'cc-plugin-easel@builtin': 'easel' };
 /** The env switch beside `PLUGINS_OFF` (D-9864): `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS=1` skips plugin tool-server discovery
  *  (measured on 2.1.350 in the capture rig, shown on a `--plugin-dir` plugin), so a plugin this table does not name yet
  *  registers no tool server on a surfaced start either. */
-const SKIP_PLUGIN_MCP_ENV = { CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' } as const;
+export const SKIP_PLUGIN_MCP_ENV = { CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' } as const;
 /** The Overlord's surface (spec §3.6 H1, W0-15 to W0-19, the W0 results' proposals 1, 3 and 5): its doors' tools only,
  *  every other tool denied (the cron tools included, proposal 3), one reader type on `sonnet` with one read tool (C55),
  *  the project source alone, and the staged `ccrc-overlord` skill and the constitution, linked by ccd. */
@@ -153,12 +173,14 @@ const OVERLORD_SURFACE: LaunchSurface = {
   tools: ['Agent', 'Skill'],
   deny: ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'SendMessage', 'ListAgents', 'Workflow',
     'CronCreate', 'CronList', 'CronDelete', ...UNLISTED_BUILT_INS],
+  unlistedBuiltIns: UNLISTED_BUILT_INS,
   readerTypes: { 'overlord-reader': { description: 'Reads one record through the door and reports what it found',
     prompt: 'You read records through the door read tool and report what they say. You change nothing.',
     model: 'sonnet', tools: ['mcp__door__read'] } },
   toolServer: 'door',
   settingSources: ['project'],
   skills: ['ccrc-overlord'],
+  signedInSkills: SIGNED_IN_OWN_SKILLS,
   stagedSkills: { 'ccrc-overlord': 'overlord-skill' },
   memory: 'lib/overlord-constitution.md',
   instructionExcludes: ANCESTOR_INSTRUCTION_EXCLUDES,
@@ -181,13 +203,16 @@ export const RESEARCHER_SURFACE: LaunchSurface = {
   tools: ['WebSearch'],
   deny: ['Bash', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'Agent', 'Skill', 'ToolSearch', 'Monitor',
     'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'SendMessage', 'ListAgents', ...UNLISTED_BUILT_INS],
+  unlistedBuiltIns: UNLISTED_BUILT_INS,
   readerTypes: {},
   toolServer: 'door',
   settingSources: ['project'],
   skills: [],
+  signedInSkills: SIGNED_IN_OWN_SKILLS,
   stagedSkills: {},
   memory: 'lib/researcher-constitution.md',
-  // None yet: the research body's start is measured on its own (the task note's follow-up), so its row keeps its digest.
+  // None yet: the research body's start is measured on its own (the task note's follow-up), so this row renders no
+  // `claudeMdExcludes` key. Its digest did change with `pluginsOff` below (D-9864), which every surfaced row carries.
   instructionExcludes: [],
   pluginsOff: PLUGINS_OFF,
   constitutionSha256: '02f0207f3d201ed1675f75aea304973fd401f7f2f57ec15033f6c245a9744f13',

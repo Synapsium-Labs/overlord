@@ -104,11 +104,12 @@ export interface RoleFactInputs {
   readonly designation: DesignationFact;
 }
 
-/** The designation as one caller read it this pass: no row, or the ids it binds. An unmeasured read never reaches
+/** The designation as one caller read it this pass: no row, or the ids it binds, and the ids it still owes a stop
+ *  (`DesignationView.stopsOwed`; Overlord wave 397, which `fleetListed` reads). An unmeasured read never reaches
  *  here: the caller fails closed first (plan 2026-11-14 w1-designation Task 3, "What an unmeasured designation does"). */
 export type DesignationFact = { readonly kind: 'none' }
   | { readonly kind: 'row'; readonly live: string | null; readonly pending: string | null;
-      readonly pendingKind: PendingKind | null; readonly term: number };
+      readonly pendingKind: PendingKind | null; readonly term: number; readonly stopsOwed: readonly string[] };
 
 /** `pending` when the id is the pending attempt, `live` when it is the binding, `none` otherwise. */
 export function designationFactOf(sessionId: string, d: DesignationFact): RoleFacts['designation'] {
@@ -139,7 +140,7 @@ export function designationFactFrom(r: DesignationRead): DesignationFact | 'unme
   return {
     kind: 'row', live: r.kind === 'designated' ? r.sessionId : null,
     pending: row?.pending?.sessionId ?? null, pendingKind: row?.pending?.kind ?? null,
-    term: r.kind === 'designated' ? r.term : row?.term ?? 0,
+    term: r.kind === 'designated' ? r.term : row?.term ?? 0, stopsOwed: row?.stopsOwed ?? [],
   };
 }
 
@@ -152,18 +153,21 @@ function isOverlordBodyRow(r: { readonly project: string; readonly workspace: st
 }
 
 /** Overlord wave 392 (`overlord-failed-start-leftovers`): the rows the console's fleet list shows, in the order given. An
- *  Overlord body is listed only while the designation binds it or waits on it (`designationFactOf` names its place), so a
- *  start that never went live, a retired attempt and a body a rebind replaced (D-9848) leave no row, and the Overlord's body appears
- *  once (twice only while a rebind's new body waits beside the bound one). Every other row is listed as it is. A designation
+ *  Overlord body is listed only while the designation binds it or waits on it (`designationFactOf` names its place), or
+ *  still owes it a stop (`stopsOwed`: a stop that failed, or a create whose answer was not read, may leave it running;
+ *  Overlord wave 397), so a start that never went live, a retired attempt and a body a rebind replaced (D-9848) leave no row
+ *  once their stop is done, and the Overlord's body appears once (twice only while a rebind's new body waits beside the bound
+ *  one, and beside any body still owed a stop). Every other row is listed as it is. A designation
  *  this read could not narrow (`unmeasured`), or no row at all, hides nothing: a row is never hidden on a guess. The list is
  *  the console's view only: the server's own lanes read the whole assembly. */
 export function fleetListed<R extends { readonly id: string; readonly project: string; readonly workspace: string | null;
   readonly title: string | null }>(rows: readonly R[], d: DesignationFact | 'unmeasured'): R[] {
   if (d === 'unmeasured' || d.kind === 'none') return [...rows];
-  return rows.filter((r) => !isOverlordBodyRow(r) || designationFactOf(r.id, d) !== 'none');
+  const owed = d.stopsOwed;
+  return rows.filter((r) => !isOverlordBodyRow(r) || designationFactOf(r.id, d) !== 'none' || owed.includes(r.id));
 }
 
-const word =(v: boolean | 'unmeasured'): RoleFactWord => (v === 'unmeasured' ? 'unmeasured' : v ? 'yes' : 'no');
+const word = (v: boolean | 'unmeasured'): RoleFactWord => (v === 'unmeasured' ? 'unmeasured' : v ? 'yes' : 'no');
 
 /** THE ONE DECIDER of "this session claims an open run" (`RoleFacts.claimsOpenRun`): its id among the open claimants
  *  (`openCoordinatorIds`), or 'unmeasured' when they could not be read, never `no`. `roleFactsOf` and the linking suggest

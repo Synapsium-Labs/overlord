@@ -736,6 +736,14 @@ function failureDetail(res: CcdResult): string {
     ...(first !== undefined && last !== first ? [`last: ${redactCommand(last!).slice(0, 160)}`] : [])].join('; ');
 }
 
+/** The resumption rows' gate (A1-1): the one resolver `stallResolveNow` asks, read without its notes, latch or fallback record,
+ *  so the generations lane never spends the boot trace or moves the settings view's seam. A throw follows the box files, as
+ *  `stallResolveNow`'s fallback does. A module-level function, never a method (the plan's Global constraints; review 6326 F5). */
+function stallDisabledOf(store: Pick<WatcherCoordPort, 'stallSettings'>, names: readonly string[]): boolean {
+  const box = stallBoxArmingOf(names, names.includes(MAIL_DISABLED_MARKER));
+  try { return resolveStallWatch(box, parseStallSettings(store.stallSettings())).arming.disabled; } catch { return box.disabled; }
+}
+
 export class FleetWatcher {
   private timer: NodeJS.Timeout | null = null;
   private readonly frameLatch = changeLatch<string>();   // the `fleet` frame's byte-equality guard
@@ -2240,8 +2248,9 @@ export class FleetWatcher {
   private generationsProc: string | undefined;
   /** The starts this process held for a failed read, and each generation's empty probe try (`GenerationsDeps.retried`, `.emptyTries`). */
   private readonly generationsRetried = new Set<number>(); private readonly generationsEmptyTries: EmptyTries = new Map(); private readonly renewalMemo = new Set<string>();
-  /** The Overlord's starts whose account-hold verdict is settled (`GenerationsDeps.holdsSettled`, renewal readings PR H): a memo. */
-  private readonly generationsHoldsSettled = new Set<number>();
+  /** The Overlord's starts whose account-hold verdict is settled (`GenerationsDeps.holdsSettled`, renewal readings PR H), and each coordinator's skipped-line count
+   *  its compaction journal read held (`GenerationsDeps.compactionSkips`, A1-1): memos. */
+  private readonly generationsHoldsSettled = new Set<number>(); private readonly generationsCompactionSkips = new Map<string, number>();
   /** The go-live rebind's retry lines already logged (`GenerationsDeps.renewalRefusals`, D-9495; #4537): a log throttle, never a decision's memory. */
   private readonly generationsRenewalRefusals = new Set<string>();
   /** The launch-profile lane's last logged line (`ProfileLaneMemory`): a log throttle, never a decision's memory. */
@@ -6586,10 +6595,13 @@ export class FleetWatcher {
       this.generationsProc ??= this.deps.time.entropy.uuid();
       // M2-3: the stall lane's ready-list read (`readyListFor`), at the lane's time, for the start scope record and the wakes.
       const readyListOf = names === undefined ? undefined : (_s: string, program: string, now: number) => readyListFor(coord,
-        { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), paused: names.includes(COORDINATOR_PAUSE_MARKER) }, program, now);
+        { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), pause: names.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear' }, program, now);
       const pass = generationsPass({ coord, clock: this.deps.time.clock, entropy: this.deps.time.entropy, proc: this.generationsProc,
         log: (line) => console.warn(line), retried: this.generationsRetried, emptyTries: this.generationsEmptyTries,
-        renewalRefusals: this.generationsRenewalRefusals, readyListOf, latch: w1.latch,
+        renewalRefusals: this.generationsRenewalRefusals, readyListOf, gapMs: STALL_CLOCK_GAP_MS, compactionSkips: this.generationsCompactionSkips,
+        // A1-1: the resumption rows' gate; no listing reads `unread`, a marker or a level of Off chosen in Settings reads `disabled`.
+        stallDisabled: names === undefined ? 'unread' : stallDisabledOf(coord, names) ? 'disabled' : 'enabled',
+        latch: w1.latch,
         holdsSettled: this.generationsHoldsSettled }, {
         registry: records.map((r) => ({ id: r.id, uuid: r.unmeasured.includes('uuid') ? null : r.uuid,
           lane: r.unmeasured.includes('wrapper') ? null : r.wrapper, child: r.child,

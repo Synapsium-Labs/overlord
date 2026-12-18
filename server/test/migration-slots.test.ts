@@ -48,6 +48,12 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   // Run notice provenance: the producer's word on a run notice's evidence row, banner slot 187 (renumbered from 185
   // when Kit wave 18 landed first, then from 186 when programme console C7 did).
   [186, 'ALTER TABLE admission_wake_mail ADD COLUMN notice'],
+  // The run series' claimant index (D-9885).
+  [187, 'CREATE INDEX runs_by_claimed ON runs (claimedBy)'],
+  // The resumption record (coordinator unattended work A1).
+  [188, 'CREATE TABLE coord_unattended_resumption'],
+  // The own-lists unread bound (Overlord wave 400).
+  [189, 'ALTER TABLE claude_build_own_lists ADD COLUMN unreads'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

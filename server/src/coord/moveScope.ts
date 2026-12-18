@@ -13,6 +13,26 @@ export function moveScopeOf(readyTickets: readonly number[], openEpisodeTickets:
   return { tickets: [...new Set([...readyTickets, ...openEpisodeTickets])].sort((a, b) => a - b), noCurrentPhase: !hasCurrentPhase };
 }
 
+/** The ready list as a scope writer reads it: the ticket half of `unattended.ts#ReadyList`, by shape (this file imports no L1 module).
+ *  `held` and `unmeasured` carry no list. */
+export type ReadyHalfInput =
+  | { readonly kind: 'read'; readonly ready: readonly { readonly ticketId: number }[]; readonly hasCurrentPhase: boolean; readonly counts: { readonly unsequenced: number } }
+  | { readonly kind: 'held' }
+  | { readonly kind: 'unmeasured'; readonly why: string };
+/** What a scope writer takes from a ready-list reading, ONE reading for every writer of a scope (the start scope record's mint and
+ *  compaction rows, the turn's row): the ready tickets (none when the list did not read), whether the programme has a current phase
+ *  for `moveScopeOf` (no current phase only when a candidate is waiting for one: `unsequenced` above 0; a list that did not read
+ *  says current, so no phase declared is a move on a reading it never made), and `readyRead`, the word naming why the ready half is
+ *  missing (`no-ready-list` for no reading at all, `held`, or the list's own unmeasured word), null when it read. */
+export function readyHalfOf(ready: ReadyHalfInput | null): { readonly tickets: readonly number[]; readonly hasCurrentPhase: boolean; readonly readyRead: string | null } {
+  const read = ready !== null && ready.kind === 'read' ? ready : null;
+  return {
+    tickets: read === null ? [] : read.ready.map((s) => s.ticketId),
+    hasCurrentPhase: read === null || read.hasCurrentPhase || read.counts.unsequenced === 0,
+    readyRead: ready === null ? 'no-ready-list' : ready.kind === 'read' ? null : ready.kind === 'held' ? 'held' : ready.why,
+  };
+}
+
 /** The start kind of a mint, by the outcome stored on the generation the mint REPLACED (call 5273's rule): the start kinds are
  *  enumerated here once, and a new outcome is a compile error. `overlord-readiness.ts#RESTART_OUTCOME_MAP` reads the same
  *  outcomes for another question (is it a restart), so it folds a swap and a wake into `restart`; this map keeps them apart,

@@ -319,7 +319,8 @@ export function itemAboutOf(answer: string | null): ItemAbout | undefined {
 /** Where a generation went after exit 6, when exit 6's answer did not step it into `degraded` (review 5795 N1): back to `active`
  *  (`back()` of a proven generation), on to another try (one ccd already ended), already degraded when the answer came back
  *  (`degraded`: it moved on, the clearing deadline having degraded it while the call was in flight, review 5833 F5), or not
- *  known (the answer was not fed for any other reason). */
+ *  known (the answer was not fed for any other reason). Only the Overlord's item says it (`killed`); a coordinator's item keys
+ *  its kind by it (`renewalItemKindOf`) and says none of it. */
 export type KillAfter = 'active' | 'retry' | 'degraded' | 'unread';
 
 /** What feeding exit 6's answer did, as the act measured it (review 5833 F5, no overloaded null at this seam): the step
@@ -338,11 +339,20 @@ const KILL_FAILED_WHY = 'ccd could not end its conversation';
  *  without ending the conversation, so the operator is told, whatever the generation steps to. Raised AFTER the answer is fed
  *  (review 5813 R3-3), from what the feed did (`fed`). A step into `degraded` raised the degrade's own item, which carries exit
  *  6's words and the tail (`actsOfStep`, `renewalItemHead`), so this raises none (R3-1: one item per degrade); that raise is
- *  held back only by an earlier stay's item with the same tailed head (review 5833 F1). Exit 6 is then reported on the role's
- *  item programme, unless that raise is lost (a crash or a throwing raise): the lane's standing raise then reports the degrade
- *  without exit 6's words, and while an earlier stay's degrade item is open nothing reports it. A role with no item home, or a
- *  coordinator whose programme cannot be read, reports it only in a log line (review 5843 A). Every other outcome raises exit
- *  6's own item, saying where the generation went. */
+ *  held back only by an earlier stay's item with the same tailed head (review 5833 F1). Every other outcome raises exit 6's own
+ *  item; only the Overlord's says where the generation went (its `killed` words), and a coordinator's carries exit 6's words
+ *  and its role's how lines. Exit 6 is reported on the role's item programme. Review 5843 A (and the review of its fix round)
+ *  found four arms where it was not; the first two are closed since the lane passes the stay's tail (wave 399:
+ *  `degradeStayTailed`, `degradedItemStanding`'s `tailed`), and two are kept:
+ *  1. Closed: the degrade's raise is lost (a crash or a throwing raise) and no earlier item stands. The lane's standing raise
+ *     is the tailed one, owed at once for either role, under the tailed head and with exit 6's words. A pass whose streak or
+ *     tail read fails in the lane waits instead of raising a plain item that would stand for the stay (review 6342 F1).
+ *  2. Closed: the degrade's raise is lost while an earlier degrade item of the session stands. A tailed stay asks the tailed
+ *     head, so that item does not hide exit 6 and the standing raise is the tailed one beside it.
+ *  3. Kept: a role with no item home, or a coordinator whose programme cannot be read: only a log line, once per generation
+ *     and item head (wave 399), so exit 6's own line still prints after a degrade's.
+ *  4. Kept: exit 6's own item is lost on a step that does not degrade: the standing raise is planned for a `degraded`
+ *     generation only, so nothing raises it again. */
 export function answerActs(answer: RenewResult, fed: AnswerFed): readonly RenewalAct[] {
   if (answer.kind !== 'kill-failed') return [];
   const after = killAfterOf(fed);
@@ -545,7 +555,8 @@ export const RENEWAL_ITEM_SOON_LABEL = 'renewal';
  *  for the standing re-raise, which names no cause and stands in no hold-off (review 5795 N2); `degraded`, the role's sentence
  *  for what `degraded` means for it (`itemStandsWords`), on a degrade's item only; `killed`, exit 6's own item, raised where its
  *  answer did not step the generation into `degraded`: where it goes (or that it had already degraded, review 5833 F5), and its
- *  how lines (N1). A role without one of them reads `how` and the session's words. */
+ *  how lines (N1). A role without one of them reads `how` and the session's words: only the Overlord has `killed`, so only its
+ *  item says where the generation went, and a coordinator's exit-6 item carries exit 6's words and its role's how lines. */
 interface RenewalItemWords {
   readonly how: readonly string[];
   readonly refusedHow?: readonly string[];
@@ -596,8 +607,9 @@ export const RENEWAL_ITEM_HOME: Readonly<Record<FleetRole, RenewalItemHome | nul
 };
 
 /** The words a `raise-item` act's item carries for a role (`RENEWAL_ITEM_HOME`): where the session stands and the how lines.
- *  Exit 6's own item (`after`, review 5795 N1) never carries the role's `degraded` sentence: it says where the generation went,
- *  which with `after: 'degraded'` is that it had already degraded (review 5833 F5). Every other item is a degrade's, and
+ *  Exit 6's own item (`after`, review 5795 N1) never carries the role's `degraded` sentence. Only the Overlord's says where the
+ *  generation went (its `killed` words), which with `after: 'degraded'` is that it had already degraded (review 5833 F5); a
+ *  coordinator's has no `killed` words, so it carries exit 6's sentence and its role's how lines. Every other item is a degrade's, and
  *  carries the role's `degraded` sentence, with the how lines of a lasting refusal, of the standing re-raise (N2), or the
  *  role's own. */
 export function itemWordsOf(a: Extract<RenewalAct, { kind: 'raise-item' }>, home: RenewalItemWords): { readonly stands: string; readonly how: readonly string[] } {
@@ -721,8 +733,10 @@ export function isDegradedRenewalItem(i: {
 
 /** Where a degraded generation's item stands, as the lane read it: one stands (`degradeItemStands`), none does on a
  *  programme it claims, no programme to raise one on (another role, or none claimed or readable), or none is owed yet
- *  (`not-owed`, D-9771: the streak is short of the role's `raiseAfter`, and the stay is noted). */
-export type ItemStanding = 'stands' | 'none' | 'no-programme' | 'not-owed';
+ *  (`not-owed`, D-9771: the streak is short of the role's `raiseAfter`, and the stay is noted). `none-tailed` (wave 396) is
+ *  `none` for a stay that followed exit 6 (`degradeStayTailed`): the standing raise is then the degrade after exit 6's own,
+ *  under its tailed head and with exit 6's words, as the step's raise would have been. */
+export type ItemStanding = 'stands' | 'none' | 'none-tailed' | 'no-programme' | 'not-owed';
 
 /** One renewal item as the store holds it, in any state: what `renewalItemStanding` reads of it. `closedAt` is when it was
  *  closed (done, dismissed or withdrawn), or null while it waits. */
@@ -775,8 +789,11 @@ export function degradeStreakOf(rows: readonly DegradeStay[], current: DegradeSt
 export const degradeStayNoted = (rows: readonly DegradeStay[], genId: number, stayAt: number): boolean =>
   rows.some((r) => r.genId === genId && r.stayAt === stayAt);
 
-/** Is the operator's item owed for this streak (D-9771)? Only once it holds the role's `raiseAfter` stays. */
-export function degradeItemOwed(raiseAfter: number, streak: DegradeStreak): boolean {
+/** Is the operator's item owed for this streak (D-9771)? Only once it holds the role's `raiseAfter` stays. Wave 396: a stay that
+ *  followed exit 6 (`tailed`, `degradeStayTailed`) is owed it at once, as the act's per-stay rule owes it (`degradeTakesStreak`);
+ *  absent, the streak's rule alone answers. */
+export function degradeItemOwed(raiseAfter: number, streak: DegradeStreak, tailed?: boolean): boolean {
+  if (tailed === true) return true;
   return streak.stays >= raiseAfter;
 }
 
@@ -794,14 +811,79 @@ export function degradeItemStands(items: readonly RenewalItemRead[], sessionId: 
     && (OPEN_ITEM_STATES.includes(i.state) || i.raisedAt >= since || (i.closedAt !== null && i.closedAt >= since)));
 }
 
+/** The `renew` answer a renewal's items follow (review 2149 F5): its newest answered try's, from its calls in try order. A try
+ *  claimed and never answered is passed over, so exit 6 followed by a claim with no answer keeps exit 6 (fix round 1 of wave
+ *  363, F4). The one reader of the rule: the lane's step reads a clearing renewal's `about` by it (`generationsPass`), and the
+ *  standing check's tail reads exit 6 by it (`degradeStayTailed`), since wave 399. */
+export const newestAnswerAbout = (calls: readonly { readonly answer: string | null }[]): ItemAbout | undefined =>
+  itemAboutOf([...calls].reverse().find((c) => c.answer !== null)?.answer ?? null);
+
+/** What the lane reads for a degraded stay's tail (wave 396): the generation's newest renewal episode at or before the stay
+ *  (`continuityStore.ts#renewEpisodeBefore` of the millisecond after it, since a degrade can be written in the millisecond its
+ *  renewal began; null when no walk claimed a call), that episode's calls in try order
+ *  (`renewCallsOf`, null when there is no episode to read), and the session's noted stays (`degradeStaysOf`). A read that
+ *  failed is `{ ok: false }`, kept apart from null, and answers `unread` (`StayTail`). */
+export interface StayTailRead {
+  readonly episode: { readonly ok: true; readonly episode: number | null } | { readonly ok: false };
+  readonly calls: { readonly ok: true; readonly calls: readonly { readonly answer: string | null }[] } | { readonly ok: false } | null;
+  readonly stays: readonly DegradeStay[];
+  readonly genId: number;
+  readonly stayAt: number;
+}
+
+/** A degraded stay's tail as the lane read it (wave 399, review 6318 F2): it followed exit 6 (`tailed`), it did not (`untailed`:
+ *  no renewal before it, or one whose newest answer was not exit 6), or a read it needs failed (`unread`). Three words, so a
+ *  failed read never passes for no tail: the lane waits the standing re-plan a pass on `unread` and logs it. */
+export type StayTail = 'tailed' | 'untailed' | 'unread';
+
+/** Did this stay of a degraded generation follow exit 6 (wave 396: the stay whose degrade carries `UNIT_STOPPED_TAIL`)? No row
+ *  records the cause a step degraded on, so it is read from the generation's newest renewal at or before the stay: its
+ *  newest answered try is exit 6 (`newestAnswerAbout`, the rule the lane's step reads its `about` by), and no noted stay of the
+ *  generation lies between that episode and this stay (a later walk that degraded again, out of `draining` or before any call,
+ *  followed no answer of its own). No episode is `untailed`: the standing re-plan then keeps the streak's rule, as before wave
+ *  396, and never puts exit 6's words on a degrade the server cannot show followed it. A read that failed is `unread`, its own
+ *  word (wave 399), never `untailed`: answered as no tail, a raise on that pass would stand for the stay for good without exit
+ *  6's words. */
+export function degradeStayTailed(r: StayTailRead): StayTail {
+  if (!r.episode.ok || (r.calls !== null && !r.calls.ok)) return 'unread';
+  if (r.episode.episode === null || r.calls === null) return 'untailed';
+  const episode = r.episode.episode;
+  if (r.stays.some((s) => s.genId === r.genId && s.stayAt > episode && s.stayAt < r.stayAt)) return 'untailed';
+  return newestAnswerAbout(r.calls.calls) === 'kill-failed' ? 'tailed' : 'untailed';
+}
+
+/** Does an item stand for a stay that followed exit 6 (wave 396)? The act's own per-stay rule for a degrade after exit 6
+ *  (`renewalItemStanding` on its tailed head, `renewalItemHead`), so the lane and the act ask the same; or any renewal item of
+ *  the generation raised in this stay, whatever its head: the step's own item, raised from what the step read, or exit 6's own
+ *  item raised after the generation had degraded (`after: 'degraded'`, review 5833 F5), which already reports exit 6 for the
+ *  stay. An earlier stay's plain degrade item never stands for it (review 5833 F1), nor does exit 6's own item of an earlier
+ *  stay (review 5813 R3-2). */
+export function tailedItemStands(items: readonly RenewalItemRead[], sessionId: string, n: number, stayAt: number): boolean {
+  return renewalItemStanding(items, renewalItemHead(sessionId, n, { about: 'kill-failed' }), stayAt)
+    || items.some((i) => i.raisedAt >= stayAt && renewalItemGenerationOf(sessionId, i.title) === n);
+}
+
+/** Does an item stand for a degraded stay, as the lane's standing re-plan asks (wave 396): for a stay that followed exit 6,
+ *  `tailedItemStands`; for any other, or with `tailed` absent, the streak's rule (`degradeItemStands`, D-9771), as before. */
+export function degradedStayItemStands(items: readonly RenewalItemRead[], sessionId: string,
+  s: { readonly n: number; readonly stayAt: number; readonly since: number; readonly tailed?: boolean }): boolean {
+  return s.tailed === true ? tailedItemStands(items, sessionId, s.n, s.stayAt) : degradeItemStands(items, sessionId, s.since);
+}
+
 /** Where a degraded generation's item stands for the lane's standing re-plan (D-9771), from what it read: a stay not yet noted
  *  is owed its act (the notice a crash or a failed write lost), and then the item only when the streak owes it, there is a
- *  programme, and none stands. */
-export function degradedItemStanding(f: { readonly noted: boolean; readonly owed: boolean; readonly program: boolean; readonly stands: boolean }): ItemStanding {
-  if (!f.noted) return 'none';
+ *  programme, and none stands. Wave 396: a stay that followed exit 6 (`tailed`, `degradeStayTailed`) is owed its item at once,
+ *  as the act's per-stay rule owes it (`degradeTakesStreak`), its `stands` is `tailedItemStands`, and its raise is the tailed
+ *  one (`none-tailed`). A tailed stay not yet noted that an item already stands for is re-planned as a plain one: the act then
+ *  notes it and tells the session, and raises what the streak owes, as before this wave. `tailed` is true for the word
+ *  `tailed` alone; an `unread` tail never reaches this or the deciders beside it, because the lane waits that pass (wave 399). */
+export function degradedItemStanding(f: { readonly noted: boolean; readonly owed: boolean; readonly program: boolean; readonly stands: boolean;
+  readonly tailed?: boolean }): ItemStanding {
+  const none: ItemStanding = f.tailed === true ? 'none-tailed' : 'none';
+  if (!f.noted) return f.stands ? 'none' : none;
   if (!f.owed) return 'not-owed';
   if (!f.program) return 'no-programme';
-  return f.stands ? 'stands' : 'none';
+  return f.stands ? 'stands' : none;
 }
 
 /** The session's degrade items a proof settles (D-9771): `itemsToSettle` for each generation the session's items name, so a later
@@ -839,10 +921,14 @@ export function itemsToSettle<I extends RenewalItemRead>(items: readonly I[], pr
 /** The acts a live generation's state asks for on every pass, whatever stepped (review 2149 F3): a `degraded` one's item,
  *  while it has a programme and no item stands for its stay (`renewalItemStanding`), so an item a crash or a throwing raise
  *  lost is raised on a later pass. With no programme there is nothing to raise: the step's own item act logged that once.
- *  Marked `standing` (review 5795 N2): it does not know the cause, and no hold-off need stand, so it reads its own how lines. */
+ *  Marked `standing` (review 5795 N2): it does not know the cause, and no hold-off need stand, so it reads its own how lines.
+ *  Wave 396: for a stay that followed exit 6 (`none-tailed`) it carries exit 6's answer (`about`), so the act raises the degrade
+ *  after exit 6's own item, under its tailed head, with exit 6's words, at once and per stay as the step's raise would have. */
 export function standingActs(state: GenerationState, item: ItemStanding): readonly RenewalAct[] {
+  if (state !== 'degraded') return [];
   // D-9771: `none` is also a stay whose note (and so its notice) is still owed; `not-owed` plans nothing.
-  return state === 'degraded' && item === 'none' ? [{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }] : [];
+  if (item === 'none') return [{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }];
+  return item === 'none-tailed' ? [{ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }] : [];
 }
 
 /** The handover ask's subject (the gate lets it through while the note is asked for) and its body (notes review 2039 F11). */

@@ -92,7 +92,7 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
               const href = sessionPath(s.id);
               return (
                 <li key={s.id} data-session={s.id}>
-                  <a className={cn(GHOST_ANCHOR)} href={href} onClick={inAppClick(href)}>{sessionLabel(s)}</a> <WorksOnChip project={s.project} />
+                  <a className={cn(GHOST_ANCHOR, 'pp-session-name')} href={href} onClick={inAppClick(href)}>{sessionLabel(s)}</a> <WorksOnChip project={s.project} />
                 </li>
               );
             })}

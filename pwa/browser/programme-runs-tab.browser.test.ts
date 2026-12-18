@@ -160,13 +160,27 @@ for (const width of WIDTHS) {
               const runs = document.querySelector<HTMLElement>('[data-testid="programme-runs"]')!;
               const header = runs.querySelector<HTMLElement>('.prc-header')!;
               const path = document.querySelector<HTMLElement>('.prc-claims .prc-path')!;
-              const claim = path.closest('li')!.getBoundingClientRect();
+              const row = path.closest('li')!;
+              const claim = row.getBoundingClientRect();
+              const rowStyle = getComputedStyle(row);
+              // The width the claim row leaves its content: its own box less its padding, never the path's box, whose width
+              // equals the one-line width for a path that overflows unwrapped.
+              const room = row.clientWidth - parseFloat(rowStyle.paddingLeft) - parseFloat(rowStyle.paddingRight);
+              // The width the same path takes on one line: a clone beside it, set not to wrap and to take its content's width.
+              const clone = path.cloneNode(true) as HTMLElement;
+              clone.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:max-content;max-width:none;display:block;overflow:visible';
+              path.after(clone);
+              const oneLine = clone.getBoundingClientRect().width;
+              clone.remove();
+              // The path is a block laid out as a flex item, so getClientRects() answers one rect at every width: lines are
+              // counted by height over line height.
+              const lineHeight = parseFloat(getComputedStyle(path).lineHeight);
               const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize);
               return {
                 tap, vw: innerWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                 boxes: [...fits('.prc-tab'), ...fits('[data-testid="programme-runs"]'), ...fits('[data-testid="programme-claims"]'), ...fits('li.prc-row'), ...fits('li.prc-claim')],
                 controls, headerShown: getComputedStyle(header).display !== 'none', panelWide: runs.getBoundingClientRect().width >= 64 * remPx,
-                path: { inside: path.getBoundingClientRect().right <= claim.right + 1, lines: Math.round(path.getBoundingClientRect().height / parseFloat(getComputedStyle(path).lineHeight || '16')) },
+                path: { inside: path.getBoundingClientRect().right <= claim.right + 1, lines: Math.round(path.getBoundingClientRect().height / lineHeight), lineHeight, oneLine, room },
               };
             });
             expect(m.page, 'no sideways page scroll').toBeLessThanOrEqual(0);
@@ -180,6 +194,11 @@ for (const width of WIDTHS) {
               expect(c.h, `${c.cls} tall enough`).toBeGreaterThanOrEqual(m.tap - 1);
               expect(c.w, `${c.cls} wide enough`).toBeGreaterThanOrEqual(m.tap - 1);
             }
+            expect(Number.isFinite(m.path.lineHeight), 'the path has a numeric line height').toBe(true);
+            // A phone and a tablet are too narrow for the fixture path on one line; a fixture that shrank fails here as too short,
+            // never as a false "does not wrap".
+            if (width <= 768) expect(m.path.oneLine, 'the fixture path is wider than its row').toBeGreaterThan(m.path.room + 1);
+            if (m.path.oneLine > m.path.room + 1) expect(m.path.lines, 'the long path wraps onto more than one line').toBeGreaterThanOrEqual(2);
             expect(m.path.inside, 'the long path wraps inside its row').toBe(true);
             expect(m.headerShown, 'the header row is drawn exactly when the panel is wide enough for the table').toBe(m.panelWide);
             expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);

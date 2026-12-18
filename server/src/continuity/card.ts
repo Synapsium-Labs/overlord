@@ -353,26 +353,95 @@ const LEAD_END_WORDS: Readonly<Record<CardLeadEnd, string>> = { move: 'your firs
  *  RESUMPTION reads `unmeasured: no current phase` until a phase is declared (the ready list itself is read, with no step, and is
  *  never called unmeasured here: spec §10.1 item 4, §12.1); a current phase with tickets in no live phase names the count and the phase-ref door, and nothing of resumption.
  *  Never trimmed by rank. Every programme, key, title and phase is coordinator-written, so each rides `fieldLine`. Past the
- *  block's budget the ready steps are listed by key with a count; every other line stays. */
+ *  block's budget the ready steps are listed by key with a count; every other line stays (`readyListWithinBudget` decides the
+ *  rest). */
 function readyListLines(programmes: readonly CardReadyProgramme[], byKey: boolean): string[] {
-  const item3: string[] = [];
+  const { item3, item4 } = readyListParts(programmes, byKey);
+  return [...item3.map(readyPartText), ...item4];
+}
+
+/** One item 3 line in two parts: its head, and the ready steps' keys in the by-key form (empty for every other line), so a cut
+ *  can fall between two keys and never inside one. */
+interface ReadyPart { readonly head: string; readonly keys: readonly string[] }
+const readyPartText = (p: ReadyPart): string => (p.keys.length === 0 ? p.head : `${p.head}${p.keys.join(', ')}`);
+
+/** The one closing line of a ready list cut past the budget: how many ready steps, and how many other lines, it leaves out. */
+const readyLeftOut = (steps: number, lines: number): string =>
+  `${[...(steps > 0 ? [`${steps} ready step(s)`] : []), ...(lines > 0 ? [`${lines} other line(s)`] : [])].join(' and ')} `
+  + "left out of this list; read them whole in the server's ready list";
+
+/** The ready list's lines within `capBytes` (spec §10.1: "listed whole or by ids with a count"): the whole lines while they fit,
+ *  else the by-key form while it fits, else the by-key lines whole in order (item 3's, then item 4's) up to the budget less the
+ *  closing line, the last one cut at a key boundary, and `readyLeftOut` as the final line. Pure: it decides, the caller fences. */
+function readyListWithinBudget(programmes: readonly CardReadyProgramme[], capBytes: number): string[] {
+  const whole = readyListLines(programmes, false);
+  if (utf8Bytes(whole.join('\n')) <= capBytes) return whole;
+  const byKey = readyListLines(programmes, true);
+  if (utf8Bytes(byKey.join('\n')) <= capBytes) return byKey;
+  const { item3, item4 } = readyListParts(programmes, true);
+  const parts: ReadyPart[] = [...item3, ...item4.map((head) => ({ head, keys: [] as readonly string[] }))];
+  const totalSteps = parts.reduce((n, p) => n + p.keys.length, 0);
+  const totalLines = parts.filter((p) => p.keys.length === 0).length;
+  // The closing line is reserved at its longest (every count at its total), with its newline.
+  const budget = capBytes - 1 - utf8Bytes(readyLeftOut(Math.max(1, totalSteps), Math.max(1, totalLines)));
+  const kept: string[] = [];
+  let used = 0;
+  let keptSteps = 0;
+  let keptLines = 0;
+  for (const p of parts) {
+    const sep = kept.length === 0 ? 0 : 1;
+    const text = readyPartText(p);
+    if (used + sep + utf8Bytes(text) <= budget) {
+      kept.push(text);
+      used += sep + utf8Bytes(text);
+      keptSteps += p.keys.length;
+      keptLines += p.keys.length === 0 ? 1 : 0;
+      continue;
+    }
+    // The first line that does not fit ends the list at the line boundary, unless that line alone is past the budget: then its
+    // keys that fit are shown, whole, and nothing after it.
+    let shown = 0;
+    let cut = p.head;
+    for (const key of utf8Bytes(text) > budget ? p.keys : []) {
+      const next = shown === 0 ? `${cut}${key}` : `${cut}, ${key}`;
+      if (used + sep + utf8Bytes(next) > budget) break;
+      cut = next;
+      shown += 1;
+    }
+    if (shown > 0) {
+      kept.push(cut);
+      keptSteps += shown;
+    }
+    break;
+  }
+  return [...kept, readyLeftOut(totalSteps - keptSteps, totalLines - keptLines)];
+}
+
+/** The ready list's item 3 parts and item 4 lines, in the form `byKey` names. */
+function readyListParts(programmes: readonly CardReadyProgramme[], byKey: boolean): { item3: ReadyPart[]; item4: string[] } {
+  const item3: ReadyPart[] = [];
   const item4: string[] = [];
   for (const p of programmes) {
     const slug = fieldLine(p.programme);
     const l = p.list;
     if (l.kind === 'unmeasured') {
-      item3.push(`${slug}: the ready list is unmeasured (${fieldLine(l.why)}), so it is not an empty one`);
+      item3.push({ head: `${slug}: the ready list is unmeasured (${fieldLine(l.why)}), so it is not an empty one`, keys: [] });
     } else if (l.kind === 'held') {
-      item3.push(`${slug}: held (${fieldLine(l.hold)}): the server offers no step while the programme is held`);
+      item3.push({ head: `${slug}: held (${fieldLine(l.hold)}): the server offers no step while the programme is held`, keys: [] });
     } else {
-      if (l.steps.length === 0) item3.push(`${slug}: no step stands ready`);
-      else if (byKey) item3.push(`${slug}: ${l.steps.length} ready step(s), by key: `
+      if (l.steps.length === 0) item3.push({ head: `${slug}: no step stands ready`, keys: [] });
+      else if (byKey) item3.push({
+        head: `${slug}: ${l.steps.length} ready step(s), by key: `,
         // A suspended step keeps its word in this form too, so it never looks plainly ready.
-        + l.steps.map((s) => `${fieldLine(s.ticketKey)}${s.stepWord === null ? '' : ` (${fieldLine(s.stepWord)})`}`).join(', '));
+        keys: l.steps.map((s) => `${fieldLine(s.ticketKey)}${s.stepWord === null ? '' : ` (${fieldLine(s.stepWord)})`}`),
+      });
       else {
         for (const s of l.steps) {
-          item3.push(`${slug}: ticket ${fieldLine(s.ticketKey)}${s.title === null ? '' : ` (${fieldLine(s.title)})`}, phase ${s.phaseNumber} (${fieldLine(s.phaseKey)}), `
-            + `epic ${fieldLine(s.epicKey)}: open its run and dispatch it${s.stepWord === null ? '' : `; suspended: ${fieldLine(s.stepWord)}`}`);
+          item3.push({
+            head: `${slug}: ticket ${fieldLine(s.ticketKey)}${s.title === null ? '' : ` (${fieldLine(s.title)})`}, phase ${s.phaseNumber} (${fieldLine(s.phaseKey)}), `
+              + `epic ${fieldLine(s.epicKey)}: open its run and dispatch it${s.stepWord === null ? '' : `; suspended: ${fieldLine(s.stepWord)}`}`,
+            keys: [],
+          });
         }
       }
       if (l.unsequenced > 0) {
@@ -383,7 +452,7 @@ function readyListLines(programmes: readonly CardReadyProgramme[], byKey: boolea
       }
     }
   }
-  return [...item3, ...item4];
+  return { item3, item4 };
 }
 
 /** The Next steps block (coordinator unattended work M1-2, spec 2026-12-12 §10.1): the last section of a coordinator's card,
@@ -428,21 +497,20 @@ function nextStepsSections(f: CardFacts): readonly CardSection[] {
   } else if (utf8Bytes(lines.join('\n')) <= NEXT_STEPS_CAP_BYTES) {
     out.push(fieldsBlock(lines.join('\n'), NEXT_STEPS_CAP_BYTES, 'in the checkpoint and `ccrc-api note list`'));
   } else {
-    out.splice(0, 1, `Next steps past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (${count} item(s)):`);
+    // The heading stays as chosen (its provenance and its data warning cover the ready list too); only the handover note's and the notes' lines go by id.
+    out.push(`Your handover note and notes are past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (${count} item(s)):`);
     if (resume !== null) out.push('resume (shown under the checkpoint line)');
     // A thread's reference is session-written, so its line rides a fenced block.
     if (threads.length > 0) out.push(fieldsBlock(`threads on: ${threads.map((t) => fieldLine(t.ref)).join(', ')}`, NEXT_STEPS_CAP_BYTES, 'in the checkpoint'));
     if (notes.length > 0) out.push(`notes: ${notes.map((n) => n.id).join(', ')}`);
     out.push(`read each note whole with \`ccrc-api note list ${oneLine(f.sessionId)} --before <id+1> --limit 1\``);
   }
-  // Items 3 and 4 (R1-1): the server's ready list, after the notes. Never trimmed by rank; past the budget the steps go by key.
+  // Items 3 and 4 (R1-1): the server's ready list, after the notes. Never trimmed by rank; past the budget the lines turn to the by-key form with a count, then are cut at a line and key boundary (`readyListWithinBudget`).
   if (ready !== null) {
     if (ready.kind === 'unmeasured') out.push(`Could not read ${oneLine(ready.what)}, so the ready steps cannot be listed here.`);
     else if (ready.value.length === 0) out.push('No programme is bound to you, so no ready list is shown.');
     else {
-      const full = readyListLines(ready.value, false);
-      const lines3 = utf8Bytes(full.join('\n')) <= NEXT_STEPS_CAP_BYTES ? full : readyListLines(ready.value, true);
-      out.push(fieldsBlock(lines3.join('\n'), NEXT_STEPS_CAP_BYTES, 'in the server\'s ready list'));
+      out.push(fieldsBlock(readyListWithinBudget(ready.value, NEXT_STEPS_CAP_BYTES).join('\n'), NEXT_STEPS_CAP_BYTES, 'in the server\'s ready list'));
     }
   }
   // The pointer names a handover that is there to point at: a swap, crash or wake mint has none (review 5916 F7).

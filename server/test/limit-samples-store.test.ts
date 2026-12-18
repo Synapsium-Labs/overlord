@@ -71,6 +71,8 @@ describe('the migration (the plan\'s F15)', () => {
     const file = path.join(mkTmp('ccrc-limit-samples-up-'), '.ccrc', 'coord.db');
     const first = openCoordDb(file);
     first.exec("CREATE TABLE kept_fixture (x TEXT); INSERT INTO kept_fixture VALUES ('kept')");
+    first.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
+    first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     first.exec('DROP TABLE limit_samples');
     // Undo the forty-two later migrations too: programme lifecycle (127), timers (128), invariant findings (129),
     // paste delivery (130), Docs settings (131), the readiness word's two tables (132), the account holds (133), box
@@ -102,13 +104,14 @@ describe('the migration (the plan\'s F15)', () => {
     // builds table's login-refused words (173, overlord wave 197) need no undo line: that entry rebuilds claude_builds from
     // its own rows, so it replays over the wider table as over the narrower one. The rows are deleted, as cap-adaptive's
     // is, and read back after the
-    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all sixty-two from the
-    // version before limit samples.
+    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all sixty-four from the
+    // version before limit samples (190, the own-lists unread bound's two columns, needs no line of its own: they go with
+    // claude_build_own_lists below).
     first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     first.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
     first.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     first.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
-    first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
+    first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2 (190's two unread-bound columns go with it)
     first.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
     first.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     first.exec('DROP TABLE flow_pin_moves;'); // 180, Kit wave 17 (its index goes with the table)
@@ -170,7 +173,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 62);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 65);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

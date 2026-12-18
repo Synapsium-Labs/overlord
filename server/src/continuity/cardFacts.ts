@@ -34,7 +34,7 @@ import {
 import { noteKeyText } from '../../../shared/continuity.js';
 import { ratificationOf, type Ratification } from '../../../shared/ledgers.js';
 import { itemPlainText } from '../../../shared/itemText.js';
-import type { StepSuspension, UnmeasuredReason } from '../../../shared/unattended.js';
+import type { StepSuspension } from '../../../shared/unattended.js';
 import type { CoordStore } from '../coord/store.js';
 import type { Incarnation } from '../coord/runBinding.js';
 import { startKeyOf, type StartSource } from '../coord/moveScope.js';
@@ -77,28 +77,16 @@ export interface CardFactsDeps {
   readonly workStateLive?: () => boolean;
   /** The ready-list reader (R1-1), bound by the server to `unattendedWiring.ts#readyListFor` over its own plan store and the
    *  watcher's verdicts, at the card's time, with the fleet's pause marker as the registry listing measured it (`unread` when
-   *  the listing could not be read); `null` when the server has no store to read. The card decides what an unread marker
-   *  means (`readyListFactOf`). Absent on a server without it: the card then carries no `readyList` field, and renders no
+   *  the listing could not be read); `null` when the server has no store to read. `readyStepsOf` answers an unread marker
+   *  itself (`readyListFor`). Absent on a server without it: the card then carries no `readyList` field, and renders no
    *  Next steps items 3 and 4. */
   readonly readyLists?: (now: number) => Promise<CardReadyReader | null>;
 }
 
-/** What the server binds for the card's ready list: the pause marker's word and the reader, asked with `paused`. */
+/** What the server binds for the card's ready list: the reader, with the fleet pause marker's word (set, clear or unread)
+ *  already bound by the server; `readyStepsOf` answers an unread marker itself. */
 export interface CardReadyReader {
-  readonly pause: 'set' | 'clear' | 'unread';
-  readonly listOf: (program: string, paused: boolean) => ReadyList;
-}
-
-/** The word `readyStepsOf` gives a pause marker it could not read, taken by name (a rename is a compile error here). */
-const PAUSE_UNREAD = 'pause-unread' satisfies UnmeasuredReason;
-
-/** One programme's list under the measured pause word. An unread marker asks the reader as if clear and keeps only a `held`
- *  answer (a hold `readyStepsOf` checks before the pause, such as `plan-ended`); anything else is `unmeasured: pause-unread`,
- *  never a list a pause might have stopped (review 6057 F4). */
-export function readyListUnder(reader: CardReadyReader, program: string): ReadyList {
-  if (reader.pause !== 'unread') return reader.listOf(program, reader.pause === 'set');
-  const l = reader.listOf(program, false);
-  return l.kind === 'held' ? l : { kind: 'unmeasured', why: PAUSE_UNREAD };
+  readonly listOf: (program: string) => ReadyList;
 }
 
 /** The private store's reads the card makes, declared by this consumer: a `message` note key's owner (`messageSessionOf`, the
@@ -207,9 +195,9 @@ const READY_LIST_WHAT = 'the ready list';
 /** The coordinator's ready list (R1-1, spec §10.1 item 3, §11.1): one entry per programme the registry binds to this session
  *  (`activeBoundProgrammesOf`, by slug; never the open runs' or the ledger's programmes), each the answer of `readyStepsOf`
  *  through the server's reader mapped field for field (no second filter, no reordering) with the step-side word of the step's
- *  open episode now. A pause marker the registry listing could not read keeps a `held` answer and is otherwise unmeasured per
- *  programme (`readyListUnder`); a server with no store to read, or any throw, makes the whole fact unmeasured, never an
- *  empty list. */
+ *  open episode now. A pause marker the registry listing could not read is answered by `readyStepsOf` itself (the server binds
+ *  the word `unread`): a definite hold first, such as `plan-ended`, else unmeasured per programme; a server with no store to
+ *  read, or any throw, makes the whole fact unmeasured, never an empty list. */
 async function readyListFactOf(deps: CardFactsDeps & { readonly readyLists: NonNullable<CardFactsDeps['readyLists']> }, id: string, now: number): Promise<Fact<readonly CardReadyProgramme[]>> {
   try {
     const { coord } = deps;
@@ -219,7 +207,7 @@ async function readyListFactOf(deps: CardFactsDeps & { readonly readyLists: NonN
     const words = new Map<string, StepSuspension | null>();
     for (const w of coord.stepWordsAt(programmes, now)) words.set(`${w.program}\u0000${w.ticketId}`, w.stepWord);
     return read(programmes.map((programme): CardReadyProgramme => {
-      const l: ReadyList = readyListUnder(reader, programme);
+      const l: ReadyList = reader.listOf(programme);
       if (l.kind === 'unmeasured') return { programme, list: { kind: 'unmeasured', why: l.why } };
       if (l.kind === 'held') return { programme, list: { kind: 'held', hold: l.hold } };
       return {

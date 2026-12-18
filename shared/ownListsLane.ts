@@ -3,6 +3,7 @@
 // from `node:*`, because the front end bundles these files. The server computes `launchDigestOf` (which needs `node:crypto`)
 // and passes the digests in; `server/src/buildCaptureLane.ts` acts on these answers and decides nothing of its own:
 // - `nextOwnListsJob`: which (build) to send next, for the one role the lane captures;
+// - `ownListsTryOutcome`: what a sent try counts toward on its row (a fault, an unread or neither);
 // - `ownListsToStore`: what a result its one reader accepted becomes in `claude_build_own_lists`, or why nothing is stored;
 // - `ownListsViewsOf`: each build's standing for the builds read, with no names;
 // - `ownListsServedOf`: the Overlord's captured lists for one digest, the one rule the sandbox check's expected surface reads.
@@ -46,6 +47,11 @@ export interface OwnListsRow {
    *  result this side's reader refuses (`unread`) is no fault and is not counted. */
   readonly faults: number;
   readonly faultVersion: string | null;
+  /** Sent tries whose answer this side's reader refused (`unread`, {@link ownListsTryOutcome}) since the last stored result, under
+   *  recipe version {@link OwnListsRow.unreadVersion}: the unread bound's count (review 6176 F2). It never gives a build up and
+   *  counts no fault; at the bound {@link nextOwnListsJob} passes over the build while it waits its spacing. */
+  readonly unreads: number;
+  readonly unreadVersion: string | null;
 }
 
 /** What the lane passes in: the server's current profile digest per role and the current recipe version. */
@@ -84,6 +90,14 @@ function countedFaults(row: OwnListsRow | undefined, version: string | undefined
   return row !== undefined && row.faultVersion === version ? row.faults : 0;
 }
 
+/** The unreads a row counts under `version`: its `unreads` while its `unreadVersion` is `version`, else none. A row with no stamp
+ *  (null: no unread sent since the column came, or none ever) and a row stamped under another version are treated ALIKE, as none
+ *  counted: both mean no unread under the current recipe, and the bound only ever asks that. With no current version none counts,
+ *  as for {@link countedFaults}. */
+function countedUnreads(row: OwnListsRow | undefined, version: string | undefined): number {
+  return row !== undefined && row.unreadVersion === version ? row.unreads : 0;
+}
+
 /** THE ONE GIVE-UP RULE (the trust lane's `captureStandingOf` reading of `BUILD_CAPTURE_FAIL_CEILING`): the row's counted faults
  *  under `version` have reached the ceiling; with no current version nothing is given up. {@link nextOwnListsJob} skips such a
  *  build, the lane tells once when a try moves a row from false to true, the builds read says it, and the Capture again door
@@ -95,11 +109,29 @@ export function ownListsGivenUp(row: OwnListsRow | undefined, version: string | 
 /** Whether a sent try's answer is a BOX FAULT, the only thing the retry bound counts: the box gave no answer to a job that went
  *  out (it ended with no result, the request hit its deadline, the link was lost after the send, the id was already used, or an
  *  agent op failed), or the transport threw (the lane maps all of these to the one `unanswered` answer). An answer whose result
- *  this side's reader refuses (`unread`, another release's shape), a result that is skipped for another version or digest
- *  (release skew), one that is not an own-lists result, and one that is stored are no fault. The shape is structural because
- *  `shared/` cannot import the server's answer type. */
+ *  this side's reader refuses (`unread`: most likely another release's shape, though a box-side fault in the same release
+ *  meets the same test, `shared/ownListsResult.ts#ownListsResultUnread`; it is asked again at its spacing and leaves the row's
+ *  earlier faults standing, so a later fault can still give the row up, but it never gives a build up by itself), a result
+ *  that is skipped for another version or digest (release skew), one that is not an own-lists result, and one that is stored
+ *  are no fault. The shape is structural because `shared/` cannot import the server's answer type. */
 export function ownListsTryIsFault(answer: { readonly kind: string; readonly why?: string }): boolean {
   return answer.kind === 'unavailable' && answer.why === 'unanswered';
+}
+
+/** What a sent try counts toward on its row: a box `fault` (the retry bound's count), an `unread` (the unread bound's count) or
+ *  `none` (a stored result, release skew, an answer that is not an own-lists result). The lane passes the word to the store's
+ *  writer and decides nothing; the store applies it to a sent try only. */
+export type OwnListsTryOutcome = 'fault' | 'unread' | 'none';
+const OWN_LISTS_TRY_OUTCOME_MAP: Record<OwnListsTryOutcome, true> = { fault: true, unread: true, none: true };
+/** D-6048 (ARCH-12): the runtime list, derived from the type (`SESSION_ROLE_MAP`'s idiom). */
+export const OWN_LISTS_TRY_OUTCOMES: readonly OwnListsTryOutcome[] = Object.keys(OWN_LISTS_TRY_OUTCOME_MAP) as OwnListsTryOutcome[];
+
+/** THE ONE WORD for a sent try (review 6176 F2): `fault` exactly when {@link ownListsTryIsFault} says so (the fault test is written
+ *  there once), `unread` for an answer whose result this side's reader refused (the transport's `unread` answer), and `none` for
+ *  every other answer. */
+export function ownListsTryOutcome(answer: { readonly kind: string; readonly why?: string }): OwnListsTryOutcome {
+  if (ownListsTryIsFault(answer)) return 'fault';
+  return answer.kind === 'unread' ? 'unread' : 'none';
 }
 
 /** The own-lists job to send next, or null. Bounded to the builds a session runs (ruling K1, no back-fill of older trusted
@@ -108,8 +140,24 @@ export function ownListsTryIsFault(answer: { readonly kind: string; readonly why
  *  all-null snapshot leaves the newest trusted build alone). An untrusted session build is never a candidate. Walks the
  *  candidates newest first: a build with a current row for the role's current digest is done; a build GIVEN UP (the retry
  *  bound, below) is skipped for the next candidate; a build whose last try is within `captureRetryAfterMs(faults)` of it makes
- *  the lane WAIT (null, never a skip ahead to an older build); any other build is the job. A row of another digest or
- *  another role is not this role's row.
+ *  the lane WAIT (null), unless it is AT THE UNREAD BOUND (below), when it is skipped for the next candidate instead; any other
+ *  build is the job. A row of another digest or another role is not this role's row.
+ *
+ *  THE UNREAD BOUND (review 6176 F2): an `unread` answer (the box answered in a shape this side's reader refuses) is no fault
+ *  and never gives a build up, so before this bound a head build that kept answering `unread` made the lane wait its spacing
+ *  on every pass and no older candidate was ever asked. A row's `unreads` count the unread sent tries since its last stored
+ *  result under one recipe version ({@link countedUnreads}); at `BUILD_CAPTURE_FAIL_CEILING` or more, a build inside its spacing
+ *  window is passed over for the next candidate, and outside its window it is still the job. It counts no fault, is never given
+ *  up, and is never asked before its spacing. The count is reset by a stored result (`recordOwnLists` zeroes it) and by a new
+ *  recipe version (the stored `unreadVersion` no longer matches); the operator's Capture again leaves it.
+ *
+ *  KNOWN LIMIT: a head build that keeps answering `unread` is never given up by the unread bound itself. Below the bound (its
+ *  first two unreads under a version) it still makes the lane wait its spacing, so an older candidate waits that long. At the
+ *  bound the older candidates are asked while it waits, and it is asked again at each spacing, staying `unmeasured` (fail
+ *  closed) until one of these: it is read (a stored result); a later box fault reaches the retry bound and gives it up; a newer
+ *  trusted build takes the head (it is then a candidate only while a session runs it); or the recipe version moves, which resets
+ *  its count but not its retry clock, so the lane waits out the spacing and asks it again, and it holds the older candidates
+ *  again until it has answered `unread` up to the bound under the new version.
  *
  *  THE RETRY BOUND (review 6098 F1; the build-trust lane's own `BUILD_CAPTURE_FAIL_CEILING` and `captureRetryAfterMs`, no
  *  second mechanism): a build the test box keeps giving no answer to (a box fault, {@link ownListsTryIsFault}: only that
@@ -131,7 +179,10 @@ export function nextOwnListsJob(
     if (row !== undefined && isCurrentOwnLists(row, current.version)) continue;
     if (ownListsGivenUp(row, current.version)) continue;
     const faults = countedFaults(row, current.version);
-    if (row !== undefined && row.lastAttemptAt !== null && at - row.lastAttemptAt < captureRetryAfterMs(faults)) return null;
+    if (row !== undefined && row.lastAttemptAt !== null && at - row.lastAttemptAt < captureRetryAfterMs(faults)) {
+      if (countedUnreads(row, current.version) >= BUILD_CAPTURE_FAIL_CEILING) continue; // the unread bound: pass over, never wait
+      return null;
+    }
     return { build, role: OWN_LISTS_LANE_ROLE, digest };
   }
   return null;

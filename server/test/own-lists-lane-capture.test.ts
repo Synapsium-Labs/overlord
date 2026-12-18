@@ -311,7 +311,7 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     const s = await setup(t);
     for (let i = 0; i < 3; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
     expect(ownJobs(t)).toHaveLength(3);
-    expect(rowOf(s)).toMatchObject({ attempts: 3, word: null, faults: 0, faultVersion: null });
+    expect(rowOf(s)).toMatchObject({ attempts: 3, word: null, faults: 0, faultVersion: null, unreads: 0, unreadVersion: null });
     s.tick(BUILD_CAPTURE_RETRY_MS);
     await s.pass();
     expect(ownJobs(t), 'asked again after the spacing').toHaveLength(4);
@@ -321,7 +321,7 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     const t = fake((job) => (job.recipe === 'own-lists' ? { kind: 'unread', detail: 'another release\'s shape' } : { kind: 'unavailable', why: 'unanswered' }));
     const s = await setup(t);
     await s.pass();
-    expect(rowOf(s)).toMatchObject({ attempts: 1, faults: 0, faultVersion: null, word: null, notSent: null });
+    expect(rowOf(s)).toMatchObject({ attempts: 1, faults: 0, faultVersion: null, word: null, notSent: null, unreads: 1, unreadVersion: VERSION });
     expect(rowOf(s)!.lastAttemptAt).not.toBeNull();
     expect(warned().filter((l) => l.includes('own-lists capture'))).toEqual([
       expect.stringMatching(/^ccrc-server: own-lists capture: 2\.1\.302: .*no row is stored and no fault is counted; it is asked again at its retry spacing$/),
@@ -333,7 +333,7 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     s.tick(BUILD_CAPTURE_RETRY_MS);
     await s.pass();
     expect(ownJobs(t), 'at the hour: asked again').toHaveLength(2);
-    expect(rowOf(s)).toMatchObject({ attempts: 2, faults: 0, faultVersion: null });
+    expect(rowOf(s)).toMatchObject({ attempts: 2, faults: 0, faultVersion: null, unreads: 2, unreadVersion: VERSION });
   });
   it('the box\'s detail on the unread line is one line and bounded: control characters become one space, a long text is cut', async () => {
     const t = fake((job) => (job.recipe === 'own-lists'
@@ -354,7 +354,7 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     const s = await setup(t);
     for (let i = 0; i < 4; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
     expect(ownJobs(t)).toHaveLength(4);
-    expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null });
+    expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null, unreads: 4, unreadVersion: VERSION });
     expect(ceilingLines()).toEqual([]);
     // An answer with no detail adds none to the line.
     for (const l of warned().filter((x) => x.includes('own-lists capture'))) expect(l).toContain("(most likely another release's shape); no row is stored");
@@ -364,8 +364,40 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     const s = await setup(t);
     for (let i = 0; i < 4; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
     expect(ownJobs(t)).toHaveLength(4);
-    expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null });
+    expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null, unreads: 0, unreadVersion: null });
     expect(ceilingLines()).toEqual([]);
+  });
+  // Review 6176 F2: at the unread bound the head no longer holds an older candidate a session runs while the head waits.
+  it('three unread tries, then an older build a session runs is sent while the head waits; the head is asked again after its spacing', async () => {
+    const OLDER = '2.1.301';
+    const t = fake((job) => (job.recipe !== 'own-lists' ? { kind: 'unavailable', why: 'unanswered' }
+      : job.build === RIG ? { kind: 'unread' } : ownResult()(job)));
+    const s = await setup(t);
+    const ownBuilds = (): string[] => ownJobs(t).map((j) => j.build);
+    await s.pass([OLDER]);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass([OLDER]);
+    expect(ownBuilds(), 'below the bound the head makes the lane wait: the older build is not sent').toEqual([RIG, RIG]);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass([OLDER]);
+    expect(rowOf(s)).toMatchObject({ unreads: 3, unreadVersion: VERSION, faults: 0 });
+    await s.pass([OLDER]);
+    expect(ownBuilds(), 'at the bound, inside its spacing: the older build is the job').toEqual([RIG, RIG, RIG, OLDER]);
+    expect(rowOf(s, OLDER)).toMatchObject({ word: 'listed' });
+    await s.pass([OLDER]);
+    expect(ownBuilds(), 'the older build is current and the head still waits: no own-lists job').toEqual([RIG, RIG, RIG, OLDER]);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass([OLDER]);
+    expect(ownBuilds(), 'after its spacing the head is the job again, never given up').toEqual([RIG, RIG, RIG, OLDER, RIG]);
+    expect(rowOf(s)).toMatchObject({ unreads: 4, faults: 0 });
+    // A version move resets the count: the head's one unread under the new version holds the lane again.
+    s.setVersion(OTHER_VERSION);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass([OLDER]);
+    expect(rowOf(s)).toMatchObject({ unreads: 1, unreadVersion: OTHER_VERSION });
+    const before = ownBuilds().length;
+    await s.pass([OLDER]);
+    expect(ownBuilds(), 'one unread under the new version: the lane waits, the older build is not asked under it yet').toHaveLength(before);
   });
   it('a stored result clears the faults before it (review 6121 F2): two faults, then an unclean result, then the next try is at one hour, not two', async () => {
     // Faults 2 stand a two-hour wait; a stored result clears them, so the wait after it is the hour alone.

@@ -7,7 +7,8 @@
 //       UNDER the row, never overlapping the radiogroup or New project; no option's words are cut. Changed claim (desktop
 //       polish wave 182, the coordinator's ruling A): the chooser was on the row until New project joined it, and the
 //       three do not fit the column's one line. A case per width (900, 1280, 1440) and pointer holds the row's, the
-//       switch's and New project's boxes equal across the two modes, and the chooser's line on the head block's `--sp-2`;
+//       switch's and New project's boxes equal across the two modes, and the chooser's line on the head block's `--sp-2`,
+//       read from the `--head-h` head band since desktop polish wave 263 (D-9883);
 //   (b) at 1280 (the 340 px list column) in project mode at 150% and 200% text, the chooser wraps BELOW the radiogroup
 //       instead of running under it, the radiogroup spans the row, no option is cut, and nothing scrolls sideways.
 //
@@ -33,6 +34,12 @@
 //     overlap with each option's own box; the file before C12 kept its 4 (a) cases green under it (the group's own box
 //     and each option's own scrollWidth cannot see it)
 //   a page error thrown when FleetTable loads ... all 8 RED: `page errors: expected [ 'c12 mutant: a page error', … ]`
+// MUTATION TABLE (desktop polish wave 263, D-9883, call 6187; RUN):
+//   `+ var(--ins-band-inset)` dropped from `.ins-head-row + *`'s margin in instrument.css (main's reading, --sp-2 under
+//     the row) ... (a) "the chooser's line on the rhythm", fine pointer at 900, 1280 and 1440: 3 RED, `the chooser's line
+//     is --sp-2 under the head band from the pane's top (D-9883): expected 44 to be close to 48`; the touch cases stay
+//     green (the row fills the band). Before this change those three cases read the chooser from the row and were red at
+//     the wave's head instead (`the gap above the chooser is --sp-2: expected 12 to be close to 8`).
 // The fixed 600 ms and 300 ms pauses are a measured settle now (`settleRow`: the fonts, then three animation frames
 // with the same boxes), and 150% and 200% are a case each.
 //
@@ -132,7 +139,9 @@ async function measure(width: number, touch: boolean, mode: Mode, zoom = 100) {
         return h;
       };
       return {
-        row: box(row), door: db, sp1: sp('--sp-1'), sp2: sp('--sp-2'),
+        row: box(row), door: db, sp1: sp('--sp-1'), sp2: sp('--sp-2'), headH: sp('--head-h'),
+        // The pane's top inside its border, as console-spacing.browser.test.ts reads it (wave 263, D-9883).
+        navTop: nav.getBoundingClientRect().top + nav.clientTop,
         chooserLine: line === null ? null : box(line), afterChooserLine: next === null ? null : box(next),
         rowHeight: box(row).height, rowWidth: box(row).width, group: gb, chooser: cb, choosers: choosers.length,
         inRow: choosers[0] !== undefined && row.contains(choosers[0]),
@@ -223,7 +232,7 @@ describe("Instrument's desk toggle row, in a real Chrome", () => {
 
   // Desktop polish wave 182 (ruling A, condition 2): the head row is one box in both modes, and the switch and New project
   // do not move when the mode changes; the chooser's line sits on the column's inset with the head block's `--sp-2` above
-  // and below it (condition 1).
+  // and below it (condition 1). Since wave 263 (D-9883) the `--sp-2` above is read from the `--head-h` head band.
   for (const [pointer, touch] of [['fine pointer', false], ['touch', true]] as const) {
     for (const width of [900, 1280, 1440]) {
       it(`the head row, the switch and New project hold one box in both modes, the chooser's line on the rhythm, under a ${pointer} at ${width}`, async () => {
@@ -240,7 +249,12 @@ describe("Instrument's desk toggle row, in a real Chrome", () => {
         expect(project.chooserLine, "the chooser's line").not.toBeNull();
         expect(Math.abs(project.chooserLine!.left - project.row.left), "the chooser's line starts on the head row's inset").toBeLessThanOrEqual(0.5);
         expect(Math.abs(project.chooser!.left - project.row.left), 'the chooser starts on the inset').toBeLessThanOrEqual(0.5);
-        expect(project.chooser!.top - project.row.bottom, 'the gap above the chooser is --sp-2').toBeCloseTo(project.sp2, 0);
+        // Changed claim (desktop polish wave 263, D-9883, calls 6037 and 6043): the chooser's line is --sp-2 under the
+        // --head-h head band from the pane's top, a detail screen's first line, not --sp-2 under the --row-h row centred in
+        // that band. Under a fine pointer that adds the band's half-difference (4 at 40 and 32); under touch the row fills
+        // the band, so both readings are the same number, and the touch reading is kept as it was.
+        expect(project.chooser!.top - project.navTop, "the chooser's line is --sp-2 under the head band from the pane's top (D-9883)").toBeCloseTo(project.headH + project.sp2, 0);
+        if (touch) expect(project.chooser!.top - project.row.bottom, 'touch: the gap above the chooser is --sp-2').toBeCloseTo(project.sp2, 0);
         // Since desktop polish wave 227 the chooser opens the bucket counts' line, so the gap under it is that line's, the
         // table's --sp-1 to the first card, as on main (the chooser's own line padded itself to --sp-2; it is gone).
         expect(project.afterChooserLine, 'something is drawn under the chooser').not.toBeNull();

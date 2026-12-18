@@ -54,6 +54,12 @@ describe('everyOwnListsCheckClean: the one rule', () => {
     expect(everyOwnListsCheckClean(clean.map((e, i) => (i === 0 ? { ...e, clean: false } : e)))).toBe(false);
     expect(everyOwnListsCheckClean([])).toBe(false);
   });
+  // Review 6176 F5: the rule is "each check named once and clean", not "each check has some clean entry".
+  it('is false when a check is named twice, once not clean and once clean, or twice clean', () => {
+    expect(everyOwnListsCheckClean([{ ...clean[0]!, clean: false }, ...clean])).toBe(false);
+    expect(everyOwnListsCheckClean([...clean, { ...clean[0]!, clean: false }])).toBe(false);
+    expect(everyOwnListsCheckClean([clean[0]!, ...clean])).toBe(false);
+  });
 });
 
 describe('readTestboxCaptureReply: the outcome unread is an own-lists reply\'s word only', () => {

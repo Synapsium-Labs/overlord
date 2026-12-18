@@ -91,8 +91,9 @@ class AnthropicStream:
         self.last_write_at = time.monotonic()
 
     def _frame(self, name: str, data: dict) -> None:
-        self.events.append((name, data))
-        if not self.buffered:
+        if self.buffered:
+            self.events.append((name, data))
+        else:
             self._send(sse.frame(name, data))
 
     def left(self) -> None:
@@ -155,8 +156,9 @@ class AnthropicStream:
         if self._open is not None:
             self._frame("content_block_stop", {"type": "content_block_stop", "index": self._open})
             self._open = None
-        self.events.append(("error", {"type": "error", "error": {"type": e.etype, "message": e.message}}))
-        if not self.buffered:
+        if self.buffered:
+            self.events.append(("error", {"type": "error", "error": {"type": e.etype, "message": e.message}}))
+        else:
             self._send(errors.event(e))
         self.closed = True
 

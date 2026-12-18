@@ -52,7 +52,7 @@ import type { LandingJournalPort, LandingJournalSnapshot } from './landingJourna
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
 import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
-import { productOfProgramme, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
+import { productOfProgramme, productRepositoriesOf, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
 import type { ProductTrackerLink } from '../../../shared/products.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
@@ -71,7 +71,7 @@ import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
 import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
-import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
+import type { OwnListsRow, OwnListsToStore, OwnListsTryOutcome } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
 import type { CaseDue } from './practiceCases.js';
@@ -2434,7 +2434,7 @@ export class CoordStore {
 
   /** `bindingRunsOf` for every session in `sessionIds`, in ONE statement however many there are (D-9884):
    *  the watcher's tick asks it of every fleet row and every claimant on the runs frame, and one statement per session cost a
-   *  scan of `runs` each (no index serves the `claimedBy` arm of the OR). Every id asked gets its own answer, exactly the one
+   *  scan of `runs` each until `runs_by_claimed` indexed the `claimedBy` arm of the OR (D-9885). Every id asked gets its own answer, exactly the one
    *  `bindingRunsOf` gives it alone: its series is the rows that name it in either column, by id, and an id this process
    *  cannot represent fails that session's answer only, as it fails that session's read alone. */
   bindingRunsFor(sessionIds: readonly string[], ids: 'proven' | 'ordinal' = 'proven'): Map<string, BindingRunsResult> {
@@ -5130,11 +5130,12 @@ export class CoordStore {
    *  `claimedBy` is not evidence of coordinating anything live.
    *
    *  Synchronous, like every other read on this store — its synchrony is a
-   *  stated concurrency invariant, not an oversight to be wrapped. */
+   *  stated concurrency invariant, not an oversight to be wrapped. Ordered by each claimant's first run (D-9885): with
+   *  `runs_by_claimed` a bare DISTINCT walks the index and answers alphabetically, so the order is stated, not planned. */
   openCoordinatorIds(): string[] {
     return (this.db.prepare(
-      'SELECT DISTINCT claimedBy FROM runs ' +
-      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL}`,
+      'SELECT claimedBy FROM runs ' +
+      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL} GROUP BY claimedBy ORDER BY MIN(rowid)`,
     ).all() as { claimedBy: string }[]).map((r) => r.claimedBy);
   }
 
@@ -6426,6 +6427,11 @@ export class CoordStore {
     return productOfProgramme(this.db, slug);
   }
 
+  /** D-9887: a project's repositories, sorted; `[]` for an id the store does not hold. */
+  productRepositoriesOf(id: number): string[] {
+    return productRepositoriesOf(this.db, id);
+  }
+
   /** D-8147: every stored project's linking facts in one query. */
   linkingAll(): Map<string, ProjectLinkingWire> {
     return linkingAll(this.db);
@@ -7282,9 +7288,25 @@ export class CoordStore {
     } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
   }
   stepWordsAt(programs: readonly string[], at: number): unattendedStore.StepWordAt[] { return unattendedStore.stepWordsAt(this.db, programs, at); }
+  stepHistoryBeganAt(program: string): number | null { return unattendedStore.stepHistoryBeganAt(this.db, program); }
   noteStartScope(row: unattendedStore.StartScopeRow): boolean { return unattendedStore.noteStartScope(this.db, row); }
   startScopeOf(session: string, program: string, startKind: unattendedStore.StartScopeRow['startKind'], at: number): unattendedStore.StartScopeRow | null { return unattendedStore.startScopeOf(this.db, session, program, startKind, at); }
   newestCompactionScopeAt(session: string): number | null { return unattendedStore.newestCompactionScopeAt(this.db, session); }
+  /** The resumption record (plan A1-1): `unattendedStore.ts`'s writers and readers of `coord_unattended_resumption`. */
+  openResumption(row: unattendedStore.OpenResumption): boolean { return unattendedStore.openResumption(this.db, row); }
+  noteFirstMove(id: number, at: number): boolean { return unattendedStore.noteFirstMove(this.db, id, at); }
+  noteResumptionUnmeasured(id: number, why: string): boolean { return unattendedStore.noteResumptionUnmeasured(this.db, id, why); }
+  noteTurnEnd(row: unattendedStore.TurnEndRow): boolean { return unattendedStore.noteTurnEnd(this.db, row); }
+  noteGap(row: unattendedStore.GapRow): boolean { return unattendedStore.noteGap(this.db, row); }
+  gapWordOver(program: string, from: number, to: number): string | null { return unattendedStore.gapWordOver(this.db, program, from, to); }
+  noteWatchDisabled(program: string, at: number): boolean { return unattendedStore.noteWatchDisabled(this.db, program, at); }
+  noteSettled(id: number, at: number): boolean { return unattendedStore.noteSettled(this.db, id, at); }
+  turnEndRecordedAt(session: string, program: string, at: number): boolean { return unattendedStore.turnEndRecordedAt(this.db, session, program, at); }
+  turnScopeFallbackOf(session: string, program: string, at: number): unattendedStore.StartKey | null { return unattendedStore.turnScopeFallbackOf(this.db, session, program, at); }
+  resumptionOf(session: string, since: number): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionOf(this.db, session, since); }
+  openResumptionsOf(session: string): unattendedStore.ResumptionRow[] { return unattendedStore.openResumptionsOf(this.db, session); }
+  resumptionsToFill(session: string, program: string): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionsToFill(this.db, session, program); }
+  newestCompactionResumptionAt(session: string): number | null { return unattendedStore.newestCompactionResumptionAt(this.db, session); }
   /** One `queued` row per build that has none; answers the builds recorded. */
   noteClaudeBuildsSeen(seen: readonly string[], now: number): string[] { return builds.noteClaudeBuildsSeen(this.db, seen, now); }
   /** The queue tried a `queued` build: a job went out, or why none could. */
@@ -7324,10 +7346,13 @@ export class CoordStore {
   /** The Overlord's own lists for one launch digest and recipe `version`: the builds with a clean, current `listed` row
    *  (`ownListsServedOf`). Throws when the table cannot be read; the caller fails closed. */
   claudeBuildOwnLists(digest: string, version: string): ClaudeCodeOwnLists { return ownListsStore.claudeBuildOwnLists(this.db, digest, version); }
-  /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `fault` (the lane's,
-   *  decided by `ownListsTryIsFault`) says a sent try was a box fault the retry bound counts. */
-  markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, fault = false): boolean {
-    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried, version, fault);
+  /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `outcome` (the lane's,
+   *  decided by `ownListsTryOutcome`) says whether a sent try was a box fault the retry bound counts or an unread the unread bound
+   *  counts. */
+  markOwnListsAttempt(
+    build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, outcome: OwnListsTryOutcome = 'none',
+  ): boolean {
+    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried, version, outcome);
   }
   /** One current result, replacing an older version's; attempts and the retry clock stay. */
   recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }
@@ -8234,6 +8259,10 @@ export class CoordStore {
     ).all(toId, n) as unknown as MailRowDb[];
     return this.hydrateMail(rows);
   }
+
+  /** Whether `toId` has any QUEUED delivery (the state test is in the query, so no page of newer rows hides one). Queued is in
+   *  `OUTSTANDING_STATES_SQL`, so this is `outstandingMailFor`'s `queued` rows, unwindowed. Read-only. */
+  hasQueuedMailFor(toId: string): boolean { return this.db.prepare("SELECT 1 FROM mail_deliveries WHERE toId = ? AND state = 'queued' LIMIT 1").get(toId) !== undefined; }
 
   /**
    * D-6777 (mail inbox, spec §3.3 step 3): the caller's INBOX SET, oldest first
@@ -12746,7 +12775,8 @@ export class CoordStore {
 
   // ── the coordinator call record (D-8126, wave A3) ───────────────────────────────────────────────────────────────────
   // The SQL lives in `coordCallsStore.ts`; one writer per column (see its header).
-  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { return calls.insertCall(this.db, program, madeBy, call, build, now); }
+  // `insertCall` goes through `recordCallTx`: a block's ticket throw leaves no call row without its act because the caller rolls back when it joins an open transaction.
+  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { const r = calls.recordCallTx(this.db, program, madeBy, call, build, now); if (!r.ok) throw new Error(`coordinator call: ticket ${call.ticketKey} is not in the plan of programme ${program}`); return r.id; }
   recordCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): calls.RecordedCall { return calls.recordCallTx(this.db, program, madeBy, call, build, now); }
   callsForRun(runId: number): CallRow[] { return calls.callsForRun(this.db, runId); }
   bigCallsFor(program: string | null, limit: number): CallRow[] { return calls.bigCallsFor(this.db, program, limit); }

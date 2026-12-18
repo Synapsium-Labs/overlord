@@ -10,7 +10,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@ccrc/ui';
 import { resolveChrome } from './harness';
 import { GROUP_MODE_KEY } from '../src/skins/instrument/FleetTable';
-import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
+import { fleetFrame, openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer, type OpenedApp } from './app';
 import { withRunBinding } from '../test/runBindingFixture';
 
 const THEMES = [PHOSPHOR, 'light'] as const;
@@ -194,6 +194,23 @@ const HEAD_FIXTURE: AppFixture = {
   fleetFrames: [{ type: 'fleet', sessions: withRunBinding(HEAD_SESSIONS as never[], [HEAD_RUN] as never[]) }, { type: 'runs', runs: [HEAD_RUN] }],
 };
 
+/** The coordinator, named `name` through the fleet frame (the sessions and the run as the fixture draws them, one name changed):
+ *  never by editing the title's text node, since the title is a span while whole and a button while cut, two elements, so an
+ *  edited node is lost to the swap. A coordinator is a workspace session, so its title is its name and its project is the
+ *  crumb: a longer name lengthens the title. Waits for the title to be the button that draws the whole name (the rename types
+ *  into the span; the swap to the button remounts the label, which draws it at once): `box` is the selector that must draw it,
+ *  `button.chat-title-text` where the case measures the button, `.chat-title-text` where it asserts nothing about the tag. */
+async function renameCoordinator({ page, send }: OpenedApp, name: string, box: string): Promise<void> {
+  const sessions = HEAD_SESSIONS.map((s) => (s as { id: string }).id === `${PROJECT}-head-coord` ? { ...s, name } : s);
+  send('/ws/fleet', fleetFrame(withRunBinding(sessions as never[], [HEAD_RUN] as never[])));
+  await page.waitForFunction(
+    ([sel, n]) => (document.querySelector(`.chat-head ${sel}`)?.textContent ?? '').trim() === n, [box, name] as const, { timeout: 10_000 });
+}
+
+/** The sweep's words: a 130-character name the coordinator's title never holds, in every view. */
+const SWEEP_NAME = 'garden stone silver harbor morning cedars quiet river nimble copper lantern meadow willow granite amber falcon '
+  .repeat(2).slice(0, 130).trimEnd();
+
 interface HeadMeasure {
   /** The badge is a node of the title (`.chat-title`) that follows the name's own node (`.chat-title-text`). */
   readonly inTitleAfterName: boolean;
@@ -359,10 +376,15 @@ describe("D-8834: the badge sits on the title's one line, whole, and a coordinat
   for (const { skin, theme, width } of [INSTRUMENT, REFINED].flatMap((skin) =>
     THEMES.flatMap((theme) => [360, 390, 1280].map((width) => ({ skin, theme, width }))))) {
     it(`${skin}, ${theme}, ${width}px: names of 1 to 130 characters, words and one token`, async () => {
-      const { ctx, page, errors } = await openApp(browser!, { skin, theme, width } as AppView, HEAD_FIXTURE);
+      const opened = await openApp(browser!, { skin, theme, width } as AppView, HEAD_FIXTURE);
+      const { ctx, page, errors } = opened;
       try {
         await page.goto(server!.origin + `/s/${PROJECT}-head-coord`);
         await page.waitForSelector('.chat-head', { timeout: 20_000 });
+        // The coordinator's title is made cut through the fleet frame first (review 4838 G2: a title is the button only while
+        // cut), so the sweep below measures the button at every length; it edits that button's text node in place inside one
+        // synchronous evaluate, so no observer callback runs between lengths.
+        await renameCoordinator(opened, SWEEP_NAME, 'button.chat-title-text');
         await page.evaluate(async () => { await document.fonts.ready; });
         await page.waitForTimeout(300);
         const result = await page.evaluate(() => {
@@ -451,7 +473,8 @@ if (SHOTS !== '') describe('D-8834: the session header screenshots (opt in)', ()
   for (const { skin, theme, width } of [INSTRUMENT, REFINED].flatMap((skin) =>
     THEMES.flatMap((theme) => [360, 1280].map((width) => ({ skin, theme, width }))))) {
     it(`${skin}, ${theme}, ${width}px: the coordinator's header`, async () => {
-      const { ctx, page, errors } = await openApp(browser!, { skin, theme, width } as AppView, HEAD_FIXTURE);
+      const opened = await openApp(browser!, { skin, theme, width } as AppView, HEAD_FIXTURE);
+      const { ctx, page, errors } = opened;
       try {
         await page.goto(server!.origin + `/s/${PROJECT}-head-coord`);
         await page.waitForSelector('.chat-head', { timeout: 20_000 });
@@ -466,11 +489,10 @@ if (SHOTS !== '') describe('D-8834: the session header screenshots (opt in)', ()
         }
         await page.locator('.chat-head').screenshot({ path: `${SHOTS}/${name}.png` });
         // A long name, cut in every view (review 2963: the first screenshots all used one 10-character name; since desktop polish
-        // wave 229 the title is one line). The name's text is replaced in the page, in the app's own markup: the name box's text node.
-        await page.evaluate(() => {
-          const nameEl = document.querySelector<HTMLElement>('.chat-head .chat-title-text')!;
-          (nameEl.firstChild as Text).data = 'garden stone silver harbor morning cedars quiet river nimble copper lantern meadow willow granite amber falcon';
-        });
+        // wave 229 the title is one line). The long name is the session's name, sent through the fleet frame (review 4838 G2: the
+        // title is a span or a button by its measure, so an edited text node would be lost to the swap); a picture asserts
+        // nothing about the tag, so it waits for the whole name in the title's box, whichever element draws it.
+        await renameCoordinator(opened, 'garden stone silver harbor morning cedars quiet river nimble copper lantern meadow willow granite amber falcon', '.chat-title-text');
         await page.waitForTimeout(200);
         await page.locator('.chat-head').screenshot({ path: `${SHOTS}/${name}-longname.png` });
         expect(errors).toEqual([]);

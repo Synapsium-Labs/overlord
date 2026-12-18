@@ -9,16 +9,21 @@
 //     disagreement in the attention tone, and the exact time in plain view; the same control folds it again;
 //   * the sheet opens scrolled to the newest event with its title still in view; only the timeline scrolls, never the
 //     sheet's body, and with everything fitting nothing scrolls; nothing scrolls sideways at a phone or a desk;
-//   * on a phone every event's control is at least 44px tall.
-// `CCRC_SHOTS=<a directory>` keeps the pictures for the operator (closed, and with one event opened, at 390 and 1280,
-// both skins, the Phosphor and the light palette) and the characters the sheet draws at rest; that case asserts nothing
-// a build before the timeline lacks, so the same file takes the "before" pictures on main.
+//   * the line is drawn unbroken: past the day headings, under an opened row, under the pointer and a pressed row, with
+//     no seam where two rows meet, at 390 and 1280 at 1x and at 390 at 1.5x;
+//   * a focused row's ring is whole across the line, and the line runs through the focused row;
+//   * the tap floor is read at every row: 44px (56px) on a phone or a touch screen, 32px (48px) at a desk with a mouse;
+//   * Declared is drawn, and nothing scrolls sideways with rows open.
+// `CCRC_SHOTS=<a directory>` keeps the pictures for the operator (closed, with one event opened, and folded again by
+// Enter with its focus ring showing, at 390 and 1280, in both skins, the Phosphor and the light palette) and the
+// characters the sheet draws at rest; that case asserts nothing a build before the timeline lacks, so the same file
+// takes the "before" pictures on main.
 //
 // Run: `( cd pwa && CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/history-timeline.browser.test.ts )`.
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@overlord/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
@@ -26,7 +31,11 @@ import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type Dis
 const VIEWS: AppView[] = [REFINED, INSTRUMENT].flatMap((skin) => [390, 1280].map((width) => ({ skin, theme: PHOSPHOR, width })));
 const SHOT_VIEWS: AppView[] = [REFINED, INSTRUMENT].flatMap((skin) => [PHOSPHOR, 'light'].flatMap((theme) =>
   [390, 1280].map((width) => ({ skin, theme, width }))));
-const named = (v: AppView): string => `${v.skin}, ${v.theme}, ${v.width}px`;
+const named = (v: AppView): string => `${v.skin}, ${v.theme}, ${v.width}px${v.scale === undefined ? '' : `, ${v.scale}x`}`;
+// The line cases: the same views, and both skins at a phone's width on a 1.5x screen, where a row's edge falls between two
+// device pixels (desktop polish wave 262, the seam between two rows).
+const LINE_VIEWS: AppView[] = [...VIEWS, ...[REFINED, INSTRUMENT].map((skin) => ({ skin, theme: PHOSPHOR, width: 390, scale: 1.5 }))];
+const PRESS_VIEWS: AppView[] = VIEWS.filter((v) => v.width < 900);
 
 // ---- the fixture: one session, neutral names ----------------------------------------------------------------------
 const NOW_S = Math.floor(Date.now() / 1000);
@@ -80,9 +89,10 @@ function journal(): { events: unknown[]; gaps: unknown[] } {
     verb, refusal: null, detail: null, truncated: false, obs: obsPane, dec: decCli, meas: null, raw: '{}',
     gen: '1755000000000000000', ingestedAt: Math.round(at) + 500, ...over,
   }));
+  // The detail is longer than a phone's panel line, so a panel that stops wrapping scrolls sideways.
   const gaps = [{
     at: midnight - day + 3 * hour, gen: '1755000000000000000', reason: 'shrank',
-    detail: 'generation shrank below its cursor; re-read from 0', lostFrom: 4_096, lostTo: 6_656,
+    detail: 'generation shrank below its cursor after the box rewrote its record; re-read from byte 0', lostFrom: 4_096, lostTo: 6_656,
   }];
   return { events, gaps };
 }
@@ -144,11 +154,32 @@ async function openHistory(view: AppView, fixture: AppFixture = FIXTURE) {
   const sheet = opened.page.locator('.sheet-panel').last();
   await sheet.getByText(/Archived|archived/).last().waitFor({ timeout: 20_000 });
   await opened.page.waitForTimeout(400); // the sheet's own open motion settles
+  const scale = await opened.page.evaluate(() => devicePixelRatio);
+  if (scale !== (view.scale ?? 1)) await opened.ctx.close(); // the case's own finally is not reached on this failure
+  expect(scale, `${named(view)}: the device scale is the view's`).toBe(view.scale ?? 1);
   return { ...opened, sheet };
 }
 
 const sideways = (page: Page): Promise<number> =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** A box's height is laid out in 1/64 px units and read back through float32, so a height that is the floor can read a few
+ *  millionths under it (55.99999237060547 against 56). 0.01 px is under one layout unit (1/64 = 0.0156 px), so a box a
+ *  single layout unit short, and any real 1 px shortfall, still fails. */
+const TAP_HAIR = 0.01;
+
+/** Every event control is at least `floor.event` px tall and the gap's at least `floor.gap` (the tap floor, desktop polish
+ *  wave 262). */
+async function expectTapFloor(sheet: Locator, floor: { event: number; gap: number }, label: string): Promise<void> {
+  const heights = await sheet.evaluate((el) => ({
+    events: [...el.querySelectorAll('.htl-event .htl-head')].map((h) => h.getBoundingClientRect().height),
+    gaps: [...el.querySelectorAll('.htl-gap .htl-head')].map((h) => h.getBoundingClientRect().height),
+  }));
+  expect(heights.events.length, `${label}: every event has a control`).toBe(20);
+  expect(heights.gaps.length, `${label}: the gap has a control`).toBe(1);
+  expect(Math.min(...heights.events), `${label}: every event control is at least ${floor.event}px tall`).toBeGreaterThanOrEqual(floor.event - TAP_HAIR);
+  expect(Math.min(...heights.gaps), `${label}: the gap control is at least ${floor.gap}px tall`).toBeGreaterThanOrEqual(floor.gap - TAP_HAIR);
+}
 
 /** The colour a token resolves to inside the timeline, read off a probe, so a check can pin a tone and not only a
  *  difference (review fix round 1, F4). */
@@ -161,6 +192,300 @@ const tone = (page: Page, token: string): Promise<string> => page.evaluate((t) =
   return colour;
 }, token);
 
+// ---- the line, read from the pixels a person sees (desktop polish wave 262) --------------------------------------------
+// A box-model read says where the line's boxes are; a person sees pixels. `lineColumn` takes real screenshots of the
+// line's column down the whole timeline and gives every device row a line-ness `t`: 0 is the sheet's ground, 1 the line's
+// own colour.
+
+/** A row with `t` at or above this is line (S6). The plan's first setting was 0.9; the lowest `t` outside the dashed stretch
+ *  and its edges measured 0.902 to 1.0 by view at the tip, under 0.92 in three of six, so it is the measured 0.85: a seam
+ *  of main's measured 0.51 to 0.82 still fails it. */
+const SEAM_T = 0.85;
+type Rgb = [number, number, number];
+type Where = 'between days' | 'under an opened panel' | 'between rows';
+interface LineColumn {
+  breaks: { at: number; length: number; where: Where }[];
+  seams: { at: number; t: number }[];
+  edgeSeams: { at: number; t: number }[];
+  firstLine: number;
+  lastLine: number;
+  firstRowTop: number;
+  lastRowBottom: number;
+  dashGaps: number;
+  lineRows: number;
+  spanRows: number;
+  lowestT: number;
+}
+interface RowPx { r: number; px: Rgb[]; t: number }
+interface Geo { scale: number; lineLeft: number; lineW: number; line: Rgb; ground: Rgb; colour: string }
+interface Geom {
+  scrollTop: number; clientTop: number; clientH: number; scrollH: number;
+  rows: { top: number; bottom: number; day: number; gap: boolean; detail: boolean }[];
+  dots: [number, number][];
+}
+
+/** The red, green and blue of a computed colour (rgb(), rgba() or color(srgb …)), and its alpha. */
+function parseColour(c: string): [number, number, number, number] {
+  const n = (c.match(/-?[\d.]+/g) ?? []).map(Number);
+  const k = c.startsWith('color(') ? 255 : 1;
+  return [n[0]! * k, n[1]! * k, n[2]! * k, n[3] ?? 1];
+}
+const rgbOf = (c: string): Rgb => { const [r, g, b] = parseColour(c); return [r, g, b]; };
+const distance = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+
+/** The name of the colour in `named` closest to `rgb`, by RGB distance. */
+function nearest(rgb: readonly number[], named: Record<string, string>): string {
+  let best = '';
+  let bestD = Infinity;
+  for (const [name, colour] of Object.entries(named)) {
+    const d = distance(rgbOf(colour), rgb);
+    if (d < bestD) { bestD = d; best = name; }
+  }
+  return best;
+}
+
+/** A PNG's pixels, decoded in the page. */
+const decode = (page: Page, png: Buffer): Promise<{ width: number; height: number; rgb: number[] }> => page.evaluate(async (b64) => {
+  const img = new Image();
+  img.src = `data:image/png;base64,${b64}`;
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, img.width, img.height).data;
+  const rgb: number[] = [];
+  for (let i = 0; i < d.length; i += 4) rgb.push(d[i]!, d[i + 1]!, d[i + 2]!);
+  return { width: img.width, height: img.height, rgb };
+}, png.toString('base64'));
+
+/** The device pixel at a CSS point of the page, read from a 3 by 3 CSS px screenshot. */
+async function pixelAt(page: Page, x: number, y: number): Promise<Rgb> {
+  const k = await page.evaluate(() => devicePixelRatio);
+  // The clip starts on a whole device pixel at 1x, 1.5x and 2x (an even CSS px), so no pixel is a blend of two.
+  const x0 = 2 * Math.floor(x / 2);
+  const y0 = 2 * Math.floor(y / 2);
+  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: 3, height: 3 } }));
+  const px = Math.min(img.width - 1, Math.floor((x - x0) * k));
+  const py = Math.min(img.height - 1, Math.floor((y - y0) * k));
+  const i = (py * img.width + px) * 3;
+  return [img.rgb[i]!, img.rgb[i + 1]!, img.rgb[i + 2]!];
+}
+
+/** The pixel closest to `colour` in a 4 CSS px band that starts on the even CSS px at or above `y - 1.5` (so the band always
+ *  holds `[y - 1.5, y + 0.5)` and can reach up to `y - 3.5`): a stroke of a ring that falls between two
+ *  device rows (a 1.5x screen) blends into both of its edge rows, and `pixelAt` at one point can land on such an edge. A
+ *  stroke covered by anything else shows no pixel of its colour in the band. */
+async function strokeAt(page: Page, x: number, y: number, colour: string): Promise<Rgb> {
+  const x0 = 2 * Math.floor(x / 2);
+  const y0 = 2 * Math.floor((y - 1.5) / 2);
+  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: 2, height: 4 } }));
+  const px = Math.min(img.width - 1, Math.floor((x - x0) * (img.width / 2)));
+  const want = rgbOf(colour);
+  let best: Rgb = [0, 0, 0];
+  let bestD = Infinity;
+  for (let row = 0; row < img.height; row++) {
+    const i = (row * img.width + px) * 3;
+    const p: Rgb = [img.rgb[i]!, img.rgb[i + 1]!, img.rgb[i + 2]!];
+    if (distance(p, want) < bestD) { bestD = distance(p, want); best = p; }
+  }
+  return best;
+}
+
+/** Where the line is, how wide, and in what colour, over what ground: from the element that draws it (the list's own
+ *  `::before`, else the first event row's). */
+async function lineGeo(page: Page): Promise<Geo> {
+  const raw = await page.evaluate(() => {
+    const htl = document.querySelector('.htl')!;
+    const el = getComputedStyle(htl, '::before').content !== 'none' ? htl : document.querySelector('.htl .htl-event')!;
+    const s = getComputedStyle(el, '::before');
+    return { scale: devicePixelRatio, left: el.getBoundingClientRect().left + parseFloat(s.left), width: parseFloat(s.borderLeftWidth), colour: s.borderLeftColor };
+  });
+  const ground = rgbOf(await tone(page, '--bg-sheet'));
+  const [r, g, b, a] = parseColour(raw.colour);
+  const line: Rgb = [r * a + ground[0] * (1 - a), g * a + ground[1] * (1 - a), b * a + ground[2] * (1 - a)];
+  return { scale: raw.scale, lineLeft: raw.left, lineW: raw.width, line, ground, colour: raw.colour };
+}
+
+/** The projection of a pixel onto the ground-to-line colour vector. */
+function tOf(geo: Geo, rgb: readonly number[]): number {
+  const d = geo.line.map((v, i) => v - geo.ground[i]!);
+  const dd = d.reduce((n, v) => n + v * v, 0);
+  return rgb.reduce((n, v, i) => n + (v - geo.ground[i]!) * d[i]!, 0) / dd;
+}
+
+/** The timeline's rows, its dots and its scroller, in CSS px of the scroller's content. */
+const geometry = (page: Page): Promise<Geom> => page.evaluate(() => {
+  const sc = document.querySelector<HTMLElement>('.htl-scroll')!;
+  const clientTop = sc.getBoundingClientRect().top + sc.clientTop;
+  const y = (v: number): number => v - clientTop + sc.scrollTop;
+  const days = [...document.querySelectorAll('.htl-days > li')];
+  return {
+    scrollTop: sc.scrollTop, clientTop, clientH: sc.clientHeight, scrollH: sc.scrollHeight,
+    rows: [...document.querySelectorAll('.htl .htl-event, .htl .htl-gap')].map((li) => {
+      const r = li.getBoundingClientRect();
+      return { top: y(r.top), bottom: y(r.bottom), day: days.findIndex((d) => d.contains(li)), gap: li.classList.contains('htl-gap'), detail: li.querySelector('.htl-detail') !== null };
+    }),
+    dots: [...document.querySelectorAll('.htl-dot')].map((d): [number, number] => { const r = d.getBoundingClientRect(); return [y(r.top), y(r.bottom)]; }),
+  };
+});
+
+/** Scroll the timeline to `y` and wait two frames; answers the scrollTop it settled on. */
+const scrollTo = (page: Page, y: number): Promise<number> => page.evaluate(async (v) => {
+  const sc = document.querySelector<HTMLElement>('.htl-scroll')!;
+  sc.scrollTop = v;
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  return sc.scrollTop;
+}, y);
+
+/** The position of `head`'s row among the timeline's rows (`Geom.rows`). */
+const rowIndex = (head: Locator): Promise<number> =>
+  head.evaluate((el) => [...document.querySelectorAll('.htl .htl-event, .htl .htl-gap')].indexOf(el.closest('li')!));
+
+/** The device rows of one screenshot of the line's column, from the CSS y `y0` (an even integer, in the viewport, so that it
+ *  lands on a whole device pixel at 1x, 1.5x and 2x) down `h` CSS px. A row is keyed by its device row in the scroller's
+ *  content, in the key space where a box edge at content y `c` is `round((c + clientTop) * scale)`: Chrome snaps an edge to
+ *  the device grid in the viewport, so the key is the viewport row less the scroll, which a step of a whole device pixel
+ *  shifts exactly. The two device rows at each edge of the clip are dropped. */
+async function readRows(page: Page, geo: Geo, g: { scrollTop: number; clientTop: number }, y0: number, h: number): Promise<RowPx[]> {
+  const k = geo.scale;
+  const x0 = 2 * Math.floor(geo.lineLeft / 2) - 2;
+  const w = 2 * Math.ceil((geo.lineLeft + geo.lineW - x0 + 2) / 2);
+  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: w, height: 2 * Math.floor(h / 2) } }));
+  const lo = Math.max(0, Math.floor((geo.lineLeft - x0) * k) - 1);
+  const hi = Math.min(img.width - 1, Math.ceil((geo.lineLeft + geo.lineW - x0) * k));
+  const base = Math.round(y0 * k) + Math.round(g.scrollTop * k);
+  const out: RowPx[] = [];
+  for (let i = 2; i < img.height - 2; i++) {
+    const px: Rgb[] = [];
+    for (let x = lo; x <= hi; x++) { const j = (i * img.width + x) * 3; px.push([img.rgb[j]!, img.rgb[j + 1]!, img.rgb[j + 2]!]); }
+    out.push({ r: base + i, px, t: Math.max(...px.map((p) => tOf(geo, p))) });
+  }
+  return out;
+}
+
+/** True for a device row within 1.5 CSS px of a dot box. */
+const dotRow = (geo: Geo, g: Geom) => (r: number): boolean => {
+  const y = (r + 0.5) / geo.scale - g.clientTop;
+  return g.dots.some(([a, b]) => y >= a - 1.5 && y <= b + 1.5);
+};
+
+/** The dash gaps of a dashed stretch: runs of rows with `t < 0.5` no longer than the gap measured on main, 4 CSS px (S4). */
+function dashRunsOf(geo: Geo, g: Geom, rows: RowPx[]): { from: number; to: number; px: Rgb[][] }[] {
+  const skip = dotRow(geo, g);
+  const limit = Math.round(4 * geo.scale) + 1;
+  const runs: { from: number; to: number; px: Rgb[][] }[] = [];
+  let cur: { from: number; to: number; px: Rgb[][] } | null = null;
+  for (const row of rows) {
+    if (skip(row.r) || row.t >= 0.5) { cur = null; continue; }
+    if (cur !== null && cur.to === row.r - 1) { cur.to = row.r; cur.px.push(row.px); } else { cur = { from: row.r, to: row.r, px: [row.px] }; runs.push(cur); }
+  }
+  return runs.filter((x) => x.to - x.from + 1 <= limit);
+}
+
+/** The whole column, scrolled through its height, read and sorted into breaks, seams and counts. */
+async function lineColumn(page: Page): Promise<LineColumn> {
+  const geo = await lineGeo(page);
+  const k = geo.scale;
+  const first = await geometry(page);
+  const step = Math.max(50, Math.floor((first.clientH - 40) / 2) * 2);
+  const maxScroll = Math.max(0, first.scrollH - first.clientH);
+  const seen = new Map<number, RowPx>();
+  for (let s = 0; ; s += step) {
+    const at = Math.min(s, maxScroll);
+    const scrollTop = await scrollTo(page, at);
+    const g = await geometry(page);
+    const y0 = 2 * Math.ceil(g.clientTop / 2);
+    const rows = await readRows(page, geo, { scrollTop, clientTop: g.clientTop }, y0, Math.floor(g.clientTop + g.clientH - y0));
+    // A content row seen by two steps keeps the lower of its two readings.
+    for (const row of rows) { const was = seen.get(row.r); if (was === undefined || row.t < was.t) seen.set(row.r, row); }
+    if (at >= maxScroll) break;
+  }
+  const g = await geometry(page);
+  const skip = dotRow(geo, g);
+  const gaps = g.rows.filter((x) => x.gap);
+  const edgeKey = (c: number): number => Math.round((c + g.clientTop) * k);
+  const inStretch = (r: number): boolean => gaps.some((x) => r >= edgeKey(x.top) && r < edgeKey(x.bottom));
+  // A row is at a gap box's edge when its centre is within one device pixel of the edge's own position, which falls between
+  // two device rows on a 1.5x screen (the faint pixel there is the edge's anti-aliasing, a (d) residual of the sub-pixel
+  // mechanism, S4).
+  const atGapEdge = (r: number): boolean => gaps.some((x) => Math.abs(r + 0.5 - (x.top + g.clientTop) * k) <= 1 || Math.abs(r + 0.5 - (x.bottom + g.clientTop) * k) <= 1);
+  const firstRowTop = edgeKey(g.rows[0]!.top);
+  // The device row of the last row's bottom pixel, so that a line that ends where the row does is at 0 from it.
+  const lastRowBottom = edgeKey(g.rows[g.rows.length - 1]!.bottom) - 1;
+  const all = [...seen.values()].sort((a, b) => a.r - b.r);
+  const lineRowsAll = all.filter((x) => !skip(x.r) && x.t >= SEAM_T);
+  const firstLine = lineRowsAll.length === 0 ? -1 : lineRowsAll[0]!.r;
+  const lastLine = lineRowsAll.length === 0 ? -1 : lineRowsAll[lineRowsAll.length - 1]!.r;
+  const within = all.filter((x) => x.r >= firstLine && x.r <= lastLine);
+  const where = (from: number, to: number): Where => {
+    const yTop = from / k - g.clientTop;
+    const yBottom = (to + 1) / k - g.clientTop;
+    const above = [...g.rows].reverse().find((x) => x.top <= yTop + 0.01);
+    const below = g.rows.find((x) => x.top >= yBottom - 0.01);
+    if (above !== undefined && below !== undefined && above.day !== below.day) return 'between days';
+    return above?.detail === true ? 'under an opened panel' : 'between rows';
+  };
+  const out: LineColumn = {
+    breaks: [], seams: [], edgeSeams: [], firstLine, lastLine, firstRowTop, lastRowBottom, dashGaps: 0, lineRows: 0, spanRows: 0, lowestT: Infinity,
+  };
+  const limit = Math.round(4 * k) + 1;
+  let cur: { from: number; to: number; stretch: boolean } | null = null;
+  const runs: { from: number; to: number; stretch: boolean }[] = [];
+  for (const row of within) {
+    if (skip(row.r)) { cur = null; continue; }
+    const stretch = inStretch(row.r);
+    const edge = atGapEdge(row.r);
+    if (!stretch && !edge) out.lowestT = Math.min(out.lowestT, row.t);
+    if (row.t < 0.5) {
+      if (cur !== null && cur.to === row.r - 1 && cur.stretch === stretch) cur.to = row.r; else { cur = { from: row.r, to: row.r, stretch }; runs.push(cur); }
+    } else {
+      cur = null;
+      if (!stretch && row.t < SEAM_T) (edge ? out.edgeSeams : out.seams).push({ at: row.r, t: row.t });
+    }
+  }
+  for (const run of runs) {
+    const length = run.to - run.from + 1;
+    if (run.stretch && length <= limit) out.dashGaps += 1;
+    else out.breaks.push({ at: run.from, length, where: where(run.from, run.to) });
+  }
+  for (let r = firstRowTop; r <= lastRowBottom; r++) {
+    if (skip(r) || inStretch(r) || atGapEdge(r)) continue;
+    out.spanRows += 1;
+    const row = seen.get(r);
+    if (row !== undefined && row.t >= SEAM_T) out.lineRows += 1;
+  }
+  return out;
+}
+
+/** The device rows of one timeline row's own box, read from one screenshot in the state the page is in now. */
+async function readRow(page: Page, geo: Geo, idx: number): Promise<{ g: Geom; rows: RowPx[] }> {
+  const g = await geometry(page);
+  const row = g.rows[idx]!;
+  const y0 = 2 * Math.floor((row.top - g.scrollTop + g.clientTop) / 2) - 4;
+  const rows = await readRows(page, geo, g, y0, Math.ceil(row.bottom - row.top) + 12);
+  const k = geo.scale;
+  const from = Math.round((row.top + g.clientTop) * k);
+  const to = Math.round((row.bottom + g.clientTop) * k);
+  return { g, rows: rows.filter((x) => x.r >= from && x.r < to) };
+}
+
+/** Press and hold at a CSS point of the page; through the touch screen when the mouse's press does not hold `:active`. */
+async function press(ctx: BrowserContext, page: Page, head: Locator, x: number, y: number): Promise<{ via: 'mouse' | 'touch'; release: () => Promise<void> }> {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  if (await head.evaluate((el) => el.matches(':active'))) {
+    // Off the control before the button comes up, so the press ends without a tap that would open the row.
+    return { via: 'mouse', release: async () => { await page.mouse.move(1, 1); await page.mouse.up(); } };
+  }
+  // The touch fallback has never run: `:active` holds under the mouse in every view measured; it stays for a Chrome where it does not.
+  await page.mouse.up();
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  return { via: 'touch', release: async () => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); } };
+}
+
 describe('the History sheet is a vertical timeline (desktop polish wave 230)', () => {
   for (const view of VIEWS) {
     it(`${named(view)}: a line down the left, a dot per event coloured by its outcome, a gap as a dashed stretch`, async () => {
@@ -168,16 +493,17 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
       try {
         const events = sheet.locator('.htl-event');
         expect(await events.count(), 'one row per event').toBe(20);
-        // The line: every event row draws its stretch of it, solid, down the left.
-        const lines = await events.evaluateAll((els) => els.map((el) => {
+        // The line: drawn once, by the list itself, solid, down the left; no row draws a stretch of its own.
+        const line = await sheet.locator('.htl').first().evaluate((el) => {
           const s = getComputedStyle(el, '::before');
-          return { style: s.borderLeftStyle, width: parseFloat(s.borderLeftWidth), height: parseFloat(s.height) };
-        }));
-        for (const l of lines) {
-          expect(l.style, 'an event row draws a solid stretch of the line').toBe('solid');
-          expect(l.width).toBeGreaterThan(0);
-          expect(l.height).toBeGreaterThan(0);
-        }
+          const rows = [...el.querySelectorAll('.htl-event, .htl-gap')].reduce((n, row) => n + row.getBoundingClientRect().height, 0);
+          return { style: s.borderLeftStyle, width: parseFloat(s.borderLeftWidth), height: parseFloat(s.height), rows };
+        });
+        expect(line.style, 'the list draws the line, solid').toBe('solid');
+        expect(line.width, 'the line is 2px wide').toBe(2);
+        expect(line.height, 'the line is taller than its rows').toBeGreaterThan(line.rows - 1);
+        const ownStretch = await events.evaluateAll((els) => els.map((el) => getComputedStyle(el, '::before').content).filter((c) => c !== 'none'));
+        expect(ownStretch, 'no event row draws a stretch of the line of its own').toEqual([]);
         // The dots: one per event, a round mark drawn in its tone.
         const dots = await sheet.locator('.htl-event .htl-dot').evaluateAll((els) => els.map((el) => {
           const r = el.getBoundingClientRect();
@@ -209,11 +535,13 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         const marks = await sheet.locator('.htl-event').evaluateAll((els) => els.map((el) => {
           const head = el.querySelector('.htl-head')!;
           const s = getComputedStyle(head, '::after');
-          const line = getComputedStyle(el, '::before');
+          // The timeline's own line (a row's `::before` no longer draws, and reads `auto`).
+          const htl = el.closest('.htl')!;
+          const line = getComputedStyle(htl, '::before');
           // The mark's ring: the box-shadow's colour and its spread, the last length it names.
           const ring = /^(rgba?\([^)]*\))\s.*?(-?[\d.]+)px$/.exec(s.boxShadow);
           const markLeft = head.getBoundingClientRect().left + parseFloat(s.left) - (ring === null ? 0 : parseFloat(ring[2]!));
-          const lineRight = el.getBoundingClientRect().left + parseFloat(line.left) + parseFloat(line.borderLeftWidth);
+          const lineRight = htl.getBoundingClientRect().left + parseFloat(line.left) + parseFloat(line.borderLeftWidth);
           return {
             corr: el.getAttribute('data-corr'), outcome: el.getAttribute('data-outcome'),
             drawn: s.content !== 'none' && parseFloat(s.width) > 0, colour: s.borderTopColor,
@@ -282,7 +610,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
     });
 
     it(`${named(view)}: with everything fitting, nothing scrolls, the title in view`, async () => {
-      const { ctx, sheet, errors } = await openHistory(view, SHORT);
+      const { ctx, page, sheet, errors } = await openHistory(view, SHORT);
       try {
         expect(await sheet.locator('.htl-event').count()).toBe(4);
         const seen = await sheet.evaluate((el) => {
@@ -294,6 +622,10 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           };
         });
         expect(seen, 'neither the sheet nor the timeline has anything to scroll').toEqual({ body: 0, timeline: 0, scrolled: 0 });
+        await page.mouse.move(1, 1);
+        const col = await lineColumn(page);
+        expect(col.breaks, 'one stretch when everything fits').toEqual([]);
+        expect(col.lineRows, 'the line covers the rows outright when everything fits').toBeGreaterThanOrEqual(col.spanRows - 2);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -306,7 +638,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         const swap = sheet.locator('.htl-event').filter({ has: page.locator('.htl-sentence', { hasText: /^Account swapped$/ }) });
         expect(await swap.count()).toBe(1);
         const head = swap.locator('.htl-head');
-        if (view.width < 900) expect((await head.boundingBox())!.height, 'a 44px tap target on a phone').toBeGreaterThanOrEqual(44);
+        await expectTapFloor(sheet, view.width < 900 ? { event: 44, gap: 56 } : { event: 32, gap: 48 }, named(view));
         await head.click();
         expect(await head.getAttribute('aria-expanded')).toBe('true');
         const obs = await swap.locator('.htl-obs').boundingBox();
@@ -315,6 +647,17 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(dec, 'declared is drawn').not.toBeNull();
         expect(Math.abs(obs!.y - dec!.y), 'observed and declared on one line').toBeLessThan(4);
         expect(obs!.x + obs!.width, 'observed left of declared').toBeLessThanOrEqual(dec!.x + 1);
+        const declared = swap.locator('.htl-dec');
+        expect(await declared.isVisible(), 'Declared is drawn where a person can see it').toBe(true);
+        expect(await declared.textContent(), 'Declared reads its label and the declaration').toBe('Declaredpwa');
+        expect(await declared.evaluate((el) => getComputedStyle(el).color), 'Declared is in the secondary ink').toBe(await tone(page, '--ink-secondary'));
+        // With an event and the gap both open, nothing scrolls sideways.
+        await sheet.locator('.htl-gap .htl-head').click();
+        const across = await sheet.evaluate((el) => {
+          const t = el.querySelector('.htl-scroll')!; const b = el.querySelector('.sheet-body')!;
+          return { timeline: t.scrollWidth - t.clientWidth, body: b.scrollWidth - b.clientWidth };
+        });
+        expect(across, 'with an event and the gap open, neither the timeline nor the sheet scrolls sideways').toEqual({ timeline: 0, body: 0 });
         const corr = swap.locator('.htl-corr');
         expect(await corr.getAttribute('data-corr')).toBe('disagrees');
         const colours = await page.evaluate(() => {
@@ -343,6 +686,215 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
     });
   }
 
+  // A touch screen at a desk keeps the tap floor of a phone (desktop polish wave 262).
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const view: AppView = { skin, theme: PHOSPHOR, width: 1280, touch: true };
+    it(`${named(view)}: a touch screen at a desk keeps the tap floor`, async () => {
+      const { ctx, sheet, errors } = await openHistory(view);
+      try {
+        await expectTapFloor(sheet, { event: 44, gap: 56 }, named(view));
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // The line, drawn once (desktop polish wave 262): one unbroken line from the first row to the last, read from pixels.
+  for (const view of LINE_VIEWS) {
+    it(`${named(view)}: one line runs unbroken from the first row to the last, past the days, under an opened row and the pointer`, async () => {
+      const { ctx, page, sheet, errors } = await openHistory(view);
+      try {
+        await page.mouse.move(1, 1);
+        const geo = await lineGeo(page);
+        // Layout reads, not pixel reads, by design: they pin the stylesheet's stated tone and position, which the pixel
+        // reads below take as given.
+        expect.soft(geo.colour, 'the line is drawn in the strong edge tone').toBe(await tone(page, '--edge-strong'));
+        const centres = await page.evaluate(() => [...document.querySelectorAll('.htl .htl-dot')].map((d) => {
+          const r = d.getBoundingClientRect();
+          return r.left + r.width / 2;
+        }));
+        expect.soft(centres.length, 'the sheet has dots to centre the line on').toBeGreaterThan(0);
+        expect.soft(Math.max(...centres.map((c) => Math.abs(geo.lineLeft + geo.lineW / 2 - c))), "the line's centre is the dots' centre").toBeLessThanOrEqual(0.25);
+        const closed = await lineColumn(page); // at rest, the pointer off the sheet
+        const kind = (c: LineColumn, w: Where) => c.breaks.filter((b) => b.where === w);
+        expect.soft(kind(closed, 'between days'), '(a) the line runs past the day headings').toEqual([]);
+        expect.soft(closed.seams, '(d) no seam where two rows meet').toEqual([]);
+        expect.soft(kind(closed, 'between rows'), 'no other break in the line').toEqual([]);
+        expect.soft(closed.edgeSeams.filter((x) => x.t < 0.6), 'an edge seam is only anti-aliasing (t >= 0.6)').toEqual([]);
+        expect.soft(Math.abs(closed.firstLine - closed.firstRowTop), 'the line starts at the first row').toBeLessThanOrEqual(1);
+        expect.soft(Math.abs(closed.lastLine - closed.lastRowBottom), 'the line ends at the last row').toBeLessThanOrEqual(1);
+        expect.soft(closed.dashGaps, 'the gap is still a dashed stretch').toBeGreaterThanOrEqual(3);
+        expect.soft(closed.lineRows, 'the line covers the rows outright').toBeGreaterThanOrEqual(closed.spanRows - 2);
+        // Each day's heading text starts well clear of the line's right edge.
+        const clear = await page.evaluate((lineRight) => [...document.querySelectorAll('.htl-day')].map((day) => {
+          const range = document.createRange();
+          range.selectNodeContents(day);
+          return range.getBoundingClientRect().left - lineRight;
+        }), geo.lineLeft + geo.lineW);
+        expect.soft(Math.min(...clear), "a day heading's text is clear of the line").toBeGreaterThanOrEqual(8);
+        // The line does not run through an intent ring: the ring's centre is the sheet's ground.
+        const grounds = { ground: await tone(page, '--bg-sheet'), line: await tone(page, '--edge-strong'), ink: await tone(page, '--ink-secondary') };
+        const intents = sheet.locator('.htl-event[data-outcome="intent"] .htl-dot');
+        expect(await intents.count(), 'the fixture has intent rows').toBeGreaterThan(0);
+        for (let i = 0; i < await intents.count(); i++) {
+          await intents.nth(i).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await page.waitForTimeout(100);
+          const box = (await intents.nth(i).boundingBox())!;
+          expect.soft(nearest(await pixelAt(page, box.x + box.width / 2, box.y + box.height / 2), grounds), 'the line does not run through an intent ring').toBe('ground');
+        }
+        // B1: between the refused, disagreeing row's mark and its dot the mark's ring of the sheet's ground shows.
+        const refused = sheet.locator('.htl-event[data-corr="disagrees"][data-outcome="refused"]');
+        expect(await refused.count(), 'the fixture has a refused, disagreeing row').toBe(1);
+        await refused.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(100);
+        const between = await refused.evaluate((el) => {
+          const dot = el.querySelector('.htl-dot')!.getBoundingClientRect();
+          const head = el.querySelector('.htl-head')!;
+          const s = getComputedStyle(head, '::after');
+          const hr = head.getBoundingClientRect();
+          const mark = { x: hr.left + parseFloat(s.left) + parseFloat(s.width) / 2, y: hr.top + parseFloat(s.top) + parseFloat(s.height) / 2 };
+          return { x: (dot.left + dot.width / 2 + mark.x) / 2, y: (dot.top + dot.height / 2 + mark.y) / 2 };
+        });
+        expect.soft(
+          nearest(await pixelAt(page, between.x, between.y), { ground: await tone(page, '--bg-sheet'), attention: await tone(page, '--status-attention-text') }),
+          "the mark's ring stays between the mark and its dot",
+        ).toBe('ground');
+        // (c) at a desk the row under the pointer, and a hovered gap, keep the line.
+        if (view.width >= 900) {
+          await scrollTo(page, 0);
+          const second = sheet.locator('.htl-event .htl-head').nth(1);
+          const box = (await second.boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.waitForTimeout(250);
+          const read = await readRow(page, geo, await rowIndex(second));
+          const skip = dotRow(geo, read.g);
+          const lit = read.rows.filter((x) => !skip(x.r));
+          expect(lit.length, 'the hovered row was read').toBeGreaterThan(10);
+          expect.soft(Math.min(...lit.map((x) => x.t)), '(c) the line is drawn under the pointer').toBeGreaterThanOrEqual(SEAM_T);
+          // S7: a hovered gap, the gap closed: its dash gaps show the hover ground, never the sheet's.
+          const sheetGround = await tone(page, '--bg-sheet');
+          const hoverGround = await tone(page, '--bg-hover');
+          expect.soft(distance(rgbOf(sheetGround), rgbOf(hoverGround)), "the hover ground is not the sheet's ground here").toBeGreaterThanOrEqual(6);
+          const gapHead = sheet.locator('.htl-gap .htl-head');
+          await gapHead.scrollIntoViewIfNeeded();
+          const gb = (await gapHead.boundingBox())!;
+          await page.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2);
+          await page.waitForTimeout(250);
+          const gapRead = await readRow(page, geo, await rowIndex(gapHead));
+          const dashes = dashRunsOf(geo, gapRead.g, gapRead.rows);
+          expect.soft(dashes.length, 'a hovered gap stays dashed').toBeGreaterThanOrEqual(3);
+          const wrong = dashes.flatMap((d) => d.px.flat()).filter((p) => nearest(p, { sheet: sheetGround, hover: hoverGround }) !== 'hover');
+          expect.soft(wrong, 'a hovered gap stays dashed').toEqual([]);
+        }
+        // (b) with the disagreeing swap and the gap open, the pointer off the sheet.
+        await page.mouse.move(1, 1);
+        await sheet.locator('.htl-event').filter({ has: page.locator('.htl-sentence', { hasText: /^Account swapped$/ }) }).locator('.htl-head').click();
+        await sheet.locator('.htl-gap .htl-head').click();
+        await page.mouse.move(1, 1);
+        await page.waitForTimeout(250);
+        const opened = await lineColumn(page);
+        expect.soft(kind(opened, 'under an opened panel'), '(b) the line runs under an opened row').toEqual([]);
+        expect.soft(kind(opened, 'between days'), '(a) the line runs past the day headings (rows open)').toEqual([]);
+        expect.soft(kind(opened, 'between rows'), 'no other break in the line (rows open)').toEqual([]);
+        expect.soft(opened.seams, '(d) no seam where two rows meet (rows open)').toEqual([]);
+        expect.soft(opened.edgeSeams.filter((x) => x.t < 0.6), 'an edge seam is only anti-aliasing (t >= 0.6) (rows open)').toEqual([]);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }, 180_000);
+
+    it(`${named(view)}: a focused row's ring is whole across the line`, async () => {
+      const { ctx, page, sheet, errors } = await openHistory(view);
+      try {
+        const geo = await lineGeo(page);
+        const ringColours = { ring: await tone(page, '--accent'), line: await tone(page, '--edge-strong'), ground: await tone(page, '--bg-sheet') };
+        const x = geo.lineLeft + geo.lineW / 2;
+        const strokes = async (head: Locator): Promise<[string, string]> => {
+          const box = (await head.boundingBox())!;
+          const pt = await strokeAt(page, x, box.y - 3, ringColours.ring);
+          const pb = await strokeAt(page, x, box.y + box.height + 3, ringColours.ring);
+          return [nearest(pt, ringColours), nearest(pb, ringColours)];
+        };
+        // The line inside the focused control's own box: the control's ground must not cover it (its dot's rows aside).
+        const insideLine = async (head: Locator): Promise<number> => {
+          const read = await readRow(page, geo, await rowIndex(head));
+          const skip = dotRow(geo, read.g);
+          // The box's outermost device row at each end is left out: a row's edge can fall between two device pixels (the
+          // first row's top does, at half a CSS px), and that row is the edge's anti-aliasing, not the control's ground.
+          const lit = read.rows.slice(1, -1).filter((r) => !skip(r.r));
+          expect(lit.length, 'the focused row was read').toBeGreaterThan(10);
+          return Math.min(...lit.map((r) => r.t));
+        };
+        // The first row, reached by the keyboard from the sheet's close control.
+        const heads = sheet.locator('.htl-event .htl-head');
+        const first = heads.first();
+        const close = sheet.locator('.sheet-close').first();
+        if (await close.count() > 0) await close.focus(); else await sheet.focus();
+        for (let i = 0; i < 40 && !await first.evaluate((el) => el === document.activeElement); i++) await page.keyboard.press('Tab');
+        expect(await first.evaluate((el) => el === document.activeElement), 'Tab reaches the first row').toBe(true);
+        expect(await first.evaluate((el) => el.matches(':focus-visible')), 'the first row shows a focus ring').toBe(true);
+        await page.waitForTimeout(150);
+        for (const stroke of await strokes(first)) expect.soft(stroke, 'the focus ring is whole across the line (first row)').toBe('ring');
+        expect.soft(await insideLine(first), 'the line runs through a focused row').toBeGreaterThanOrEqual(SEAM_T);
+        // A middle row, the 8th, focused after a key press, so it is a keyboard focus.
+        await page.keyboard.press('Tab');
+        const middle = heads.nth(7);
+        await middle.focus();
+        expect(await middle.evaluate((el) => el.matches(':focus-visible')), 'the middle row shows a focus ring').toBe(true);
+        await page.waitForTimeout(150);
+        for (const stroke of await strokes(middle)) expect.soft(stroke, 'the focus ring is whole across the line (a middle row)').toBe('ring');
+        expect.soft(await insideLine(middle), 'the line runs through a focused row').toBeGreaterThanOrEqual(SEAM_T);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }, 120_000);
+  }
+
+  // S2: a pressed row is on its own ground, which must not cover the line; a pressed gap keeps its dashes.
+  for (const view of PRESS_VIEWS) {
+    it(`${named(view)}: the line is drawn under a pressed row, and a pressed gap stays dashed`, async () => {
+      const { ctx, page, sheet, errors } = await openHistory(view);
+      try {
+        await page.mouse.move(1, 1);
+        const geo = await lineGeo(page);
+        await scrollTo(page, 0);
+        const second = sheet.locator('.htl-event .htl-head').nth(1);
+        const box = (await second.boundingBox())!;
+        const held = await press(ctx, page, second, box.x + box.width / 2, box.y + box.height / 2);
+        expect(await second.evaluate((el) => el.matches(':active')), 'the press holds :active').toBe(true);
+        const read = await readRow(page, geo, await rowIndex(second));
+        const skip = dotRow(geo, read.g);
+        const lit = read.rows.filter((x) => !skip(x.r));
+        expect(lit.length, 'the pressed row was read').toBeGreaterThan(10);
+        expect.soft(Math.min(...lit.map((x) => x.t)), 'the line is drawn under a pressed row').toBeGreaterThanOrEqual(SEAM_T);
+        await held.release();
+        await page.mouse.move(1, 1);
+        await page.waitForTimeout(150);
+        // The gap, closed, pressed.
+        const sheetGround = await tone(page, '--bg-sheet');
+        const pressedGround = await tone(page, '--bg-pressed');
+        expect.soft(distance(rgbOf(sheetGround), rgbOf(pressedGround)), "the pressed ground is not the sheet's ground here").toBeGreaterThanOrEqual(6);
+        const gapHead = sheet.locator('.htl-gap .htl-head');
+        await gapHead.scrollIntoViewIfNeeded();
+        const gb = (await gapHead.boundingBox())!;
+        const gapHeld = await press(ctx, page, gapHead, gb.x + gb.width / 2, gb.y + gb.height / 2);
+        expect(await gapHead.evaluate((el) => el.matches(':active')), 'the gap press holds :active').toBe(true);
+        const gapRead = await readRow(page, geo, await rowIndex(gapHead));
+        const dashes = dashRunsOf(geo, gapRead.g, gapRead.rows);
+        expect.soft(dashes.length, 'a pressed gap stays dashed').toBeGreaterThanOrEqual(3);
+        const wrong = dashes.flatMap((d) => d.px.flat()).filter((p) => nearest(p, { sheet: sheetGround, pressed: pressedGround }) !== 'pressed');
+        expect.soft(wrong, 'a pressed gap stays dashed').toEqual([]);
+        await gapHeld.release();
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }, 120_000);
+  }
+
   // The pictures, and the characters drawn at rest: nothing asserted that the build before the timeline lacks.
   it.skipIf(!process.env.CCRC_SHOTS)('pictures for the operator, closed and with one event opened', async () => {
     const shots = process.env.CCRC_SHOTS!;
@@ -365,6 +917,12 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           await head.first().scrollIntoViewIfNeeded();
         }
         await page.screenshot({ path: path.join(shots, `history-${tag}-opened.png`) });
+        // Folded again with Enter on its focused control: the focus ring beside the line.
+        if (await head.count() > 0) {
+          await head.first().press('Enter');
+          await page.waitForTimeout(200);
+          await page.screenshot({ path: path.join(shots, `history-${tag}-focused.png`) });
+        }
       } finally {
         await ctx.close();
       }

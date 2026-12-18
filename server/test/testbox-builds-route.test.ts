@@ -39,7 +39,7 @@ async function setup(withCoord = true, recipeVersion: string | null = RECIPE): P
 }
 /** `times` sent tries the box gave no answer to, for the Overlord's row of the current digest. */
 const fault = (coord: CoordStore, build: string, times: number, version = RECIPE): void => {
-  for (let t = 1; t <= times; t += 1) coord.markOwnListsAttempt(build, launchDigestOf(OWN_LISTS_LANE_ROLE), OWN_LISTS_LANE_ROLE, t * 1000, 'sent', version, true);
+  for (let t = 1; t <= times; t += 1) coord.markOwnListsAttempt(build, launchDigestOf(OWN_LISTS_LANE_ROLE), OWN_LISTS_LANE_ROLE, t * 1000, 'sent', version, 'fault');
 };
 const ownRowOf = (coord: CoordStore, build: string) =>
   coord.claudeBuildOwnListRows().find((r) => r.build === build && r.digest === launchDigestOf(OWN_LISTS_LANE_ROLE));
@@ -224,9 +224,9 @@ describe('POST /api/testbox/builds/capture (D-8289)', () => {
       const { app, coord } = await setup();
       fault(coord, '2.1.302', BUILD_CAPTURE_FAIL_CEILING - 1);
       fault(coord, '2.1.301', BUILD_CAPTURE_FAIL_CEILING, 'fedcba9876543210');
-      coord.markOwnListsAttempt('2.1.300', 'f'.repeat(64), OWN_LISTS_LANE_ROLE, 1000, 'sent', RECIPE, true);
-      coord.markOwnListsAttempt('2.1.300', 'f'.repeat(64), OWN_LISTS_LANE_ROLE, 2000, 'sent', RECIPE, true);
-      coord.markOwnListsAttempt('2.1.300', 'f'.repeat(64), OWN_LISTS_LANE_ROLE, 3000, 'sent', RECIPE, true);
+      coord.markOwnListsAttempt('2.1.300', 'f'.repeat(64), OWN_LISTS_LANE_ROLE, 1000, 'sent', RECIPE, 'fault');
+      coord.markOwnListsAttempt('2.1.300', 'f'.repeat(64), OWN_LISTS_LANE_ROLE, 2000, 'sent', RECIPE, 'fault');
+      coord.markOwnListsAttempt('2.1.300', 'f'.repeat(64), OWN_LISTS_LANE_ROLE, 3000, 'sent', RECIPE, 'fault');
       const before = JSON.stringify(coord.claudeBuildOwnListRows());
       for (const build of ['2.1.302', '2.1.301', '2.1.300']) {
         const r = await capture(app, { build });

@@ -10,14 +10,26 @@
 // the base predates, and the console's face straight after the fleet head's wordmark (the Overlord face plan, Task 8:
 // `FaceMark`, an `svg.chr.face-mark`, grouped with the wordmark in a `span.fleet-id` so it centres on the wordmark's
 // row), which the base predates too, and the project card section's `tabindex="-1"` (landing order wave 5k, Task 7,
-// D-9130: the landing block's focus falls back to the card); nothing else is removed or rewritten. The file renders the world ONCE: React's
+// D-9130: the landing block's focus falls back to the card), and the programme box's repositories line (wave 250: the kicker names the
+// projects its runs touch); nothing else is removed or rewritten. The file renders the world ONCE: React's
 // `useId` counter is per module graph, so a second render, or a case before this one, numbers Instrument's tab ids
 // differently from the capture's single render.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import { WORLD_VIEWS, renderOlderServerWorld, type WorldView } from './olderServerWorld';
+
+// The base's list is the project cards, each holding its own programme box. The fleet screen now leads with programmes
+// (left-panel-programme-first, wave 250) when its programmes read is mounted and a programme is open, which moves the cards
+// into a quiet group the base never had and draws the boxes above them. This case compares the cards' markup with the base's,
+// so the screen mounts without that read, which is the list's own `lead: 'projects'` arm (the list `lead="projects"` draws,
+// and the one a fleet with no open programme draws, byte for byte). The frozen world (its sha is pinned to the capture) is not
+// edited. The programme-led list is pinned by `fleet-programme-lead.test.tsx`.
+vi.mock('../src/screens/FleetProgrammesRead', () => ({
+  FleetProgrammesRead: ({ children }: { children?: ReactNode }) => children,
+}));
 
 const PR2_BASE = '3ce530dad93e0276358e7807804f0839b1e17e78';
 const baseline = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'older-server', 'render-3ce530dad.json'), 'utf8')) as {
@@ -62,6 +74,12 @@ const FACE_MARK = /<svg class="chr face-mark"[^>]*>[\s\S]*?<\/svg>/g;
 const FACE_GROUP = /<span data-lockup="bar" class="lockup fleet-id"><span data-wordmark=""[^>]*><span aria-hidden="true" class="text-phosphor">&gt;<\/span><span class="inline-flex items-baseline"><span>Overlord<\/span><span aria-hidden="true" class="text-phosphor">_<\/span><\/span><\/span><\/span>/g;
 const BASE_WORDMARK = '<span class="wordmark">ccrc</span>';
 const TITLE_DOOR = /<a [^>]*pg-title-door[^>]*>(<span class="pg-title">[^<]*<\/span>)<\/a>/g;
+/** The programme box's repositories line (left-panel-programme-first, wave 250), which the base's kicker did not draw: it names
+ *  the projects a programme's runs touch other than the card's own. The world has one such box, `coord-e`'s, whose worker is a
+ *  workspace of `project-f`, so the line is drawn once in each view that has runs (none while the rows are hydrated and no
+ *  runs frame has landed), and reads exactly that project. Counted per view below, then exactly that line is stripped. */
+const PG_REPOS = /<div class="pg-repos">project-f<\/div>/g;
+const PG_REPOS_PER_VIEW: Record<WorldView, number> = { cold: 0, connected: 1, opened: 1, instrument: 1 };
 /** The project card's section is focusable from script (landing order wave 5k, Task 7, D-9130: the landing block's focus
  *  falls back to the card when the block has gone, R6), so it carries `tabindex="-1"`, which the base predates. Counted per
  *  card below, then exactly that string is stripped. */
@@ -130,7 +148,10 @@ describe('an older server: no delegation frame, the base\'s fleet (delegation br
       const rows = count(html, '<div class="sess-line');
       expect((html.match(STATUS_TITLE) ?? []).length, `${view}: one titled status line per row`).toBe(rows);
       expect((html.match(STATUS_DESCRIPTION) ?? []).length, `${view}: one described row button per row`).toBe(rows);
+      expect(count(html, 'pg-repos'), `${view}: every repositories line is the one the world's far worker draws`).toBe(PG_REPOS_PER_VIEW[view]);
+      expect((html.match(PG_REPOS) ?? []).length, `${view}: the repositories line names project-f`).toBe(PG_REPOS_PER_VIEW[view]);
       const old = html.split(MARKED).join(LIST).split(BACKUP_SLOT).join('').split(HEAD_ROW_CLASS).join('class="').replace(TITLE_DOOR, '$1').replace(PROJECTS_HEAD, '')
+        .replace(PG_REPOS, '')
         .replace(FACE_MARK, '').replace(FACE_GROUP, BASE_WORDMARK).split(CARD_TABINDEX).join(BASE_CARD)
         .replace(CHOOSER, '').replace(WAITING_BELL, '').replace(STATUS_TITLE, '$1').replace(STATUS_DESCRIPTION, '');
       expect(baseline.views[view].match(ROLE_CELL), `${view}: the base drew no role cell`).toBeNull();

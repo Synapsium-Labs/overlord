@@ -79,23 +79,26 @@ wave.
 
 ## The mutants
 
-Each keep-off removed with the edit tools, measured red at the tip, then restored (the tree clean after each).
+Each keep-off removed with the edit tools, measured red, then restored (the tree clean after each). **Re-measured on 2026-12-17
+(wave 394, F2)**: the first table counted three suites and the rig by hand and was stale, and its last row (1 case) was wrong:
+the switch off `RIG_LAUNCH_ENV` fails `check-scenario` for every scenario that carries it, 6 cases of the rig file (6 of 184
+when the table was written, 6 of 185 now). How it was measured: one `ccrc test -- vitest run --maxWorkers=2` over eight suites
+(`launch-surface-plugins-off`, `launch-row-characterization`, `launch-profiles-file`, `fleet-roles`, `delegation-rig-w0`,
+`ccd-launch-surface`, `researcher-surface`, `continuity-launch-profile`: 334 cases, all green before each mutant), the failing
+cases counted per file from the run's `FAIL` lines, the edit undone, `git status` checked. The rig rows ran on
+`delegation-rig-w0` alone.
 
-| keep-off removed | red | suite |
+| keep-off removed | red (cases) | where |
 |---|---|---|
-| A: env spread dropped from both rows | 2 cases (overlord, researcher env switch) | `launch-surface-plugins-off` |
-| B: `enabledPlugins` dropped from the render | 2 cases | `launch-surface-plugins-off` |
-| C: `deniedMcpServers` dropped from the render | 2 cases | `launch-surface-plugins-off` |
-| the whole `pluginsOff` spread in the render | 4 cases | `launch-surface-plugins-off` |
-| sandbox tool-servers branch admits a second server | 2 cases ("a second tool server easel fails tool-servers, naming it") | `launch-surface-plugins-off` |
-| env spread dropped (A) | 3 cases (the digests of the overlord and researcher rows, and the hashed text) | `launch-row-characterization` |
-| the whole `pluginsOff` spread in the render | 3 cases (the same three) | `launch-row-characterization` |
-| env spread dropped (A) | 1 case | `launch-profiles-file` |
-| the whole `pluginsOff` spread in the render | 1 case | `launch-profiles-file` |
-| a flag reordered in the rig scenario | 1 case | `delegation-rig-w0` |
-| a deny entry dropped from the rig scenario's settings | 1 case | `delegation-rig-w0` |
-| the switch added to the rig scenario's env | 1 case | `delegation-rig-w0` |
-| the switch removed from `RIG_LAUNCH_ENV` | 1 case | `delegation-rig-w0` |
+| A: env spread dropped from both rows | 14 | `continuity-launch-profile` 2, `delegation-rig-w0` 2, `fleet-roles` 1, `launch-profiles-file` 1, `launch-row-characterization` 3 (the two rows' digests and the hashed text), `launch-surface-plugins-off` 2, `researcher-surface` 3 |
+| B: `enabledPlugins` dropped from the render | 13 | the same files, `fleet-roles` 0 |
+| C: `deniedMcpServers` dropped from the render | 13 | the same files, `fleet-roles` 0 |
+| the whole `pluginsOff` spread in the render | 15 | the same as B, with `launch-surface-plugins-off` 4 |
+| sandbox tool-servers branch admits a second server | 2 | `launch-surface-plugins-off` ("a second tool server easel fails tool-servers, naming it", both roles) |
+| a flag reordered in the rig scenario | 1 | `delegation-rig-w0` |
+| a deny entry dropped from the rig scenario's settings | 1 | `delegation-rig-w0` |
+| the switch added to the rig scenario's env | 1 | `delegation-rig-w0` |
+| the switch removed from `RIG_LAUNCH_ENV` | 6 of 185 | `delegation-rig-w0` (five `check-scenario` cases and the row's own) |
 
 ## Departures, by slug
 
@@ -140,3 +143,56 @@ the characterization case in `launch-row-characterization` pins the new text). T
 0. Try again needs no further wave: its first start report is the proof owed above. It is best taken once the release
    carrying this row is installed on both boxes and the server holds own lists for the fleet's build under the new digest;
    otherwise `skills` and `agents` read unmeasured. That is the point-4 condition, which this wave leaves unmeasured.
+
+## Wave 394 (2026-12-17): the review's five small findings
+
+Five findings of wave 393's review, on the same files; no row, projection or sandbox rule changed, and `ccd/ccd` is untouched.
+Two further findings are known limits and not this wave's: the keep-off's effect on a plugin's server is measured only
+indirectly, and a failed Try again can hold the account.
+
+- **F1, a spawn pin with the browser lane off.** `ccd-launch-surface.test.ts` gains one case per surfaced role (overlord,
+  researcher). The harness pins the box's browser default to `on`, so no earlier case ran the browser lane's merge. These cases
+  unset it (the box default is `off`), spawn both lines, and assert the one `--settings` carries the browser servers' denial
+  (the lane composed: `browsermcp` reads `off`) **and** `easel` in `deniedMcpServers`, `enabledPlugins` equal to the row's, and the
+  env switch on the line. Measured red: the union filter's `deniedMcpServers` arm made base-wins (`SETTINGS_UNION_JQ` in `ccd/ccd`,
+  edited and restored, not committed) reds 2 of 76 cases, the two new ones, with the earlier overlord case green; and the plugin
+  set to `true` in both committed rows reds the same two (the earlier case stays green). A first mutant, the browser lane's own merge
+  replacing the base, stayed green: ccd composes the browser lane before the profile row (`_spawn_start`), and the row's settings are
+  merged last under the union filter, so the lane cannot drop the row's keep-off. That is the departure
+  `browser-lane-composes-before-the-row` (D-9901).
+- **F2, the mutant counts.** The table above is re-measured and says how.
+- **F5, the Kit W3 rig scenarios.** `kit-w3-live-overlord.json` and `kit-w3-overlord-live.json` carry the row's `enabledPlugins` and
+  `deniedMcpServers` in their `--settings` file (the env switch was already there), and `delegation-rig-w0.test.ts` holds both equal to
+  the row (one case beside the M9 hooks case, one inside the Overlord scenario case). `kit-live-argv-scenario.test.ts` holds the
+  Overlord scenario's file to ccd's own composed settings file, so its key list now includes the two keep-off keys and it compares their
+  values. The rig README says so. Measured red: the plugin `true` in `kit-w3-live-overlord` reds the Overlord scenario case and the
+  live-argv case, the denial dropped from `kit-w3-overlord-live` reds the new M9 case, one case each. The base scenario
+  `ov-start-tools-base` keeps no keep-off, as the rig test holds it.
+- **F6, the stale comment.** `shared/fleetRoles.ts` said the researcher row "keeps its digest"; it changed with `pluginsOff`. The
+  comment now says the row renders no `claudeMdExcludes` key and that the digest changed. Comment only.
+- **F7, the suite reads the list.** `launch-surface-plugins-off.test.ts` iterates `PLUGINS_OFF` and `SKIP_PLUGIN_MCP_ENV` instead of
+  its own literals, checks each surfaced role's `surface.pluginsOff` equals the constant, and keeps one literal case of exactly what
+  the two hold. Both are now `export`ed from `shared/fleetRoles.ts` (D-9900, no behaviour). Measured red: the table emptied reds 7 of
+  15 cases (each loop's non-empty guard and the literal case); the table widened by a second plugin reds 5 (the file arm of the
+  enabled and denied cases for both roles, and the literal), so the loops read the constant and a changed list cannot leave the suite
+  on an old copy.
+
+Departures, by slug:
+
+- `plugins-off-exported` (D-9900): the brief said "the exported constant"; the two constants were module-private, so they are exported.
+- `browser-lane-composes-before-the-row` (D-9901): see F1; the mutant that proves the new cases is the union filter's, not the lane's.
+- `f2-reading`: the brief put the stale figure as "6/184"; the note carried none, and the figure is the rig mutant above (6 cases of
+  184). The coordinator was mailed the reading and no answer was needed to build it.
+- `base-scenario-stays-bare`: the brief's F5 lists "the other overlord scenarios" as carrying the keep-off; only the researcher
+  scenarios do, and the base is bare by design, so only the two Kit W3 scenarios changed.
+- Slip: the F1 cases, the F7 test body and the two `export` words and the F6 comment were first written through a script rather than the
+  edit tools; the diff was read afterwards and every later edit used the edit tools.
+- Slip: the mutants briefly edited files this wave had not claimed (`ccd/ccd`, held by another session, and the files the table's
+  mutants name), in this workspace only and each restored by `git checkout` or by the edit tools before the next run; the final diff
+  carries no change to any of them, and `ccd/ccd` is not in it. The claim on `ccd/ccd` was refused (409), so no peer packet was owed
+  for a file the branch does not change.
+- Slip: `kit-live-argv-scenario.test.ts` reads the Overlord scenario's settings file and was not among the suites run before the first
+  push (the brief's list named the launch-profile suites and the ones touched, and this one was neither). The PR's `server 4/12` shard
+  went red on it, the one case above, and the second push fixed it. Every suite that names a changed scenario file is now run.
+- The plan, `docs/superpowers/plans/2026-12-17-overlord-keep-off-follow-ups.md`, is new in this wave only to define D-9900 and
+  D-9901 (the deviation-refs guard refuses a number no plan defines).

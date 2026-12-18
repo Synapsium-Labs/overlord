@@ -14,6 +14,8 @@ Every constant is read when a function is called, so the test driver's `consts` 
 
 import math
 
+from typing import List
+
 from . import inbound
 
 SEED_BYTES_PER_TOKEN = 3.5  # D24's seed: a fresh route and model, before any measured reply
@@ -35,6 +37,13 @@ def estimate(countable_bytes: int, ratio: float, image_count: int = 0) -> int:
     and Claude Code compacts early rather than late (D24)."""
     tokens = math.ceil(max(0, countable_bytes) / _ratio(ratio)) + max(0, image_count) * inbound.IMAGE_TOKENS
     return max(1, tokens)
+
+
+def margin(samples: List[float]) -> float:
+    """Bound the recent p90 undercount. A cold lane keeps its ordinary estimate."""
+    if len(samples) < 8:
+        return 1.0
+    return min(1.25, max(1.0, sorted(samples)[math.ceil(0.9 * len(samples)) - 1]))
 
 
 def updated_ratio(old: float, countable_bytes: int, input_tokens: int) -> float:

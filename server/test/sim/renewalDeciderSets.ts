@@ -78,7 +78,7 @@ export function roleFactsOfCases(m: RoleOfModule): Record<string, SuiteCase> {
     },
     'the designation input reads through designationFactOf: pending and live are the Overlord, whatever else holds': () => {
       const base: RoleFactInputs = { child: CHILD7, childRunKind: 'work', openCoordinators: new Set([ROLE_ID]), intentDeclared: true, designation: NO_DESIGNATION };
-      const row = (live: string | null, pending: string | null): DesignationFact => ({ kind: 'row', live, pending, pendingKind: pending === null ? null : 'designate', term: 2 });
+      const row = (live: string | null, pending: string | null): DesignationFact => ({ kind: 'row', live, pending, pendingKind: pending === null ? null : 'designate', term: 2, stopsOwed: [] });
       expect(m.roleFactsOf(ROLE_ID, base).designation).toBe('none');
       expect(m.roleFactsOf(ROLE_ID, { ...base, designation: row(null, ROLE_ID) }).designation).toBe('pending');
       expect(m.roleFactsOf(ROLE_ID, { ...base, designation: row(ROLE_ID, null) }).designation).toBe('live');

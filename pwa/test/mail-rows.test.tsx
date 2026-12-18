@@ -5,7 +5,7 @@
 // (the newest, asking the session shown); a card inside its fetch's tool stretch; runs of prompts; the open state kept;
 // the keyboard and the spoken names. The heights and the reader's place are `browser/mail-rows.browser.test.ts`'.
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ChatEvent, MailEnvelope } from '../../shared/api';
@@ -459,6 +459,30 @@ describe('a fetched card belongs with its fetch: one stretch, and the row counts
       fireEvent.click(rows[0]!);
       expect(document.querySelectorAll('.mail-card')).toHaveLength(1);
       expect(document.querySelector('.tool-activity-body .mail-card')).not.toBeNull();
+    });
+
+    it(`${skin}: an opened stretch of one fetch keeps its output, and its focus, when the fetched card joins (review 4857 F4)`, () => {
+      const [use, result] = fetchMail();
+      const view = (events: ChatEvent[]) => (
+        <SkinSetProvider set={set}><ChatListInner id={SELF} events={events} pending={[]} busy /></SkinSetProvider>
+      );
+      const { container, rerender } = render(view([user('Go.'), use!]));
+      const row = (): HTMLElement => container.querySelector<HTMLElement>('.tool-activity-row')!;
+      fireEvent.click(row());
+      expect(row()).toHaveAttribute('aria-expanded', 'true');
+      const body = (): HTMLElement => container.querySelector<HTMLElement>('.tool-activity-body')!;
+      expect(body().querySelector('.mail-card'), 'no fetched card yet').toBeNull();
+      const well = body().querySelector<HTMLElement>('.well')!;
+      expect(well.textContent).toContain('mail fetch 17');
+      act(() => well.focus());
+      expect(document.activeElement).toBe(well);
+      rerender(view([user('Go.'), use!, result!]));
+      expect(row(), 'the join closed the row').toHaveAttribute('aria-expanded', 'true');
+      expect(body().querySelectorAll('.mail-card'), 'the fetched card is not drawn once, in the body').toHaveLength(1);
+      const card = [...body().querySelectorAll<HTMLElement>('.toolcard')].find((c) => (c.textContent ?? '').includes('mail fetch 17'))!;
+      expect(card.querySelector('.tool-row'), 'the call\'s card did not take a row of its own once the card joined').toHaveAttribute('aria-expanded', 'true');
+      expect(well.isConnected, 'the input the reader was reading was drawn again from scratch').toBe(true);
+      expect(document.activeElement, 'the focus in the input was lost').toBe(well);
     });
 
     it(`${skin}: a card that does not ask is only inside the closed row`, () => {

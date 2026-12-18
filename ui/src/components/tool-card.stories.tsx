@@ -170,6 +170,24 @@ export const AskNoAnswer: Story = {
   },
 };
 
+/** A finished call drawn in place: its host's own disclosure already opened it, so the card draws no row of its own.
+ *  CHECK that the input and result wells show open with no row above them, no chevron and no second disclosure, and
+ *  that the meta line (duration, `done`) sits under them. */
+export const InPlace: Story = { args: { inPlace: true } };
+
+/** The no-answer outcome drawn in place. CHECK that the outcome row says "no answer" as a label, with no row of the
+ *  card above it and no second disclosure: no hover, no focus ring, the default cursor, and it sits where its row would
+ *  (the tap-height line). */
+export const AskNoAnswerInPlace: Story = {
+  args: {
+    use: use({ name: 'AskUserQuestion', input: ASK_INPUT }),
+    result: result({
+      text: 'The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.',
+    }),
+    inPlace: true,
+  },
+};
+
 /** An AskUserQuestion whose input was truncated past parsing. CHECK that it
  *  falls back to the GENERIC tool card rather than rendering a card with no
  *  question on it — one bad question spoils the card, because answers are

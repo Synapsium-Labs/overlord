@@ -85,7 +85,8 @@ export interface RenewalActsDeps {
   readonly now: () => number;
   readonly log: (line: string) => void;
   /** What this process already did once, kept by the caller across passes: an item raised for a generation's stay in its
-   *  state, and a generation logged as having no programme to raise one on. A memo, never a decision's durable state. */
+   *  state, by its head and on its programme (wave 396), and a generation logged as having no programme to raise one on. A
+   *  memo, never a decision's durable state. */
   readonly memo?: Set<string>;
   /** Write the session's `precompact` route field (the renewal hand-offs, Task 6), through `CCD_ARGV.routeSet`. Absent: the
    *  field is not written, and the act is skipped and logged. */
@@ -531,10 +532,10 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   // The head the item's title starts with keys both the memo and the store check (review 5833 F1): a degrade, a degrade after
   // exit 6 (the tail) and exit 6's own item each look for their own.
   const head = renewalItemHead(t.sessionId, t.n, a);
-  const raisedKey = `raised:${t.genId}:${stay}:${head}`;
-  if (deps.memo?.has(raisedKey) === true) { r.skipped += 1; return; }
+  // Arm 3's log line, once a generation and head (wave 399): keyed by the generation alone, a degrade's line held back exit 6's
+  // own line for the same generation, and that line is the only place exit 6 is reported there.
   const once = (line: string): void => {
-    const k = `none:${t.genId}`;
+    const k = `none:${t.genId}:${head}`;
     if (deps.memo?.has(k) === true) return;
     deps.memo?.add(k);
     say(line);
@@ -543,6 +544,11 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   if (home === null) { r.skipped += 1; once(`${a.why}; no programme to raise an item on for role ${t.role}`); return; }
   const program = itemProgrammeOf(deps.coord, t);
   if (program === undefined) { r.skipped += 1; once(`${a.why}; it claims no programme that could be read, so no item was raised`); return; }
+  // The memo is keyed by the programme as the store check below is (wave 396): a coordinator whose claim moved to another
+  // programme within the stay is asked about the new programme's items, where the lane's standing check looks too, so the
+  // memo skips only a raise that check would skip, and a restart, which loses the memo, raises nothing the memo held back.
+  const raisedKey = `raised:${program}:${t.genId}:${stay}:${head}`;
+  if (deps.memo?.has(raisedKey) === true) { r.skipped += 1; return; }
   const now = deps.now();
   // Match per kind (review 5813 R3-1, R3-2): a degrade looks for a degrade's item (its prefix covers one after exit 6 too), and
   // exit 6's own item for its own, so neither holds the other back. A degrade after exit 6 looks only for an item with its own

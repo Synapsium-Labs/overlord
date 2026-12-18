@@ -571,8 +571,8 @@ hooks never delete; no session invokes these verbs and no skill names them.
   without its PreToolUse: once a PostToolUse has decided its PreToolUse no pruning hold names either
   record, and a PostToolUse replayed alone would open the call with itself as identity record (widened
   2026-10-22 from "such a call", the coordinator's ruling on review 767, D-6267).
-- **Retention (amended 2026-10-26, operator rulings D-7000, D-7021, D-7022; wave 4):** the journal keeps
-  10 days, which exceeds the lane's evidence horizon (192 hours of interval retention plus the 20-minute
+- **Retention (amended 2026-10-26, operator rulings D-7000, D-7021, D-7022; wave 4; floor lowered to 9 days on
+  2026-12-17, D-9899):** the journal keeps 9 days, which still exceeds the lane's evidence horizon (192 hours of interval retention plus the 20-minute
   margin), and never drops an event an open lease or lineage edge references. Once a day the server cuts
   the journal through S = min(F - 1, applied - 1), where F is the first record accepted inside the floor
   and `applied` the checkpoint anchor, so the anchor always stays. Every record at or below S that a carry
