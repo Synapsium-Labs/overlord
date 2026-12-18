@@ -26,7 +26,7 @@ import {
 import { CHILD_STALE_RECLAIM_LIVE_MARKER, CHILD_SUPERSEDED_RECLAIM_LIVE_MARKER, readSwitches } from '../../../shared/switches.js';
 import type { CoordStore } from './store.js';
 import type { WatcherCoordPort } from './ports.js';
-import { queueSystemMail } from './rundefsTx.js';
+import { queueSystemMail, warnUnboundNotice } from './rundefsTx.js';
 import { readCoordinatorOfRun } from './bindingReads.js';
 import type { ChildReclaimDeps, ChildReclaimRequest } from './childReclaim.js';
 
@@ -264,7 +264,10 @@ export async function childReclaimStaleTold(
     // run row that cannot be read must not read as an ownerless run (D-2545). It has no retry, so the record says so.
     const read = ask.word === 'run-absent' ? { ok: true as const, id: null } : readCoordinatorOfRun(deps.coord, req.runId);
     if (read.ok && read.id !== null) {
-      queueSystemMail(deps.coord, null, { fromId: 'operator', toId: read.id, runId: null, kind: 'status', subject, body });
+      warnUnboundNotice('child-stale-reclaimed', req.runId, queueSystemMail(deps.coord, null,
+        { fromId: 'operator', toId: read.id, runId: null, kind: 'status', subject, body },
+        { notice: 'child-stale-reclaimed', runId: req.runId, want: { recipient: { column: 'claimedBy', id: read.id } },
+          mode: 'send-unbound', handle: deps.coord }));
       return;
     }
     if (!read.ok) {

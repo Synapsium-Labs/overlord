@@ -111,12 +111,11 @@ export function queueSystemMail(
  *  `sendRunNoticeTx` and the run-less helper take `insertSystemMailTx`'s wider `m`, which this is assignable to. */
 type SystemMailInput = { fromId: SystemMailSender; toId: string; runId: number | null; kind: MailKind; subject: string; body: string };
 
-/** A run notice's binding: `RunNoticeBind` and the store handle it reads the run's anchor through and writes its evidence with.
- *  The handle is a `Pick` of the store, not of `WatcherCoordPort` (D-TBD-anchor-handle-pick): `runNoticeAnchor` joins the port
- *  with the first watcher producer that builds a binding, because `rings/watcher-store-port.test.ts` reds a port member no
- *  code in the watcher's scope reaches, and this helper sits outside that scope. A `WatcherCoordPort` is assignable here. */
+/** A run notice's binding: `RunNoticeBind` and the port handle it reads the run's anchor through and writes its evidence with.
+ *  `runNoticeAnchor` joined `WatcherCoordPort` with the first watcher producers that build a binding (the brief, the close
+ *  refusals, the abandon and the stale child). A `CoordStore` is assignable here. */
 export interface RunNoticeBinding<M extends RunNoticeMode = RunNoticeMode> extends RunNoticeBind<M> {
-  readonly handle: Pick<CoordStore, 'runNoticeAnchor' | 'insertRunNoticeMail'>;
+  readonly handle: Pick<WatcherCoordPort, 'runNoticeAnchor' | 'insertRunNoticeMail'>;
 }
 /** What `send-unbound` can answer: never held. */
 export type RunNoticeUnboundSent =
@@ -125,6 +124,12 @@ export type RunNoticeUnboundSent =
 /** What `sendRunNoticeTx` answers in `hold`: the unbound arms, or nothing written and the reason it was held. */
 export type RunNoticeSent = RunNoticeUnboundSent | { queued: false; held: HeldReason };
 export type RunNoticeAnswer<M extends RunNoticeMode> = M extends 'send-unbound' ? RunNoticeUnboundSent : RunNoticeSent;
+
+/** The one log line of a `send-unbound` notice that went out unbound: the mail was sent, bound to no transition, and the
+ *  reason says why. A bound send, a duplicate and a mail that was never queued log nothing. */
+export function warnUnboundNotice(notice: RunNoticeWord, runId: number, sent: { queued: boolean }): void {
+  if ('unbound' in sent) console.warn(`ccrc-server: ${notice} of run #${runId} sent unbound (${String(sent.unbound)})`);
+}
 
 /**
  * The ANCHOR form of the run notice helper (run notice provenance remaining; spec 2026-12-15): reads the run's anchor once
