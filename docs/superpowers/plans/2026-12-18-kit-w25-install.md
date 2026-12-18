@@ -175,10 +175,12 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
   - `readKitInstallSource(v: unknown): KitInstallSource | null`, the one reader of a source on every side.
   - `type KitFetchRefusal = 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable' | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready'`, with `KIT_FETCH_REFUSAL_MAP` and `KIT_FETCH_REFUSAL_SENTENCE`.
   - `interface KitCheckedPackage { name: string; plugin: string; version: string; bytes: number; files: number; wrapped: boolean; parts: { skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[] }; templates: { path: string; text: string }[] }`
-  - `interface KitCheck { commit: string; source: { name: string; location: string }; packages: KitCheckedPackage[]; tarSha256: string; tarBytes: number; listing: string }`. `listing` is the sorted `<path> <bytes>` and `<path> -> <target>` lines of the unpacked tree, prefixed by `<name>/` per package, in exactly `_kit_tree_listing`'s form: each package's
+  - `interface KitCheck { commit: string; source: { name: string; location: string }; packages: KitCheckedPackage[]; tarSha256: string; tarBytes: number; listing: string; listingSha256: string }`. `listing` is the sorted `<path> <bytes>` and `<path> -> <target>` lines of the unpacked tree, prefixed by `<name>/` per package, in exactly `_kit_tree_listing`'s form: each package's
     lines in `LC_ALL=C` sort order, the packages in `LC_ALL=C` order of their names, every line ending `\n`. The box computes
-    them with the same `find` arguments the library uses. `--listing-sha256` (Task 6) is the sha256 of exactly that text,
-    and `kitListingSha256(listing)` in `shared/kitInstall.ts` is its one definition on the TypeScript side.
+    them with the same `find` arguments the library uses. `--listing-sha256` (Task 6) is the sha256 of exactly that text. The
+    text's one TypeScript definition is `kitListingText(perPackage)` in `shared/kitInstall.ts`. The hash is taken where
+    `node:crypto` may be imported: the box's runner records it in the check as `listingSha256`, and the server passes that
+    value to the pull.
   - `readKitCheck(v: unknown): KitCheck | null`, the one reader.
   - `type KitInstallState = 'fetching' | 'checked' | 'refused' | 'placing' | 'stored' | 'delivery-failed' | 'declined' | 'expired'`, its map, and `KIT_INSTALL_TTL_MS = 24 * 3_600_000`.
   - `interface KitInstallView { id: string; at: number; actor: string; source: KitInstallSource; state: KitInstallState; refusal: KitFetchRefusal | null; detail: string | null; check: KitCheck | null; sourceTrusted: boolean | null; revision: number }`
