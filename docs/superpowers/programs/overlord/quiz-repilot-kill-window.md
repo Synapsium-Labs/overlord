@@ -175,7 +175,9 @@ merges with it cleanly; nothing was absorbed). The fixture home's release stamp 
 | the history suites that import the gate and pilot modules (cli, counters, lib, recall, replay) and the measure, at `725e0538c8` | 4473 passed, 2 skipped |
 | `tsc --noEmit` for the server and for the test project, at `725e0538c8` | exit 0 |
 | rings and single-definition, at `725e0538c8` | 2169 passed and 4 timed out under load (`Test timed out in 20000ms`); the 4 files run again alone, 73 passed: 2173 |
-| GUARDS_ROW |
+| growth-check and growth-caps armed (`env GROWTH_CHECK=1` inside the command), anchors, citations, oss-metadata, deviation-refs, ccd-contexts and topology-clean, in one batch on the docs commit | 273 passed and 1 failed: growth-check's armed end-to-end case, after 25.6 s under load; growth-check and growth-caps run again alone (`--maxWorkers=1`), 116 passed, none skipped |
+| typecheck-tests, run `--local` | 12 passed |
+| the ledger guard, run locally on the branch | passed by the head commit's `Ledger-Edit` trailer; layout ok |
 
 `c4d3f6d2d2` adds one row to the runner's pure table and nothing else to code or tests, so the rows measured at
 `725e0538c8` stand for it; the runner's file was run again whole there.
