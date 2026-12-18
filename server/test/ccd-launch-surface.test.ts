@@ -146,10 +146,12 @@ describe('a standing profiledigest renders the overlord surface whole (Review Fo
   });
 });
 
-describe('the plugin keep-off survives the browser lane, which writes its own deniedMcpServers (D-9864, wave 394 F1)', () => {
-  // The harness pins the browser default to `on`, so the case above never runs the browser lane's merge. Here the box default is
-  // unset, which reads `off`: ccd merges the two browser servers' denial into the row's one `--settings`, and a composition that
-  // replaced the row's list, or the row's `enabledPlugins`, would drop the keep-off with no other case red.
+describe('the union arm of SETTINGS_UNION_JQ keeps the browser lane\'s deniedMcpServers beside the row\'s keep-off (D-9864, wave 394 F1)', () => {
+  // The harness pins the browser default to `on`, so the case above never runs the browser lane's denial. Here the box default is
+  // unset, which reads `off`: the browser lane composes its two servers' denial first, and the row's settings merge over it
+  // through `SETTINGS_UNION_JQ` (`ccd/ccd`), whose union arm joins the two `deniedMcpServers` lists. Without that arm the row's
+  // list would replace the browser denial: review 6273 measured a base-wins variant of the arm red on these two cases alone
+  // (wave 397 rewords this after its F1, in the order `_spawn_start` runs the composers).
   const BOX_OFF = { CCRC_BROWSER_MCP_DEFAULT: '' };
   const cases: { role: 'overlord' | 'researcher' }[] = [{ role: 'overlord' }, { role: 'researcher' }];
   for (const { role } of cases) {

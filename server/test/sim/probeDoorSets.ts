@@ -205,7 +205,7 @@ export function bookOfCases(m: ProbeDoorModule): Record<string, SuiteCase> {
       expect([...m.BOOK_STATES_RECORDED].sort()).toEqual([...BOOK_STATES].sort());
     },
     'ledgerFactsOf, once a read door writes a complete ledger: covered only for the designated session, its reads as the port counted them': () => {
-      const live = { kind: 'row' as const, live: 'lane-a', pending: null, pendingKind: null, term: 1 };
+      const live = { kind: 'row' as const, live: 'lane-a', pending: null, pendingKind: null, term: 1, stopsOwed: [] };
       const counted = (n: number) => ({ kind: 'measured' as const, value: n });
       const all = { ledgerWritten: true, ledgerComplete: true };
       expect(m.ledgerFactsOf({ designation: live, callerId: 'lane-a', ...all, reads: counted(2) })).toEqual(led(true, 2));
@@ -218,7 +218,7 @@ export function bookOfCases(m: ProbeDoorModule): Record<string, SuiteCase> {
       expect(m.bookOf(noRead, 1000, m.ledgerFactsOf({ designation: live, callerId: 'lane-a', ...all, reads: counted(0) }))).toBe('closed');
     },
     'ledgerFactsOf over an incomplete ledger (review 3389 F2): a counted read is open, and no count is closed': () => {
-      const live = { kind: 'row' as const, live: 'lane-a', pending: null, pendingKind: null, term: 1 };
+      const live = { kind: 'row' as const, live: 'lane-a', pending: null, pendingKind: null, term: 1, stopsOwed: [] };
       const counted = (n: number) => ({ kind: 'measured' as const, value: n });
       const part = { ledgerWritten: true, ledgerComplete: false };
       expect(m.ledgerFactsOf({ designation: live, callerId: 'lane-a', ...part, reads: counted(2) })).toEqual(led(false, 2));
@@ -234,7 +234,7 @@ export function bookOfCases(m: ProbeDoorModule): Record<string, SuiteCase> {
       expect(m.READ_LEDGER_COMPLETE).toBe(false);
     },
     'ledgerFactsOf with no ledger writer (review 2870 F1): the designated session is not covered, so its probe with no card or notes read is unmeasured, never closed': () => {
-      const live = { kind: 'row' as const, live: 'lane-a', pending: null, pendingKind: null, term: 1 };
+      const live = { kind: 'row' as const, live: 'lane-a', pending: null, pendingKind: null, term: 1, stopsOwed: [] };
       const facts = m.ledgerFactsOf({ designation: live, callerId: 'lane-a', ledgerWritten: false, reads: { kind: 'measured', value: 0 } });
       expect(facts).toEqual(led(false, 0));
       expect(m.bookOf(noRead, 1000, facts)).toBe('unmeasured');

@@ -188,7 +188,7 @@ export const RESEARCHER_SURFACE: LaunchSurface = {
   stagedSkills: {},
   memory: 'lib/researcher-constitution.md',
   // None yet: the research body's start is measured on its own (the task note's follow-up), so this row renders no
-  // `claudeMdExcludes` key. Its digest did change with `pluginsOff` on the next line (D-9864), which every surfaced row carries.
+  // `claudeMdExcludes` key. Its digest did change with `pluginsOff` below (D-9864), which every surfaced row carries.
   instructionExcludes: [],
   pluginsOff: PLUGINS_OFF,
   constitutionSha256: '02f0207f3d201ed1675f75aea304973fd401f7f2f57ec15033f6c245a9744f13',
