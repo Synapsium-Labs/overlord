@@ -507,8 +507,30 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     fireEvent.pointerUp(head, finger(2, true));
     clickOf(head, 2, 'touch', 1);
     await settled();
+    // Past the tap wait: had the finger's click not landed its press, the press would have ended with no click by now.
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
     // The finger's tap landed where it was aimed: the hand is on project-z, which stays.
     expect(sectionNames()).toEqual(['project-z']);
+  });
+
+  it('E1: a finger\'s tap while a mouse press is held lands the finger\'s press only', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(2, true));
+    const mouse = headOf('project-a');
+    fireEvent.pointerDown(mouse, { pointerType: 'mouse', pointerId: 1, isPrimary: true });
+    fireEvent.pointerUp(head, finger(2, true));
+    clickOf(head, 2, 'touch', 1);
+    await settled();
+    // Past the tap wait: the finger's press landed with its click, so nothing is left to end with no click.
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).toEqual(['project-z']);
+    // The mouse's press is released and clicked last, so the case leaves no press down.
+    fireEvent.pointerUp(mouse, { pointerType: 'mouse', pointerId: 1, isPrimary: true });
+    clickOf(mouse, 1, 'mouse', 1);
+    await settled();
   });
 
   it('E2: a keyboard click while a finger is held lands no press: the focused card keeps the hand', async () => {
