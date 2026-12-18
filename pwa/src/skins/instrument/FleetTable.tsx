@@ -275,8 +275,10 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
   const [rollupPrefs] = useRollupPrefs();
   // The cards come from the screen's one read (`useFleetProgrammeCards`); with no provider, a table rendered alone, there are none.
   const openProgrammes = useFleetProgrammeCards();
-  // The panel's `programmesKept` is what a closed Programmes group still draws (fix round 1, F2, call 5885): the panel runs
-  // with the open session, and the group matches its entries to that one answer (`statusKept`).
+  // A closed Programmes group still draws two keeps (fix round 1, F2, call 5885; wave 270, K1): the panel's
+  // `programmesKept` (a stalled programme, or one drawing the open session in the panel's model; the panel runs with the
+  // open session, and the group matches its entries to that one answer), and a box that draws the open session, which
+  // `statusKept` reads from the box itself because the panel can rank that box's programme Needs you.
   const { others, kept } = useMemo((): { others: readonly PanelProgramme[]; kept: readonly PanelProgramme[] } => {
     if (openProgrammes === undefined || openProgrammes.length === 0) return { others: [], kept: [] };
     const panel = programmePanel(openProgrammes, sessions, chrome.projects.knownProjects, acks, treeGroups,
@@ -397,9 +399,11 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
             </Button>
           )}
         </div>
-        {/* A closed Programmes group still draws its stalled programmes and the one drawing the open session (the rule that
-            a fold never hides them, fix round 1, F2); its count stays the whole group's. */}
-        {(open ? g.programmes : g.id === 'programmes' ? statusKept(g.programmes, kept) : []).map(programme)}
+        {/* A closed Programmes group still draws its stalled programmes, what the panel's kept list holds (a programme
+            drawing the open session in the panel's model) and any box that draws the open session, read from the box
+            itself (the rule that a fold never hides them, fix round 1, F2; wave 270, K1); its count stays the whole
+            group's. */}
+        {(open ? g.programmes : g.id === 'programmes' ? statusKept(g.programmes, kept, selectedId) : []).map(programme)}
         {open && g.sessions.length > 0 && <ul className="ins-rows">{g.sessions.map((s) => row(s))}</ul>}
       </section>
     );

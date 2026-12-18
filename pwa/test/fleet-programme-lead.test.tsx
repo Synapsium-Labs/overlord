@@ -524,6 +524,21 @@ describe('Instrument keeps its own list', () => {
       mountInstrument(closedWorld(), 'status');
       expect(titles(group()).sort()).toEqual(['billing', 'docs-sweep', 'search-index']);
     });
+
+    it('draws the gone box of the open dead coordinator, though its worker asks and it moves (wave 270, K1)', () => {
+      // Review 6283 F1: the panel ranks billing in Needs you for bill-1's ask, so its kept set is empty, while the gone box
+      // sits in Programmes, moving, and draws the open coordinator. A closed fold still draws that box.
+      const b = billing(true);
+      const sessions = b.sessions.map((s) => (s.id === 'coord-a'
+        ? { ...s, status: 'dead' as const, presence: 'dead' as const, bucket: 'dead' as const, lifecycle: 'orphan' as const } : s));
+      closeIt();
+      act(() => navigate('/s/coord-a'));
+      mountInstrument(join({ sessions, runs: b.runs }, portApi(), plainC()), 'status');
+      expect(group().querySelector('.ins-group-head')?.getAttribute('aria-expanded')).toBe('false');
+      expect(titles(group())).toEqual(['billing']);
+      expect(labels(group())).toContain('coord-a');
+      expect(group().querySelector('.ins-group-count')?.textContent).toBe(' · 2');
+    });
   });
 
   it('a second programme draws in the Status view beside its box', () => {
