@@ -139,6 +139,17 @@ export function readOwnListsGivenUp(raw: unknown): ReadonlyMap<string, number> {
   return out;
 }
 
+/** What the card says after Capture again: the answer's `detail`, the server's own sentence of what moved and when it goes
+ *  (`shared/ownListsLane.ts#captureAgainPlan`'s words), as a sentence (first letter raised, a full stop added when it has no end
+ *  mark). An answer with no such detail (an older server, or one that is not a string of 1 to 512 characters with something
+ *  besides spaces and no control character) says the trust sentence, {@link TESTBOX_BUILDS_TEXT}'s `queuedAgain` (review 6176 F4). */
+export function captureAgainLine(answer: unknown): string {
+  const d = isRecord(answer) ? answer.detail : undefined;
+  if (typeof d !== 'string' || d.trim() === '' || d.length > 512 || /[\u0000-\u001f\u007f]/.test(d)) return T.queuedAgain;
+  const s = d.trim();
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
+}
+
 /** The same read off a whole builds answer (the poll's raw body, or the answer of Capture again). */
 const givenUpOf = (body: unknown): ReadonlyMap<string, number> => readOwnListsGivenUp(isRecord(body) ? body.ownLists : undefined);
 
@@ -205,7 +216,7 @@ export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
           setBuilds(read);
           setGivenUp(givenUpOf(answer));
           setFailed(false);
-          line.say(T.queuedAgain);
+          line.say(captureAgainLine(answer));
         },
         (err: unknown) => { const f = testboxFailure(err); line.say(f.text, f.tone); reload(); },
       )

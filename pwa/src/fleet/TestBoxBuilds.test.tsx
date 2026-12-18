@@ -4,7 +4,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { BuildLoginRefusalTry, ClaudeBuildRecord } from '../../../shared/claudeBuildTrust';
-import { TESTBOX_BUILDS_TEXT, TestBoxBuilds, buildVerdict, readOwnListsGivenUp } from './TestBoxBuilds';
+import { captureAgainPlan, type OwnListsRow } from '../../../shared/ownListsLane';
+import { TESTBOX_BUILDS_TEXT, TestBoxBuilds, buildVerdict, captureAgainLine, readOwnListsGivenUp } from './TestBoxBuilds';
 import { TESTBOX_UNANSWERED } from './testboxFailure';
 
 const T = TESTBOX_BUILDS_TEXT;
@@ -351,8 +352,18 @@ describe('a given-up own-lists capture', () => {
     expect(within(rowOf('2.1.320')).queryByRole('button')).toBeNull();
   });
 
-  it('Capture again posts {build}, and the answer\'s own-lists view takes the words away', async () => {
-    const calls = stub((url) => (url.endsWith('/capture') ? read([view('2.1.310', { faults: 0, givenUp: false, attempts: 3 })]) : read([view('2.1.310')])));
+  // Review 6176 F4: the answer's `detail` is the server's own sentence (`captureAgainPlan`'s words), which for an own-lists-only
+  // reset says the capture also goes while it is the newest trusted build; the console says that, not the trust sentence.
+  it('Capture again posts {build}, says the answer\'s detail, and the answer\'s own-lists view takes the words away', async () => {
+    const given: OwnListsRow = {
+      build: '2.1.310', digest: 'd'.repeat(64), role: 'overlord', version: null, word: null, skills: null, agents: null, builtInTypes: null,
+      evidence: null, at: null, attempts: 3, lastAttemptAt: 1, notSent: null, faults: 3, faultVersion: 'v1',
+    };
+    const plan = captureAgainPlan('2.1.310', { capture: 'pass' }, given, 'v1');
+    if (plan.kind !== 'act' || plan.requeueTrust || !plan.resetOwnLists) throw new Error('the fixture is not an own-lists-only reset');
+    const calls = stub((url) => (url.endsWith('/capture')
+      ? json({ ok: true, claudeBuilds: BUILDS, ownLists: [view('2.1.310', { faults: 0, givenUp: false, attempts: 3 })], detail: plan.words })
+      : read([view('2.1.310')])));
     render(<TestBoxBuilds band="phone" versions={RUN} />);
     await settle();
     fireEvent.click(within(rowOf('2.1.310')).getByRole('button', { name: T.again }));
@@ -361,7 +372,9 @@ describe('a given-up own-lists capture', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.init?.method).toBe('POST');
     expect(JSON.parse(String(sent[0]!.init?.body))).toEqual({ build: '2.1.310' });
-    expect(screen.getByText(T.queuedAgain)).toBeInTheDocument();
+    expect(screen.getByText(captureAgainLine({ detail: plan.words }))).toBeInTheDocument();
+    expect(captureAgainLine({ detail: plan.words })).toMatch(/^Build 2\.1\.310 is queued for its own-lists capture again: .* or it is the newest trusted build\.$/);
+    expect(screen.queryByText(T.queuedAgain)).toBeNull();
     expect(rowOf('2.1.310')).not.toHaveTextContent(/stopped asking/);
     expect(within(rowOf('2.1.310')).queryByRole('button')).toBeNull();
   });
@@ -425,6 +438,14 @@ describe('a given-up own-lists capture', () => {
     await settle();
     expect(rowOf('2.1.310')).not.toHaveTextContent(/stopped asking/);
     expect(within(rowOf('2.1.310')).queryByRole('button')).toBeNull();
+  });
+
+  it('captureAgainLine: the answer\'s detail as a sentence, or the trust sentence when the answer carries none it can say', () => {
+    expect(captureAgainLine({ detail: 'build 2.1.310 is queued again' })).toBe('Build 2.1.310 is queued again.');
+    expect(captureAgainLine({ detail: 'Queued.' })).toBe('Queued.');
+    for (const answer of [{}, { detail: null }, { detail: 7 }, { detail: '' }, { detail: '   ' }, { detail: 'a\u0007b' }, { detail: 'x'.repeat(513) }, null, 'x']) {
+      expect(captureAgainLine(answer), JSON.stringify(answer)).toBe(T.queuedAgain);
+    }
   });
 
   it('readOwnListsGivenUp: the given-up builds with their faults, from a guarded read of the field', () => {
