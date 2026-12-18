@@ -289,7 +289,7 @@ for (const skin of [REFINED, INSTRUMENT]) {
       }
     }, 90_000);
 
-    it('at 1440: a mouse tap while a finger is held: the finger\'s card stays and its tap lands where it was aimed', async () => {
+    it('at 1440: a mouse tap while a finger is held: the finger\'s card stays listed while it is held and after it lifts, and the section stays open', async () => {
       const opened = await open(skin, 1440, true);
       const { page } = opened;
       const cdp = await opened.ctx.newCDPSession(page);

@@ -187,9 +187,10 @@ describe.each([REFINED, INSTRUMENT] as const)('the projects with no sessions in 
     const row = within(card).getByText('z-one');
     fireEvent.pointerDown(row);
     fireEvent.pointerUp(row);
-    fireEvent.click(row);
+    fireEvent.click(row, { detail: 1 });
     expect(location.pathname).toBe('/s/z-one');
-    // The selection has drawn; the hand's timeout has not run yet.
+    // The selection has drawn: the click landed the row's press, but its landing runs after the click's handlers, on a
+    // zero timeout that has not run yet.
     expect(sectionNames()).toContain('project-z');
     expect(row.isConnected).toBe(true);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -546,6 +547,64 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     await settled();
     await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
     await settled();
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).not.toContain('project-z');
+  });
+
+  it('E1: one finger\'s pointercancel does not end the other\'s press', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    fireEvent.pointerDown(headOf('project-a'), finger(2, true));
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(3, false));
+    fireEvent.pointerCancel(headOf('project-a'), finger(2, true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).toEqual(['project-z']);
+  });
+
+  it('E1: a context menu naming one pointer ends only its press', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    fireEvent.pointerDown(headOf('project-a'), finger(2, true));
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(3, false));
+    fireEvent(headOf('project-a'), new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerId: 2, pointerType: 'touch' }));
+    await settled();
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    expect(sectionNames()).toEqual(['project-z']);
+  });
+
+  it('E1: another pointer\'s click does not cancel a released finger\'s click wait', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(2, true));
+    fireEvent.pointerUp(head, finger(2, true));
+    const mouse = headOf('project-a');
+    fireEvent.pointerDown(mouse, { pointerType: 'mouse', pointerId: 1, isPrimary: true });
+    fireEvent.pointerUp(mouse, { pointerType: 'mouse', pointerId: 1, isPrimary: true });
+    clickOf(mouse, 1, 'mouse', 1);
+    await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    // The finger's press ended with no click after its own wait, so project-z is no longer held.
+    expect(sectionNames()).not.toContain('project-z');
+  });
+
+  it('E1: another pointer\'s press does not cancel a tap\'s landing', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(2, true));
+    fireEvent.pointerUp(head, finger(2, true));
+    clickOf(head, 2, 'touch', 1);
+    const a = headOf('project-a');
+    fireEvent.pointerDown(a, finger(3, false));
+    await settled();
+    fireEvent.pointerUp(a, finger(3, false));
+    clickOf(a, 3, 'touch', 1);
+    await settled();
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
     act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
     expect(sectionNames()).not.toContain('project-z');
   });
