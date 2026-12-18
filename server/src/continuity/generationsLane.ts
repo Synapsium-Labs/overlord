@@ -115,8 +115,9 @@ import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
-  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, itemAboutOf, renewalFeed, itemProgrammeOf, renewalPermit,
-  RENEWAL_ITEM_HOME, degradeItemOwed, degradeItemStands, degradeStayNoted, degradeStreakOf, degradedItemStanding, renewalSessionPrefix,
+  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
+  RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
+  renewalSessionPrefix,
   renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
@@ -144,6 +145,8 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'renewRequestsAfter' | 'operatorMarks' | 'advanceMarkQuiet' | 'bindingsOf' | 'renewalModeSetting'
   // D-9771: the session's degrade streak, read for a degraded generation's standing re-plan
   | 'degradeStaysOf'
+  // wave 399: a degraded stay's tail, the newest renewal episode at or before the stay, whose calls say whether it followed exit 6
+  | 'renewEpisodeBefore'
   // renewal readings PR H: the account hold's one write here, and the sandbox check's read of the newest start's report
   | 'holdAccount' | 'startLoadsOfNewestStart'
   // D-9495, review A5: the go-live rebind asked again for an active generation whose programme is still stale
@@ -822,7 +825,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     if (clearingCalls !== null && !clearingCalls.ok) { fail('generations', clearingCalls.detail, `generation ${g.id}'s renewal step waits for the next pass, and`); continue; }
     const tries = clearingCalls === null ? [] : clearingCalls.calls;
     const unanswered = tries.find((c) => c.try === g.attempts && c.answer === null);
-    const about = itemAboutOf([...tries].reverse().find((c) => c.answer !== null)?.answer ?? null);
+    const about = newestAnswerAbout(tries);
     const events = D.renewalFeed({
       state: eff.state, deadlineAt: eff.deadlineAt, now, due, drained: r?.drain?.held === false,
       handoverAt: handover !== null && handover.ok ? handoverSince(handover.handover?.at ?? null, g.enteredAt) : null, renudged: g.renudged,
@@ -866,8 +869,12 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // A degraded generation's item is re-planned on every pass while it stays degraded and no item stands for this stay on its
     // programme, in any state (review 2149 F3; wave 352: an item the operator answered stands), so a raise that failed or threw
     // is tried again; the acts check again before they raise.
+    // Wave 399 (review 6318 F2): a stay's tail that could not be read waits this re-plan a pass and says so, as the sibling
+    // reads do; the rest of the pass goes on, since only the standing raise needs the tail.
     if (effectiveGeneration(g, live).state === 'degraded') {
-      for (const act of standingActs('degraded', itemStandingOf(coord, g, now))) planned.push({ target: targetOf(g), act });
+      const standing = itemStandingOf(coord, g, now);
+      if (!standing.ok) fail('generations', standing.detail, `generation ${g.id}'s standing raise waits for the next pass, and nothing is planned for it`);
+      else for (const act of standingActs('degraded', standing.standing)) planned.push({ target: targetOf(g), act });
     }
     // A renewal's calls are its episode's: the time this generation entered `clearing` (slug renew-calls-keyed-by-episode).
     const calls = effectiveGeneration(g, live).state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
@@ -1124,20 +1131,36 @@ function softRenewalsInWindowOf(coord: Pick<GenerationsCoord, 'softRenewalsOf'>,
 /** Where a degraded generation's item stands (`ItemStanding`), decided by `degradedItemStanding` (D-9771) from what this reads:
  *  whether this stay is noted (its notice claimed), the session's streak (`degradeStaysOf`) and whether it owes the role's item,
  *  the role's item programme (`renewalFeed.ts#itemProgrammeOf`, wave 361; the one reader the acts' raise and settle ask too),
- *  and whether an item stands for the streak (`degradeItemStands`). A streak that cannot be read re-plans the act, which reports
- *  it. This only reads the rows. */
-function itemStandingOf(coord: Pick<GenerationsCoord, 'itemsTitledFrom' | 'bindingRunsOf' | 'run' | 'degradeStaysOf'>, g: GenRow, now: number): ItemStanding {
+ *  and whether an item stands for this stay (`degradedStayItemStands`). Since wave 399 it also reads the stay's tail
+ *  (`degradeStayTailed`: whether the stay followed exit 6) and passes it to the three deciders, so a degrade after exit 6 owes
+ *  and re-raises the item that carries exit 6's words, as the act does (arms 1 and 2 of wave 396). A tail that could not be read
+ *  answers `{ ok: false }` with the read's detail, which the pass logs and waits on, never a standing worked out as if no exit 6
+ *  came before. A streak that cannot be read re-plans the act, which reports it. This only reads the rows. */
+function itemStandingOf(
+  coord: Pick<GenerationsCoord, 'itemsTitledFrom' | 'bindingRunsOf' | 'run' | 'degradeStaysOf' | 'renewEpisodeBefore' | 'renewCallsOf'>,
+  g: GenRow, now: number,
+): { readonly ok: true; readonly standing: ItemStanding } | { readonly ok: false; readonly detail: string } {
   const read = coord.degradeStaysOf(g.sessionId);
-  if (!read.ok) return degradedItemStanding({ noted: false, owed: false, program: false, stands: false });
+  if (!read.ok) return { ok: true, standing: degradedItemStanding({ noted: false, owed: false, program: false, stands: false }) };
+  // The newest episode at or before the stay: a degrade can be written in the millisecond its renewal began.
+  const episode = coord.renewEpisodeBefore(g.id, g.enteredAt + 1);
+  const calls = episode.ok && episode.episode !== null ? coord.renewCallsOf(g.id, episode.episode) : null;
+  const tail = degradeStayTailed({ episode, calls, stays: read.rows, genId: g.id, stayAt: g.enteredAt });
+  if (tail === 'unread') return { ok: false, detail: !episode.ok ? episode.detail : calls !== null && !calls.ok ? calls.detail : 'unread' };
+  const tailed = tail === 'tailed';
   const streak = degradeStreakOf(read.rows, { genId: g.id, stayAt: g.enteredAt, at: now });
   const home = RENEWAL_ITEM_HOME[g.role];
-  const owed = home !== null && degradeItemOwed(home.raiseAfter, streak);
+  const owed = home !== null && degradeItemOwed(home.raiseAfter, streak, tailed);
   const program = owed ? itemProgrammeOf(coord, g) : undefined;
   const prefix = renewalSessionPrefix(g.sessionId);
-  return degradedItemStanding({
-    noted: degradeStayNoted(read.rows, g.id, g.enteredAt), owed, program: program !== undefined,
-    stands: program !== undefined && degradeItemStands(coord.itemsTitledFrom(program, g.sessionId, prefix), g.sessionId, streak.since),
-  });
+  return {
+    ok: true,
+    standing: degradedItemStanding({
+      noted: degradeStayNoted(read.rows, g.id, g.enteredAt), owed, program: program !== undefined, tailed,
+      stands: program !== undefined && degradedStayItemStands(coord.itemsTitledFrom(program, g.sessionId, prefix), g.sessionId,
+        { n: g.n, stayAt: g.enteredAt, since: streak.since, tailed }),
+    }),
+  };
 }
 
 /** A generation's state, as `onStep` names the state a step left. */

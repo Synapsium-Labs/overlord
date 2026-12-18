@@ -117,7 +117,24 @@ generation was never printed, and with no item home that line is the only place 
 
 ## The mutation table
 
-MEASURED_TABLE
+No mutation floor suite reads `generationsLane.ts`, so the lane's mutants are recorded here, measured by hand against
+`continuity-renewal-acts.test.ts`. The deciders' and the act's are in the floor sets in `sim/renewalActSets.ts`
+(`renewalFeed.ts#degradeItemOwed` and `renewalActs.ts#raiseDegraded`), which the floor suite runs; neither floor moved.
+
+| Mutant | Where | Killed by |
+|---|---|---|
+| the episode read at the stay, not the millisecond after (`g.enteredAt + 1` → `g.enteredAt`) | lane, `itemStandingOf` | all four arm cases (`wave 396, arm 1` and `arm 2`, both roles), and both F2 cases |
+| the `unread` wait removed (the failed read decided as no tail) | lane, `itemStandingOf` | both F2 cases (`wave 399, review 6318 F2`, both roles) |
+| TL5 a later walk's degrade keeps the tail (re-anchored to the word `untailed`) | floor set, `degradeStayTailed` | the tail cases |
+| TL7 a failed read reads as a tail (re-anchored: `unread` → `tailed`) | floor set, `degradeStayTailed` | the tail cases |
+| TL12 a failed read reads as no tail (`unread` → `untailed`) | floor set, `degradeStayTailed` | the tail cases |
+| TL13 a failed episode read passes | floor set, `degradeStayTailed` | the tail cases |
+| TL14 a failed calls read passes | floor set, `degradeStayTailed` | the tail cases |
+| MK3 the none memo keyed by the generation alone | floor set, `raiseDegraded` | `wave 399, arm 3` |
+| MK4 the none line printed every time | floor set, `raiseDegraded` | `wave 399, arm 3` |
+
+The `tailCases` plan reads the decider's word and passes `tailed` only for `tailed`, so the 16-combination case asks the
+deciders what the lane asks them.
 
 ## Departures
 
@@ -147,4 +164,11 @@ MEASURED_TABLE
 ## D-numbers
 
 Four numbers were issued to this wave, 9930 to 9933. This wave has no plan to define them in, so none is spelled with its
-prefix here. NUMBERS_USED
+prefix here.
+
+- 9930: the lane passes the stay's tail, three-valued, and on `unread` waits only the standing raise
+  (`tail-unread-waits-only-the-standing-raise`, `tail-unread-decided-in-the-lane`).
+- 9931: arm 3's log line keyed by generation and head, the streak path's memo unchanged
+  (`none-memo-by-head-streak-path-unchanged`).
+- 9932: review 6318 F1's path 2 kept as a stated limit, not built as a case (`f1-path-2-not-built`).
+- 9933: not used, returned.
