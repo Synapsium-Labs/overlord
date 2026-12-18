@@ -95,9 +95,11 @@ export function ownListsGivenUp(row: OwnListsRow | undefined, version: string | 
 /** Whether a sent try's answer is a BOX FAULT, the only thing the retry bound counts: the box gave no answer to a job that went
  *  out (it ended with no result, the request hit its deadline, the link was lost after the send, the id was already used, or an
  *  agent op failed), or the transport threw (the lane maps all of these to the one `unanswered` answer). An answer whose result
- *  this side's reader refuses (`unread`, another release's shape), a result that is skipped for another version or digest
- *  (release skew), one that is not an own-lists result, and one that is stored are no fault. The shape is structural because
- *  `shared/` cannot import the server's answer type. */
+ *  this side's reader refuses (`unread`: most likely another release's shape, though a box-side fault in the same release
+ *  meets the same test, `shared/ownListsResult.ts#ownListsResultUnread`; it is asked again at its spacing and leaves the row's
+ *  earlier faults standing, so a later fault can still give the row up, but it never gives a build up by itself), a result
+ *  that is skipped for another version or digest (release skew), one that is not an own-lists result, and one that is stored
+ *  are no fault. The shape is structural because `shared/` cannot import the server's answer type. */
 export function ownListsTryIsFault(answer: { readonly kind: string; readonly why?: string }): boolean {
   return answer.kind === 'unavailable' && answer.why === 'unanswered';
 }
@@ -109,7 +111,9 @@ export function ownListsTryIsFault(answer: { readonly kind: string; readonly why
  *  candidates newest first: a build with a current row for the role's current digest is done; a build GIVEN UP (the retry
  *  bound, below) is skipped for the next candidate; a build whose last try is within `captureRetryAfterMs(faults)` of it makes
  *  the lane WAIT (null, never a skip ahead to an older build); any other build is the job. A row of another digest or
- *  another role is not this role's row.
+ *  another role is not this role's row. KNOWN LIMIT (review 6176 F2): an `unread` answer is no fault, so a head build that
+ *  keeps answering `unread` is never given up and holds every older candidate behind it until it is read or the recipe
+ *  version moves; bounding that needs a count of its own on the row, which a later wave adds.
  *
  *  THE RETRY BOUND (review 6098 F1; the build-trust lane's own `BUILD_CAPTURE_FAIL_CEILING` and `captureRetryAfterMs`, no
  *  second mechanism): a build the test box keeps giving no answer to (a box fault, {@link ownListsTryIsFault}: only that
