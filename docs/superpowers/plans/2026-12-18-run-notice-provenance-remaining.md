@@ -28,7 +28,7 @@
 - Every edit to a tracked file goes through the file tools (Edit or Write), never a shell heredoc, `sed -i` or a script.
 - `GROWTH_LIMIT` is 40 net code lines for `store.ts`, `watch.ts`, `routes.ts` and `server.ts` (`server/test/growthCheck.ts`). `stall.ts` has a cap of 1513 code lines (`server/test/growth-caps/server-src-coord-stall-ts.json`). Never raise a cap. Run the growth check armed (`GROWTH_CHECK=1`) before the push.
 - **PR A never edits or claims `server/src/coord/routes.ts` or `server/src/coord/ledgersRoutes.ts`** (held by the kit run, which lands first). Task 9 is PR B, started only after the coordinator relays the kit merge commit.
-- A departure from the spec or this plan goes in the task note as `D-TBD-<short-slug>` with its reason. The coordinator allocates the numbers.
+- The coordinator issued D-9964 through D-9966 for this wave. They are defined under Deviations found; the measured departures are in the task note.
 
 ## Review Focus
 
@@ -190,12 +190,12 @@ queueRunlessNoticeTx<M>(coord, n, b: RunNoticeBinding<M>): RunNoticeAnswer<M> | 
   Single-definition (S4), scoped to the run notice files (`stall.ts`, `rundefs.ts`, `rundefsTx.ts`, `store.ts`, `landing.ts`, `landingWrites.ts`, `landingDoorsTx.ts` and every producer file of Tasks 5 to 9): `'no-witness'` is quoted only in `stall.ts`, with a CONTROL fixture that quotes it in a producer file and is refused. A file outside that scope (the Overlord authority witness) is not read. Also, `stall.ts`'s `UNBOUND_REASONS` initialiser names `STALL_WRITE_MISSES` and `NO_WITNESS` and quotes neither `'run-gone'` nor `'recipient-changed'`, with a CONTROL fixture that respells them and is refused.
 - [ ] **Step 2:** Run `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/run-notice-anchor.test.ts test/single-definition/admission-wake-mail.test.ts`. Expected: FAIL (the names are not exported).
 - [ ] **Step 3: Implement.**
-  - `shared/landingLine.ts`: `export const LANDING_WITHDRAW_NOTICE_WORDS = ['landing-withdrawn', 'landing-held'] as const;` beside `LandingNoticeOutcome`, whose `word` becomes `(typeof LANDING_WITHDRAW_NOTICE_WORDS)[number]`. `landingWrites.ts`'s `LandingWithdrawNotice['word']` takes the same derived type. This is the coordinator's home for the words (call 6427). The spec's section 4 item 5 takes them from `LandingWithdrawNotice`'s word in `landingWrites.ts`, so the move is recorded as `D-TBD-word-home`, with the reason: `shared/landingLine.ts` already spells both words, and one runtime const there types both places.
+  - `shared/landingLine.ts`: `export const LANDING_WITHDRAW_NOTICE_WORDS = ['landing-withdrawn', 'landing-held'] as const;` beside `LandingNoticeOutcome`, whose `word` becomes `(typeof LANDING_WITHDRAW_NOTICE_WORDS)[number]`. `landingWrites.ts`'s `LandingWithdrawNotice['word']` takes the same derived type. This is the coordinator's home for the words (call 6427). The spec's section 4 item 5 takes them from `LandingWithdrawNotice`'s word in `landingWrites.ts`, so the move is recorded as `D-9964`, with the reason: `shared/landingLine.ts` already spells both words, and one runtime const there types both places.
   - `rundefs.ts`: the widened tuple, built by spreading the constants, so each word keeps its literal type. Check that `briefwatch.ts`'s and `shared/dispatch-abandon.ts`'s constants are literal-typed, and add `as const` at their definitions if not. Then `RUN_NOTICE_ANCHOR`, `RUN_NOTICE_MODES` and `isRunNoticeMode`.
   - `server/test/mail-routes.test.ts`: one line in the coordination kebab scan admitting `isRunNoticeMode` beside `isRunNoticeWord` (S2: `send-unbound` is a quoted kebab word under the coordination folder, at about ten call sites).
   - `stall.ts`: `export const NO_WITNESS = 'no-witness';`, which joins `STALL_KEBABS`, as the file's header asks (S2). On or beside `STALL_WRITE_MISSES`'s lines, `UNBOUND_REASONS` as `[...STALL_WRITE_MISSES.filter((w): w is Exclude<StallWriteMiss, 'duplicate'> => w !== 'duplicate'), NO_WITNESS] as const satisfies readonly UnboundReason[]`, then `RunNoticeHeld` as a one-line class.
 
-  The held error's home (decided by the coordinator): first measure `stall.ts` with the growth check's own line counter (`server/test/growthCheck.ts`) against its cap of 1513. If `RunNoticeHeld` fits, it stays in `stall.ts`. If not, it goes in `rundefs.ts`, never `rundefsTx.ts`, and is recorded as `D-TBD-held-error-home`. Never raise the cap. Check `coord-policy-rings` for the new `rundefs.ts` → `shared/landingLine.ts` and `briefwatch.ts` imports, and check for an import cycle.
+  The held error stays in `stall.ts` as planned: the growth check's own counter (`server/test/growthCheck.ts`) measured 1,512 code lines against a cap of 1,513. The cap was not raised. Check `coord-policy-rings` for the new `rundefs.ts` → `shared/landingLine.ts` and `briefwatch.ts` imports, and check for an import cycle.
 - [ ] **Step 4:** Run the same files, plus `test/mail-routes.test.ts`, `test/coord-policy-rings.test.ts`, `test/single-definition/update-stall.test.ts`, `test/run-notice-provenance.test.ts` and the landing line tests that read `LandingNoticeOutcome` (`grep -l` under `server/test` and `pwa/test`). Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(coord): the remaining run notice words, unbound reasons and held error`.
 
@@ -438,10 +438,14 @@ Log an unbound answer after the move returns, as in Task 8. The switch item's de
 
 ### Task 11: The note, the guards before the push, the PR
 
-- [ ] **Step 1:** Fill the note's §3 to §7: what landed (measured), red first per task, the mutation table, the departures as `D-TBD-<slug>`, F-14's and F-17's corrected shapes, and the verification. Write no D-number above the plans' high-water.
+- [ ] **Step 1:** Fill the note's §3 to §7: what landed (measured), red first per task, the mutation table, the departures, F-14's and F-17's corrected shapes, and the verification. The coordinator issued D-9964 through D-9966 in fix round 1; the numbered entries are defined below.
 - [ ] **Step 2:** Run the private-name scan on the diff and the note. Check mail, and fetch `origin` and probe `git merge-tree --write-tree --name-only --no-messages HEAD origin/HEAD` (worker clause 16). Absorb only on a trigger.
-- [ ] **Step 3:** Push once. Open PR A as one draft PR from `ws/polish-notice-build-272`, naming the ticket in words and citing no issue, and saying that the advance, withdraw and decline follow in PR B after the kit run lands. Then send the wave-done with the fast run's word on the exact head, naming the plan's amend commit and every `D-TBD-<slug>`.
+- [ ] **Step 3:** Push once. Open PR A as one draft PR from `ws/polish-notice-build-272`, naming the ticket in words and citing no issue, and saying that the advance, withdraw and decline follow in PR B after the kit run lands. Then send the wave-done with the fast run's word on the exact head, naming the plan's amend commit and the departures.
 
 ## Deviations found
 
-None yet. Departures are written in the task note as `D-TBD-<slug>`, and the coordinator numbers them. Two are pre-decided by the coordinator (call 6427): `D-TBD-held-error-home` if `RunNoticeHeld` does not fit `stall.ts`'s cap (it then goes in `rundefs.ts`), and `D-TBD-word-home`, recorded, because the withdraw-notice words move from the spec's home (`landingWrites.ts`) to `shared/landingLine.ts`, the coordinator's choice.
+- **D-9964** — Withdraw notice words' home. `shared/landingLine.ts` already spelled both words, so one runtime constant there now supplies both types. See the [task note's Departures](../programs/desktop-polish/run-notice-provenance-remaining.md#6-departures).
+- **D-9965** — TypeScript mutation runner. The named runner executes Python, not TypeScript, so measured TypeScript mutations used the test wrapper in a disposable checkout. See the [task note's Departures](../programs/desktop-polish/run-notice-provenance-remaining.md#6-departures).
+- **D-9966** — Producer red order. Task 5's bindings were written before the new tests ran, so the subsequent deletion checks are mutation evidence, not a red-first run. See the [task note's Departures](../programs/desktop-polish/run-notice-provenance-remaining.md#6-departures).
+
+`RunNoticeHeld` stayed in `stall.ts` at 1,512 of 1,513 code lines, so its home is not a departure.

@@ -77,17 +77,33 @@ The following deliberate source changes were tested in a disposable checkout, no
 
 For send-unbound flips, the named killing cases are the changed-worker cases for the wave brief and both close refusals; the changed-claimant cases for abandonment and stale child; the changed-recipient withdrawal case for both door words; and the changed-recipient cases that keep the end-request and close-refused items and mail. These are named under M5, not a claim that every flip was rerun on the final tests.
 
-Moving the outstanding-mail dedupe into the existing send transaction narrows the check/write interval but leaves the duplicate answer unchanged; no deletion-sensitive behavior case is claimed (M6).
+Moving the outstanding-mail dedupe into the existing send transaction narrows the check/write interval but leaves the duplicate answer unchanged. No producer-level behavior mutation is claimed (M6). The fix-round `stall-store.test.ts` proof measures that the real outstanding read is inside the one transaction, on both send and duplicate, and keeps the original result and stored row count.
+
+### Fix round 1: transaction ownership before changing the proof
+
+I searched tracked production TypeScript for every reference to `queueSystemMail`, `queueRunlessNoticeTx` and `sendRunNoticeTx`, including imports and function values, then followed the enclosing functions, injected mail callbacks and synchronous store writers to the route or lane that invokes them. A server serialiser is not a SQLite transaction. The 16 `queueSystemMail` call expressions (six with a binding, ten without) are all outside a SQLite transaction:
+
+| Call sites | Why no transaction is open at entry |
+|---|---|
+| `continuity/renewalWiring.ts` (1) | `renewalActsOf` passes a callback to the renewal act runner. `renewalActs.ts` calls it from `mailOnce` in the handover and probe acts, and after the degrade-stay writer returns. |
+| `coord/abandonDeadDispatch.ts` (1), `coord/childReclaimStale.ts` (1) | `abandonDeadDispatches` mails after the abandon commit and its separate reason write; `childReclaimStaleTold` mails from the post-reclaim notice path after the awaited fleet act and a coordinator read. |
+| `coord/close.ts` (2), `coord/dispatch.ts` (1), `coord/routes.ts` (1) | Work and review refusal mail follows `recordRejection`, as does the advance refusal. Work and review verification is on the close path before close commits; advance mails before the advance writer. `dispatchRun` queues the brief after the dispatch writer returns; `stampDispatchAttempt` and the route serialiser open no SQLite transaction around it. |
+| `coord/kickoff.ts` (1), `server.ts` (1) | The kickoff route calls `queueProgramKickoff` directly. The separate quiz callback is called by `quizRoutes.ts` from the baseline wake and the status/streak paths, not from a store writer callback. |
+| `coord/questions.ts` (3) | Permission-prompt and question notices follow their respective row inserts. `nudgeParkRuling` is reached only after the park move or the recorded ruling returns. None is the callback passed into a row writer. |
+| `coord/overlordInboxWake.ts` (1), `tmpSweepLane.ts` (1) | The inbox wake pass mails after its read and gate; the temporary-file census pass calls `mailOnce` after reading the census and checking the recipient and subject. |
+| `watch.ts` (2) | The mail pass tells a sender after its park/reject row write. `sweepLanding` queues its notice in the watcher’s delivery steps, not inside a landing writer. |
+
+The two overloads of `queueSystemMail` share the same single transaction. Its outstanding check runs before the branch to `sendRunNoticeTx` (bound) or `insertSystemMailTx` (unbound), neither of which opens another. `queueRunlessNoticeTx` is a different contract: it deliberately **joins** an existing transaction and opens none on either branch. Its five call expressions are `rundefsTx.ts` (`queueRunlessNotice` wrapper), `landingControlTx.ts` (landing control), `landingDoorsTx.ts` (both arms of `queueLandingDoorNoticesTx` under the authority writer) and `unattendedStore.ts` (digest write). The other direct `sendRunNoticeTx` uses, in `endRequest.ts`, `reviewRelease.ts` and `runCloseRefusals.ts`, join their `raiseItemWithMail` transaction without opening or deduplicating on their own. No production path starts a nested transaction on a duplicate.
 
 ## 6. Departures
 
-- `D-TBD-word-home`: the two withdraw notice words are a runtime const in `shared/landingLine.ts`, which already spells both,
+- `D-9964`: the two withdraw notice words are a runtime const in `shared/landingLine.ts`, which already spells both,
   instead of the spec's home, `LandingWithdrawNotice`'s word in `landingWrites.ts`. The coordinator chose this home (call 6427).
 - The Overlord authority witness also spells `no-witness` (`overlordAuthorityWitness.ts`). That word is legitimately different:
   another context, with no shared reader. The run notice files take theirs from the one constant in `stall.ts`.
 
-- `D-TBD-typescript-mutation-runner`: the named runner compiles Python in memory and cannot run TypeScript/Vitest. The measured replacements used file-tool edits in a disposable checkout, with the normal test wrapper and two workers, then restored that checkout.
-- `D-TBD-producer-red-order`: the Task 5 implementer wrote the bindings before running the new tests. The later deletion checks are not a substitute for reporting the missing red-first run.
+- `D-9965`: the named runner compiles Python in memory and cannot run TypeScript/Vitest. The measured replacements used file-tool edits in a disposable checkout, with the normal test wrapper and two workers, then restored that checkout.
+- `D-9966`: the Task 5 implementer wrote the bindings before running the new tests. The later deletion checks are not a substitute for reporting the missing red-first run.
 - Process slips: the Task 3 and Task 7 implementers appended tracked text through shell heredocs rather than the file tools. Task 7 also edited `server/test/landing-writes.test.ts` before that path was claimed; it had no other holder when later claimed. These are reported separately from product behavior.
 
 ## 7. Verification
@@ -98,3 +114,6 @@ Moving the outstanding-mail dedupe into the existing send transaction narrows th
 - The first broad guard run reported 30 timeouts with 2,329 passes; the failed ring and single-definition files passed on targeted reruns, including 211 passes across the ring, citation, anchor and deviation files. One single-definition file needed a further standalone rerun, which passed all 53 tests.
 - The armed growth run reported no over-limit files: the watcher grew by five code lines, the store shrank by two, and the stall file is at 1,512 of 1,513. The growth test files passed on the test box (75 passes, 3 skipped); the local armed run measured the tree but timed out in fixture end-to-end cases. This is not a claim that the first combined guard run was green.
 - Main was fetched and the merge probe was clean. Neither held route file was edited.
+- The first exact-head fast run failed: `stall-store.test.ts` still expected the old transaction order; `dtbd.test.ts` rejected unresolved deviations, including when nested in `ci-shards.test.ts`. The corrected transaction proof on the pre-wave baseline failed at the intended assertion: `DatabaseSync.isTransaction` was `false` during the outstanding read. No production code was changed in the fix round.
+- The first local fix-round gate also found a deviation-floor failure: the guard derives its high-water from definitions in plans, not task notes. As ruled in fix round 1, the issued numbers are defined in this wave's plan, with their evidence retained in this note.
+- After fetching main, 203 tests passed across the deviation floor, placeholder, CI sharding, stall store, notice anchor, anchor citation and numeric citation suites. Both server typechecks exited successfully.

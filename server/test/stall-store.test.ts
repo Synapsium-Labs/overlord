@@ -437,17 +437,28 @@ describe('insertSystemMailTx: queueSystemMail\'s body, extracted with no transac
     expect(count(s, 'mail_deliveries')).toBe(0);
   });
 
-  it('queueSystemMail still dedupes BEFORE its one transaction, and opens exactly one', () => {
+  it('queueSystemMail checks for outstanding mail inside its one transaction on both paths', () => {
     const s = store();
     const run = seedRun(s, { sessionId: 'demo-worker', wave: 7, reach: 'working', at: DISPATCHED_AT });
     const m = { fromId: 'coordinator' as const, toId: 'demo-worker', runId: run, kind: 'status' as const,
                 subject: 'wave-brief', body: 'go' };
+    const readOutstanding = s.hasOutstandingMail.bind(s);
+    const transactionAtRead: boolean[] = [];
+    const read = vi.spyOn(s, 'hasOutstandingMail').mockImplementation((...args) => {
+      transactionAtRead.push(s.db.isTransaction);
+      return readOutstanding(...args);
+    });
+    const exec = vi.spyOn(s.db, 'exec');
     expect(queueSystemMail(s, RUN_FIELDS, m).queued).toBe(true);
+    expect(transactionAtRead).toEqual([true]);
+    expect(exec.mock.calls).toEqual([['BEGIN IMMEDIATE'], ['COMMIT']]);
+    exec.mockClear();
     expect(queueSystemMail(s, RUN_FIELDS, m)).toEqual({ queued: false });
-    // The ORDER: a declined mail never reaches BEGIN, so the same subject nested in a
-    // caller's tx answers `{queued:false}` and does NOT throw. A dedupe moved inside
-    // the tx would throw here, exactly as the new-subject call below does either way.
-    expect(tx(s.db, () => queueSystemMail(s, RUN_FIELDS, m))).toEqual({ queued: false });
+    expect(transactionAtRead).toEqual([true, true]);
+    expect(exec.mock.calls).toEqual([['BEGIN IMMEDIATE'], ['COMMIT']]);
+    exec.mockRestore();
+    read.mockRestore();
+    expect(() => tx(s.db, () => queueSystemMail(s, RUN_FIELDS, m))).toThrow(/transaction/i);
     expect(() => tx(s.db, () => queueSystemMail(s, RUN_FIELDS, { ...m, subject: 'wave-done-rejected' })))
       .toThrow(/transaction/i);
     expect(count(s, 'mail')).toBe(1);
