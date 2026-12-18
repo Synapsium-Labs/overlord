@@ -8,13 +8,13 @@
 // where `node:crypto` may be imported, and `kitListingText` builds the text that is hashed.
 
 import { KIT_STORE_NAME_RE, isKitStoreHoldable } from './kit.js';
-import { utf8Encode } from './utf8.js';
+import { utf8Bytes, utf8Encode } from './utf8.js';
 
 // ─── The source ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** `owner/repo` of a GitHub repository: an owner of at most 39 characters (letters, digits, `-`, starting alphanumeric) and a
- *  repository name of at most 100 characters (letters, digits, `.`, `_`, `-`). */
-export const KIT_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+ *  repository name of at most 100 characters (letters, digits, `.`, `_`, `-`), which is never `.` or `..`. */
+export const KIT_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 /** A branch, tag or commit: 1 to 128 of `[A-Za-z0-9._/-]`, holding no `..` and no `//`, never starting with `-` (an option to
  *  git) or `/`. */
 export const KIT_REF_RE = /^(?!-)(?!\/)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,128}$/;
@@ -199,9 +199,11 @@ export interface KitInstallView {
 
 /** The bounds a check is read within: a wider one is not a check this side trusts. */
 export const KIT_CHECK_LIMITS = {
-  packages: 64, listBytes: 4 * 1024 * 1024, partNames: 2_000, partNameChars: 256, templates: 32, templateChars: 64 * 1024,
+  packages: 64, listBytes: 4 * 1024 * 1024, partNames: 2_000, partNameChars: 256, templates: 16, templateBytes: 65536,
   fieldChars: 4096, lineChars: 4096,
 } as const;
+/** A template's path (plan Decision 9): `flows/<stem>.json`, the stem one path segment. */
+export const KIT_TEMPLATE_PATH_RE = /^flows\/[A-Za-z0-9._-]+\.json$/;
 
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -225,11 +227,13 @@ function readParts(v: unknown): KitCheckedParts | null {
   return { skills, agents, commands, hookEvents, mcpServers, scripts };
 }
 
-function readCheckedPackage(v: unknown): KitCheckedPackage | null {
+/** One package of a check whose source is `sourceName`: its name is exactly `<plugin>@<sourceName>`, so a package can never be
+ *  stored under another source's name. */
+function readCheckedPackage(v: unknown, sourceName: string): KitCheckedPackage | null {
   if (!isObj(v) || !hasExactly(v, ['name', 'plugin', 'version', 'bytes', 'files', 'wrapped', 'parts', 'templates'])) return null;
   const { name, plugin, version, bytes, files, wrapped, templates } = v;
   if (typeof name !== 'string' || typeof version !== 'string' || !isKitStoreHoldable(name, version)) return null;
-  if (typeof plugin !== 'string' || !KIT_STORE_NAME_RE.test(plugin) || !name.startsWith(`${plugin}@`)) return null;
+  if (typeof plugin !== 'string' || !KIT_PLUGIN_NAME_RE.test(plugin) || name !== `${plugin}@${sourceName}`) return null;
   if (!isNat(bytes) || !isNat(files) || typeof wrapped !== 'boolean') return null;
   const parts = readParts(v['parts']);
   if (parts === null) return null;
@@ -237,8 +241,8 @@ function readCheckedPackage(v: unknown): KitCheckedPackage | null {
   const tpl: { path: string; text: string }[] = [];
   for (const t of templates) {
     if (!isObj(t) || !hasExactly(t, ['path', 'text'])) return null;
-    if (typeof t['path'] !== 'string' || !KIT_PATH_RE.test(t['path'])) return null;
-    if (typeof t['text'] !== 'string' || t['text'].length > KIT_CHECK_LIMITS.templateChars) return null;
+    if (typeof t['path'] !== 'string' || !KIT_PATH_RE.test(t['path']) || !KIT_TEMPLATE_PATH_RE.test(t['path'])) return null;
+    if (typeof t['text'] !== 'string' || utf8Bytes(t['text']) > KIT_CHECK_LIMITS.templateBytes) return null;
     tpl.push({ path: t['path'], text: t['text'] });
   }
   return { name, plugin, version, bytes, files, wrapped, parts, templates: tpl };
@@ -257,13 +261,13 @@ export function readKitCheck(v: unknown): KitCheck | null {
   if (!Array.isArray(packages) || packages.length < 1 || packages.length > KIT_CHECK_LIMITS.packages) return null;
   const pkgs: KitCheckedPackage[] = [];
   for (const p of packages) {
-    const r = readCheckedPackage(p);
+    const r = readCheckedPackage(p, source['name']);
     if (r === null || pkgs.some((q) => q.name === r.name)) return null;
     pkgs.push(r);
   }
   if (typeof tarSha256 !== 'string' || !HEX64.test(tarSha256) || !isNat(tarBytes)) return null;
   if (typeof listingSha256 !== 'string' || !HEX64.test(listingSha256)) return null;
-  if (typeof listing !== 'string' || listing.length > KIT_CHECK_LIMITS.listBytes) return null;
+  if (typeof listing !== 'string' || utf8Bytes(listing) > KIT_CHECK_LIMITS.listBytes) return null;
   if (listing !== '') {
     if (!listing.endsWith('\n')) return null;
     for (const ln of listing.slice(0, -1).split('\n')) {

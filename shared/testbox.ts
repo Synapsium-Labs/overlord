@@ -723,9 +723,9 @@ function readKitSubmit(o: Obj): KitSubmit {
   return { t: 'kit.submit', installId: runId(f.installId, 'installId'), source };
 }
 
-/** `refusal` and `detail` ride only together (a refused or an ended-without-a-check fetch); `check` rides only on `ended`,
- *  which carries exactly one of a check and a refusal; a `refused` frame names its refusal; a queued or running one names
- *  nothing. */
+/** `detail` rides with a refusal (a refused fetch, or an ended one without a check) or with a check (what it left out); `check`
+ *  rides only on `ended`, which carries exactly one of a check and a refusal; a `refused` frame names its refusal; a queued or
+ *  running one names nothing. */
 function readKitState(o: Obj): KitStateFrame {
   const f = exact(o, 'kit.state', ['t', 'installId', 'state', 'refusal', 'detail', 'check']);
   const state = word(KIT_STATE_WORD_MAP, f.state, 'state');
@@ -736,7 +736,8 @@ function readKitState(o: Obj): KitStateFrame {
   if ((state === 'queued' || state === 'running') && refusal !== null) refuse('refusal', `present on a ${state} fetch`);
   if (state !== 'ended' && check !== null) refuse('check', `present on a ${state} fetch`);
   if (state === 'ended' && (refusal === null) === (check === null)) refuse('check', 'an ended fetch carries exactly one of a check and a refusal');
-  if (refusal === null && detail !== null) refuse('detail', 'present with no refusal');
+  // A check may carry a `detail` (what it left out: a gitlink, truncated templates; plan Decisions 9 and 13).
+  if (refusal === null && check === null && detail !== null) refuse('detail', `present on a ${state} fetch with neither a refusal nor a check`);
   return { t: 'kit.state', installId: runId(f.installId, 'installId'), state, refusal, detail, check };
 }
 

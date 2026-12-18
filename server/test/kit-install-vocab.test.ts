@@ -36,6 +36,9 @@ describe('readKitInstallSource', () => {
     ['an owner of 40 characters', { ...repo, repo: `${'a'.repeat(40)}/repo-a` }],
     ['a repo name with a space', { ...repo, repo: 'owner-a/repo a' }],
     ['a repo name of 101 characters', { ...repo, repo: `owner-a/${'a'.repeat(101)}` }],
+    ['a repo name of .', { ...repo, repo: 'owner-a/.' }],
+    ['a repo name of ..', { ...repo, repo: 'owner-a/..' }],
+    ['a marketplace repo named ..', { kind: 'marketplace', repo: 'owner-a/..', ref: null }],
     ['a ref holding ..', { ...repo, ref: 'a..b' }],
     ['a ref starting with a dash', { ...repo, ref: '-x' }],
     ['a ref starting with a slash', { ...repo, ref: '/x' }],
@@ -112,7 +115,7 @@ const checkOf = (): KitCheck => {
     packages: [{
       name: 'pkg-a@market-a', plugin: 'pkg-a', version: '1.0.0', bytes: 13, files: 2, wrapped: false,
       parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [] },
-      templates: [{ path: 'a.md', text: 'hey' }],
+      templates: [{ path: 'flows/flow-a.json', text: 'hey' }],
     }],
     tarSha256: SHA, tarBytes: 2048,
     listing: kitListingText([{ name: 'pkg-a@market-a', lines }]), listingSha256: 'd'.repeat(64),
@@ -129,7 +132,7 @@ describe('readKitCheck', () => {
     expect(readKitCheck({ ...c, source: { ...c.source, x: 1 } })).toBeNull();
     expect(readKitCheck({ ...c, packages: [{ ...c.packages[0], x: 1 }] })).toBeNull();
     expect(readKitCheck({ ...c, packages: [{ ...c.packages[0], parts: { ...c.packages[0]!.parts, x: [] } }] })).toBeNull();
-    expect(readKitCheck({ ...c, packages: [{ ...c.packages[0], templates: [{ path: 'a.md', text: 'x', x: 1 }] }] })).toBeNull();
+    expect(readKitCheck({ ...c, packages: [{ ...c.packages[0], templates: [{ path: 'flows/flow-a.json', text: 'x', x: 1 }] }] })).toBeNull();
   });
   it.each([
     ['a short commit', (c: KitCheck) => ({ ...c, commit: 'c'.repeat(39) })],
@@ -144,6 +147,19 @@ describe('readKitCheck', () => {
     ['a listing line under no package', (c: KitCheck) => ({ ...c, listing: 'other@market-a/a 1\n' })],
     ['a listing with no final newline', (c: KitCheck) => ({ ...c, listing: 'pkg-a@market-a/a 1' })],
     ['a template path with ..', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, templates: [{ path: '../a', text: 'x' }] }] })],
+    ['a template path outside flows/', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, templates: [{ path: 'a.md', text: 'x' }] }] })],
+    ['a template path that is not .json', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, templates: [{ path: 'flows/flow-a.md', text: 'x' }] }] })],
+    ['a template stem that is two segments', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, templates: [{ path: 'flows/x/flow-a.json', text: 'x' }] }] })],
+    ['a template with no stem', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, templates: [{ path: 'flows/.json', text: 'x' }] }] })],
+    // The listing is rebuilt under the new name, so only the name rule can refuse these (not the listing's package prefix).
+    ['a package of another source (pkg-a@other-source under market-a)', (c: KitCheck) => ({
+      ...c, packages: [{ ...c.packages[0]!, name: 'pkg-a@other-source' }],
+      listing: kitListingText([{ name: 'pkg-a@other-source', lines: ['a.md 3'] }]),
+    })],
+    ['a plugin that holds an @', (c: KitCheck) => ({
+      ...c, packages: [{ ...c.packages[0]!, plugin: 'pkg-a@market-a', name: 'pkg-a@market-a@market-a' }],
+      listing: kitListingText([{ name: 'pkg-a@market-a@market-a', lines: ['a.md 3'] }]),
+    })],
     ['a source name off the store grammar', (c: KitCheck) => ({ ...c, source: { ...c.source, name: '-m' } })],
     ['a part name with a control character', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, skills: ['a\nb'] } }] })],
   ])('refuses %s', (_why, mut) => {
@@ -152,6 +168,35 @@ describe('readKitCheck', () => {
   it('refuses a non-object', () => {
     expect(readKitCheck(null)).toBeNull();
     expect(readKitCheck([])).toBeNull();
+  });
+
+  const withTemplates = (templates: { path: string; text: string }[]) => ({ ...checkOf(), packages: [{ ...checkOf().packages[0]!, templates }] });
+  const flows = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `flows/flow-${i}.json`, text: '{}' }));
+
+  it('takes 16 templates a package and refuses 17 (plan Decision 9)', () => {
+    expect(readKitCheck(withTemplates(flows(16)))).not.toBeNull();
+    expect(readKitCheck(withTemplates(flows(17)))).toBeNull();
+  });
+
+  it('measures a template text in UTF-8 bytes: 65536 bytes of two-byte text reads, one byte more does not', () => {
+    const edge = 'é'.repeat(32768);
+    expect(edge.length).toBe(32768);
+    expect(readKitCheck(withTemplates([{ path: 'flows/flow-a.json', text: edge }]))).not.toBeNull();
+    expect(readKitCheck(withTemplates([{ path: 'flows/flow-a.json', text: `${edge}a` }]))).toBeNull();
+    // Under 65536 UTF-16 units, over 65536 bytes: a count of units would let it through.
+    expect(readKitCheck(withTemplates([{ path: 'flows/flow-a.json', text: 'é'.repeat(32769) }]))).toBeNull();
+  });
+
+  it('measures the listing in UTF-8 bytes against 4 MiB', () => {
+    const lineOf = (i: number) => `pkg-a@market-a/${'é'.repeat(2000)}${i} 1\n`;
+    const listing = (n: number) => Array.from({ length: n }, (_, i) => lineOf(i)).join('');
+    const under = listing(1000);
+    const over = listing(1100);
+    expect(Buffer.byteLength(under)).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect(Buffer.byteLength(over)).toBeGreaterThan(4 * 1024 * 1024);
+    expect(over.length).toBeLessThan(4 * 1024 * 1024);
+    expect(readKitCheck({ ...checkOf(), listing: under })).not.toBeNull();
+    expect(readKitCheck({ ...checkOf(), listing: over })).toBeNull();
   });
 });
 
@@ -190,7 +235,10 @@ describe('the kit frames (readTestboxFrame)', () => {
     expect(ok(state({ state: 'running', check: checkOf() }))).toBe(false);
     expect(ok(state({ state: 'ended' }))).toBe(false);
     expect(ok(state({ state: 'ended', refusal: 'no-manifest', check: checkOf() }))).toBe(false);
-    expect(ok(state({ state: 'ended', check: checkOf(), detail: 'x' }))).toBe(false);
+    // A check names what it left out (a gitlink, truncated templates) in `detail` (plan Decisions 9 and 13).
+    expect(ok(state({ state: 'ended', check: checkOf(), detail: 'x' }))).toBe(true);
+    expect(ok(state({ state: 'queued', detail: 'x' }))).toBe(false);
+    expect(ok(state({ state: 'running', detail: 'x' }))).toBe(false);
     expect(ok(state({ state: 'refused', refusal: 'kit-tar-absent' }))).toBe(false);
     expect(ok(state({ state: 'ended', check: { ...checkOf(), extra: 1 } }))).toBe(false);
   });
