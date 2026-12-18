@@ -34,10 +34,14 @@ No new ccd verb, no new server door and no capability token. A server newer than
 4. A package recorded at a version that is not concrete (a branch name or a word such as `unknown`, anything outside the
    concrete grammar) must be removed from every layer that names it. The seed no longer records such a package, and a
    layer write that carries one is refused, but a layer written earlier may still name one.
-5. Press Live again. If the answer says "the fleet box's ccd does not report the package store yet: update the fleet
-   box" (or that the fleet box's ccd has no kit-homes verb), the fleet box has not been updated: go back to step 1. If it says the package store could not be listed and
-   names a directory under `~/.ccrc/kit`, that directory cannot be read or searched: fix its mode (0700) and press Live
-   again.
+5. Press Live again. Every refusal on the card is the word `kit-store`; its detail says which case it is:
+   - "the fleet box's ccd does not report the package store yet: update the fleet box" (or that the fleet box's ccd has
+     no kit-homes verb): the fleet box has not been updated. Go back to step 1.
+   - The package store could not be listed, naming a directory under `~/.ccrc/kit`: that directory cannot be read or
+     searched. Fix its mode (0700) and press Live again.
+   - The built-in ccrc package is not staged, could not be read, or was not reported: update the fleet box (step 1),
+     which stages it, and press Live again.
+   - The census could not be read: a passing failure to read the fleet box. Press Live again.
 
 ## 1. What changed, decision by decision
 
@@ -70,6 +74,8 @@ Each guard shipped with a test that goes red when the guard is removed, measured
 | 3 | A kept copy is listed, never digested | Three cases fail, including the lanes' mode-000 case of condition A. |
 | fix 2 (F1) | No kept STAGED copy is read | With `_kit_tree_digest` of the staged version inserted at the top of `_kit_store_have`, the staged-copy mode-000 case fails on its digest-call count (the mutant hides its own stderr, so the count is what catches it). Measured red, then green with the mutant reverted. |
 | fix 2 (F2) | A version directory ccd cannot read and search makes the store unreadable | The mode-000 version-directory case in the census suite fails: the version read as held. |
+| fix 3 (F2) | Each half of that probe | With the `-r` half removed, the mode-0311 case (searchable, not readable) fails; with the `-x` half removed, the mode-0644 case (readable, not searchable) fails. Measured red, then green with the probe restored. |
+| fix 3 (F1) | The records sort runs in the C locale (`LC_ALL=C sort`; a bash `local LC_ALL` is not exported to a child) | The case "the records sort in the C locale: under an en_US locale (skips without such a locale) two names that differ only in punctuation still group by their own copies" fails without the prefix: `pkga` sorts between the two lanes' `pkg-a` records, the group splits, and lane-a's `pkg-a` copy is staged alone instead of `copies-differ`. Measured red, then green with the prefix. |
 | fix 2 (F8) | An unwritable records file is `records-unwritable`, rc 3, degraded | Both cases fail: a failing `sort` read as `0 staged`, and an unwritable work directory read as `lane-unreadable`. |
 | 3 | Condition B, no backup row names the store | Each of three added rows (the store, `~/.ccrc` whole, a whole-tree copy) gives one violation in the test. |
 | 4 | Name and version stricter than the route grammar | The `..@..`, `-x@src-a` and `1.0-..` records fail. |
@@ -156,7 +162,8 @@ homes.
   409 `kit-store` with no gaps, while the layer door answers `store-unmeasured` (409) or `store-unreadable` (503). The detail
   tells them apart, and a transient census failure reads as a 409 state on the lane-arm door (final review M6).
 - **The launch still tests a version directory with `-d` only.** Since fix round 2 the census (`_kit_store_list`) answers a
-  version directory ccd cannot read and search as `unreadable`, naming it, so arming is refused `store-unreadable`. The
+  version directory ccd cannot read and search as `unreadable`, naming it, so arming is refused: the card shows the word
+  `kit-store` with that detail, and `store-unreadable` is the internal verdict behind it. The
   live compose (`_kit_live_compose`) was left as it was: it tests `-d`, so a row already Live whose version directory is
   later made unsearchable still launches with it. Staging makes every version directory under a 0700 store, so only a
   hand `chmod` makes one.
@@ -181,6 +188,12 @@ homes.
 | `kit-store-digest-1` | The catalogue records a version, not its content digest. A seed could record the staged digest so a pin binds bytes. This also closes the size-listing limit in section 5. |
 | `kit-store-collect-1` | Nothing removes a version that no pin and no layer names (wave 25 or later). |
 | `kit-store-pycache-1` | Prune `__pycache__` at every depth in the listing, the digest and the copy, with a test that goes red when the prune is removed, so a version whose lanes differ only in bytecode stages (review 6339 F3). |
+| `kit-store-kept-commit-1` | A version the store already holds skips the commit-prefix proof, so a kept version never reports `commit-mismatch`; apply rule 4 to it too (review 6346 F4, recorded under D-9903 in the plan). |
+| `kit-words-detail-1` | Section 7, review 6346 F8. |
+| `kit-store-sidecar-1` | Section 7, review 6346 F9. |
+| `kit-store-lock-1` | Section 7, review 6346 F10. |
+| `kit-store-doctor-census-1` | Section 7, review 6346 F11. |
+| `kit-store-installpath-1` | Section 7, review 6346 F12. |
 
 ## 7. Deferred minors for the review
 
@@ -198,6 +211,23 @@ From the per-task reviews, one line each. None blocks a merge.
 - The crafted-record table has no row for a leading-dot name or a mid-string `..` version; one test pid comes from a
   finished `true`.
 - An all-numeric version of 7 to 40 digits reads as concrete, and duplicate catalogue names are not refused.
+- Review 6346 F3: `laneArmBaseRefusal` is a second decider with no kit argument, used only by the two W1a-only doors, and the
+  settings writer passes `not-asked`, which refuses a Kit row. No Kit launch row reaches Live past the store check; recorded
+  as a deviation under D-9906 in the plan.
+- Review 6346 F8, `kit-words-detail-1`: the console's words for a refused layer save (`store-unmeasured`,
+  `store-unreadable`) draw only the word's one sentence and drop the server's detail and gaps, so the refusal never names
+  the unstaged package.
+- Review 6346 F9, `kit-store-sidecar-1`: a sidecar write that fails after a won rename prints `not staged — stage-failed`,
+  but the version directory stays and the census lists it as held; every later run compares against the empty sidecar,
+  reports `store-differs`, and nothing rewrites it.
+- Review 6346 F10, `kit-store-lock-1`: doctor --fix's kit-store arm stages without the update lock, so it can run beside
+  an update's install step; the loser of the rename then reports `store-differs` for identical bytes.
+- Review 6346 F11, `kit-store-doctor-census-1`: doctor's kit-store check counts version directories and PASSes while the
+  census reads the whole store as unreadable because one version directory cannot be read and searched, so arming is
+  refused while doctor says healthy.
+- Review 6346 F12, `kit-store-installpath-1`: an `installPath` that does not exist or cannot be searched, and an
+  unreadable `plugins/cache`, all print `install-path-mismatch`, so a lane copy that cannot be searched is never named
+  `copy-unreadable`.
 - A package whose versions are all outside the grammar is left out of the store listing (it was `versions: []` once).
 - The `store-unreadable` console word covers two causes on the seed doors; the door's detail tells them apart.
 - `seedLeftOutLines`' doc comment and a dead `?? 'it was left out'` fallback in the PWA words.

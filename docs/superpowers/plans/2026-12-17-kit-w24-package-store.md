@@ -25,7 +25,7 @@ spec `docs/superpowers/specs/2026-12-08-kit-open-install-design.md` §1, §3 and
 | What | Where it is decided | Where it acts |
 |---|---|---|
 | The store exists, mode 0700 | install's `_inst_kit_store` (new library) | `ccrc install`, `ccrc update`, `overlord doctor --fix` |
-| What is staged | `_kit_stage_plan` (new library): every installed plugin version whose bytes prove its version | install, after the ccrc package |
+| What is staged | `_kit_store_stage` (new library): every installed plugin version whose bytes prove its version | install, after the ccrc package |
 | What the store holds | ccd's census, field `packageStore` | read by `readHomeCensus` |
 | A concrete version | `isConcreteKitVersion` (shared/kit.ts) and its bash twin, held equal | seed, layer write, arming |
 | Arming a Kit row Live | `kitArmVerdictOf` (new `server/src/kit/kitArm.ts`), inside `laneArmRowRefusal` | the card door, the switch item act, the settings writer |
@@ -202,7 +202,10 @@ No capability token: the field's absence is the evidence, and it reads as unmeas
   reads both texts).
 - Produces (all in the library): `_kit_store_create` (rc 0 when `~/.ccrc/kit` stands as a directory of mode 0700 after
   it, creating it if absent; rc 1 and a reason line otherwise); `_kit_store_stage` (prints one line per staged,
-  kept or refused `name@version`, then one summary line; rc 0 unless the store is missing);
+  kept or refused `name@version`, then one summary line; rc 0 when it ran, whatever it staged or refused; rc 1 when the
+  store is missing or its work directory cannot be made; rc 2 when no usable roster can be read, staging nothing; rc 3,
+  `records-unwritable`, when the records file or its sorted copy cannot be written, staging nothing, since fix round 2;
+  every non-zero rc marks the install's `kit-store` step degraded);
   `_kit_tree_digest <dir>` (sha256 hex over sorted `<path> <sha256>` lines, the three markers left out);
   `_kit_tree_listing <dir>` (sorted `<path> <bytes>` lines, the markers left out, content never read);
   `_inst_kit_store` in ccd/ccrc (skips a server-role box, as `_inst_kit_ccrc` does).
@@ -435,6 +438,10 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
 - `kit-store-collect-1`: nothing removes a version no pin and no layer names (wave 25 or later).
 - `kit-store-pycache-1`: prune `__pycache__` at every depth in the listing, the digest and the copy, with a test that goes
   red when the prune is removed, so a version whose lanes differ only in bytecode stages (review 6339 F3).
+- `kit-store-kept-commit-1`: apply the commit-prefix proof (rule 4) to a version the store already holds, so a kept version
+  can report `commit-mismatch` (review 6346 F4).
+- Review 6346's deferred minors, each with its follow-up: `kit-words-detail-1`, `kit-store-sidecar-1`, `kit-store-lock-1`,
+  `kit-store-doctor-census-1`, `kit-store-installpath-1` (described in the task note's section 7).
 
 ## Deviations found
 
@@ -442,12 +449,19 @@ absent store holds nothing. An `unmeasured` or `unreadable` store refuses the se
   rather than only what a layer names (Decision 1); doctor's `kit-store` check finds an absent store.
   Design spec lines 225-226 and 290-292 ("written only by the store's own `ccd` verb", bytes from the capture delivery)
   are superseded by this install-time writer until wave 25's capture delivery.
+  Departs from Task 3's rule order (review 6346 F4): a version the store already holds goes to `_kit_store_have` (rule 5)
+  before rules 3 and 4. Skipping the manifest check there is what condition A needs, but the commit check reads only the
+  record, so a kept version never reports `commit-mismatch`. Follow-up `kit-store-kept-commit-1`.
 - **D-9904** — The server measures the store through `ccd kit-homes --all`'s new optional `packageStore` field; absent is
   `unmeasured`, never empty (Decision 2).
 - **D-9905** — A concrete version is an allow grammar (`KIT_CONCRETE_VERSION_RE`), refused at the seed and at a layer
   write (Decision 5).
 - **D-9906** — Live on a Kit launch row is refused `kit-store` while a layer the row composes names a package the store
   does not hold, decided in `laneArmRowRefusal` with a required kit read (Decision 3).
+  Departs from Task 6 (review 6346 F3): a second decider, `laneArmBaseRefusal`, takes no kit argument. Only the two
+  W1a-only doors use it, the Overlord start lane and the quiz coordinator's Live, and each refuses a non-W1a row
+  (`not-w1a`) first. The settings writer passes `not-asked`, which refuses a Kit row's Live line, rather than asking the
+  store as Task 6 lists it. The reviewer traced every Live door: no Kit launch row reaches Live past the store check.
 - **D-9907** — A layer write that adds a package a Live row composes is checked against the store (Decision 4).
 - **D-9908** — `kit-flow-budget-1`: one budget decider in `needsRefusalOf`, read by Publish, the default and Move.
 - **D-9909** — A growth waiver for the new `ccd/lib/ccrc-kit-store.sh` (Task 3, Decision 6): the staging rules live in the
