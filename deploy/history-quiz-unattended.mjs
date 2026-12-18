@@ -93,8 +93,10 @@
 // counted again on the key measured now through the act's own account, when that key moved and no other attempt of the week
 // ran on it; when one did, it stays counted as it was and the driver's refusal closes the attempt (countPilotOf). An entry
 // counted with no key, whose release read now is one another attempt of the week ran a pilot on, is not run: the runner closes
-// the attempt `release-moved` without spawning the driver (fix round 1): an attempt that compares no key never pilots a release
-// the week already piloted, in any window.
+// the attempt `release-moved` without spawning the driver (fix round 1). And no `arms` act is spawned before a first pin while
+// the runner cannot read the release stamp (fix round 2): nothing is counted, saved or overwritten, the tick waits on
+// `release-unread`, and the next tick reads again. So an attempt that compares no key never pilots a release the week already
+// piloted, in any window.
 //
 // The start mode (run 4809): the setup's mode is restricted, and a restricted step 0b lists no project skill, since Claude
 // Code's `--restricted` ignores project settings sources and the quiz stages the skill as a project skill. Run 4398's route
@@ -163,6 +165,10 @@ export const ATTEMPTS_MAX = 2;
 /** The driver's word for an act refused because the release moved under the week's arms (D1, call 3133: it opens the fresh
  *  attempt with no key compared). */
 export const RELEASE_MOVED = 'release-moved';
+/** Wave 401 fix round 2 (review 6354 F1): the runner's word for an `arms` act it did not spawn because it could not read the
+ *  release stamp before a first pin: nothing is counted, saved or spent, the attempt stays open and the next tick reads again
+ *  (the driver refuses `tree-unmeasured` on such a stamp itself, so the stop loses no pilot that could have run). */
+export const RELEASE_UNREAD = 'release-unread';
 /** The driver's word for a pilot that did not pass. */
 export const PILOT_FAILED = 'pilot-failed';
 /** Run 4809: the words a closed week is NEVER reopened after, because no change to ccrc's code can cure them: each names a
@@ -203,7 +209,8 @@ export const PLACEMENTS_MAX = 3;
  *  verb's, an open set: the first token of its last stderr line). */
 export const OWN_WORDS = Object.freeze(['no-account-admitted', 'no-room', 'account-disabled', 'week-account-unreadable', 'record-path-missing', 'week-ended', 'marker-sha-mismatch', 'marker-unparseable',
   'headless-on-incomplete', 'headless-on-unreadable', 'headless-on-cross-device', 'history-store-absent', 'record-failed',
-  'record-unconfirmed', 'record-sha-mismatch', 'driver-failed', 'spawn-failed', 'no-sha-line', 'internal-error', FALLBACK_WORD, FORCED_WORD]);
+  'record-unconfirmed', 'record-sha-mismatch', 'driver-failed', 'spawn-failed', 'no-sha-line', 'internal-error', FALLBACK_WORD, FORCED_WORD,
+  RELEASE_UNREAD]);
 /** The words that only ever reach stderr (a tick that prints one writes no `last`, and posts nothing). */
 export const STDERR_WORDS = Object.freeze(['in-session', 'in-pane', 'home-unset', 'locked', 'state-unreadable']);
 /** The roster's eligible accounts: `exec.kind` one of these, and a telemetry that is neither of the two below (never usage
@@ -362,6 +369,10 @@ export function reopenOf({ week, pilots, key, ranNothing = false }) {
  *  read now (null when unreadable); `key` the pilot key measured now through the act's account (`{state: 'value', key}`,
  *  unmeasured, or null when not asked: only a pilot counted against a key asks). Answers `pilots`, the row's new list, only
  *  when the count changed (the runner saves it before the spawn), `flags`, and `why`, one word:
+ *  - `release-unread` (fix round 2, review 6354 F1), asked first: the release read now is no value, so nothing is counted,
+ *    saved or passed and no entry's counted release, keyed or keyless, is overwritten; the runner spawns nothing, closes
+ *    nothing and stops the tick on RELEASE_UNREAD, and the next tick reads again: no pilot runs on a release the runner could
+ *    not read (the driver refuses `tree-unmeasured` on such a stamp itself, so the stop loses no pilot that could have run);
  *  - `counted`: the week's first pilot, counted now with no key; it takes the key its directory's pin names when the week
  *    closes (filledPilotsOf), so what is counted is what was pinned, never a second reading;
  *  - `bound`, `recounted`: this directory's own entry (by `out`), as it stands or renewed, its release refreshed to the one
@@ -379,6 +390,8 @@ export function reopenOf({ week, pilots, key, ranNothing = false }) {
  *  @returns {{ pilots?: object[], flags: Record<string, string>, why: string }} */
 export function countPilotOf({ week, release, key, nowMs }) {
   const releaseFlag = (r) => (typeof r === 'string' && r !== '' ? { 'pilot-release': r } : {});
+  // fix round 2 (review 6354 F1): no pilot is spawned on a release the runner could not read: nothing counted, saved or passed
+  if (typeof release !== 'string' || release === '') return { flags: {}, why: 'release-unread' };
   if (!Object.hasOwn(week, 'pilots')) return { pilots: [{ release, at_ms: nowMs, out: week.out }], flags: releaseFlag(release), why: 'counted' };
   const list = week.pilots;
   if (!Array.isArray(list) || !list.every((p) => plainObject(p))) return { flags: {}, why: 'pilots-unreadable' };
@@ -388,8 +401,9 @@ export function countPilotOf({ week, release, key, nowMs }) {
   const renew = (next) => (next.release === e.release && next.key === e.key ? undefined : list.with(i, { ...next, at_ms: nowMs }));
   if (!Object.hasOwn(e, 'key')) {
     // fix round 1 (review 6349 F1): the release analogue of key-taken: an entry counted with no key compares no key, so a
-    // release another pilot of the week ran on is refused here, or the box returning to it would run a second pilot on it
-    if (typeof release === 'string' && release !== '' && list.some((p, j) => j !== i && p.release === release)) return { flags: {}, why: 'release-taken' };
+    // release another pilot of the week ran on is refused here, or the box returning to it would run a second pilot on it (the
+    // release is a read value here: an unread one stopped above, fix round 2, so a null never matches an unrun entry's null)
+    if (list.some((p, j) => j !== i && p.release === release)) return { flags: {}, why: 'release-taken' };
     const pilots = renew({ ...e, release });
     return { ...(pilots === undefined ? {} : { pilots }), flags: releaseFlag(release), why: pilots === undefined ? 'bound' : 'recounted' };
   }
@@ -979,6 +993,8 @@ async function actWeek(ctx, act) {
     const account = d.account;
     // wave 401: the pilot is counted and saved before the spawn, and the driver is held to what was counted
     const bound = act === 'arms' ? await bindPilot(ctx, w, account) : { flags: {} };
+    // fix round 2 (review 6354 F1): an unread stamp spawns nothing and closes nothing; the week stays as it was, and resumable
+    if (bound.unread !== undefined) return { stop: { outcome: 'waiting', word: RELEASE_UNREAD, detail: oneLine(bound.unread), driver: false } };
     if (bound.refused !== undefined) {
       // fix round 1 (review 6349 F1): a release another pilot of the week ran on closes the attempt as the driver's refusal
       // would, with no spawn and the list as counted (no fill: the entry keeps the release it was counted on)
@@ -1094,13 +1110,15 @@ async function pilotKeyNow(ctx, w) {
  *  the count countPilotOf decides, saved before the spawn when it changed, and the flags that hold the driver to it. The key is
  *  measured only for an entry counted against one, through the account the act runs on. An adapter of reads and one save (L4's
  *  helper); it decides nothing itself. Answers the flags, or, for countPilotOf's `release-taken`, `refused`: the detail the
- *  attempt closes on without a spawn.  @returns {Promise<{ flags: Record<string, string>, refused?: string }>} */
+ *  attempt closes on without a spawn, or, for its `release-unread` (fix round 2), `unread`: the detail the tick waits on, with
+ *  nothing saved.  @returns {Promise<{ flags: Record<string, string>, refused?: string, unread?: string }>} */
 async function bindPilot(ctx, w, account) {
   if (pinnedPilotOf(w.out).pin !== 'absent') return { flags: {} };
   const own = Array.isArray(w.pilots) ? w.pilots.findLast((e) => plainObject(e) && e.out === w.out) : undefined;
   const key = own !== undefined && pilotKeyValid(own.key) ? await ctx.measureKey(ctx, w, account) : null;
   const stamp = readReleaseStamp(ctx.home);
   const d = countPilotOf({ week: w, release: stamp.state === 'value' ? stamp.tag : null, key, nowMs: ctx.now() });
+  if (d.why === RELEASE_UNREAD) return { flags: {}, unread: `the release stamp is ${stamp.state}: no pilot is spawned on a release the runner could not read; the next tick reads it again` };
   if (d.pilots !== undefined) {
     w.pilots = d.pilots;
     ctx.save(null);   // the count stands before the driver runs, so a kill at any later point leaves a row read as spent
