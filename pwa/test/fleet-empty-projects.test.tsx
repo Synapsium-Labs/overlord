@@ -609,6 +609,26 @@ describe('the selected row (D-6090) and the view-hold key', () => {
     expect(sectionNames()).not.toContain('project-z');
   });
 
+  it('E1, a recorded limit (review 6340 F1): a primary finger\'s press ends a released finger\'s tap still waiting to land, so that tap\'s card is not taken', async () => {
+    const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
+    fireEvent.click(toggle());
+    const head = headOf('project-z');
+    fireEvent.pointerDown(head, finger(2, true));
+    fireEvent.pointerUp(head, finger(2, true));
+    clickOf(head, 2, 'touch', 1);
+    // Finger 2 has lifted, so finger 3 is primary: its press ends finger 2's press before that tap's landing runs.
+    const a = headOf('project-a');
+    fireEvent.pointerDown(a, finger(3, true));
+    await settled();
+    act(() => { store.setState({ sessions: [FLEET[0]!, ARCHIVED, BUSY_Z] }); });
+    // The hand never took project-z (main's one slot lost this tap the same way), so the card is not held.
+    expect(sectionNames()).not.toContain('project-z');
+    // Finger 3's tap lands last, so the case leaves no press down.
+    fireEvent.pointerUp(a, finger(3, true));
+    clickOf(a, 3, 'touch', 1);
+    await settled();
+  });
+
   it('E2: a keyboard click while a finger is held lands no press: the focused card keeps the hand', async () => {
     const { store } = await draw(null, [FLEET[0]!, ARCHIVED]);
     fireEvent.click(toggle());

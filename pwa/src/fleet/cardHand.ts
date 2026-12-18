@@ -12,10 +12,13 @@
  *  is down, by design: the browser has one focus. A `HandSaid` is a card (a string), no card (null: the hand is off every
  *  card) or keep the hand (undefined: nothing said).
  *
- *  Review 6336 F2 (wave 271's fix round), a lost release: a primary touch or pen press ends every other held press of
- *  its own pointer type, because a primary pointer means no other pointer of that type is active, so those presses lost
- *  their release (a touch whose up and cancel never came would otherwise hold its card until the window's blur). A
- *  mouse press, a second finger's press and a press of another pointer type end nothing. */
+ *  Review 6336 F2 (wave 271's fix round 1), a stale press: a primary touch or pen press ends every other held press of
+ *  its own pointer type with a focus end (the hand takes what focus alone said), because a primary pointer means no
+ *  other pointer of that type is down. That ends a press whose release was lost (a touch whose up and cancel never came
+ *  would otherwise hold its card until the window's blur). The model is never told of a release, so it cannot tell such
+ *  a press from a tap that was released and still waits for its click or its landing: the rule ends that tap too, and it
+ *  never lands (review 6340 F1; `main`'s one slot lost such a tap the same way). A mouse press, a second finger's press
+ *  and a press of any other pointer type end nothing. */
 
 /** What a read says: a card, no card, or keep the hand (`undefined`). */
 export type HandSaid = string | null | undefined;

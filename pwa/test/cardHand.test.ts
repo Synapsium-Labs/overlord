@@ -118,6 +118,28 @@ describe('the card hand model', () => {
     expect(ids(quiet)).toEqual([3]);
   });
 
+  it('a primary touch press ends a stale press with what focus said, never with what that press itself said', () => {
+    // no read between the presses: the stale press's own `next` is project-z, its `focus` is undefined
+    const s = run({ kind: 'read', said: 'project-h' }, press(2, 'project-z', 'project-z', 'touch'), press(3, 'project-a', 'project-a', 'touch'));
+    expect(ids(s)).toEqual([3]);
+    expect(s.hand).toBe('project-h');
+  });
+
+  it('a primary re-press of the same touch or pen pointer replaces its press and does not end it', () => {
+    for (const pointerType of ['touch', 'pen']) {
+      const s = run(press(2, 'project-z', 'project-z', pointerType), { kind: 'read', said: 'project-b' }, press(2, 'project-a', 'project-a', pointerType));
+      expect(ids(s)).toEqual([2]);
+      expect(s.presses.get(2)).toMatchObject({ card: 'project-a' });
+      expect(s.hand).toBeNull();
+    }
+  });
+
+  it('a primary press of a pointer type that is not touch, pen or mouse ends nothing', () => {
+    // '' is what the hook passes for a pointer event with no pointer type
+    const s = run(press(2, 'project-z', 'project-z', ''), press(3, 'project-a', 'project-a', ''));
+    expect(ids(s)).toEqual([2, 3]);
+  });
+
   it('a non-primary touch press ends nothing', () => {
     const s = run(press(2, 'project-z', 'project-z', 'touch'), press(3, 'project-a', 'project-a', 'touch', false));
     expect(ids(s)).toEqual([2, 3]);

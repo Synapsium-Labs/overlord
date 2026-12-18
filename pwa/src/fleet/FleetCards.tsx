@@ -444,8 +444,9 @@ const TAP_CLICK_WAIT_MS = 500;
  *  card the sheet was opened from; focus or a tap anywhere else, with no sheet open, ends it. A card is named by its
  *  head's project name (`ProjectCardHead`'s `.proj-card-name`, the card's project verbatim), so the card's markup is
  *  unchanged. A focus that leaves for nowhere (a blur to the page) is read once the browser has settled where it went.
- *  Review 4384 P1: no press changes the hand until its own tap lands (with one press per pointer, another pointer's tap
- *  meanwhile lands and moves the hand); what the press and any focus it moved say is applied once its click has landed,
+ *  Review 4384 P1: no press changes the hand until its own tap lands, except that a primary touch or pen press first
+ *  ends the stale presses of its type (with one press per pointer, another pointer's tap meanwhile lands and moves the
+ *  hand); what the press and any focus it moved say is applied once its click has landed,
  *  so a held card moves on the first draw after the tap, never under the pointer between the press and its click.
  *  Review 4387 F2: the card the press is down on is held beside the hand from the press until the tap lands or the press
  *  ends, so a fleet frame that changes its sources meanwhile does not move it from under the pointer either.
@@ -465,8 +466,9 @@ const TAP_CLICK_WAIT_MS = 500;
  *  ends another's, and a keyboard's click (pointer id -1, no detail) lands no press. What each event does to the hand and
  *  to the presses is decided by `handStep` (`cardHand.ts`, pure); this hook owns the listeners and the timers, one click
  *  wait and one landing a pointer, and sets the returned set only when its members change. A primary touch or pen press
- *  ends the held presses of its own pointer type, whose release was lost (the model decides; the hook passes the press's
- *  pointer type and whether it is primary). */
+ *  ends the other held presses of its own pointer type: a press whose release was lost, and also a tap released and
+ *  still waiting for its click or its landing, which the model cannot tell from it (review 6340 F1; main lost such a
+ *  tap the same way). The model decides; the hook passes the press's pointer type and whether it is primary. */
 function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [cards, setCards] = useState<ReadonlySet<string>>(NO_HAND);
   useEffect(() => {
