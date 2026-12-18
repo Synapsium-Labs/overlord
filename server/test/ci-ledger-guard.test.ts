@@ -161,7 +161,7 @@ describe('ledger-guard CLI', () => {
 });
 
 // D-8719: the layout arm. The repo's review judge (format F1) refuses a NEW file under the specs or plans directory that
-// is not a dated spec, its promise-ids file or a dated plan directly in that directory; the guard mirrors it in-repo.
+// is not a dated spec, its promise-ids file or a dated plan or slice directly in that directory; the guard mirrors it in-repo.
 const SPEC_OK = 'docs/superpowers/specs/2026-03-03-a-thing-design.md';
 const IDS_OK = 'docs/superpowers/specs/2026-03-03-a-thing-design.promise-ids.json';
 const PLAN_OK = 'docs/superpowers/plans/2026-03-03-a-thing.md';
@@ -212,6 +212,19 @@ describe('ledger-guard CLI: the layout arm (D-8719)', () => {
       `docs/superpowers/specs/2026-03-03-${slug(40)}-design.md`,
       `docs/superpowers/specs/2026-03-03-${slug(40)}-design.promise-ids.json`,
     ]).code).toBe(0);
+  });
+
+  it('accepts a dated Promise slice with two independently bounded slugs', () => {
+    const plan = 'docs/superpowers/plans/2026-12-18-';
+    const added = (name: string) => layoutViolations(['A\t' + plan + name]);
+    expect(added('provider-endpoints--validation.delta.md')).toEqual([]);
+    expect(added(`${slug(40)}--${slug(40)}.delta.md`)).toEqual([]);
+    for (const bad of [
+      `${slug(41)}--a.delta.md`, `a--${slug(41)}.delta.md`, 'a--.delta.md',
+      'a--b.md', 'a--b--c.delta.md', 'a--b.delta.json', 'a/b--c.delta.md',
+    ]) {
+      expect(added(bad), bad).toHaveLength(1);
+    }
   });
 
   it('(L5) a double-hyphen slug fails, in a plan and in a spec', () => {
