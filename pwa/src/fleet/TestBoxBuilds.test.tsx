@@ -388,6 +388,37 @@ describe('a given-up own-lists capture', () => {
     }
   });
 
+  // Review 6176 F1: a given-up row always sits on a trusted build, and the lane also asks for an OLDER trusted build a session
+  // runs, so the operator must see it without opening the fold of older trusted builds.
+  it('a given-up older trusted build is lifted out of the fold, with its words and Capture again; the fold keeps the rest', async () => {
+    const many = [
+      rec('2.1.321', { capture: 'fail', attempts: 1, verdictAt: 1, output: 'x' }),
+      rec('2.1.312', { capture: 'pass', cwd: true, attempts: 1 }),
+      rec('2.1.310', { capture: 'pass', cwd: false, attempts: 1 }),
+      rec('2.1.302', { source: 'rig', capture: 'pass', cwd: true, seenAt: 0, verdictAt: 0 }),
+    ];
+    stub(() => read([view('2.1.310')], many));
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
+    await settle();
+    const list = screen.getByRole('list', { name: T.title });
+    expect(within(list).getAllByRole('listitem').map((li) => li.getAttribute('data-build'))).toEqual(['2.1.321', '2.1.312', '2.1.310']);
+    expect(within(list).getByText(T.ownListsGivenUp(3))).toBeVisible();
+    expect(within(rowOf('2.1.310')).getByRole('button', { name: T.again })).toBeEnabled();
+    const fold = document.querySelector<HTMLDetailsElement>('[data-testbox="builds-older"]')!;
+    expect(fold.open).toBe(false);
+    expect(within(fold).getByText(T.older(1))).toBeInTheDocument();
+    expect([...fold.querySelectorAll('[data-build]')].map((e) => e.getAttribute('data-build'))).toEqual(['2.1.302']);
+  });
+
+  it('when the only older trusted build is the given-up one, nothing is folded', async () => {
+    stub(() => read([view('2.1.302')]));
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
+    await settle();
+    expect(document.querySelector('[data-testbox="builds-older"]')).toBeNull();
+    expect(within(screen.getByRole('list', { name: T.title })).getByText(T.ownListsGivenUp(3))).toBeInTheDocument();
+    expect(within(rowOf('2.1.302')).getByRole('button', { name: T.again })).toBeEnabled();
+  });
+
   it('a view that is not given up shows nothing', async () => {
     stub(() => read([view('2.1.310', { givenUp: false, faults: 2 })]));
     render(<TestBoxBuilds band="laptop" versions={RUN} />);

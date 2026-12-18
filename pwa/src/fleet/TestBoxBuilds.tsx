@@ -12,9 +12,9 @@
 // says once, above the list, that no build can be captured yet and why, so the operator is not left waiting on it. A row whose reason is that one says only that it was not sent; a row not sent for another reason says
 // its own.
 //
-// THE CARD IS A GLANCE. The list shows the builds that matter: every untrusted one (failed, waiting, not sent) and the newest
-// trusted one. Older trusted builds fold behind one disclosure (`Show N older trusted builds`), closed on every mount and
-// remembered nowhere.
+// THE CARD IS A GLANCE. The list shows the builds that matter: every untrusted one (failed, waiting, not sent), the newest
+// trusted one, and any build whose own-lists capture ccrc gave up on (it asks the operator for Capture again). Older trusted
+// builds fold behind one disclosure (`Show N older trusted builds`), closed on every mount and remembered nowhere.
 //
 // A FAILURE CCRC RETRIES IS NOT THE OPERATOR'S (slug capture-retry-ceiling, the Overlord's "a new Claude Code release needs
 // no operator"): a failed build ccrc captures again by itself (`captureStandingOf` answers `retrying`) says so, quietly, with
@@ -142,15 +142,17 @@ export function readOwnListsGivenUp(raw: unknown): ReadonlyMap<string, number> {
 /** The same read off a whole builds answer (the poll's raw body, or the answer of Capture again). */
 const givenUpOf = (body: unknown): ReadonlyMap<string, number> => readOwnListsGivenUp(isRecord(body) ? body.ownLists : undefined);
 
-/** The builds the card shows at a glance (every untrusted one and the newest trusted one), and the older trusted ones it
- *  folds, each in the list's own order. */
-export function foldBuilds(builds: readonly ClaudeBuildRecord[]): { readonly shown: ClaudeBuildRecord[]; readonly older: ClaudeBuildRecord[] } {
+/** The builds the card shows at a glance (every untrusted one, the newest trusted one, and every build in `asks`, the builds
+ *  that ask the operator for an act: a given-up own-lists capture), and the older trusted ones it folds, each in the list's own
+ *  order. A given-up row always sits on a trusted build, and the lane also asks for an older trusted build a session runs, so a
+ *  given-up older trusted build is lifted out of the fold rather than left behind a closed disclosure (review 6176 F1). */
+export function foldBuilds(
+  builds: readonly ClaudeBuildRecord[], asks: { has(build: string): boolean } = new Set<string>(),
+): { readonly shown: ClaudeBuildRecord[]; readonly older: ClaudeBuildRecord[] } {
   const newestTrusted = builds.filter((r) => r.capture === 'pass')
     .reduce<ClaudeBuildRecord | null>((best, r) => (best === null || compareClaudeVersions(r.build, best.build) > 0 ? r : best), null);
-  return {
-    shown: builds.filter((r) => r.capture !== 'pass' || r === newestTrusted),
-    older: builds.filter((r) => r.capture === 'pass' && r !== newestTrusted),
-  };
+  const atAGlance = (r: ClaudeBuildRecord): boolean => r.capture !== 'pass' || r === newestTrusted || asks.has(r.build);
+  return { shown: builds.filter(atAGlance), older: builds.filter((r) => !atAGlance(r)) };
 }
 
 /** `versions` is each fleet session's build, the builds the queue sends: the newest try is read among them alone, so a refusal
@@ -180,7 +182,7 @@ export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
   });
 
   const blocked = builds === null ? null : captureBlockedBy(builds, versions);
-  const fold = builds === null ? null : foldBuilds(builds);
+  const fold = builds === null ? null : foldBuilds(builds, givenUp);
   // Said once per try, not once per read: a re-read of the same try hands over the same refusal.
   const tried = builds === null ? null : captureLoginRefusalTry(builds, versions);
   const [tryWord, tryBuild, tryAt] = [tried?.word ?? null, tried?.build ?? null, tried?.at ?? null];
