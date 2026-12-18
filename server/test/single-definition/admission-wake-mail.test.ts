@@ -130,18 +130,33 @@ const anchorCallersOf = (fs: readonly string[]): string[] => fs.filter((f) => {
   return /(?<!function\s+)\bsendRunNoticeTx\s*\(/.test(text);
 }).map((f) => rel(f)).sort();
 
-/** Find calls within named function declarations, excluding the declaration itself. */
+/** Name each function owner; only queueSystemMail's transaction callback inherits its outer owner. */
 const functionCallers = (text: string, called: string): string[] => {
   const source = ts.createSourceFile('source.ts', text, ts.ScriptTarget.Latest, true);
   const names = new Set<string>();
-  const visit = (node: ts.Node, owner?: string): void => {
-    if (ts.isFunctionDeclaration(node) && node.name) owner = node.name.text;
-    if (owner && ts.isCallExpression(node)) {
+  const visit = (node: ts.Node, owner = '(module)', container = ''): void => {
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) container = node.name?.text ?? '(anonymous class)';
+    if (ts.isFunctionDeclaration(node)) {
+      const name = node.name?.text ?? '(anonymous)';
+      owner = owner === '(module)' ? name : `${owner}.${name}`;
+    }
+    else if (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) {
+      const name = node.name && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) ? node.name.text : '(computed)';
+      owner = container ? `${container}.${name}` : name;
+    } else if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      const parent = node.parent;
+      if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) owner = owner === '(module)' ? parent.name.text : `${owner}.${parent.name.text}`;
+      else if (ts.isPropertyAssignment(parent) && ts.isIdentifier(parent.name)) owner = owner === '(module)' ? parent.name.text : `${owner}.${parent.name.text}`;
+      else if (!(owner === 'queueSystemMail' && ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === 'tx')) {
+        owner = '(anonymous)';
+      }
+    }
+    if (ts.isCallExpression(node)) {
       const target = node.expression;
       if ((ts.isIdentifier(target) && target.text === called) ||
           (ts.isPropertyAccessExpression(target) && target.name.text === called)) names.add(owner);
     }
-    ts.forEachChild(node, (child) => visit(child, owner));
+    ts.forEachChild(node, (child) => visit(child, owner, container));
   };
   visit(source);
   return [...names].sort();
@@ -157,6 +172,13 @@ describe('run notice anchor caller census', () => {
     expect(anchorCallersOf([calls, quiet]).map((p) => path.basename(p))).toEqual(['calls.ts']);
     expect(functionCallers('function one() { x.insertRunNoticeMail(); } function two() {}', 'insertRunNoticeMail')).toEqual(['one']);
     expect(functionCallers('function one() { sendRunNoticeTx(); } function sendRunNoticeTx() {}', 'sendRunNoticeTx')).toEqual(['one']);
+    const extra = 'const arrow = () => x.insertRunNoticeMail(); const expr = function () { x.insertRunNoticeMail(); }; class C { method() { x.insertRunNoticeMail(); } } x.insertRunNoticeMail();';
+    expect(functionCallers(extra, 'insertRunNoticeMail')).toEqual(['(module)', 'C.method', 'arrow', 'expr']);
+    expect(functionCallers(extra.replaceAll('x.insertRunNoticeMail()', 'sendRunNoticeTx()'), 'sendRunNoticeTx'))
+      .toEqual(['(module)', 'C.method', 'arrow', 'expr']);
+    expect(functionCallers('function queueSystemMail() { return tx(db, () => sendRunNoticeTx()); }', 'sendRunNoticeTx')).toEqual(['queueSystemMail']);
+    expect(functionCallers('function allowed() { run(() => x.insertRunNoticeMail()); }', 'insertRunNoticeMail')).toEqual(['(anonymous)']);
+    expect(functionCallers('function allowed() { const extra = () => x.insertRunNoticeMail(); }', 'insertRunNoticeMail')).toEqual(['allowed.extra']);
   });
 
   it('names exactly the anchor caller files in code-unit order', () => {

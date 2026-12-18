@@ -3,6 +3,7 @@
 // evidence readers, and the one wrapper the fault and lane cases share: a `Proxy` over the real store that wraps named members.
 // Neutral names throughout; nothing here reaches a live home.
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { expect } from 'vitest';
 import { mergingAtDetail } from '../../shared/landing.js';
 import { openCoordDb } from '../src/coord/db.js';
@@ -87,25 +88,46 @@ export const readerSnapshot = (s: CoordStore, runId: number, program = 'prog-a',
   return { events: countsOf(s).events, activity, nudgeAt: nudge === null || !nudge.ok ? nudge : nudge.lastEventAt, history };
 };
 
-/** Check the reader boundary from the mail insert through its evidence insert, inside the producer transaction. */
-export function inspectNoticeReaders(real: CoordStore, run: () => number) {
+/** Compare the anchor-read, mail-insert and evidence-insert portions separately, inside the notice transaction. */
+export function inspectNoticeReaders(real: CoordStore, run: () => number, inject?: 'anchor' | 'after-evidence') {
   let before: ReturnType<typeof readerSnapshot> | undefined;
   let checks = 0;
+  const differences: string[] = [];
+  const pairs: { before: ReturnType<typeof readerSnapshot>; after: ReturnType<typeof readerSnapshot> }[] = [];
+  const compare = (stage: string) => {
+    const next = readerSnapshot(real, run());
+    if (before === undefined || !isDeepStrictEqual(next, before)) differences.push(stage);
+    if (before !== undefined) pairs.push({ before, after: next });
+    before = next;
+  };
   return {
     wraps: {
-      insertMail: (call: Member, args: unknown[]) => {
+      runNoticeAnchor: (call: Member, args: unknown[]) => {
         before = readerSnapshot(real, run());
-        return call(...args);
+        const result = call(...args);
+        if (inject === 'anchor') real.recordRunEvent(run(), 'test', 'reader probe');
+        compare('anchor');
+        return result;
+      },
+      insertMail: (call: Member, args: unknown[]) => {
+        compare('before-mail');
+        const result = call(...args);
+        compare('mail');
+        return result;
       },
       insertRunNoticeMail: (call: Member, args: unknown[]) => {
+        compare('before-evidence');
         const result = call(...args);
-        expect(before).toBeDefined();
-        expect(readerSnapshot(real, run())).toStrictEqual(before);
+        if (inject === 'after-evidence') real.recordRunEvent(run(), 'test', 'reader probe');
+        compare('after-evidence');
         checks += 1;
         return result;
       },
     },
     checked: () => checks,
+    finish: () => compare('after-send'),
+    assertUnchanged: () => { for (const pair of pairs) expect(pair.after).toStrictEqual(pair.before); },
+    differences: () => differences,
   };
 }
 

@@ -307,10 +307,24 @@ describe('the wave brief (wave-brief, send-unbound)', () => {
     const readers = inspectNoticeReaders(b.coord, () => id);
     const out = await dispatchRun(b.depsOf(wrapStore(b.coord, readers.wraps)), id, 'go', undefined);
     expect(readers.checked()).toBe(1);
+    readers.finish();
+    readers.assertUnchanged();
+    expect(readers.differences()).toEqual([]);
     expect(out).toMatchObject({ ok: true, briefQueued: true });
     expect(mails(b.coord)).toEqual([expect.objectContaining({ fromId: 'coordinator', toId: FRESH, runId: id, subject: WAVE_BRIEF_SUBJECT })]);
     expectOneEvidence(b.coord, { runId: id, program: 'prog-a', eventId: moveInto(b.coord, id, 'dispatched'), notice: WAVE_BRIEF_SUBJECT }, mails(b.coord)[0]!.id);
     expect(unboundLines(WAVE_BRIEF_SUBJECT)).toEqual([]);
+  });
+
+  it.each(['anchor', 'after-evidence'] as const)('CONTROL: reader probe during %s is detected', async (point) => {
+    const b = dispatchBuild();
+    const id = b.open(1);
+    const readers = inspectNoticeReaders(b.coord, () => id, point);
+    await dispatchRun(b.depsOf(wrapStore(b.coord, readers.wraps)), id, 'go', undefined);
+    expect(readers.checked()).toBe(1);
+    readers.finish();
+    expect(readers.differences()).toEqual([point]);
+    expect(() => readers.assertUnchanged()).toThrow();
   });
 
   it('sends nothing: briefQueued false (a refused /clear on a resume) gives no mail and no evidence (F-17)', async () => {
@@ -407,12 +421,27 @@ describe('the dead-dispatch abandon mail (dispatch-abandoned, send-unbound)', ()
     const readers = inspectNoticeReaders(b.coord, () => id);
     const out = await b.pass(wrapStore(b.coord, readers.wraps));
     expect(readers.checked()).toBe(1);
+    readers.finish();
+    readers.assertUnchanged();
+    expect(readers.differences()).toEqual([]);
     expect(out.abandoned).toEqual([{ runId: id, claimedBy: COORD, mailed: true }]);
     expect(mails(b.coord)).toEqual([expect.objectContaining({ fromId: 'operator', toId: COORD, runId: id, subject: DISPATCH_ABANDON_SUBJECT })]);
     const move = moveInto(b.coord, id, 'failed');
     const journal = (b.coord.db.prepare("SELECT MAX(id) AS id FROM run_events WHERE runId = ? AND detail LIKE 'dispatch-abandon%'").get(id) as { id: number }).id;
     expect(journal).toBeGreaterThan(move);
     expectOneEvidence(b.coord, { runId: id, program: 'prog-a', eventId: move, notice: DISPATCH_ABANDON_SUBJECT }, mails(b.coord)[0]!.id);
+  });
+
+  it.each(['anchor', 'after-evidence'] as const)('CONTROL: reader probe during %s is detected', async (point) => {
+    const b = abandonBuild();
+    const id = b.stalled();
+    readerOpenRun(b.coord);
+    const readers = inspectNoticeReaders(b.coord, () => id, point);
+    await b.pass(wrapStore(b.coord, readers.wraps));
+    expect(readers.checked()).toBe(1);
+    readers.finish();
+    expect(readers.differences()).toEqual([point]);
+    expect(() => readers.assertUnchanged()).toThrow();
   });
 
   it('changed recipient (the killer of a flip to hold): another claimant -> the mail and its delivery go, no evidence, one warn line', async () => {
