@@ -27,6 +27,10 @@ export type KitArmVerdict =
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** The refusal's detail when the fleet box's census has no package store field (an older ccd): said once, here, for the arm verdict and
+ *  the seed door alike. The plan's Mixed-versions row 1 promises exactly this sentence. */
+export const STORE_UNMEASURED_DETAIL = "the fleet box's ccd does not report the package store yet: update the fleet box";
+
 /** The roles whose launches also compose the packages of the flow their programme pins: a dispatched run's reviewer and worker. */
 const FLOW_ROLES: readonly KitLaunchRole[] = ['reviewer', 'worker'];
 /** Whether a role's launches compose a pinned flow's packages: the one answer `kitArmNamesOf` and the read that fetches the flows share. */
@@ -54,7 +58,7 @@ export function kitArmVerdictOf(i: {
 }): KitArmVerdict {
   const { hold } = i;
   if (hold.state === 'unmeasured') {
-    return { kind: 'store-unmeasured', detail: "the fleet box's ccd did not report its package store, so staged packages cannot be told from unstaged ones" };
+    return { kind: 'store-unmeasured', detail: STORE_UNMEASURED_DETAIL };
   }
   if (hold.state === 'unreadable') {
     return { kind: 'store-unreadable', detail: `the fleet box's package store could not be listed: ${hold.detail}` };

@@ -21,6 +21,7 @@ import { CoordStore } from '../src/coord/store.js';
 import { bindingsOver } from '../src/coord/bindingReads.js';
 import type { CcdResult, RunCcd } from '../src/coord/ports.js';
 import { kitDigestOf } from '../src/kit/decideKit.js';
+import { STORE_UNMEASURED_DETAIL } from '../src/kit/kitArm.js';
 import { OWN_HOOK_FINGERPRINT } from '../src/kit/driftOf.js';
 import { encodeKitRoute, type KitPinFacts } from '../src/kit/kitRoute.js';
 import { applySeed, kitEvents, kitStoreView, setLayer, setSourceTrust } from '../src/kit/kitStore.js';
@@ -331,6 +332,7 @@ describe('GET /api/kit/seed and POST /api/kit/seed', () => {
       const pre = await json(r, 'GET', '/api/kit/seed');
       expect(pre, word).toMatchObject({ status, body: { ok: false, error: word, detail: expect.any(String) } });
       expect(pre.body['detail'].length, word).toBeGreaterThan(0);
+      if (word === 'store-unmeasured') expect(pre.body['detail'], word).toBe(STORE_UNMEASURED_DETAIL);
       const apply = await json(r, 'POST', '/api/kit/seed', { expect: { homesRead: 2, homesUnread: 1, digest } });
       expect(apply, word).toMatchObject({ status, body: { ok: false, error: word, detail: expect.any(String) } });
       expect(kitEvents(r.db, 10), word).toEqual([]);

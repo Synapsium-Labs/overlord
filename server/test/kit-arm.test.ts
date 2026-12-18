@@ -10,7 +10,7 @@ import { CCD_ARGV, KIT_HOMES_CAP, type CcdArgv } from '../src/ccdargv.js';
 import { decideLaneArmCoordLive, laneArmRefusalOf, laneArmRowRefusal, laneArmRowViewOf, type LaneArmKitRead } from '../src/coord/laneArm.js';
 import { decideLaneArmStartLane } from '../src/coord/overlordAutoStart.js';
 import { W1A_ARM_ROWS, isW1aArmRow } from '../src/continuity/quiz.js';
-import { kitArmNamesOf, kitArmReadsFlows, kitArmVerdictOf,kitArmWordsOf, layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, type KitArmVerdict } from '../src/kit/kitArm.js';
+import { kitArmNamesOf, kitArmReadsFlows, kitArmVerdictOf,kitArmWordsOf, layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, STORE_UNMEASURED_DETAIL, type KitArmVerdict } from '../src/kit/kitArm.js';
 import { kitArmReadFor, type KitArmReadDeps } from '../src/kit/kitArmRead.js';
 import type { KitStoreView } from '../src/kit/decideKit.js';
 import { applySeed, setLayer } from '../src/kit/kitStore.js';
@@ -69,7 +69,8 @@ describe('kitArmVerdictOf', () => {
   });
 
   it('a store never measured and a store that could not be listed are their own verdicts, never gaps', () => {
-    expect(ask(['pkg-a@src-a'], { state: 'unmeasured' })).toMatchObject({ kind: 'store-unmeasured' });
+    expect(ask(['pkg-a@src-a'], { state: 'unmeasured' })).toEqual({ kind: 'store-unmeasured', detail: STORE_UNMEASURED_DETAIL });
+    expect(STORE_UNMEASURED_DETAIL).toBe("the fleet box's ccd does not report the package store yet: update the fleet box");
     const unreadable = ask(['pkg-a@src-a', 'pkg-x@src-a'], { state: 'unreadable', detail: 'denied under pkg-a@src-a' });
     expect(unreadable).toEqual({ kind: 'store-unreadable', detail: expect.stringContaining('denied under pkg-a@src-a') });
     expect(ask([], { state: 'unreadable', detail: 'x' }).kind).toBe('store-unreadable');

@@ -64,7 +64,7 @@ import { measuredWrapperOf, rowStanding, type RowStandingFacts } from '../sessio
 import { decideKit, layerRefusalOf, layerSeedRefusalOf, layerWidens, roleLayersHeldOf, seededOf, type KitStoreView } from './decideKit.js';
 import { driftHomesOf, driftOf, type DriftSession } from './driftOf.js';
 import { KIT_HAND_ROLE, kitHandRouteOf } from './handRoute.js';
-import { layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf } from './kitArm.js';
+import { layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, STORE_UNMEASURED_DETAIL } from './kitArm.js';
 import { kitCensusFor, kitRowStatesOf } from './kitArmRead.js';
 import { pinnedFlowLayersOf, sessionFlowView, type FlowLayerReads } from './flowLayerRead.js';
 import { readHomeCensus } from './homeCensus.js';
@@ -116,7 +116,7 @@ export interface KitRouteDeps {
 /** One sentence for each word the seed decider refuses with (the doors' `detail`). */
 const SEED_REFUSAL_DETAIL: Readonly<Record<SeedRefusal, string>> = {
   'no-homes-read': 'no account home could be read, so there is nothing to seed from',
-  'store-unmeasured': "the fleet box's ccd did not report its package store, so staged packages cannot be told from unstaged ones",
+  'store-unmeasured': STORE_UNMEASURED_DETAIL,
   'store-unreadable': "the fleet box's package store could not be listed, so staged packages cannot be told from unstaged ones",
 };
 
