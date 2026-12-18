@@ -10,6 +10,7 @@ import type { Runner } from '../src/exec.js';
 import { FleetWatcher } from '../src/watch.js';
 import { NotifyLog } from '../src/notifylog.js';
 import { dequeuedSubject, mergedSubject } from '../src/coord/rundefs.js';
+import { queueSystemMail } from '../src/coord/rundefsTx.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { HIBERNATE_DISABLED_MARKER } from '../src/coord/hibernate.js';
@@ -62,11 +63,15 @@ function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean } = {}) {
     }
   }
   /** The claimant `runNoticeAnchor` reports, while `drift` is set: the run itself is unchanged. */
-  const drift = { on: false };
-  const coord = wrapStore(real, { runNoticeAnchor: (call, args) => {
-    const r = call(...args) as AnchorRead | null;
-    return drift.on && r !== null ? { ...r, claimedBy: 'coord-b' } : r;
-  } });
+  const drift = { on: false, staleTold: false };
+  const coord = wrapStore(real, {
+    runNoticeAnchor: (call, args) => {
+      const r = call(...args) as AnchorRead | null;
+      return drift.on && r !== null ? { ...r, claimedBy: 'coord-b' } : r;
+    },
+    // A mail that lands between the sweep's "already told" read and its send: the read said no, the send finds the mail.
+    hasMailWithSubject: (call, args) => (drift.staleTold ? false : call(...args)),
+  });
   const log = new NotifyLog(path.join(home, 'notify.json'));
   let out = '';
   const runner: Runner = async (_c, args) => {
@@ -74,8 +79,11 @@ function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean } = {}) {
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: '4242\n', stderr: '' };
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
-  const w = quietAtTestEnd(new FleetWatcher({ ...testDeps(home, runner), coord, notifyLog: log,
+  const watcher = (): FleetWatcher => quietAtTestEnd(new FleetWatcher({ ...testDeps(home, runner), coord, notifyLog: log,
     push: { notify: async () => {} } as never, viewers: { isVisible: () => false } as never }, new Bus(), 10_000));
+  let w = watcher();
+  /** A server restart: a new watcher, its in-memory latch empty, over the same store. */
+  const restart = (): void => { w.stop(); w = watcher(); };
   const sweep = async (next: string): Promise<void> => {
     out = next;
     w.kick('pr');
@@ -84,7 +92,7 @@ function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean } = {}) {
   };
   const mails = () => real.mailForRecipient(COORD).filter((m) => m.fromId === 'operator');
   const queueFeed = () => real.feedEvents(200).filter((e) => e.kind === 'queue');
-  return { real, runId, drift, sweep, mails, queueFeed, stop: () => w.stop() };
+  return { real, runId, drift, sweep, restart, mails, queueFeed, stop: () => w.stop() };
 }
 const moveInto = (s: CoordStore, runId: number, to: string): number => (s.db.prepare(
   'SELECT MAX(id) AS id FROM run_events WHERE runId = ? AND toState = ? AND fromState <> toState').get(runId, to) as { id: number }).id;
@@ -130,7 +138,9 @@ describe('landing notices bind in hold mode', () => {
       expect(f.mails()).toEqual([]);
       expect(evidenceRows(f.real)).toEqual([]);
       expect(f.queueFeed()).toEqual([]);
-      expect(f.real.hasNotice('queue', ID, key, 'x')).toBe(false);
+      // Only the dequeue writes a feed record under this key; the merged notice has none, so its check would hold anyway
+      // (the empty `queueFeed` above and the empty mail already cover it).
+      if (key.includes('dequeued')) expect(f.real.hasNotice('queue', ID, key)).toBe(false);
       expect(heldLines()).toEqual([`ccrc-server: landing notice for ${ID} held (recipient-changed)`]);
       f.drift.on = false;
       await f.sweep(first());
@@ -160,6 +170,27 @@ describe('landing notices bind in hold mode', () => {
     expect(evidenceRows(bare.real)).toEqual([]);
     bare.stop();
   });
+
+  for (const [name, first, subject] of [
+    ['merged:#', merged, mergedSubject(42)], ['dequeued:#', dequeued, dequeuedSubject(42, T1)],
+  ] as const) {
+    it(`${name}: an identical outstanding mail is a duplicate: the sweep delivers and latches, with no second mail and no evidence`, async () => {
+      const f = build();
+      // The identical mail, still outstanding, queued without evidence; the sweep's "already told" read misses it (a race).
+      f.drift.staleTold = true;
+      expect(queueSystemMail(f.real, null, { fromId: 'operator', toId: COORD, runId: f.runId!, kind: 'status', subject, body: 'earlier' }).queued).toBe(true);
+      await f.sweep(first());
+      expect(f.mails()).toHaveLength(1);
+      expect(evidenceRows(f.real)).toEqual([]);
+      expect(f.queueFeed()).toHaveLength(name === 'merged:#' ? 0 : 1);
+      expect(heldLines()).toEqual([]);
+      // Latched: a second sweep in this process asks nothing and adds nothing.
+      await f.sweep(first());
+      expect(f.mails()).toHaveLength(1);
+      expect(f.queueFeed()).toHaveLength(name === 'merged:#' ? 0 : 1);
+      f.stop();
+    });
+  }
 
   it('a second removal\'s dequeued:# is its own mail with its own evidence', async () => {
     const f = build();

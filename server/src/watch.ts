@@ -9950,9 +9950,9 @@ export class FleetWatcher {
       try {
         const facts: LandingFacts = {};
         let run: OpenSibling | null = null;
-        // ENDS: every step that is not an end records one fact (`runs`, `coordinator`, `runState`, `told`, `head`) that
-        // `landingVerdict` then reads as made, and the facts have those five keys (`told` once: the mail proof or
-        // the feed proof, never both), so at most five reads precede an end. The switch is exhaustive: a new step
+        // ENDS: every step that is not an end records one fact (`runs`, `coordinator`, `runState`, `told`, `head`, `mailed`) that
+        // `landingVerdict` then reads as made, and the facts have those six keys (`told` once: the mail proof or
+        // the feed proof, never both), so at most six steps precede an end. The switch is exhaustive: a new step
         // kind is a compile error here, never a silent delivery.
         steps: for (;;) {
           const s = landingVerdict(ask, facts);
