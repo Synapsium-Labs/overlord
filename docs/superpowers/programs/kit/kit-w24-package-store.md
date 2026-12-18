@@ -35,7 +35,7 @@ No new ccd verb, no new server door and no capability token. A server newer than
    concrete grammar) must be removed from every layer that names it. The seed no longer records such a package, and a
    layer write that carries one is refused, but a layer written earlier may still name one.
 5. Press Live again. If the answer says "the fleet box's ccd does not report the package store yet: update the fleet
-   box", the fleet box has not been updated: go back to step 1. If it says the package store could not be listed and
+   box" (or that the fleet box's ccd has no kit-homes verb), the fleet box has not been updated: go back to step 1. If it says the package store could not be listed and
    names a directory under `~/.ccrc/kit`, that directory cannot be read or searched: fix its mode (0700) and press Live
    again.
 
