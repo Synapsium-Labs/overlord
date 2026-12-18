@@ -150,6 +150,36 @@ export function sandboxCases(m: SandboxModule): Record<string, SuiteCase> {
       expect(state(heldReport(e, {}, { tools: ['Agent', 'Skill'] }), 'tools')).toBe('failed');
       expect(state(unread('tools'), 'tools')).toBe('unmeasured');
     },
+    'profile (wave 402): a digest that is not this server\'s names both, so the stop item says which row each side has': () => {
+      const old = 'c07794d9968622115aabdad60e705f4688890414b38a8779e68909bbb273dbf5';
+      const p = m.sandboxVerdict(e, heldReport(e, { profileDigest: old }), WS).properties.find((x) => x.property === 'profile')!;
+      expect(p.state).toBe('failed');
+      expect(p.detail).toBe(`the start ran launch row ${old.slice(0, 12)}, and this server's profile is now ${e.digest.slice(0, 12)}`);
+      expect(p.fromAccount).toBe(false);
+      // The held detail is unchanged: the role alone.
+      expect(m.sandboxVerdict(e, heldReport(e), WS).properties.find((x) => x.property === 'profile')!.detail).toBe('overlord');
+    },
+    'tools (wave 402): a built-in the profile lists as unlisted AND denies by name is held offered-but-denied, and named': () => {
+      expect(e.unlistedBuiltIns).toStrictEqual(['EndConversation']);
+      expect(e.deny).toContain('EndConversation');
+      const t = (tools: string[], x: typeof e = e) => m.sandboxVerdict(x, heldReport(x, {}, { tools }), WS).properties.find((p) => p.property === 'tools')!;
+      // The 2026-12-17 start on 2.1.351 offered it although the row denied it.
+      const held = t(['Agent', 'EndConversation', 'Skill', 'mcp__door__act', 'mcp__door__read']);
+      expect(held).toMatchObject({ state: 'held', detail: '5 offered, EndConversation denied by the profile' });
+      expect(m.sandboxVerdict(e, heldReport(e, {}, { tools: ['Agent', 'EndConversation', 'Skill', 'mcp__door__read'] }), WS).engaged).toBe(true);
+      // Without it the detail is as before.
+      expect(t(['Agent', 'Skill', 'mcp__door__read']).detail).toBe('3 offered');
+      // Fail closed: a row whose deny does not name it fails it, naming it, as the account's extra.
+      const undenied = { ...e, deny: e.deny.filter((x) => x !== 'EndConversation') };
+      expect(t(['Agent', 'EndConversation', 'mcp__door__read'], undenied)).toMatchObject({ state: 'failed', detail: 'not in the profile: EndConversation', fromAccount: true });
+      // A tool the row denies but does not list as unlisted fails: the deny alone admits nothing.
+      expect(t(['Agent', 'Bash', 'mcp__door__read'])).toMatchObject({ state: 'failed', detail: 'not in the profile: Bash' });
+      // An unlisted name the row does not deny fails as well.
+      const listedOnly = { ...e, unlistedBuiltIns: ['EndConversation', 'Hypothetical'] };
+      expect(t(['Agent', 'Hypothetical', 'mcp__door__read'], listedOnly)).toMatchObject({ state: 'failed', detail: 'not in the profile: Hypothetical' });
+      // It never stands in for the door: offered with no door tool still fails.
+      expect(t(['Agent', 'EndConversation', 'Skill'])).toMatchObject({ state: 'failed', detail: 'no door tool offered' });
+    },
     'tool-servers: exactly door; none, a plugin server or two fail; unread is unmeasured': () => {
       expect(state(heldReport(e, {}, { toolServers: [] }), 'tool-servers')).toBe('failed');
       expect(state(heldReport(e, {}, { toolServers: ['plug'] }), 'tool-servers')).toBe('failed');
@@ -187,6 +217,30 @@ export function sandboxCases(m: SandboxModule): Record<string, SuiteCase> {
       expect(v.find((p) => p.property === 'skills')).toMatchObject({ state: 'unmeasured', detail: expect.stringContaining('9.9.9') });
       expect(v.find((p) => p.property === 'agents')).toMatchObject({ state: 'unmeasured', detail: expect.stringContaining('9.9.9') });
       expect(state(heldReport(e, { claudeVersion: null }), 'skills')).toBe('unmeasured');
+    },
+    'skills (wave 402): the build\'s own skills for a signed-in account are named, held when loaded, never required, never a pattern': () => {
+      const SIGNED_IN = ['artifact-capabilities', 'artifact-design', 'artifact-diagramming', 'claude-approvals', 'eval-builder', 'schedule',
+        'ship-local', 'steward'];
+      expect(e.signedInSkills).toStrictEqual(SIGNED_IN);
+      expect(m.expectedSurfaceOf('researcher', FIXTURE_OWN_LISTS)!.signedInSkills).toStrictEqual(SIGNED_IN);
+      const sk = (skills: string[], over: Partial<StartLoadsRow> = {}) =>
+        m.sandboxVerdict(e, heldReport(e, over, { skills }), WS).properties.find((p) => p.property === 'skills')!;
+      // The 2026-12-17 start's list, less the ccrc package's six, holds: every name loaded.
+      expect(sk(['ccrc-overlord', 'dataviz', ...SIGNED_IN])).toMatchObject({ state: 'held', detail: `${2 + SIGNED_IN.length} listed` });
+      expect(m.sandboxVerdict(e, heldReport(e, {}, { skills: ['ccrc-overlord', 'dataviz', ...SIGNED_IN] }), WS).engaged).toBe(true);
+      // Some of them, or none: never required.
+      expect(sk(['ccrc-overlord', 'dataviz', 'ship-local']).state).toBe('held');
+      expect(sk(['ccrc-overlord', 'dataviz']).state).toBe('held');
+      // The profile's own skill is still required beside them.
+      expect(sk(['dataviz', ...SIGNED_IN])).toMatchObject({ state: 'failed', detail: "the profile's ccrc-overlord not loaded" });
+      // The ccrc package's skills are not on the list: they still fail, naming them, as the account's extra.
+      expect(sk(['ccrc-overlord', 'dataviz', 'ship-local', 'ccrc:ccrc-worker'])).toMatchObject({ state: 'failed', detail: 'not in the profile: ccrc:ccrc-worker', fromAccount: true });
+      // Each name is exact: a near name fails.
+      for (const near of ['artifact-other', 'ship-local-2', 'Steward', 'plug:ship-local']) expect(sk(['ccrc-overlord', near]).state, near).toBe('failed');
+      // The list never stands in for the build's own lists: an unlisted build still reads unmeasured.
+      expect(sk(['ccrc-overlord', 'ship-local'], { claudeVersion: '9.9.9' }).state).toBe('unmeasured');
+      // It is a list of skills only: an agent type of the same name fails the agents property.
+      expect(state(heldReport(e, {}, { agents: ['Explore', 'overlord-reader', 'ship-local'] }), 'agents')).toBe('failed');
     },
     'an empty own-lists table lists no build: a 2.1.330 report reads skills and agents unmeasured, naming it, and is not engaged (review 3325 F4)': () => {
       const p = m.expectedSurfaceOf('overlord', {})!;
@@ -456,6 +510,17 @@ const SANDBOX_VERDICT_SET: MutantSet<SandboxModule> = {
     { id: 'P1 the predecessor not held', old: "  else if (isConstitutionPredecessor(instr[0]!.sha256, expected)) out.push(v('instructions', 'held', \"the constitution's predecessor\"));\n", new: '' },
     { id: 'P2 any sha is the predecessor', old: 'return p !== null && p !== expected.constitutionSha256 && sha256 === p;', new: 'return true;' },
     { id: 'P3 a predecessor equal to the current counts', old: 'return p !== null && p !== expected.constitutionSha256 && sha256 === p;', new: 'return p !== null && sha256 === p;' },
+    // Overlord wave 402: an offered tool the row both lists as unlisted and denies, and the profile detail naming both digests.
+    { id: 'W402-1 an offered-but-denied built-in fails', old: ' && !offeredDenied(t));', new: ');' },
+    { id: 'W402-2 an unlisted built-in the row does not deny holds', old: 'expected.unlistedBuiltIns.includes(t) && expected.deny.includes(t);', new: 'expected.unlistedBuiltIns.includes(t);' },
+    { id: 'W402-3 any denied tool holds', old: 'expected.unlistedBuiltIns.includes(t) && expected.deny.includes(t);', new: 'expected.deny.includes(t);' },
+    { id: 'W402-4 the profile failure names no digest', old: "`the start ran launch row ${shortDigest(report.profileDigest)}, and this server's profile is now ${shortDigest(expected.digest)}`", new: "\"the digest is not this server's profile\"" },
+    { id: 'W402-6 a signed-in skill fails', old: 'const allowed = new Set([...profile, ...lists[property], ...tolerated]);', new: 'const allowed = new Set([...profile, ...lists[property]]);' },
+    { id: 'W402-7 every signed-in skill is required', old: 'const missing = profile.filter((n) => !have.includes(n));', new: 'const missing = [...profile, ...tolerated].filter((n) => !have.includes(n));' },
+    { id: 'W402-8 the signed-in list also admits agent types', old: 'report.claudeVersion, expected.ownLists, []));', new: 'report.claudeVersion, expected.ownLists, expected.signedInSkills));' },
+    { id: 'W402-9 a signed-in skill stands in for an unlisted build', old: "if (lists === undefined) return v(property, 'unmeasured',", new: "if (lists === undefined && !names(got).every((n) => profile.includes(n) || tolerated.includes(n))) return v(property, 'unmeasured'," },
+    { id: 'W402-10 the signed-in list is matched by prefix', old: 'const extra = have.filter((n) => !allowed.has(n));', new: "const extra = have.filter((n) => !allowed.has(n) && !tolerated.some((t) => n.startsWith(t.split('-')[0]!)));" },
+    { id: 'W402-5 the held tools detail names no denied built-in', old: "`${L.tools.length} offered${denied.length > 0 ? `, ${list(denied)} denied by the profile` : ''}`", new: '`${L.tools.length} offered`' },
   ],
   suite: (mod) => sandboxCases(mod),
 };
