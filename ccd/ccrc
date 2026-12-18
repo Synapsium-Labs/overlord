@@ -3121,8 +3121,15 @@ already running).
             prints one JSON document; [--write] records it as
             ~/.ccrc/box-settings.json (mode 0600, temp and rename) and prints
             nothing; [--from timer] marks the timer's own run. Read-only: it never
-            prunes and never takes ~/.ccrc/update.lock
-  logs      this box's service journal: journalctl --user -u ccrc.service
+            prunes and never takes ~/.ccrc/update.lock.
+            settings set <KEY> <VALUE> | settings set <KEY> --unset   the
+            operator's, typed in their own terminal: write (or remove) one
+            setting's line in ~/.ccrc/ccrc.env under ~/.ccrc/update.lock, by temp
+            and rename. Only the value settings outside the test box's are
+            written, each judged by its own check. [--expect <old>] refuses
+            'moved' unless the box's view shows <old> now; [--from console] is
+            the console's own form, which needs --expect
+  logs     this box's service journal: journalctl --user -u ccrc.service
             (or ccrc-agent.service when ccrc.env records CCRC_ROLE=fleet).
             Exit 3: the install completed but the trailing doctor failed
             (the box IS on the new build; read its FAIL lines)

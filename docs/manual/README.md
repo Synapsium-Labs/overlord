@@ -1508,6 +1508,21 @@ passes and it fits the view's envelope (otherwise `KEY (refused: <words>)` or `K
 its carry-copies warning no longer quotes the value (D18, D-7918, D-7919). Its `services` check names a stopped
 `ccrc-settings.timer`.
 
+**Changing a box's settings.** `overlord settings set <KEY> <VALUE>` writes one setting's line in `~/.ccrc/ccrc.env`, and
+`overlord settings set <KEY> --unset` removes it, so the layer below (the sized file, or the built-in default) answers
+again. It writes only the `value` settings of the class table outside the test box's (a key outside that list is refused
+`not-settable`, by name), judges a value by that setting's own check and refuses it in the check's words without printing
+it (`bad-value`), and holds `~/.ccrc/update.lock` for the whole act (`busy` when another run holds it). It replaces the
+key's line where it stands and keeps every other line, a comment above it included, or appends a line when none names the
+key, by a temp file and a rename. `--expect <old>` refuses `moved` and writes nothing unless `overlord settings` shows
+`<old>` for the key now. It is the operator's, typed in their own terminal: it refuses inside a Claude Code session, without
+a terminal and inside a fleet session's pane, and the approval classifier, the session hook and a dispatched child's deny
+file refuse it, and `overlord settings apply`, to every session. The console reaches it through its own form, `--from
+console`, which keeps the two session refusals, needs no terminal and is refused without `--expect` (D-9651, D-9652). Its
+answer is one line on standard output, `<word>: <sentence>`: `written`, `removed` or `unchanged` (exit 0), or `moved`,
+`not-settable`, `bad-value`, `unmeasured` or `busy` (exit 1). Bare `overlord settings` and its `--from timer` read and stay
+open everywhere.
+
 ## The session gate: `CCRC_AUTH` (off by default)
 
 The PWA and its API can be put behind a **passphrase**, with optional

@@ -234,6 +234,16 @@ real values: `deploy/reference-fleet.md` (gitignored).
   refuses inside a Claude Code session, without a terminal and inside a `cc-*` pane (`_ccrc_operator_only`): speed
   bumps, not walls. The classifier's forbidden row, the child deny file and its bash twin name it under both names.
   Bare `ccrc sizing`, which only reads, stays open to every session.
+- **Writing a box setting with `ccrc settings set` or `overlord settings set`, and applying a settings file with
+  `ccrc settings apply` or `overlord settings apply` (its `--box-only` form included), are the OPERATOR's, never a
+  session's** (settings plan 2026-12-13, wave S5): `settings set` writes one setting's line in `~/.ccrc/ccrc.env`, the
+  value settings outside the test box's only, under `~/.ccrc/update.lock`. Its plain form refuses inside a Claude Code
+  session, without a terminal and inside a `cc-*` pane (`_ccrc_operator_only`). The console reaches it only through the
+  `settings-write` agent op (wave S6), as `ccrc settings set <KEY> <VALUE> --expect <old> --from console`: that form keeps
+  both session refusals, skips only the terminal test, and is refused without `--expect`, so it writes only over the value
+  the console read (D-9651, D-9652). Speed bumps, not walls. The classifier's forbidden row, the session hook's row and
+  the child deny file and its bash twin name both verbs under both names. Bare `ccrc settings`, `ccrc settings --from
+  timer` and `ccrc settings export`, which only read, stay open to every session.
 
 ## Build / test / deploy
 **No root `package.json`, no root runner.** FIVE packages, each `"type":"module"`, run cd'd in:
