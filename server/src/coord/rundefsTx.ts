@@ -64,7 +64,10 @@ export type SystemMailQueued =
  * transaction, because `tx` is not re-entrant.
  *
  * The dedupe read (`hasOutstandingMail`) runs INSIDE the transaction, on both forms, so the check and the write cannot be
- * split (no answer changes). With a binding (run notice provenance remaining, the anchor form) the body is `sendRunNoticeTx`
+ * split. ONE answer changed (D-9969): a duplicate sent from inside a caller's already-open transaction now reaches
+ * `BEGIN IMMEDIATE` and throws a nested-transaction error, where it used to answer `{queued: false}` without reaching it.
+ * No caller sends from inside an open transaction (`stall-store.test.ts`, "checks for outstanding mail inside its one
+ * transaction", pins the throw). With a binding (run notice provenance remaining, the anchor form) the body is `sendRunNoticeTx`
  * instead: the mail is bound to the run's newest transition, sent unbound, or held, per the binding's mode. A duplicate is
  * still `{queued: false}` with no `held` member, and writes no evidence.
  */
@@ -98,7 +101,8 @@ export function queueSystemMail(
   // `recordRejection` (the caller's own audit log) is unaffected: this only
   // guards the MAIL queue, never the record of the refusal itself.
   // The dedupe read is inside the transaction on purpose: check and write are one unit, so a duplicate now takes the write
-  // lock once (it used to return without it).
+  // lock once (it used to return without it). That is the one changed answer (D-9969): called from inside a caller's open
+  // transaction, a duplicate now throws a nested-transaction error where it used to answer `{queued: false}`.
   return tx(coord.db, (): SystemMailQueued | RunNoticeSent => {
     if (coord.hasOutstandingMail(m.fromId, m.runId, m.toId, m.subject)) return { queued: false };
     if (b !== undefined) return sendRunNoticeTx(coord, b, run, m);
