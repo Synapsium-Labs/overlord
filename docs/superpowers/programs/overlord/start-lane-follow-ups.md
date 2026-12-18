@@ -87,6 +87,10 @@ Through the fleet's test wrapper, two workers, from `server/`, at the commit pus
 - Typechecks of the server and the server tests: no error outside `agent/src`, whose lines are the missing agent install's.
   The PWA typecheck was not run here (no ui or pwa install); CI's runs it.
 
+The pull request's first run was red on one suite this list did not run: `watcher-quiet-census` (D-8140) found that the
+served arm's case built a fleet watcher without quieting it. The case now registers `quietAtTestEnd`, and the census and
+`overlord-fleet-rows` pass together, 24 of 24.
+
 ## Departures by slug
 
 - `owed-ids-ride-the-fact` (9923): above.

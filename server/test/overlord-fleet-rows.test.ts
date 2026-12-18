@@ -29,6 +29,7 @@ import { rollTargetVerdict } from '../src/coord/rollTarget.js';
 import { fleetListed, sessionRoleOf, type DesignationFact } from '../src/roleOf.js';
 import { buildServer } from '../src/server.js';
 import { seedRoster, testDeps, withFakeClock } from './helpers.js';
+import { quietAtTestEnd } from './laneQuiet.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const NOW_S = 1784600000;
@@ -301,8 +302,7 @@ describe('the console\'s list: GET /api/fleet and /ws/fleet list the Overlord on
 // its last `return` alone would list every body here (the note's mutant table).
 describe('every arm of GET /api/fleet answers the console\'s list', () => {
   let app: FastifyInstance | undefined;
-  let watcher: FleetWatcher | undefined;
-  afterEach(async () => { await app?.close(); app = undefined; watcher?.stop(); watcher = undefined; });
+  afterEach(async () => { await app?.close(); app = undefined; });
 
   /** A home whose designation binds BOUND, and the whole assembly over it: every body, each failed start included. */
   const bound = async (): Promise<{ h: string; coord: CoordStore; all: FleetSession[] }> => {
@@ -332,7 +332,7 @@ describe('every arm of GET /api/fleet answers the console\'s list', () => {
     const { h, coord, all } = await bound();
     const deps = withFakeClock({ ...testDeps(h), coord });
     const bus = new Bus();
-    watcher = new FleetWatcher(deps, bus, 2000);
+    const watcher = quietAtTestEnd(new FleetWatcher(deps, bus, 2000));   // D-8140: nothing its tick fires outlives the test
     await watcher.tick();
     const listing = watcher.currentFleetListing();
     expect(listing, 'the tick left a listing to serve').not.toBeNull();
