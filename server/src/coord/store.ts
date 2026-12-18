@@ -42,7 +42,8 @@ import type { LandingBoundaryFailure, LandingEntryState, LandingInfrastructureFa
 import { LANDING_TERMINAL_STATES } from '../../../shared/landingLine.js';
 import { decideLandingMutation, landingWithdrawNoticesOf } from './landingWrites.js';
 import { applyLandingControlTx, type LandingControlInput, type LandingControlPhase } from './landingControlTx.js';
-import { applyLandingDoorRecordTx, landingAppendParses, queueLandingDoorNoticesTx } from './landingDoorsTx.js';
+import { applyLandingDoorRecordTx, landingAppendParses, logUnboundLandingNotices, queueLandingDoorNoticesTx } from './landingDoorsTx.js';
+import type { LandingNoticeSent } from './landingDoorsTx.js';
 import type { LandingControlApplyResult } from './landingNext.js';
 import type { LandingAuthorityCommand, LandingAuthorityWrite, LandingAuthorityWriteOf, LandingJournalReplay,
   LandingMutationFacts, LandingPauseWrite, LandingReadResult, LandingWithdrawWrite } from './landingWrites.js';
@@ -4100,8 +4101,9 @@ export class CoordStore {
     if (log === undefined || fenced !== null) return answer({ ok: false, ...(fenced ?? { error: 'landing-journal-unavailable' as const, recovery: 'restart' as const }) });
     const phase: { at: JournalPhase } = { at: 'decide' };
     let held: LandingJournalSnapshot | null = null;
+    const sent: LandingNoticeSent[] = [];   // the withdrawal's run-bound answers: logged below, once the commit stands
     try {
-      return answer(tx(this.db, (): LandingAnyWrite => appendThenApply<{ snapshot: LandingJournalSnapshot; record: LandingJournalRecord;
+      const written = answer(tx(this.db, (): LandingAnyWrite => appendThenApply<{ snapshot: LandingJournalSnapshot; record: LandingJournalRecord;
         mutation: Parameters<typeof landingRecordOf>[1] }, LandingAnyWrite, LandingAnyWrite>({
         decide: () => {
           const hist = this.landingHistory(log);
@@ -4142,7 +4144,7 @@ export class CoordStore {
           const entry = after.facts.entries.find((e) => e.pr === pr);
           if (entry === undefined) throw new Error('landing write reads back absent');
           if (mutation.kind === 'withdraw') {
-            const notices = queueLandingDoorNoticesTx(this, mutation, landingWithdrawNoticesOf({ project: mutation.entry.project, mutation, seq: record.seq, at }));
+            const notices = queueLandingDoorNoticesTx(this, mutation, landingWithdrawNoticesOf({ project: mutation.entry.project, mutation, seq: record.seq, at }), sent);
             return { ok: true, entry, previous: mutation.entry, changed: true, seq: record.seq, notices, coordinator: mutation.coordinator };
           }
           // The order's association is the decision's (readable only); a creation is a no-run entry by construction.
@@ -4151,6 +4153,8 @@ export class CoordStore {
             : { ok: true, entry, previous: null, changed: true, seq: record.seq, coordinator: { kind: 'no-run' }, released: [] };
         },
       }, phase)));
+      logUnboundLandingNotices(sent);
+      return written;
     } catch {
       const recovery = this.landingBoundary();
       if (phase.at === 'decide') return answer({ ok: false, error: 'landing-db-unavailable', recovery });
