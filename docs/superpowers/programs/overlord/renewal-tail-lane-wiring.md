@@ -23,7 +23,8 @@ deciders into the lane, closes what review 6318 carried to the wiring, and keys 
 The note's hunk was cut before wave 395 edited `generationsLane.ts`. Re-cut against `origin/main` at this wave's base:
 
 - The import block and `GenerationsCoord` are where the note put them, unchanged by wave 395 in the lines the hunk touches,
-  so its import and `Pick` lines apply as written (`renewEpisodeBefore` joins `degradeStaysOf` on its comment's line).
+  so its import lines apply as written. In the `Pick`, `renewEpisodeBefore` goes on its own line under a wave 399 comment,
+  after `degradeStaysOf`'s (`renewCallsOf` was in it already).
 - The step's `about` line (`generationsPass`, the clearing calls) is unchanged too.
 - `itemStandingOf` is as the note quotes it. Its return type changes here (task 2), which the note's hunk did not do: it
   answers the standing or the failed read with its detail, and its one caller logs the failure and plans nothing.
@@ -39,8 +40,9 @@ after the stay's entry (`g.enteredAt + 1`), since a degrade can be written in th
 
 The four lane cases sit in `continuity-renewal-acts.test.ts`, in the wave-363 `describe`, as the note gave them:
 `wave 396, arm 1 (overlord)`, `wave 396, arm 1 (coordinator)`, `wave 396, arm 2 (overlord)`, `wave 396, arm 2
-(coordinator)`. Red first: without the hunk all four fail (arm 1 on the title, a plain standing item; arm 2 on the count,
-one item, since the earlier stay's plain item hides exit 6). With the hunk they pass.
+(coordinator)`. Red first, measured on this wave's first commit (the lane not yet wired), for both roles: arm 1 fails on the
+assertion that its one item's title starts with the tailed head (a plain item is raised), and arm 2 on the assertion that
+two items stand (one does, since the earlier stay's plain item hides exit 6). With the hunk they pass.
 
 ## Task 2: the tail read is three-valued (review 6318 F2)
 
@@ -54,14 +56,27 @@ one item, since the earlier stay's plain item hides exit 6). With the hunk they 
 The lane carries `unread` as its own word to the one place that acts on it: `itemStandingOf` answers the failed read with
 its detail, and the pass calls `fail('generations', …)` with `generation <id>'s standing raise waits for the next pass, and
 nothing is planned for it`, as its sibling reads in `generationsPass` do, and plans no standing raise for that generation on
-that pass. Only the standing raise waits: the rest of the generation's walk on that pass (its PreCompact field) goes on, so
-a failed tail read costs nothing else. The deciders downstream keep `tailed?: boolean`, so `unread` never reaches them and
+that pass. The whole standing re-plan waits, not only the raise: that re-plan also notes a stay the act never noted and
+mails the session its degrade notice, for every role, a role with no item home included, so those wait the pass too (review
+6342 F4). The rest of the generation's walk on that pass (its PreCompact field) goes on, since it reads neither. The
+deciders downstream keep `tailed?: boolean`, so `unread` never reaches them and
 their absent-tail answers are `main`'s (wave 396's 16-combination case is green and unchanged).
 
 Red first: `wave 399, review 6318 F2 (overlord)` and `(coordinator)`: exit 6 degrades, the degrade's raise throws once, and
-the episode read fails on the first pass after. With the note's two-valued hunk the first pass raises a plain item, which
-then stands for the stay for good (it was raised in the stay), so the case ends with a plain item and fails. With this
-wave, the first pass plans no raise and logs once, and the next pass raises the tailed item with exit 6's words.
+the episode read fails on the first pass after. Measured on this wave's first commit, both roles fail on the first
+assertion that can see it, that no `raise-item` is planned on that pass (one is: the plain standing raise, which would then
+stand for the stay for good). With this wave, the first pass plans no raise and logs once, and the next pass raises the
+tailed item with exit 6's words.
+
+**The streak read waits too (review 6342 F1).** A failed streak read in the lane (`degradeStaysOf`) used to answer a plain
+standing, so the act's own streak read a moment later could raise a plain Overlord item in the stay (its item is owed at
+the first stay), which then stood for a stay that followed exit 6 for good. `itemStandingOf` now answers that failure as
+it answers an unread tail: the pass logs it through `fail()` and plans no standing re-plan for that generation. The lane
+case `wave 399, review 6342 F1 (overlord)` fails the lane's streak read on the first pass after a lost raise (the act's
+read still answers) and asserts no raise that pass, one log line with the read's detail, and exit 6's tailed item on the
+next pass. Red first: without the change it fails on the assertion that no `raise-item` is planned on that pass. It is
+the Overlord's alone: a coordinator's stay there is one of a streak of 1, below its item's streak, so no plain raise
+follows either way.
 
 ## Task 3: review 6318 F1, pinned
 
@@ -112,7 +127,7 @@ generation was never printed, and with no item home that line is the only place 
 | F1: a stay can read tailed when its degrade did not follow exit 6 | **kept, pinned**: path 1 by a lane case, path 2 stated (task 3) |
 | F2: the tail read is two-valued | **closed**: three words, the lane waits and logs on `unread` (task 2) |
 | F3: a second copy of the newest answered try | **closed**: the lane reads `newestAnswerAbout` (task 4) |
-| F4: arms 1 and 2 are unproven end to end | **closed**: the four lane cases prove them; the `tailCases` in `sim/renewalActSets.ts` run the deciders' composition, not the lane, as their comment says |
+| F4: arms 1 and 2 are unproven end to end | **closed**: the four lane cases prove them, and a pass whose streak or tail read fails waits instead of raising a plain item (fix round 1, `wave 399, review 6342 F1 (overlord)`); the `tailCases` in `sim/renewalActSets.ts` are named and commented as the deciders' composition, not the lane (fix round 1) |
 | F5: "five `continuity-generations-*` suites" | **corrected**: four suites (`-lane`, `-of`, `-org`, `-store`) plus `sim/generation-day` |
 
 ## The mutation table
@@ -125,6 +140,7 @@ No mutation floor suite reads `generationsLane.ts`, so the lane's mutants are re
 |---|---|---|
 | the episode read at the stay, not the millisecond after (`g.enteredAt + 1` → `g.enteredAt`) | lane, `itemStandingOf` | all four arm cases (`wave 396, arm 1` and `arm 2`, both roles), and both F2 cases |
 | the `unread` wait removed (the failed read decided as no tail) | lane, `itemStandingOf` | both F2 cases (`wave 399, review 6318 F2`, both roles) |
+| the streak wait removed (a failed streak read planned as a plain standing, as before fix round 1) | lane, `itemStandingOf` | `wave 399, review 6342 F1 (overlord)` |
 | TL5 a later walk's degrade keeps the tail (re-anchored to the word `untailed`) | floor set, `degradeStayTailed` | the tail cases |
 | TL7 a failed read reads as a tail (re-anchored: `unread` → `tailed`) | floor set, `degradeStayTailed` | the tail cases |
 | TL12 a failed read reads as no tail (`unread` → `untailed`) | floor set, `degradeStayTailed` | the tail cases |
@@ -138,9 +154,10 @@ deciders what the lane asks them.
 
 ## Departures
 
-- `tail-unread-waits-only-the-standing-raise`: on `unread` the lane waits only the standing raise for that generation, not
-  the rest of its walk on that pass (the brief says the lane "waits the pass for that generation"; the walk's events and
-  the PreCompact field read nothing the tail read failed on).
+- `tail-unread-waits-only-the-standing-raise`: on `unread`, and on a failed streak read since fix round 1, the lane waits
+  only the standing re-plan for that generation (its raise, and the note and notice of a stay the act never noted), not the
+  rest of its walk on that pass (the brief says the lane "waits the pass for that generation"; the walk's events and the
+  PreCompact field read nothing the failed read was for).
 - `tail-unread-decided-in-the-lane`: whether `unread` waits is the lane's read-failure handling, the same as its sibling
   reads' (`clearingCalls`, `calls`), not a new decider.
 - `none-memo-by-head-streak-path-unchanged`: `raiseStreakItem`'s `none:` memo keeps the generation alone.
@@ -150,8 +167,9 @@ deciders what the lane asks them.
 
 - Review 6318 F1's two paths (task 3).
 - Arm 4 is kept, out of scope: exit 6's own item lost on a step that does not degrade is never raised again.
-- An `unread` tail that lasts waits the standing raise for as long as it lasts, as the sibling reads' waits do; every pass
-  logs it.
+- An `unread` tail, or a failed streak read, that lasts waits the standing re-plan for as long as it lasts, as the sibling
+  reads' waits do, and every pass logs it. That holds back the standing raise, and also the note and degrade notice of a
+  stay whose act's note was lost, for every role, a role with no item home included (review 6342 F4).
 - The two degrade items for one generation, and the old-titled item raised before its stay's entry, are kept as wave 396's
   note says.
 - The tailed standing raise reads the standing re-raise's how lines, which say the reason was not recorded.
@@ -161,13 +179,20 @@ deciders what the lane asks them.
 - Arm 4, if wanted: a standing ask for exit 6's own item on a generation that did not degrade.
 - Review 6318 F1, if wanted: a stored cause of the degrade (a schema change) would make the tail exact.
 
+## For the ledger fold
+
+- The spec's Table 3.3.11a, the `degraded` row: arms 1 and 2 are closed by this wave and arm 3 prints once per generation
+  and item head; only arm 4 stays as the row states it (review 6342 F5).
+- Wave 396's note names the two `tailCases` arm cases by their old names; fix round 1 renamed them to say they run the
+  deciders' composition.
+
 ## D-numbers
 
 Four numbers were issued to this wave, 9930 to 9933. This wave has no plan to define them in, so none is spelled with its
 prefix here.
 
-- 9930: the lane passes the stay's tail, three-valued, and on `unread` waits only the standing raise
-  (`tail-unread-waits-only-the-standing-raise`, `tail-unread-decided-in-the-lane`).
+- 9930: the lane passes the stay's tail, three-valued, and on `unread` or a failed streak read waits only the standing
+  re-plan (`tail-unread-waits-only-the-standing-raise`, `tail-unread-decided-in-the-lane`).
 - 9931: arm 3's log line keyed by generation and head, the streak path's memo unchanged
   (`none-memo-by-head-streak-path-unchanged`).
 - 9932: review 6318 F1's path 2 kept as a stated limit, not built as a case (`f1-path-2-not-built`).

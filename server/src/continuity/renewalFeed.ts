@@ -345,7 +345,8 @@ const KILL_FAILED_WHY = 'ccd could not end its conversation';
  *  found four arms where it was not; the first two are closed since the lane passes the stay's tail (wave 399:
  *  `degradeStayTailed`, `degradedItemStanding`'s `tailed`), and two are kept:
  *  1. Closed: the degrade's raise is lost (a crash or a throwing raise) and no earlier item stands. The lane's standing raise
- *     is the tailed one, owed at once for either role, under the tailed head and with exit 6's words.
+ *     is the tailed one, owed at once for either role, under the tailed head and with exit 6's words. A pass whose streak or
+ *     tail read fails in the lane waits instead of raising a plain item that would stand for the stay (review 6342 F1).
  *  2. Closed: the degrade's raise is lost while an earlier degrade item of the session stands. A tailed stay asks the tailed
  *     head, so that item does not hide exit 6 and the standing raise is the tailed one beside it.
  *  3. Kept: a role with no item home, or a coordinator whose programme cannot be read: only a log line, once per generation

@@ -869,8 +869,9 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // A degraded generation's item is re-planned on every pass while it stays degraded and no item stands for this stay on its
     // programme, in any state (review 2149 F3; wave 352: an item the operator answered stands), so a raise that failed or threw
     // is tried again; the acts check again before they raise.
-    // Wave 399 (review 6318 F2): a stay's tail that could not be read waits this re-plan a pass and says so, as the sibling
-    // reads do; the rest of the pass goes on, since only the standing raise needs the tail.
+    // Wave 399 (review 6318 F2, review 6342 F1): a stay's tail or streak that could not be read waits this whole standing re-plan a
+    // pass and says so, as the sibling reads do. That re-plan also notes a stay the act never noted and mails its degrade notice,
+    // for every role, so those wait the pass too; the rest of the generation's walk goes on, since it reads neither.
     if (effectiveGeneration(g, live).state === 'degraded') {
       const standing = itemStandingOf(coord, g, now);
       if (!standing.ok) fail('generations', standing.detail, `generation ${g.id}'s standing raise waits for the next pass, and nothing is planned for it`);
@@ -1133,15 +1134,17 @@ function softRenewalsInWindowOf(coord: Pick<GenerationsCoord, 'softRenewalsOf'>,
  *  the role's item programme (`renewalFeed.ts#itemProgrammeOf`, wave 361; the one reader the acts' raise and settle ask too),
  *  and whether an item stands for this stay (`degradedStayItemStands`). Since wave 399 it also reads the stay's tail
  *  (`degradeStayTailed`: whether the stay followed exit 6) and passes it to the three deciders, so a degrade after exit 6 owes
- *  and re-raises the item that carries exit 6's words, as the act does (arms 1 and 2 of wave 396). A tail that could not be read
- *  answers `{ ok: false }` with the read's detail, which the pass logs and waits on, never a standing worked out as if no exit 6
- *  came before. A streak that cannot be read re-plans the act, which reports it. This only reads the rows. */
+ *  and re-raises the item that carries exit 6's words, as the act does (arms 1 and 2 of wave 396). A tail or a streak that could
+ *  not be read answers `{ ok: false }` with the read's detail, which the pass logs and waits on, never a standing worked out as
+ *  if no exit 6 came before (review 6342 F1 for the streak). This only reads the rows. */
 function itemStandingOf(
   coord: Pick<GenerationsCoord, 'itemsTitledFrom' | 'bindingRunsOf' | 'run' | 'degradeStaysOf' | 'renewEpisodeBefore' | 'renewCallsOf'>,
   g: GenRow, now: number,
 ): { readonly ok: true; readonly standing: ItemStanding } | { readonly ok: false; readonly detail: string } {
+  // A streak that cannot be read waits the pass as an unread tail does (review 6342 F1): planned as no stay, the act's own read a
+  // moment later could raise the plain item, which would then stand for a stay that followed exit 6 for good.
   const read = coord.degradeStaysOf(g.sessionId);
-  if (!read.ok) return { ok: true, standing: degradedItemStanding({ noted: false, owed: false, program: false, stands: false }) };
+  if (!read.ok) return { ok: false, detail: read.detail };
   // The newest episode at or before the stay: a degrade can be written in the millisecond its renewal began.
   const episode = coord.renewEpisodeBefore(g.id, g.enteredAt + 1);
   const calls = episode.ok && episode.episode !== null ? coord.renewCallsOf(g.id, episode.episode) : null;

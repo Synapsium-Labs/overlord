@@ -841,9 +841,11 @@ export function degradeStreakCases(m: FeedModule): Record<string, SuiteCase> {
 // ------------------------------------------------------------------------- wave 396: the standing check knows the tail
 
 /** Wave 396: the standing re-plan's deciders take the stay's tail (`degradeStayTailed`), so a degrade after exit 6 whose raise
- *  was lost is reported with exit 6's words (arm 1), and an earlier stay's plain item no longer hides it (arm 2). `plan`
- *  composes the deciders as the lane's standing check composes them (the wiring the note records as owed): the tail, the
- *  owing, the standing, the word and the act. With `tail: 'absent'` it composes them as `main` does. */
+ *  was lost is reported with exit 6's words (arm 1), and an earlier stay's plain item no longer hides it (arm 2). These cases
+ *  run the deciders' composition, not the lane: `plan` composes the tail, the owing, the standing, the word and the act, which
+ *  the lane's standing check (`generationsLane.ts#itemStandingOf`) passes since wave 399; the lane's own cases, end to end, are
+ *  in `continuity-renewal-acts.test.ts` (`wave 396, arm 1` and `arm 2`, both roles). With `tail: 'absent'` it composes them as
+ *  `main` does. */
 function tailCases(m: FeedModule): Record<string, SuiteCase> {
   const S = 'a';
   const GEN = 7; const N = 1; const EPISODE = 1_000; const STAY = 2_000;
@@ -869,7 +871,7 @@ function tailCases(m: FeedModule): Record<string, SuiteCase> {
   const TAILED = [{ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }];
   const PLAIN = [{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }];
   return {
-    'wave 396, arm 1: a degrade after exit 6 whose raise was lost, with no item: the standing raise is the tailed one, owed at once, for either role': () => {
+    'wave 396, arm 1, the deciders\' composition (the lane\'s cases are its own): a degrade after exit 6 whose raise was lost, with no item: the deciders plan the tailed standing raise, owed at once, for either role': () => {
       for (const raiseAfter of [1, m.DEGRADE_ITEM_AFTER]) {
         // Lost by a crash before the note, or by a throwing raise after it.
         for (const noted of [false, true]) {
@@ -880,7 +882,7 @@ function tailCases(m: FeedModule): Record<string, SuiteCase> {
       expect(plan({ noted: false, raiseAfter: 1, items: [], tail: 'absent' })).toEqual(PLAIN);
       expect(plan({ noted: true, raiseAfter: m.DEGRADE_ITEM_AFTER, items: [], tail: 'absent' })).toEqual([]);
     },
-    'wave 396, arm 2: a degrade after exit 6 whose raise was lost while an earlier stay\'s plain degrade item stands: the tailed raise is planned': () => {
+    'wave 396, arm 2, the deciders\' composition (the lane\'s cases are its own): a degrade after exit 6 whose raise was lost while an earlier stay\'s plain degrade item stands: the deciders plan the tailed raise': () => {
       for (const state of ['open', 'checking'] as const) {
         const items = [item(plainTitle, state, STAY - 500)];
         for (const noted of [false, true]) expect(plan({ noted, raiseAfter: 1, items }), `${state}, noted ${noted}`).toEqual(TAILED);
