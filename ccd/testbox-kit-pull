@@ -62,20 +62,47 @@ _tba_kit_refuse() {   # <code> <log words> — the log line, then the answer
   _tba_refuse "$1"
 }
 
+# The plain-tar gate (S2, S3), ONE helper that the listing and the unpack both call: GNU tar guesses the format and the compression of an
+# archive it reads from a file by itself, so "the bytes at 257 read ustar" is not enough (a gzip header's file-name field reaches that far).
+# It is exact: the first bytes must match none of the compression signatures GNU tar detects (gzip, compress, bzip2, xz, lzip, lzma, zstd,
+# lzop), the magic must stand at offset 257, and the first header's checksum (the unsigned sum of its 512 bytes, the checksum field read
+# as spaces) must equal the octal value stored at offset 148. rc 0 for a plain tar, rc 1 otherwise (`BAD_WHY`).
+_tba_kit_plain_tar() {   # <tar file>
+  local LC_ALL=C f="$1" hex i=0 b sum=0 want stored
+  local -a hdr
+  BAD_WHY="not a plain uncompressed tar"
+  hex="$(head -c 6 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+  case "$hex" in
+    1f8b*|1f9d*|425a68*|fd377a585a00|4c5a4950*|5d0000*|28b52ffd*|894c5a4f*) return 1 ;;
+  esac
+  [ "$(head -c 262 "$f" 2>/dev/null | tail -c 5)" = ustar ] || return 1
+  # shellcheck disable=SC2207  # od prints plain numbers, one word each
+  hdr=($(head -c 512 "$f" 2>/dev/null | od -An -v -tu1))
+  [ "${#hdr[@]}" = 512 ] || return 1
+  for b in "${hdr[@]}"; do
+    if [ "$i" -ge 148 ] && [ "$i" -lt 156 ]; then b=32; fi
+    sum=$(( sum + b )); i=$(( i + 1 ))
+  done
+  stored="$(head -c 156 "$f" 2>/dev/null | tail -c 8 | tr -d '\0 ')"
+  [[ "$stored" =~ ^[0-7]{1,8}$ ]] || return 1
+  want=$(( 8#$stored ))
+  [ "$sum" = "$want" ] || return 1
+  BAD_WHY=""
+}
+
 # `tar -tvf` of <tar>: rc 0 when every member may be unpacked, rc 1 on the first that may not (`BAD_WHY` says why, for the log), rc 2 when
-# tar cannot list it. Only a plain, uncompressed tar is read (the first header must carry the `ustar` magic: a compressed archive does not,
-# and tar would otherwise decompress it on its own). The listing is `--numeric-owner`, so the owner column is always `<uid>/<gid>`
-# and no owner or group name can shift the columns the name is cut from (S1). Names are read through `--quoting-style=escape`, so one
-# member is one line: a byte at or above 0x80 prints as an octal escape `\2xx` or `\3xx` (a UTF-8 name, I1) and is taken as a name
-# byte; any other backslash (a control character, a DEL byte, a backslash of the name's own) is refused, as is any line this does not
-# read in full: a line it cannot read is a refusal, never a pass. The members' sizes and count are held to the check's own bounds
-# (64 MiB of files, 2,000 entries) before anything is unpacked (S2).
+# tar cannot list it. Only a plain, uncompressed tar is read (`_tba_kit_plain_tar`, before tar is run at all). The listing is
+# `--numeric-owner`, so the owner column is always `<uid>/<gid>` and no owner or group name can shift the columns the name is cut from
+# (S1). Names are read through `--quoting-style=escape`, so one member is one line: a byte at or above 0x80 prints as an octal escape
+# `\2xx` or `\3xx` (a UTF-8 name, I1) and is taken as a name byte; any other backslash (a control character, a DEL byte, a backslash of
+# the name's own) is refused, as is any line this does not read in full: a line it cannot read is a refusal, never a pass. The members'
+# sizes and count are held to the check's own bounds (64 MiB of files, 2,000 entries) before anything is unpacked (S2).
 _tba_kit_members_ok() {
   local LC_ALL=C listing line type rest name target seg up seen depth top p n size count=0 bytes=0 lre='^([-dlhcbpsCDMmgtL])[rwxsStT-]{9}[+.@]? +[0-9]+/[0-9]+ +([0-9]+) +[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} (.*)$'
   local -a parts
   local -A links=()
   BAD_WHY=""
-  [ "$(head -c 262 "$1" 2>/dev/null | tail -c 5)" = ustar ] || { BAD_WHY="not a plain uncompressed tar"; return 1; }
+  _tba_kit_plain_tar "$1" || return 1
   listing="$(tar --numeric-owner --quoting-style=escape -tvf "$1" 2>/dev/null)" || return 2
   [ -n "$listing" ] || return 2
   while IFS= read -r line; do
@@ -222,6 +249,7 @@ _tba_kit_pull_body() {
     *) _tba_kit_refuse kit-place-failed "$id: tar could not list the package"; return 0 ;;
   esac
   rc=0
+  _tba_kit_plain_tar "$tar" || { _tba_kit_refuse kit-member-refused "$id: $BAD_WHY"; return 0; }
   mkdir -m 700 -- "$tree" || rc=1
   # the unpack keeps a size limit in force (a file may not grow past the check's own bound, S2)
   [ "$rc" != 0 ] || ( ulimit -S -f $(( TBA_KIT_PULL_MAX_BYTES / 1024 )) 2>/dev/null || exit 1; umask 022; tar -xf "$tar" --no-same-owner --no-same-permissions -C "$tree" ) >/dev/null 2>&1 || rc=1

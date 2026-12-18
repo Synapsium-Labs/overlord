@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
+import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
 import {
   appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync, lstatSync, statSync,
 } from 'node:fs';
@@ -392,6 +392,86 @@ describe.skipIf(!LINUX)('ccrc testbox-admin kit-pull: the fleet side, against a 
     expect(json(pull(h, m, gz, {}, { pre: 'tar() { printf "%s\\n" "$*" >> "$HOME/tar-calls"; command tar "$@"; }; ' }))).toEqual({ ok: false, code: 'kit-member-refused' });
     expect(existsSync(calls) ? readFileSync(calls, 'utf8') : '').not.toMatch(/ -xf | -x /);
     expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  /** A gzip stream of `tar` whose FNAME field reaches offset 257 and spells `ustar` there: it passes a bare magic test, and GNU tar still decompresses it. */
+  function gzipWithUstar(tarBytes: Buffer): Buffer {
+    const name = Buffer.concat([Buffer.alloc(257 - 10, 0x61), Buffer.from('ustar'), Buffer.alloc(40, 0x62)]);
+    const head = Buffer.concat([Buffer.from([0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 3]), name, Buffer.from([0])]);
+    const crc = Buffer.alloc(8);
+    crc.writeUInt32LE(crc32(tarBytes), 0);
+    crc.writeUInt32LE(tarBytes.length >>> 0, 4);
+    const out = Buffer.concat([head, deflateRawSync(tarBytes), crc]);
+    // the file-name field also carries the checksum a tar header would: the sum of the first 512 bytes with that field read as spaces
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : out[i]!;
+    out.write(`${sum.toString(8).padStart(6, '0')}  `, 148, 'latin1');
+    return out;
+  }
+  const TAR_SEAM = 'tar() { printf "%s\\n" "$*" >> "$HOME/tar-calls"; command tar "$@"; }; ';
+
+  it('S3: a gzip stream with `ustar` at offset 257 is refused (it would otherwise be decompressed by tar), and nothing is placed', () => {
+    const h = fixture();
+    const good = make({ 'pkg-a@market-a': PKG_A });
+    const gz = join(mkTmp('kit-pull-gz-'), 'package.tar');
+    writeFileSync(gz, gzipWithUstar(readFileSync(good.tar)));
+    // the attack is real: GNU tar reads this file's members whole
+    expect(spawnSync('tar', ['-tf', gz], { encoding: 'utf8' }).status).toBe(0);
+    expect(readFileSync(gz).subarray(257, 262).toString('latin1')).toBe('ustar');
+    const m = { sum: sha(readFileSync(gz)), lsum: good.lsum };
+    expect(json(pull(h, m, gz, {}, { pre: TAR_SEAM }))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(existsSync(join(h.home, 'tar-calls')) ? readFileSync(join(h.home, 'tar-calls'), 'utf8') : '').not.toMatch(/ -t| -x|^-t|^-x/);
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it('S3: the unpack step refuses it too, when the listing step is replaced by one that passes everything', () => {
+    const h = fixture();
+    const good = make({ 'pkg-a@market-a': PKG_A });
+    const gz = join(mkTmp('kit-pull-gz-'), 'package.tar');
+    writeFileSync(gz, gzipWithUstar(readFileSync(good.tar)));
+    const m = { sum: sha(readFileSync(gz)), lsum: good.lsum };
+    expect(json(pull(h, m, gz, {}, { pre: `_tba_kit_members_ok() { return 0; }; ${TAR_SEAM}` }))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(readFileSync(h.lg, 'utf8')).toMatch(/refused kit-member-refused \(.*not a plain uncompressed tar/);
+    expect(existsSync(join(h.home, 'tar-calls')) ? readFileSync(join(h.home, 'tar-calls'), 'utf8') : '').not.toMatch(/ -xf | -x /);
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it.each([
+    ['gzip', Buffer.from([0x1f, 0x8b, 8, 0])], ['compress', Buffer.from([0x1f, 0x9d, 0x90])], ['bzip2', Buffer.from('BZh9')],
+    ['xz', Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00])], ['lzip', Buffer.from('LZIP')], ['lzma', Buffer.from([0x5d, 0, 0])],
+    ['zstd', Buffer.from([0x28, 0xb5, 0x2f, 0xfd])], ['lzop', Buffer.from([0x89, 0x4c, 0x5a, 0x4f])],
+  ])('S3: a stream that starts with the %s signature is refused even over a tar-looking body', (_n, magic) => {
+    const h = fixture();
+    const good = make({ 'pkg-a@market-a': PKG_A });
+    const bytes = readFileSync(good.tar);
+    // a header with the signature in its first bytes and `ustar` where tar looks: the name field is overwritten, the checksum is made right
+    magic.copy(bytes, 0);
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : bytes[i]!;
+    bytes.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'latin1');
+    const f = join(mkTmp('kit-pull-sig-'), 'package.tar');
+    writeFileSync(f, bytes);
+    expect(json(pull(h, { sum: sha(bytes), lsum: good.lsum }, f))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(readFileSync(h.lg, 'utf8')).toMatch(/refused kit-member-refused \(.*not a plain uncompressed tar/);
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it('S3: a first header whose checksum is not the sum of its bytes is refused', () => {
+    const h = fixture();
+    const good = make({ 'pkg-a@market-a': PKG_A });
+    const bytes = readFileSync(good.tar);
+    bytes[148] = bytes[148] === 0x30 ? 0x31 : 0x30;   // the stored checksum, first digit
+    const f = join(mkTmp('kit-pull-sum-'), 'package.tar');
+    writeFileSync(f, bytes);
+    expect(json(pull(h, { sum: sha(bytes), lsum: good.lsum }, f))).toEqual({ ok: false, code: 'kit-member-refused' });
+    expect(readFileSync(h.lg, 'utf8')).toMatch(/refused kit-member-refused \(.*not a plain uncompressed tar/);
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it('S3: the ordinary fixture tar still places (the gate is exact, not strict past the format)', () => {
+    const h = fixture();
+    const m = make(TWO);
+    expect(placedOf(pull(h, m, m.tar))).toHaveLength(2);
   });
 
   it('S2: a tar of more than 2,000 entries is refused before any unpack', () => {
