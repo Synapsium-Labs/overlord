@@ -5,6 +5,8 @@ import {
 } from '../../../shared/landing.js';
 import type { SwitchReading } from '../../../shared/switches.js';
 import type { PrLandingLine, PrQueueRead } from '../prstate.js';
+import type { RunNoticeBind } from './rundefs.js';
+import type { HeldReason } from './stall.js';
 import { GITHUB_TEXT_PREFACE, untrustedBlock } from './untrusted.js';
 /**
  * The landing lane's pure half (landing-order wave 2, `landing-verdict-is-l1` (D-3883)). L1: clock-free, fs-free,
@@ -104,6 +106,18 @@ export interface LandingFacts {
    *  with no episode head, and its brief prints exactly the text it always did. Read once, just before a mail is
    *  composed, never for a notice that ends without one, and for a dequeue only of a run at `merging` (D-7470). */
   head?: string | null;
+  /** What the mail step's send answered (change 7): sent, a duplicate (already queued), or held with its reason. */
+  mailed?: LandingMailed;
+}
+
+/** The mail step's answer as a fact (S9: a held answer carries the hold's reason). */
+export type LandingMailed = { word: 'sent' } | { word: 'duplicate' } | { word: 'held'; held: HeldReason };
+
+/** The anchor form's three answers as `LandingMailed` (S8). The parameter is structural, so this file imports no
+ *  transaction-half type: `queued: true` is sent, a `held` key is held with its reason, anything else a duplicate. */
+export function landingMailedOf(a: { queued: true } | { queued: false; held: HeldReason } | { queued: false }): LandingMailed {
+  if (a.queued) return { word: 'sent' };
+  return 'held' in a ? { word: 'held', held: a.held } : { word: 'duplicate' };
 }
 
 export interface LandingMail {
@@ -129,11 +143,20 @@ export type LandingStep =
   | { step: 'defer'; detail: string }
   /** Say nothing and latch: told already, nobody to tell, or not a merge anyone waits on. */
   | { step: 'latch' }
-  /** Mail first, then the record, then latch — a throw anywhere before the latch leaves it unset, and the mail is
-   *  queued BEFORE the record so a retry leaves one record. `mail` is null when no coordinator is named. */
-  | { step: 'deliver'; mail: LandingMail | null; record: LandingRecord | null };
+  /** Queue the mail bound to its run's claimant (`bind` is the whole binding but its handle). Its answer comes back as
+   *  `facts.mailed`. Only a named notice asks for it. */
+  | { step: 'mail'; mail: LandingMail; bind: RunNoticeBind<'hold'> }
+  /** The mail was held (the run's claimant or programme changed): say so, latch NOTHING, so the next sweep re-reads. */
+  | { step: 'hold'; held: HeldReason }
+  /** The record, then latch — a throw anywhere before the latch leaves it unset, and the mail was queued BEFORE the
+   *  record (the `mail` step) so a retry leaves one record. */
+  | { step: 'deliver'; record: LandingRecord | null };
 
 const LATCH: LandingStep = { step: 'latch' };
+
+/** The binding a landing notice mails under: told to the run's claimant, held when it changed (mode `hold`, always). */
+const noticeBind = (notice: 'landing-merged' | 'landing-dequeued', runId: number, coordinator: string): RunNoticeBind<'hold'> =>
+  ({ notice, runId, want: { recipient: { column: 'claimedBy', id: coordinator } }, mode: 'hold' });
 
 /** The next step of one notice. Total over the facts: every missing fact is a read the caller still owes. */
 export function landingVerdict(a: LandingAsk, f: LandingFacts): LandingStep {
@@ -154,10 +177,13 @@ export function landingVerdict(a: LandingAsk, f: LandingFacts): LandingStep {
     if (f.told === undefined) return { step: 'toldMail', runId: run.id, toId: coordinator, subject };
     if (f.told) return LATCH;
     if (f.head === undefined) return { step: 'head', runId: run.id };
-    return { step: 'deliver',
-      mail: { fromId: 'operator', toId: coordinator, runId: run.id, kind: 'status',
-        subject, body: renderMergedBrief(a.sessionId, a.number, f.head) },
-      record: null };
+    if (f.mailed === undefined) {
+      return { step: 'mail',
+        mail: { fromId: 'operator', toId: coordinator, runId: run.id, kind: 'status',
+          subject, body: renderMergedBrief(a.sessionId, a.number, f.head) },
+        bind: noticeBind('landing-merged', run.id, coordinator) };
+    }
+    return f.mailed.word === 'held' ? { step: 'hold', held: f.mailed.held } : { step: 'deliver', record: null };
   }
   const subject = dequeuedSubject(a.number, a.at);
   const body = `PR #${a.number} left the merge queue without landing`
@@ -180,11 +206,16 @@ export function landingVerdict(a: LandingAsk, f: LandingFacts): LandingStep {
       head = f.head;
     }
   }
+  if (named) {
+    if (f.mailed === undefined) {
+      return { step: 'mail',
+        mail: { fromId: 'operator', toId: coordinator, runId: run.id, kind: 'status',
+          subject, body: renderDequeueBrief(a.sessionId, a.number, head) },
+        bind: noticeBind('landing-dequeued', run.id, coordinator) };
+    }
+    if (f.mailed.word === 'held') return { step: 'hold', held: f.mailed.held };
+  }
   return { step: 'deliver',
-    mail: named
-      ? { fromId: 'operator', toId: coordinator, runId: run.id, kind: 'status',
-          subject, body: renderDequeueBrief(a.sessionId, a.number, head) }
-      : null,
     // `recordAlways`: the record of a removal is never presence-gated.
     record: { title: `⤺ dequeued › ${a.workspace}`, body, runId: run?.id ?? null,
       tag: `queue-${a.key}`, recordAlways: true, dedupeKey: a.key } };

@@ -1,0 +1,173 @@
+// Run notice provenance remaining, Task 6: the landing sweep's two notices, `merged:#<n>` and `dequeued:#<n>@<at>`, bound in
+// `hold` mode (change 7). Driven through the real watcher over a real store in a fixture HOME, the way `pr-queue-lane.test.ts`
+// drives it. Bound at `merging`; mailed with no evidence at `planned` (`no-witness`); a changed claimant HOLDS the notice (no
+// mail, no evidence, no feed record, no latch, one warn) and the next sweep, over the unchanged run, sends it once.
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { Bus } from '../src/bus.js';
+import type { Runner } from '../src/exec.js';
+import { FleetWatcher } from '../src/watch.js';
+import { NotifyLog } from '../src/notifylog.js';
+import { dequeuedSubject, mergedSubject } from '../src/coord/rundefs.js';
+import { openCoordDb } from '../src/coord/db.js';
+import { CoordStore } from '../src/coord/store.js';
+import { HIBERNATE_DISABLED_MARKER } from '../src/coord/hibernate.js';
+import { testDeps } from './helpers.js';
+import { mkTmp } from './tmpHelpers.js';
+import { quietAtTestEnd } from './laneQuiet.js';
+import { COORD, evidenceRows, mergingRun, wrapStore, type AnchorRead } from './runNoticeFixture.js';
+
+const ID = 'demo-quiet-basin';
+const T1 = '2026-09-23T11:30:00Z';
+const T2 = '2026-09-23T12:05:00Z';
+
+let warn: { mock: { calls: unknown[][] } };
+beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
+afterEach(() => { vi.restoreAllMocks(); });
+const heldLines = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('landing notice for') && l.includes('held ('));
+
+const line = (extra: Record<string, unknown>, phase = 'open', state = 'OPEN', number = 42): string => JSON.stringify({
+  id: ID, project: 'demo', repo: 'o/r', branch: 'ws/' + ID, base: 'origin/main', baseShort: 'main',
+  tip: 'f'.repeat(40), ahead: 1, dirty: 0, commits: [], template: null,
+  rows: [{ number, state, headRefName: 'ws/' + ID, headRefOid: 'deadbee', baseRefName: 'main', isCrossRepository: false,
+    mergedAt: state === 'MERGED' ? '2026-09-23T12:30:00Z' : null, mergeCommit: state === 'MERGED' ? { oid: '7a68ca0' } : null,
+    url: 'u', title: 't', isDraft: false, statusCheckRollup: null, ours: true }],
+  phase, number, checkedAt: 1785300000000, reason: null, ...extra,
+});
+const dequeued = (at = T1): string => line({ queue: 'dequeued', queueAt: at });
+const merged = (): string => line({}, 'merged', 'MERGED');
+
+/** The fixture registry row of `ID`, a store with ONE open run of `COORD` for it, at `merging` or at `planned` bound to `ID`. */
+function build(opts: { at?: 'merging' | 'planned'; noRun?: boolean } = {}) {
+  const home = mkTmp('ccrc-notice-landing-');
+  const reg = path.join(home, '.cc-sessions');
+  mkdirSync(reg, { recursive: true });
+  for (const [f, v] of [['uuid', 'u-' + ID], ['wrapper', 'claude'], ['workdir', '/w/' + ID],
+    ['project', 'demo'], ['workspace', 'quiet-basin'], ['branch', 'ws/' + ID], ['base', 'origin/main']]) {
+    writeFileSync(path.join(reg, `${ID}.${f}`), v!);
+  }
+  writeFileSync(path.join(reg, HIBERNATE_DISABLED_MARKER), '');
+  const real = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+  let runId: number | null = null;
+  if (opts.noRun !== true) {
+    if (opts.at === 'planned') {
+      const o = real.openRun({ program: 'prog-a', title: 't', project: 'demo', wave: 2, waveOf: 5, claimedBy: COORD });
+      if (!('id' in o)) throw new Error('fixture openRun refused');
+      real.setSession(o.id, ID);   // F-9: a run is bound by setSession, not at open
+      runId = o.id;
+    } else {
+      runId = mergingRun(real).runId;
+      real.setSession(runId, ID);
+    }
+  }
+  /** The claimant `runNoticeAnchor` reports, while `drift` is set: the run itself is unchanged. */
+  const drift = { on: false };
+  const coord = wrapStore(real, { runNoticeAnchor: (call, args) => {
+    const r = call(...args) as AnchorRead | null;
+    return drift.on && r !== null ? { ...r, claimedBy: 'coord-b' } : r;
+  } });
+  const log = new NotifyLog(path.join(home, 'notify.json'));
+  let out = '';
+  const runner: Runner = async (_c, args) => {
+    if (args[0] === 'pr-state') return { ran: true, code: 0, stdout: out, stderr: '' };
+    if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: '4242\n', stderr: '' };
+    return { ran: true, code: 0, stdout: '', stderr: '' };
+  };
+  const w = quietAtTestEnd(new FleetWatcher({ ...testDeps(home, runner), coord, notifyLog: log,
+    push: { notify: async () => {} } as never, viewers: { isVisible: () => false } as never }, new Bus(), 10_000));
+  const sweep = async (next: string): Promise<void> => {
+    out = next;
+    w.kick('pr');
+    await w.tick();
+    await vi.waitFor(() => expect(w.inFlight('pr')).toBeNull());
+  };
+  const mails = () => real.mailForRecipient(COORD).filter((m) => m.fromId === 'operator');
+  const queueFeed = () => real.feedEvents(200).filter((e) => e.kind === 'queue');
+  return { real, runId, drift, sweep, mails, queueFeed, stop: () => w.stop() };
+}
+const moveInto = (s: CoordStore, runId: number, to: string): number => (s.db.prepare(
+  'SELECT MAX(id) AS id FROM run_events WHERE runId = ? AND toState = ? AND fromState <> toState').get(runId, to) as { id: number }).id;
+
+describe('landing notices bind in hold mode', () => {
+  it('merged:# at merging is bound to the move into merging', async () => {
+    const f = build();
+    await f.sweep(merged());
+    const m = f.mails();
+    expect(m.map((x) => x.subject)).toEqual([mergedSubject(42)]);
+    expect(evidenceRows(f.real)).toEqual([{ mailId: m[0]!.id, runId: f.runId, program: 'prog-a', eventId: moveInto(f.real, f.runId!, 'merging'), notice: 'landing-merged' }]);
+    f.stop();
+  });
+
+  it('dequeued:# at merging is bound to the move into merging', async () => {
+    const f = build();
+    await f.sweep(dequeued());
+    const m = f.mails();
+    expect(m.map((x) => x.subject)).toEqual([dequeuedSubject(42, T1)]);
+    expect(evidenceRows(f.real)).toEqual([{ mailId: m[0]!.id, runId: f.runId, program: 'prog-a', eventId: moveInto(f.real, f.runId!, 'merging'), notice: 'landing-dequeued' }]);
+    expect(f.queueFeed()).toHaveLength(1);
+    f.stop();
+  });
+
+  it('dequeued:# for a survivor at planned, bound to the dequeued session (F-9), is mailed with no evidence: no-witness', async () => {
+    const f = build({ at: 'planned' });
+    await f.sweep(dequeued());
+    expect(f.mails().map((x) => x.subject)).toEqual([dequeuedSubject(42, T1)]);
+    expect(evidenceRows(f.real)).toEqual([]);
+    expect(f.queueFeed()).toHaveLength(1);
+    expect(heldLines()).toEqual([]);
+    f.stop();
+  });
+
+  for (const [name, first, subject, key] of [
+    ['merged:#', merged, mergedSubject(42), `${ID}#42:merged@`],
+    ['dequeued:#', dequeued, dequeuedSubject(42, T1), `${ID}#42:dequeued@${T1}`],
+  ] as const) {
+    it(`${name}: a changed claimant HOLDS it (no mail, no evidence, no feed record, no latch, one warn), and the next sweep sends it once`, async () => {
+      const f = build();
+      f.drift.on = true;
+      await f.sweep(first());
+      expect(f.mails()).toEqual([]);
+      expect(evidenceRows(f.real)).toEqual([]);
+      expect(f.queueFeed()).toEqual([]);
+      expect(f.real.hasNotice('queue', ID, key, 'x')).toBe(false);
+      expect(heldLines()).toEqual([`ccrc-server: landing notice for ${ID} held (recipient-changed)`]);
+      f.drift.on = false;
+      await f.sweep(first());
+      expect(f.mails().map((x) => x.subject)).toEqual([subject]);
+      expect(evidenceRows(f.real)).toHaveLength(1);
+      expect(f.queueFeed()).toHaveLength(name === 'merged:#' ? 0 : 1);
+      await f.sweep(first());
+      expect(f.mails()).toHaveLength(1);
+      expect(evidenceRows(f.real)).toHaveLength(1);
+      expect(heldLines()).toHaveLength(1);
+      f.stop();
+    });
+  }
+
+  it('nothing binds without a run: a dequeue with no open run, and one with no claimant, give a feed record only', async () => {
+    const none = build({ noRun: true });
+    await none.sweep(dequeued());
+    expect(none.mails()).toEqual([]);
+    expect(none.queueFeed()).toHaveLength(1);
+    expect(evidenceRows(none.real)).toEqual([]);
+    none.stop();
+    const bare = build();
+    bare.real.db.prepare('UPDATE runs SET claimedBy = NULL WHERE id = ?').run(bare.runId!);
+    await bare.sweep(dequeued());
+    expect(bare.mails()).toEqual([]);
+    expect(bare.queueFeed()).toHaveLength(1);
+    expect(evidenceRows(bare.real)).toEqual([]);
+    bare.stop();
+  });
+
+  it('a second removal\'s dequeued:# is its own mail with its own evidence', async () => {
+    const f = build();
+    await f.sweep(dequeued(T1));
+    await f.sweep(dequeued(T2));
+    const m = f.mails();
+    expect(m.map((x) => x.subject).sort()).toEqual([dequeuedSubject(42, T1), dequeuedSubject(42, T2)].sort());
+    expect(evidenceRows(f.real).map((r) => r.mailId).sort()).toEqual(m.map((x) => x.id).sort());
+    f.stop();
+  });
+});

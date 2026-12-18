@@ -87,7 +87,7 @@ import {
   briefNotTakenSubject, briefNotTakenTag, briefStep, type UnlandedBrief,
 } from './coord/briefwatch.js';
 import {
-  checksEdge, checksGate, checksSubject, landingAsk, landingLineAct, landingVerdict, renderChecksBrief, requiredChecksVerdict, stuckOnly,
+  checksEdge, checksGate, checksSubject, landingAsk, landingLineAct, landingMailedOf, landingVerdict, renderChecksBrief, requiredChecksVerdict, stuckOnly,
   type ChecksFold, type ChecksRead, type ChecksRow, type LandingFacts,
 } from './coord/landing.js';
 import { checksEndDetail, checksRowDetail, type LeftPhase, type StuckCause } from '../../shared/landing.js';
@@ -9989,8 +9989,14 @@ export class FleetWatcher {
             case 'latch':
               this.landingNotified.add(ask.key);
               break steps;
+            case 'mail':
+              // The anchor form: bound to the claimant read now, held when it changed. Only the handle is attached here.
+              facts.mailed = landingMailedOf(queueSystemMail(coord, run, s.mail, { ...s.bind, handle: coord }));
+              break;
+            case 'hold':
+              console.warn(`ccrc-server: landing notice for ${r.id} held (${s.held})`);
+              break steps;
             case 'deliver':
-              if (s.mail !== null) queueSystemMail(coord, run, s.mail);
               if (s.record !== null) this.pushOne({ kind: 'queue', sessionId: r.id, project: r.project, ...s.record }, this.activeProjects);
               this.landingNotified.add(ask.key);
               break steps;
