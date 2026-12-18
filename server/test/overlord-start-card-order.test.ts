@@ -127,13 +127,16 @@ describe('a created Overlord body reads its card only once its generation is liv
 // Overlord wave 397 (review 6204 F9): since wave 392 the Rebind door no longer types its new body's first prompt (its answer
 // carries no `prompted`), so that body's one first prompt is the generations lane's, planned at the mint of the start the hook
 // reports, as for a created body. Pinned here so a lane that stopped planning it for a rebind body (whose identity is its own
-// id while it waits, `roleOf.ts#identityOf`), or planned it twice, is a red case. The door's own answer is the rebind suites'.
+// id while it waits, `roleOf.ts#identityOf`), or planned it twice, is a red case. This case pins the LANE half only: the
+// attempt below is written through the store's writers, not through the Rebind door, so nothing here can say what the door
+// types. The door half (it types nothing, `r.host.delivered` stays empty) is pinned in `overlord-rebind-route.test.ts`, the case
+// "answers pending beside the unchanged binding, in the create's order, with the row's class and set and no authority record".
 describe('a Rebind\'s new body gets its one first prompt from the lane\'s mint (wave 397)', () => {
   const GEN_NEW = 'generation-rebind-new';
   /** The sessions a pass planned a first prompt for. */
   const firstPrompts = (p: GenerationsResult): string[] => p.planned.filter((a) => a.act.kind === 'first-prompt').map((a) => a.target.sessionId);
 
-  it('nothing is typed at the rebind; the lane\'s mint types the one first prompt, and later passes type no second', async () => {
+  it('the lane mints and plans exactly one first prompt for the rebind body; a later pass plans none', async () => {
     const g = await passRig({ act: true });
     bindOld(g.r);
     expect(g.r.coord.rebindPending({ sessionId: NEW_ID, deadlineAt: T0 + PENDING_DEADLINE_MS, actor: OPERATOR, at: T0 }))
@@ -143,7 +146,6 @@ describe('a Rebind\'s new body gets its one first prompt from the lane\'s mint (
     const typed: { id: string; prompt: string }[] = [];
     const host: Pick<SessionHost, 'deliver'> = { deliver: async (id, prompt) => { typed.push({ id, prompt }); return { kind: 'sent' }; } };
     const rec = recordFirstPrompts(host, () => g.clock.t);
-    expect(typed).toEqual([]);
     expect(g.r.coord.insertStart({ sessionId: NEW_ID, reportId: 'r-rebind', uuid: UUID, source: 'startup', model: 'claude-opus-5-5',
       rowIncarnation: GEN_NEW, reportedAt: T0 + 1_000, receivedAt: T0 + 1_000 })).toMatchObject({ ok: true, fresh: true });
     const pass = await lanePass(g, rec.host, rec.prompted, T0 + 30_000);
