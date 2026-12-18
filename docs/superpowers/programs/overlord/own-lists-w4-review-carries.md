@@ -128,4 +128,5 @@ the branch, so the work tree never held one; the F5 mutants were applied to the 
 
 ## Waves left for own lists after this one: 0 to 1
 
-One more only for F2's bound, scheduled by the coordinator after wave 395.
+One more only for F2's bound. The coordinator agreed it is not built here and filed the shape above as the follow-up
+ticket `own-lists-unread-bound`, scheduled after wave 395 lands.
