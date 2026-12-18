@@ -571,9 +571,10 @@ export function raiseActCases(m: ActsModule): Record<string, SuiteCase> {
     s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', 1, 2, 'project-a', 'working', ?, 1, 'work')").run(ACT_COORD);
     // No live generation row: the act takes the target's episode as the stay.
     const mails: string[] = [];
-    const actOf = (act: RenewalAct, now: number, episode = STAY) => m.runRenewalActs({ coord: s, host: {} as SessionHost,
+    // `memo`: the acts' memo, kept across calls as the watcher keeps it (wave 396); a fresh one per call unless one is passed.
+    const actOf = (act: RenewalAct, now: number, episode = STAY, memo = new Set<string>()) => m.runRenewalActs({ coord: s, host: {} as SessionHost,
       mail: (to: string, subject: string) => { mails.push(`${to} ${subject}`); return true; }, now: () => now,
-      log: () => {}, memo: new Set() }, [{ target: { ...target, episode }, act }]);
+      log: () => {}, memo }, [{ target: { ...target, episode }, act }]);
     // The per-stay rule's own path (D-9771: a plain degrade takes the streak's): a degrade after exit 6.
     const run = (now: number) => actOf(KILL_DEGRADE, now);
     const plain = (now: number, episode: number) => actOf({ kind: 'raise-item', why: 'its renewal did not complete' }, now, episode);
@@ -582,7 +583,13 @@ export function raiseActCases(m: ActsModule): Record<string, SuiteCase> {
     const earlier = (title: string) => s.raiseItem({ program: 'prog-a', runId: null, raisedBy: ACT_COORD, kind: 'do', title, why: 'w', how: ['h'],
       options: null, neededBy: 'soon', soonLabel: 'renewal', secretSlot: null, operatorClass: 'O5' }, STAY - 100, 'ccrc');
     const titles = () => (s.db.prepare('SELECT title FROM operator_items ORDER BY id').all() as { title: string }[]).map((x) => x.title);
-    return { s, run, actOf, plain, items, earlier, titles, mails };
+    const programmes = () => (s.db.prepare('SELECT program FROM operator_items ORDER BY id').all() as { program: string }[]).map((x) => x.program);
+    // The coordinator's claim moves to another programme (a newer work run it claims), so the item programme is prog-b now.
+    const claimMoves = () => {
+      s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-b', 'Q', 2, 'active')");
+      s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-b', 1, 2, 'project-a', 'working', ?, 2, 'work')").run(ACT_COORD);
+    };
+    return { s, run, actOf, plain, items, earlier, titles, programmes, claimMoves, mails };
   };
   return {
     'with no item for the stay, the act raises one (control)': async () => {
@@ -635,6 +642,35 @@ export function raiseActCases(m: ActsModule): Record<string, SuiteCase> {
       expect(f.s.moveItem(id, 'dismiss', 'operator', {}, STAY + 11, { programmeHasOpenRun: false }).ok).toBe(true);
       expect((await f.plain(STAY + 12, STAY + 400)).raised).toBe(0);
       expect(f.items()).toEqual([{ state: 'dismissed' }]);
+    },
+    'wave 396: the memo is keyed by the programme: a claim moved within the stay is raised on its new programme, as after a restart': async () => {
+      const f = setUp();
+      const memo = new Set<string>();
+      expect((await f.actOf(KILL_DEGRADE, STAY + 1, STAY, memo)).raised).toBe(1);
+      // The same programme again: the store check skips it, and the memo with it.
+      expect((await f.actOf(KILL_DEGRADE, STAY + 2, STAY, memo)).raised).toBe(0);
+      f.claimMoves();
+      expect((await f.actOf(KILL_DEGRADE, STAY + 3, STAY, memo)).raised).toBe(1);
+      expect(f.programmes()).toEqual(['prog-a', 'prog-b']);
+      // A fresh memo (a restart) agrees: nothing more on either programme.
+      expect((await f.actOf(KILL_DEGRADE, STAY + 4, STAY, new Set())).raised).toBe(0);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 5, STAY, memo)).raised).toBe(0);
+    },
+    'wave 396: the memo is keyed by the head: exit 6\'s own item and a degrade after exit 6 in one stay are each raised once': async () => {
+      const f = setUp();
+      const memo = new Set<string>();
+      expect((await f.actOf({ kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed', after: 'degraded' }, STAY + 1, STAY, memo)).raised).toBe(1);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 2, STAY, memo)).raised).toBe(1);
+      expect(f.titles()).toEqual([`Renewal of ${ACT_COORD} (generation 1) stopped its unit: ccd could not end its conversation`,
+        `Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: ccd could not end its conversation`]);
+    },
+    'wave 396: the standing raise of a stay that followed exit 6 raises the degrade after exit 6\'s item beside an earlier stay\'s plain one (control: the act was ready)': async () => {
+      const f = setUp();
+      f.earlier(`Renewal of ${ACT_COORD} (generation 1) degraded: its renewal did not complete`);
+      expect((await f.actOf({ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }, STAY + 1)).raised).toBe(1);
+      expect(f.titles()[1]).toBe(`Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: its renewal did not complete`);
+      const [, raised] = f.s.db.prepare('SELECT why FROM operator_items ORDER BY id').all() as { why: string }[];
+      expect(raised!.why).toContain('could not end the conversation (exit 6)');
     },
   };
 }
@@ -777,6 +813,135 @@ export function degradeStreakCases(m: FeedModule): Record<string, SuiteCase> {
     'a passed probe round plans the quiet settle, beside the carry-on line': () => {
       expect(m.actsOfStep(['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work'], 'probing', { kind: 'probes', passed: true }))
         .toEqual([{ kind: 'resume-work' }, { kind: 'settle-item', why: m.RENEWED_PROOF_WORDS, quiet: true }]);
+    },
+    ...tailCases(m),
+  };
+}
+
+// ------------------------------------------------------------------------- wave 396: the standing check knows the tail
+
+/** Wave 396: the standing re-plan's deciders take the stay's tail (`degradeStayTailed`), so a degrade after exit 6 whose raise
+ *  was lost is reported with exit 6's words (arm 1), and an earlier stay's plain item no longer hides it (arm 2). `plan`
+ *  composes the deciders as the lane's standing check composes them (the wiring the note records as owed): the tail, the
+ *  owing, the standing, the word and the act. With `tail: 'absent'` it composes them as `main` does. */
+function tailCases(m: FeedModule): Record<string, SuiteCase> {
+  const S = 'a';
+  const GEN = 7; const N = 1; const EPISODE = 1_000; const STAY = 2_000;
+  const item = (title: string, state: ItemState, raisedAt: number, closedAt: number | null = null) => ({ title, state, raisedAt, closedAt });
+  const plainTitle = `${m.renewalItemPrefix(S, N)}: its renewal did not complete`;
+  const tailedTitle = `${m.renewalItemPrefix(S, N)}${m.UNIT_STOPPED_TAIL}: ccd could not end its conversation`;
+  const unitTitle = `${m.renewalItemPrefix(S, N, 'unit')}: ccd could not end its conversation`;
+  const kill = [{ answer: 'kill-failed' }];
+  const read = (calls: readonly { answer: string | null }[] = kill, stays: readonly { genId: number; stayAt: number; at: number }[] = []) =>
+    ({ episode: { ok: true as const, episode: EPISODE }, calls: { ok: true as const, calls }, stays, genId: GEN, stayAt: STAY });
+  const NOTED = [{ genId: GEN, stayAt: STAY, at: STAY + 1 }];
+  type Plan = { noted: boolean; raiseAfter: number; items: ReturnType<typeof item>[]; stays?: readonly { genId: number; stayAt: number; at: number }[];
+    calls?: readonly { answer: string | null }[]; tail?: 'absent' };
+  const plan = (p: Plan): readonly RenewalAct[] => {
+    const stays = p.stays ?? (p.noted ? NOTED : []);
+    const tailed = p.tail === 'absent' ? undefined : m.degradeStayTailed(read(p.calls, stays));
+    const streak = m.degradeStreakOf(stays, { genId: GEN, stayAt: STAY, at: STAY + 1 });
+    const owed = m.degradeItemOwed(p.raiseAfter, streak, tailed);
+    const stands = m.degradedStayItemStands(p.items, S, { n: N, stayAt: STAY, since: streak.since, ...(tailed === undefined ? {} : { tailed }) });
+    return m.standingActs('degraded', m.degradedItemStanding({ noted: p.noted, owed, program: true, stands, ...(tailed === undefined ? {} : { tailed }) }));
+  };
+  const TAILED = [{ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }];
+  const PLAIN = [{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }];
+  return {
+    'wave 396, arm 1: a degrade after exit 6 whose raise was lost, with no item: the standing raise is the tailed one, owed at once, for either role': () => {
+      for (const raiseAfter of [1, m.DEGRADE_ITEM_AFTER]) {
+        // Lost by a crash before the note, or by a throwing raise after it.
+        for (const noted of [false, true]) {
+          expect(plan({ noted, raiseAfter, items: [] }), `raiseAfter ${raiseAfter}, noted ${noted}`).toEqual(TAILED);
+        }
+      }
+      // What `main` composes: a plain raise without exit 6's words, or nothing for a coordinator short of its streak.
+      expect(plan({ noted: false, raiseAfter: 1, items: [], tail: 'absent' })).toEqual(PLAIN);
+      expect(plan({ noted: true, raiseAfter: m.DEGRADE_ITEM_AFTER, items: [], tail: 'absent' })).toEqual([]);
+    },
+    'wave 396, arm 2: a degrade after exit 6 whose raise was lost while an earlier stay\'s plain degrade item stands: the tailed raise is planned': () => {
+      for (const state of ['open', 'checking'] as const) {
+        const items = [item(plainTitle, state, STAY - 500)];
+        for (const noted of [false, true]) expect(plan({ noted, raiseAfter: 1, items }), `${state}, noted ${noted}`).toEqual(TAILED);
+        // `main` finds the plain item and plans nothing.
+        expect(plan({ noted: true, raiseAfter: 1, items, tail: 'absent' }), state).toEqual([]);
+      }
+      // Another generation's degrade item of the session, open, does not hide it either.
+      expect(plan({ noted: true, raiseAfter: 1, items: [item(`${m.renewalItemPrefix(S, N + 1)}: x`, 'open', STAY - 500)] })).toEqual(TAILED);
+    },
+    'wave 396: what stands for a tailed stay: its own tailed item, an earlier stay\'s still waiting, or any item of the generation raised in the stay': () => {
+      const stands = (items: ReturnType<typeof item>[]): boolean => m.tailedItemStands(items, S, N, STAY);
+      expect(stands([])).toBe(false);
+      expect(stands([item(tailedTitle, 'open', STAY + 5)])).toBe(true);
+      expect(stands([item(tailedTitle, 'dismissed', STAY + 5, STAY + 6)])).toBe(true);
+      expect(stands([item(tailedTitle, 'open', STAY - 500)])).toBe(true);
+      expect(stands([item(tailedTitle, 'done', STAY - 500, STAY - 10)])).toBe(false);
+      // The step's own plain item, and exit 6's own item raised after the degrade (review 5833 F5), raised in the stay.
+      expect(stands([item(plainTitle, 'open', STAY)])).toBe(true);
+      expect(stands([item(unitTitle, 'open', STAY + 1)])).toBe(true);
+      // An earlier stay's plain item (review 5833 F1) and exit 6's own item of an earlier stay (review 5813 R3-2) never do,
+      // nor another generation's or another session's item raised in the stay.
+      expect(stands([item(plainTitle, 'open', STAY - 1)])).toBe(false);
+      expect(stands([item(unitTitle, 'open', STAY - 1)])).toBe(false);
+      expect(stands([item(`${m.renewalItemPrefix(S, N + 1)}: x`, 'open', STAY + 1)])).toBe(false);
+      expect(stands([item(`${m.renewalItemPrefix('ab', N)}: x`, 'open', STAY + 1)])).toBe(false);
+      // The lane's question by the tail: a tailed stay asks this rule, any other the streak's.
+      const open = [item(plainTitle, 'open', STAY - 500)];
+      expect(m.degradedStayItemStands(open, S, { n: N, stayAt: STAY, since: 0, tailed: true })).toBe(false);
+      expect(m.degradedStayItemStands(open, S, { n: N, stayAt: STAY, since: 0, tailed: false })).toBe(true);
+      expect(m.degradedStayItemStands(open, S, { n: N, stayAt: STAY, since: 0 })).toBe(true);
+    },
+    'wave 396: a tailed stay an item already stands for plans nothing, and one not yet noted is re-planned plain, for its notice': () => {
+      expect(plan({ noted: true, raiseAfter: 1, items: [item(tailedTitle, 'open', STAY + 5)] })).toEqual([]);
+      expect(plan({ noted: true, raiseAfter: m.DEGRADE_ITEM_AFTER, items: [item(unitTitle, 'open', STAY + 1)] })).toEqual([]);
+      // Not noted (its notice owed), with exit 6's own item raised in the stay: the plain re-plan, as `main` plans it, so a
+      // coordinator short of its streak gets its notice and no second item.
+      expect(plan({ noted: false, raiseAfter: m.DEGRADE_ITEM_AFTER, items: [item(unitTitle, 'open', STAY + 1)] })).toEqual(PLAIN);
+      expect(m.degradedItemStanding({ noted: false, owed: true, program: true, stands: true, tailed: true })).toBe('none');
+      expect(m.degradedItemStanding({ noted: false, owed: true, program: false, stands: false, tailed: true })).toBe('none-tailed');
+      expect(m.degradedItemStanding({ noted: true, owed: true, program: false, stands: false, tailed: true })).toBe('no-programme');
+      expect(m.degradedItemStanding({ noted: true, owed: false, program: true, stands: false, tailed: true })).toBe('not-owed');
+      for (const s of GENERATION_STATES) expect(m.standingActs(s, 'none-tailed'), s).toEqual(s === 'degraded' ? TAILED : []);
+    },
+    'wave 396: the tail is the newest answered try of the newest renewal before the stay, with no noted stay of the generation between': () => {
+      const t = (calls: readonly { answer: string | null }[], stays: readonly { genId: number; stayAt: number; at: number }[] = []): boolean =>
+        m.degradeStayTailed(read(calls, stays));
+      expect(t(kill)).toBe(true);
+      // A claim never answered after exit 6 keeps it (wave 363 F4); a later different answer ends it; an earlier one does not.
+      expect(t([{ answer: 'kill-failed' }, { answer: null }])).toBe(true);
+      expect(t([{ answer: 'kill-failed' }, { answer: 'unreachable' }])).toBe(false);
+      expect(t([{ answer: 'unreachable' }, { answer: 'kill-failed' }])).toBe(true);
+      expect(t([{ answer: 'wake-failed' }])).toBe(false);
+      expect(t([{ answer: null }])).toBe(false);
+      expect(t([])).toBe(false);
+      // A stay of the generation noted between the episode and this stay: a later walk degraded again, after no answer of its own.
+      expect(t(kill, [{ genId: GEN, stayAt: EPISODE + 10, at: EPISODE + 11 }])).toBe(false);
+      // A stay at or before the episode, this stay itself, and another generation's stay leave it.
+      expect(t(kill, [{ genId: GEN, stayAt: EPISODE - 10, at: EPISODE - 9 }])).toBe(true);
+      expect(t(kill, [{ genId: GEN, stayAt: EPISODE, at: EPISODE + 1 }])).toBe(true);
+      expect(t(kill, [{ genId: GEN, stayAt: STAY, at: STAY + 1 }])).toBe(true);
+      expect(t(kill, [{ genId: GEN + 1, stayAt: EPISODE + 10, at: EPISODE + 11 }])).toBe(true);
+      // A renewal that began in the millisecond the stay was written is the stay's own (the lane reads at or before it).
+      const base = read();
+      expect(m.degradeStayTailed({ ...base, episode: { ok: true, episode: STAY } })).toBe(true);
+      // No renewal before the stay, or a read that failed, is no tail.
+      expect(m.degradeStayTailed({ ...base, episode: { ok: true, episode: null }, calls: null })).toBe(false);
+      expect(m.degradeStayTailed({ ...base, episode: { ok: false } })).toBe(false);
+      expect(m.degradeStayTailed({ ...base, calls: { ok: false } })).toBe(false);
+      expect(m.degradeStayTailed({ ...base, calls: null })).toBe(false);
+      expect(m.newestAnswerAbout([{ answer: 'kill-failed' }, { answer: 'unproven' }, { answer: null }])).toBe('unproven');
+    },
+    'wave 396: with the tail absent or false the deciders answer as before this wave': () => {
+      for (const tailed of [undefined, false]) {
+        const t = tailed === undefined ? {} : { tailed };
+        expect(m.degradeItemOwed(3, { stays: 2, since: 0 }, tailed)).toBe(false);
+        expect(m.degradeItemOwed(3, { stays: 3, since: 0 }, tailed)).toBe(true);
+        for (const noted of [false, true]) for (const owed of [false, true]) for (const program of [false, true]) for (const stands of [false, true]) {
+          expect(m.degradedItemStanding({ noted, owed, program, stands, ...t }), `${noted} ${owed} ${program} ${stands}`)
+            .toBe(!noted ? 'none' : !owed ? 'not-owed' : !program ? 'no-programme' : stands ? 'stands' : 'none');
+        }
+      }
+      expect(m.degradeItemOwed(3, { stays: 1, since: 0 }, true)).toBe(true);
     },
   };
 }
@@ -943,8 +1108,9 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'A2 unproven read as before', old: "case 'wake-unrestored': case 'unproven': case 'unreachable':", new: "case 'unproven': return { kind: 'host-failed', afterEnd: false };\n    case 'wake-unrestored': case 'unreachable':" },
     { id: 'A4 wake-failed retried', old: "case 'wake-failed': return { kind: 'host-gave-up' };", new: "case 'wake-failed': return { kind: 'host-failed', afterEnd: true };" },
     { id: 'A5 exit 6 raises no item', old: "  if (answer.kind !== 'kill-failed') return [];", new: "  if (answer.kind !== 'never' as string) return [];" },
-    { id: 'A6 the degraded item not re-planned', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'never' as string && item === 'none' ? [" },
-    { id: 'A8 re-planned over an open item', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'degraded' && item !== 'no-programme' ? [" },
+    // Wave 396 moved both onto standingActs' two lines (it gained the tailed raise); each keeps its meaning.
+    { id: 'A6 the degraded item not re-planned', old: "if (state !== 'degraded') return [];", new: "if (state !== 'never' as string) return [];" },
+    { id: 'A8 re-planned over an open item', old: "if (item === 'none') return [", new: "if (item !== 'no-programme') return [" },
     // Wave 352: an answered item stands for its stay. A9 is main's reading on the states (main also left out a held item,
     // which the lane's case (b2) pins, since this decider is never told whether an item is held).
     { id: 'A9 only an open item stands', old: '(i.raisedAt >= stay || OPEN_ITEM_STATES.includes(i.state) || (i.closedAt !== null && i.closedAt >= stay))', new: 'OPEN_ITEM_STATES.includes(i.state)' },
@@ -1068,6 +1234,9 @@ const RAISE_ACT_SET: MutantSet<ActsModule> = {
     { id: 'RS4 the session never told', old: '  mailOnce(deps, t, degradeNoticeSubject(t.n), degradeNoticeBody(t.role, t.n, a.why), r, say);\n', new: '' },
     { id: 'RS5 a plain degrade raised at once', old: 'if (degradeTakesStreak(a)) { raiseStreakItem(', new: 'if (false) { raiseStreakItem(' },
     { id: 'RS6 a stay never noted', old: "if (renewalItemKindOf(a) === 'degrade') noticeDegrade(", new: 'if (false) noticeDegrade(' },
+    // Wave 396: the memo's key, by its programme and its head (review 5843 E called it belt-and-braces with no mutant).
+    { id: 'MK1 the memo keyed without the programme', old: '`raised:${program}:${t.genId}:${stay}:${head}`', new: '`raised:${t.genId}:${stay}:${head}`' },
+    { id: 'MK2 the memo keyed without the head', old: '`raised:${program}:${t.genId}:${stay}:${head}`', new: '`raised:${program}:${t.genId}:${stay}`' },
   ],
   suite: raiseActCases,
 };
@@ -1145,12 +1314,28 @@ const DEGRADE_STREAK_SET: MutantSet<FeedModule> = {
     { id: 'DS7 only an open item stands', old: '(OPEN_ITEM_STATES.includes(i.state) || i.raisedAt >= since || (i.closedAt !== null && i.closedAt >= since))', new: 'OPEN_ITEM_STATES.includes(i.state)' },
     { id: 'DS8 an item closed in the run does not stand', old: ' || (i.closedAt !== null && i.closedAt >= since)));', new: '));' },
     { id: 'DS9 exit 6\'s own item stands', old: 'return n !== null && title.startsWith(renewalItemPrefix(sessionId, n));', new: 'return n !== null;' },
-    { id: 'DS10 a stay not noted plans nothing', old: "  if (!f.noted) return 'none';\n", new: '' },
+    { id: 'DS10 a stay not noted plans nothing', old: "  if (!f.noted) return f.stands ? 'none' : none;\n", new: '' },
     { id: 'DS11 not-owed re-planned', old: "if (!f.owed) return 'not-owed';", new: "if (!f.owed) return 'none';" },
     { id: 'DS12 only the newest generation settled', old: 'return [...gens].flatMap(', new: 'return [...gens].slice(-1).flatMap(' },
     { id: 'DS13 the passed round settles nothing', old: "    else if (a === 'settle-item' && event.kind === 'probes') out.push({ kind: 'settle-item', why: RENEWED_PROOF_WORDS, quiet: true });\n", new: '' },
     { id: 'DS14 the notice subject names no generation', old: '`renewal degraded (generation ${n})`', new: "'renewal degraded'" },
     { id: 'DS15 the Overlord waits for a run', old: 'soonLabel: null, raiseAfter: 1,', new: 'soonLabel: null, raiseAfter: DEGRADE_ITEM_AFTER,' },
+    // Wave 396: the standing check knows the tail.
+    { id: 'TL1 a tailed stay waits for the streak', old: '  if (tailed === true) return true;\n', new: '' },
+    { id: 'TL2 a tailed stay asks the streak\'s standing', old: 'return s.tailed === true ? tailedItemStands(items, sessionId, s.n, s.stayAt) : degradeItemStands(',
+      new: 'return false ? tailedItemStands(items, sessionId, s.n, s.stayAt) : degradeItemStands(' },
+    { id: 'TL3 the tailed standing raise loses the tail', old: "[{ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }]",
+      new: "[{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]" },
+    { id: 'TL4 the tailed raise never planned', old: "  const none: ItemStanding = f.tailed === true ? 'none-tailed' : 'none';", new: "  const none: ItemStanding = 'none';" },
+    { id: 'TL5 a later walk\'s degrade keeps the tail', old: '  if (r.stays.some((s) => s.genId === r.genId && s.stayAt > episode && s.stayAt < r.stayAt)) return false;\n', new: '' },
+    { id: 'TL6 the oldest answer read as the newest', old: 'itemAboutOf([...calls].reverse().find(', new: 'itemAboutOf([...calls].find(' },
+    { id: 'TL7 a failed read reads as a tail', old: '  if (!r.episode.ok || r.episode.episode === null || r.calls === null || !r.calls.ok) return false;\n',
+      new: '  if (!r.episode.ok || r.episode.episode === null || r.calls === null || !r.calls.ok) return true;\n' },
+    { id: 'TL8 an earlier stay\'s item of any head stands', old: '|| items.some((i) => i.raisedAt >= stayAt && renewalItemGenerationOf(',
+      new: '|| items.some((i) => renewalItemGenerationOf(' },
+    { id: 'TL9 only the tailed head stands for a tailed stay', old: '\n    || items.some((i) => i.raisedAt >= stayAt && renewalItemGenerationOf(sessionId, i.title) === n);', new: ';' },
+    { id: 'TL10 a tailed stay not noted raises a second item', old: "  if (!f.noted) return f.stands ? 'none' : none;", new: '  if (!f.noted) return none;' },
+    { id: 'TL11 another generation\'s stay between ends the tail', old: 's.genId === r.genId && s.stayAt > episode', new: 's.stayAt > episode' },
   ],
   suite: degradeStreakCases,
 };
