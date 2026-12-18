@@ -322,6 +322,17 @@ describe('the reader frame on the Docs page', () => {
       // The block after `<!-- id:lone -->` is the last paragraph of the document.
       await frame.waitForFunction(() => [...document.querySelectorAll('p.flash')].some((p) => p.textContent === 'The last line.'), undefined, { timeout: 3_000 });
       const samples = await watch(frame, [], 600);
+      // Measured (1280 x 900): the block lands at about 543 px, not at the window's top, because it is the document's last block and the
+      // scroll has reached the document's end (a block that ends the document cannot be scrolled up to the top). So the pin is that the
+      // block is in the window and the scroll is at the end.
+      const at = await frame.evaluate(() => {
+        const p = [...document.querySelectorAll('p')].find((q) => q.textContent === 'The last line.')!;
+        const s = document.scrollingElement!;
+        return { top: Math.round(p.getBoundingClientRect().top), height: window.innerHeight, atEnd: s.scrollTop + window.innerHeight >= s.scrollHeight - 2 };
+      });
+      expect(at.top, 'the marked block is in the window, not above it').toBeGreaterThanOrEqual(0);
+      expect(at.top, 'the marked block is in the window').toBeLessThan(at.height);
+      expect(at.atEnd, 'the document\'s end stopped the scroll, which is why the block is below the window\'s top').toBe(true);
       expect(samples[0]!.focus, 'no focus is taken').toBe('body#');
       expect(app.errors).toEqual([]);
     } finally {

@@ -147,7 +147,8 @@ describe('the bridge\'s opening: where a frame opens, and that nothing is sent a
   });
 
   // Wave 126 (D-9533): a command held before ready is delivered at ready as before. The console has no flash of its own to replace
-  // now (wave 130, D-9950); the library's opening mark is drawn by the frame whatever is held (D-9951).
+  // now (wave 130, D-9950); the library's opening mark is drawn by the frame whatever is held (D-9951). This case is the unchanged
+  // half of D-9533 (delivery at ready), kept as a pin: it passes against the old bridge too, so it is no red-first guard of this wave.
   it('a Back held before ready is delivered alone at ready', async () => {
     const b = await bridge({ hash: 'g-2' });
     b.m.goto!('goal-one', 'token');
