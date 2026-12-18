@@ -93,7 +93,8 @@ changes.
 ## 3. Ruling 5 in detail
 
 Superseded (see the top of this note): this table describes run 3514's design. Today a closed week is reopened by
-`reopenOf` into `weeks/<week>.a2`, keyed by the pilot key; every pilot is counted, and its row saved, before its spawn; and
+`reopenOf` into `weeks/<week>.a2`, keyed by the pilot key; every first and fresh-attempt pilot is counted, and its row
+saved, before its spawn (a placement is still counted at its closure; review 6392 F3); and
 the runner reads the pin through `pinnedPilotOf`, which answers a release and a key.
 
 | Question | Answer |
