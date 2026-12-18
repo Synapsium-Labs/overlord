@@ -71,7 +71,7 @@ import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
 import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
-import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
+import type { OwnListsRow, OwnListsToStore, OwnListsTryOutcome } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
 import type { CaseDue } from './practiceCases.js';
@@ -7346,10 +7346,13 @@ export class CoordStore {
   /** The Overlord's own lists for one launch digest and recipe `version`: the builds with a clean, current `listed` row
    *  (`ownListsServedOf`). Throws when the table cannot be read; the caller fails closed. */
   claudeBuildOwnLists(digest: string, version: string): ClaudeCodeOwnLists { return ownListsStore.claudeBuildOwnLists(this.db, digest, version); }
-  /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `fault` (the lane's,
-   *  decided by `ownListsTryIsFault`) says a sent try was a box fault the retry bound counts. */
-  markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, fault = false): boolean {
-    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried, version, fault);
+  /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `outcome` (the lane's,
+   *  decided by `ownListsTryOutcome`) says whether a sent try was a box fault the retry bound counts or an unread the unread bound
+   *  counts. */
+  markOwnListsAttempt(
+    build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, outcome: OwnListsTryOutcome = 'none',
+  ): boolean {
+    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried, version, outcome);
   }
   /** One current result, replacing an older version's; attempts and the retry clock stay. */
   recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }

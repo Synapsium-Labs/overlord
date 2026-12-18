@@ -87,7 +87,7 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     first.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     first.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
-    first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
+    first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2 (190's two unread-bound columns go with it)
     first.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
     first.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     first.exec('DROP TABLE flow_pin_moves;');

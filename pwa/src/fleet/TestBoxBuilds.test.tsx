@@ -357,7 +357,7 @@ describe('a given-up own-lists capture', () => {
   it('Capture again posts {build}, says the answer\'s detail, and the answer\'s own-lists view takes the words away', async () => {
     const given: OwnListsRow = {
       build: '2.1.310', digest: 'd'.repeat(64), role: 'overlord', version: null, word: null, skills: null, agents: null, builtInTypes: null,
-      evidence: null, at: null, attempts: 3, lastAttemptAt: 1, notSent: null, faults: 3, faultVersion: 'v1',
+      evidence: null, at: null, attempts: 3, lastAttemptAt: 1, notSent: null, faults: 3, faultVersion: 'v1', unreads: 0, unreadVersion: null,
     };
     const plan = captureAgainPlan('2.1.310', { capture: 'pass' }, given, 'v1');
     if (plan.kind !== 'act' || plan.requeueTrust || !plan.resetOwnLists) throw new Error('the fixture is not an own-lists-only reset');

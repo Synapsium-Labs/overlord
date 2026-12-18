@@ -52,6 +52,8 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [187, 'CREATE INDEX runs_by_claimed ON runs (claimedBy)'],
   // The resumption record (coordinator unattended work A1).
   [188, 'CREATE TABLE coord_unattended_resumption'],
+  // The own-lists unread bound (Overlord wave 400).
+  [189, 'ALTER TABLE claude_build_own_lists ADD COLUMN unreads'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

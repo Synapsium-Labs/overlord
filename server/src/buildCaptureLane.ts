@@ -69,7 +69,9 @@
 // result, a deadline, a lost link or an op error (`ownListsTryIsFault`), and only that. An answer whose result this side's
 // reader refuses (`unread`, most likely another release's shape) is NO FAULT: the try is stamped sent, nothing is stored, one
 // log line says so, no fault is counted and the row's earlier faults stand, so the build is asked again at its retry spacing
-// (`captureRetryAfterMs(faults)`), and a later fault can still give it up. A result stored, or skipped for another version or
+// (`captureRetryAfterMs(faults)`), and a later fault can still give it up. It counts one unread instead (`ownListsTryOutcome`,
+// the one word the lane passes the store), and at the unread bound the decider passes over the build for an older candidate
+// while it waits its spacing, never giving it up (`nextOwnListsJob`). A result stored, or skipped for another version or
 // launch row, is no fault either. AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
 //
 // `watch.ts` owns one of these and calls `sweep()` from its tick beside the roll, never awaited.
@@ -89,7 +91,7 @@ import { framesShapeToStore } from '../../shared/framesStanding.js';
 import { framesScan } from '../../shared/framesScan.mjs';
 import type { FleetRole } from '../../shared/fleetRoles.js';
 import {
-  nextOwnListsJob, OWN_LISTS_LANE_ROLE, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, type OwnListsCurrent, type OwnListsRow,
+  nextOwnListsJob, OWN_LISTS_LANE_ROLE, ownListsGivenUp, ownListsToStore, ownListsTryOutcome, type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
 import { readOwnListsCaptureResult } from '../../shared/ownListsResult.js';
 import { childReclaimDetailText } from './childReclaimSweep.js';
@@ -262,7 +264,7 @@ export class BuildCaptureLane {
     const rowOf = (all: readonly OwnListsRow[]): OwnListsRow | undefined => all.find((r) => r.build === build && r.digest === digest && r.role === role);
     let answer: BuildCaptureAnswer;
     try { answer = await transport.capture({ build, recipe: 'own-lists', role }); } catch { answer = { kind: 'unavailable', why: 'unanswered' }; }
-    if (!coord.markOwnListsAttempt(build, digest, role, at, answer.kind === 'unavailable' && answer.why !== 'unanswered' ? answer.why : 'sent', version, ownListsTryIsFault(answer))) return true;
+    if (!coord.markOwnListsAttempt(build, digest, role, at, answer.kind === 'unavailable' && answer.why !== 'unanswered' ? answer.why : 'sent', version, ownListsTryOutcome(answer))) return true;
     if (answer.kind === 'unavailable') {
       // The retry bound (`shared/ownListsLane.ts#ownListsGivenUp`): the decider then skips this build on every pass, so the one
       // line is written at the try that moves the row to given up. No item, no push.
@@ -277,9 +279,10 @@ export class BuildCaptureLane {
       return true;
     }
     if (answer.kind === 'unread') {
-      // The box answered, in a shape this side's reader refuses (most likely another release's): a sent try, stamped with no
-      // fault (`ownListsTryIsFault`) that leaves the row's earlier faults as they were; nothing is stored, and it is asked
-      // again at its retry spacing (`captureRetryAfterMs(faults)`), so a later fault can still give the build up.
+      // The box answered, in a shape this side's reader refuses (most likely another release's): a sent try of outcome `unread`
+      // (`ownListsTryOutcome`), which counts one unread and leaves the row's earlier faults as they were; nothing is stored, and
+      // it is asked again at its retry spacing (`captureRetryAfterMs(faults)`), so a later fault can still give the build up. At
+      // the unread bound the decider passes over it for an older candidate while it waits (`nextOwnListsJob`).
       console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (most likely another release's shape)${answer.detail === undefined ? '' : `: ${boxDetailForLog(answer.detail)}`}; no row is stored and no fault is counted; it is asked again at its retry spacing`);
       return true;
     }

@@ -5,7 +5,8 @@ import { BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_RETRY_MS } from '../../shared
 import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import {
-  captureAgainPlan, isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsServedOf, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
+  captureAgainPlan, isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsServedOf, ownListsToStore, ownListsTryIsFault, ownListsTryOutcome,
+  ownListsViewsOf, OWN_LISTS_LANE_ROLE, OWN_LISTS_TRY_OUTCOMES,
   type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
 import { OWN_LISTS_CHECKS, OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
@@ -20,7 +21,7 @@ const CURRENT: OwnListsCurrent = { digests: { overlord: D1 }, version: V1 };
 
 const row = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow => ({
   build, digest: D1, role: 'overlord', version: V1, word: 'listed', skills: ['s'], agents: ['a'], builtInTypes: ['t'], evidence: [],
-  at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null, faults: 0, faultVersion: null, ...o,
+  at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null, faults: 0, faultVersion: null, unreads: 0, unreadVersion: null, ...o,
 });
 const attemptOnly = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow =>
   row(build, { version: null, word: null, skills: null, agents: null, builtInTypes: null, evidence: null, at: null, ...o });
@@ -120,6 +121,66 @@ describe('nextOwnListsJob', () => {
     it('a refused row with a stored result holds no faults and is due at one hour (F11)', () => {
       const unclean = row('2.1.320', { word: 'unclean', skills: null, agents: null, builtInTypes: null, faults: 0, faultVersion: V1, lastAttemptAt: AT - H });
       expect(nextOwnListsJob(both, [unclean], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+  });
+  // Review 6176 F2: an `unread` answer is no fault, so a head build that keeps answering it would hold every older candidate
+  // behind its spacing. At the bound (the counted unreads under the current version) the head is skipped while it waits.
+  describe('the unread bound (review 6176 F2)', () => {
+    const H = BUILD_CAPTURE_RETRY_MS;
+    const both = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    const unreadHead = (unreads: number, waited: number, unreadVersion: string | null = V1): OwnListsRow =>
+      attemptOnly('2.1.320', { attempts: unreads, unreads, unreadVersion, lastAttemptAt: AT - waited });
+    it('three unreads, then an older session-run candidate is the job while the head waits; the head is the job again after its spacing', () => {
+      const head = unreadHead(BUILD_CAPTURE_FAIL_CEILING, H - 1);
+      expect(nextOwnListsJob(both, [head], AT, CURRENT, BOTH)).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
+      expect(nextOwnListsJob(both, [unreadHead(BUILD_CAPTURE_FAIL_CEILING, H)], AT, CURRENT, BOTH)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+    });
+    it('over the bound it is skipped the same way, and the skip is no give-up: no fault counts and the views do not say given up', () => {
+      const head = unreadHead(BUILD_CAPTURE_FAIL_CEILING + 4, 0);
+      expect(nextOwnListsJob(both, [head], AT, CURRENT, BOTH)?.build).toBe('2.1.310');
+      expect(ownListsGivenUp(head, V1)).toBe(false);
+      expect(ownListsViewsOf([head], D1, V1)[0]).toMatchObject({ faults: 0, givenUp: false });
+    });
+    it('below the bound the head inside its window makes the lane wait, as before', () => {
+      expect(nextOwnListsJob(both, [unreadHead(BUILD_CAPTURE_FAIL_CEILING - 1, H - 1)], AT, CURRENT, BOTH)).toBeNull();
+    });
+    it('a version move resets the count: unreads stamped under another version, or with no stamp, do not count', () => {
+      expect(nextOwnListsJob(both, [unreadHead(BUILD_CAPTURE_FAIL_CEILING, H - 1, V2)], AT, CURRENT, BOTH)).toBeNull();
+      expect(nextOwnListsJob(both, [unreadHead(BUILD_CAPTURE_FAIL_CEILING, H - 1, null)], AT, CURRENT, BOTH)).toBeNull();
+    });
+    it('a skipped head with no older candidate leaves no job (it is not asked before its spacing)', () => {
+      const head = unreadHead(BUILD_CAPTURE_FAIL_CEILING, H - 1);
+      expect(nextOwnListsJob(both, [head], AT, CURRENT, ['2.1.320'])).toBeNull();
+      expect(nextOwnListsJob(both, [head, row('2.1.310')], AT, CURRENT, BOTH)).toBeNull();
+    });
+    it('the older candidate keeps its own spacing: skipping the head never sends an older build early', () => {
+      const older = attemptOnly('2.1.310', { lastAttemptAt: AT - H + 1 });
+      expect(nextOwnListsJob(both, [unreadHead(BUILD_CAPTURE_FAIL_CEILING, H - 1), older], AT, CURRENT, BOTH)).toBeNull();
+    });
+    it('the spacing the head waits is still its faults\' spacing: two faults and three unreads wait two hours, skipped throughout', () => {
+      const head = attemptOnly('2.1.320', { faults: 2, faultVersion: V1, unreads: BUILD_CAPTURE_FAIL_CEILING, unreadVersion: V1, lastAttemptAt: AT - (2 * H - 1) });
+      expect(nextOwnListsJob(both, [head], AT, CURRENT, BOTH)?.build).toBe('2.1.310');
+      expect(nextOwnListsJob(both, [{ ...head, lastAttemptAt: AT - 2 * H }], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+    it('with no current digest or nothing trusted the bound changes nothing', () => {
+      const head = unreadHead(BUILD_CAPTURE_FAIL_CEILING, 0);
+      expect(nextOwnListsJob(both, [head], AT, { digests: {}, version: V1 }, BOTH)).toBeNull();
+      expect(nextOwnListsJob([], [head], AT, CURRENT, BOTH)).toBeNull();
+    });
+    it('ownListsTryOutcome: the one word for a sent try, fault only for no answer, unread only for an answer the reader refuses', () => {
+      expect(ownListsTryOutcome({ kind: 'unavailable', why: 'unanswered' })).toBe('fault');
+      expect(ownListsTryOutcome({ kind: 'unread' })).toBe('unread');
+      expect(ownListsTryOutcome({ kind: 'unread', why: 'unanswered' })).toBe('unread');
+      for (const a of [{ kind: 'answered' }, { kind: 'unavailable', why: 'busy' }, { kind: 'unavailable', why: 'recipe-not-run' }, { kind: 'unavailable' }]) {
+        expect(ownListsTryOutcome(a), JSON.stringify(a)).toBe('none');
+      }
+      // Every word of the type is some answer's word, and no answer has another.
+      const answers = [{ kind: 'unavailable', why: 'unanswered' }, { kind: 'unread' }, { kind: 'answered' }, { kind: 'unavailable', why: 'busy' }];
+      expect([...new Set(answers.map(ownListsTryOutcome))].sort()).toEqual([...OWN_LISTS_TRY_OUTCOMES].sort());
+      // The fault test is written once: the word is `fault` exactly when the fault predicate says so.
+      for (const a of [{ kind: 'unavailable', why: 'unanswered' }, { kind: 'unread' }, { kind: 'answered' }, { kind: 'unavailable', why: 'busy' }]) {
+        expect(ownListsTryOutcome(a) === 'fault', JSON.stringify(a)).toBe(ownListsTryIsFault(a));
+      }
     });
   });
   it('asks again for a listed row of another recipe version when due', () => {

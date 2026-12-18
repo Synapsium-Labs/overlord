@@ -5978,6 +5978,21 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX coord_unattended_resumption_cursor ON coord_unattended_resumption (session, startKind, at) WHERE kind = 'start';
   ALTER TABLE coord_unattended_programmes ADD COLUMN watchDisabledAt INTEGER;
   `,
+
+  // ── 190: user_version 189 -> 190 ──────────────────────────────────────────
+  // The own-lists unread bound (Overlord wave 400, review 6176 F2): `claude_build_own_lists.unreads` counts the sent tries whose
+  // answer this side's reader refused (`unread`; `shared/ownListsLane.ts#ownListsTryOutcome`) since the last stored result, under
+  // recipe version `unreadVersion`, beside `faults` and `faultVersion` and in their idiom. The one writer is still
+  // `coord/claudeBuildOwnListsStore.ts`; `shared/ownListsLane.ts#nextOwnListsJob` reads them. NO BACKFILL: a row written before
+  // this entry reads `unreads` 0 and no stamp, which the decider counts as none, as it does a row stamped under another version.
+  // TWO COLUMNS only: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them; its writes
+  // name their own columns, so its rows keep the defaults. The slot is POSITIONAL (main may be ahead); whoever lands later
+  // renumbers; RE-MEASURE before merge (it must print 189 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE claude_build_own_lists ADD COLUMN unreads INTEGER NOT NULL DEFAULT 0 CHECK (unreads >= 0);
+  ALTER TABLE claude_build_own_lists ADD COLUMN unreadVersion TEXT;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

@@ -11,7 +11,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { compareClaudeVersions, isClaudeVersion } from '../../../shared/claudeVersion.js';
 import { DELIVERY_NOT_SENT_MAP, type DeliveryNotSent } from '../../../shared/deliveryResult.js';
 import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
-import { ownListsServedOf, type OwnListsRow, type OwnListsToStore } from '../../../shared/ownListsLane.js';
+import { ownListsServedOf, type OwnListsRow, type OwnListsToStore, type OwnListsTryOutcome } from '../../../shared/ownListsLane.js';
 import {
   OWN_LISTS_CHECK_MAP, OWN_LISTS_VERSION_SHAPE, OWN_LISTS_WORD_MAP, isOwnListsRole, type OwnListsEvidence, type OwnListsWord,
 } from '../../../shared/ownListsResult.js';
@@ -19,10 +19,15 @@ import {
 interface Row {
   build: string; digest: string; role: string; version: string | null; word: string | null; skills: string | null; agents: string | null;
   builtInTypes: string | null; evidence: string | null; at: number | null; attempts: number; lastAttemptAt: number | null; notSent: string | null;
-  faults: number; faultVersion: string | null;
+  faults: number; faultVersion: string | null; unreads: number; unreadVersion: string | null;
 }
 
-const COLUMNS = 'build, digest, role, version, word, skills, agents, builtInTypes, evidence, at, attempts, lastAttemptAt, notSent, faults, faultVersion';
+const COLUMNS = 'build, digest, role, version, word, skills, agents, builtInTypes, evidence, at, attempts, lastAttemptAt, notSent, faults, faultVersion, unreads, unreadVersion';
+
+/** A stored count read whole: a non-negative safe integer, else 0 (the table's CHECK keeps a negative out; a REAL or TEXT gets by). */
+const countOf = (v: number): number => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+/** A stored version stamp: a string, else null. */
+const stampOf = (v: string | null): string | null => (typeof v === 'string' ? v : null);
 
 /** A word of a vocabulary map, by its own property only (the delivery store's rule). */
 const ownWord = <T extends string>(map: Record<T, true>, v: string | null): v is T => v !== null && Object.prototype.hasOwnProperty.call(map, v);
@@ -78,7 +83,7 @@ export function claudeBuildOwnListRows(db: DatabaseSync): OwnListsRow[] {
     if (!isClaudeVersion(r.build) || !isOwnListsRole(r.role)) continue;
     out.push({
       build: r.build, digest: r.digest, role: r.role, ...wholeOf(r), attempts: r.attempts, lastAttemptAt: r.lastAttemptAt,
-      faults: Number.isSafeInteger(r.faults) && r.faults >= 0 ? r.faults : 0, faultVersion: typeof r.faultVersion === 'string' ? r.faultVersion : null,
+      faults: countOf(r.faults), faultVersion: stampOf(r.faultVersion), unreads: countOf(r.unreads), unreadVersion: stampOf(r.unreadVersion),
       notSent: ownWord(DELIVERY_NOT_SENT_MAP, r.notSent) ? r.notSent as DeliveryNotSent : null,
     });
   }
@@ -93,35 +98,43 @@ export function claudeBuildOwnLists(db: DatabaseSync, digest: string, version: s
 }
 
 /** The lane tried one (build, digest) at `now` under recipe `version`: the retry clock is stamped either way; a job that went out
- *  is one more attempt and clears the why; a try that sent nothing counts none and records why. A SENT try that the lane says is
- *  a `fault` (`shared/ownListsLane.ts#ownListsTryIsFault`, decided there, passed in here) is also a fault until a result is
- *  stored (`recordOwnLists` clears it): `faults` becomes 1 when the stored `faultVersion` is not `version` (or is null), else
- *  `faults + 1`, and `faultVersion` is `version`; a sent try that is no fault, and a not-sent try, change neither. The decider
- *  reads them as the retry bound (`shared/ownListsLane.ts#nextOwnListsJob`). True when one row changed. */
+ *  is one more attempt and clears the why; a try that sent nothing counts none and records why. A SENT try's `outcome`
+ *  (`shared/ownListsLane.ts#ownListsTryOutcome`, decided there, passed in here) moves at most one count, until a result is stored
+ *  (`recordOwnLists` clears both): `fault` moves `faults`, `unread` moves `unreads`. The count becomes 1 when its stored version
+ *  stamp (`faultVersion`, `unreadVersion`) is not `version` (or is null), else it adds 1, and the stamp is `version`; a sent try of
+ *  outcome `none`, and a not-sent try whatever its outcome, change neither count nor stamp. The decider reads `faults` as the
+ *  retry bound and `unreads` as the unread bound (`shared/ownListsLane.ts#nextOwnListsJob`). True when one row changed. */
 export function markOwnListsAttempt(
-  db: DatabaseSync, build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, fault = false,
+  db: DatabaseSync, build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string,
+  outcome: OwnListsTryOutcome = 'none',
 ): boolean {
   const sent = tried === 'sent';
-  const counted = sent && fault;
+  const fault = sent && outcome === 'fault';
+  const unread = sent && outcome === 'unread';
   return Number(db.prepare(
-    `INSERT INTO claude_build_own_lists (build, digest, role, attempts, lastAttemptAt, notSent, faults, faultVersion) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO claude_build_own_lists (build, digest, role, attempts, lastAttemptAt, notSent, faults, faultVersion, unreads, unreadVersion)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(build, digest) DO UPDATE SET attempts = attempts + excluded.attempts, lastAttemptAt = excluded.lastAttemptAt, notSent = excluded.notSent,
        faults = CASE WHEN excluded.faults = 0 THEN faults WHEN faultVersion IS excluded.faultVersion THEN faults + 1 ELSE 1 END,
-       faultVersion = CASE WHEN excluded.faults = 0 THEN faultVersion ELSE excluded.faultVersion END`,
-  ).run(build, digest, role, sent ? 1 : 0, now, sent ? null : tried, counted ? 1 : 0, counted ? version : null).changes) === 1;
+       faultVersion = CASE WHEN excluded.faults = 0 THEN faultVersion ELSE excluded.faultVersion END,
+       unreads = CASE WHEN excluded.unreads = 0 THEN unreads WHEN unreadVersion IS excluded.unreadVersion THEN unreads + 1 ELSE 1 END,
+       unreadVersion = CASE WHEN excluded.unreads = 0 THEN unreadVersion ELSE excluded.unreadVersion END`,
+  ).run(build, digest, role, sent ? 1 : 0, now, sent ? null : tried, fault ? 1 : 0, fault ? version : null, unread ? 1 : 0, unread ? version : null).changes) === 1;
 }
 
 /** The operator's reset of a given-up capture (**Capture again**, `routes.ts`): the fault count is 0 and the retry clock is cleared,
  *  so the decider (`shared/ownListsLane.ts#nextOwnListsJob`) names the build on its next pass. `faultVersion`, the attempts, the
- *  stored result and the why stay. The caller decided the row is given up (`ownListsGivenUp`); nothing here decides that.
- *  True when one row changed. */
+ *  stored result and the why stay, and so do `unreads` and `unreadVersion`: the unread bound never gives a build up and never keeps
+ *  it from being asked (the cleared clock already makes it the job), so a reset has nothing of it to undo, and zeroing it would
+ *  only let a build that keeps answering `unread` hold the older candidates again. The caller decided the row is given up
+ *  (`ownListsGivenUp`); nothing here decides that. True when one row changed. */
 export function resetOwnListsFaults(db: DatabaseSync, build: string, digest: string): boolean {
   return Number(db.prepare('UPDATE claude_build_own_lists SET faults = 0, lastAttemptAt = NULL WHERE build = ? AND digest = ?').run(build, digest).changes) === 1;
 }
 
 /** One result, an upsert: the role, version, word, the three lists (null stored as SQL NULL) and the evidence as JSON replace an
- *  older version's, `at` is `now`, the why is cleared and the fault count is 0 (a result of any word ends the bound's count;
- *  `faultVersion` stays), while the attempts and the retry clock stay. The caller read the
+ *  older version's, `at` is `now`, the why is cleared and the fault and unread counts are 0 (a result of any word ends both
+ *  bounds' counts; `faultVersion` and `unreadVersion` stay), while the attempts and the retry clock stay. The caller read the
  *  result, judged it current and decided what to store (`ownListsLane.ts#ownListsToStore`); nothing here decides any of that.
  *  True when one row changed. */
 export function recordOwnLists(db: DatabaseSync, r: OwnListsToStore, now: number): boolean {
@@ -129,6 +142,6 @@ export function recordOwnLists(db: DatabaseSync, r: OwnListsToStore, now: number
   return Number(db.prepare(
     `INSERT INTO claude_build_own_lists (build, digest, role, version, word, skills, agents, builtInTypes, evidence, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(build, digest) DO UPDATE SET role = excluded.role, version = excluded.version, word = excluded.word, skills = excluded.skills,
-       agents = excluded.agents, builtInTypes = excluded.builtInTypes, evidence = excluded.evidence, at = excluded.at, notSent = NULL, faults = 0`,
+       agents = excluded.agents, builtInTypes = excluded.builtInTypes, evidence = excluded.evidence, at = excluded.at, notSent = NULL, faults = 0, unreads = 0`,
   ).run(r.build, r.digest, r.role, r.version, r.word, list(r.skills), list(r.agents), list(r.builtInTypes), JSON.stringify(r.evidence), now).changes) === 1;
 }
