@@ -830,7 +830,7 @@ on the first argument, before the existing flag loop, which keeps `--from timer`
 call functions of their own, and add no `s_`, `f_` or `r_` assignment to the body `box-settings-read.test.ts` reads. `--from console` is a second word
 for `--from`, accepted after `set` only.
 
-- [ ] **Task 1: the verb, red first.** `ccrc settings set <KEY> <VALUE> [--expect <old>] [--from console]`, and
+- [x] **Task 1: the verb, red first.** `ccrc settings set <KEY> <VALUE> [--expect <old>] [--from console]`, and
   `ccrc settings set <KEY> --unset [--expect <old>] [--from console]`, which removes the key's line so the layer below
   it (the sized layer, or the built-in default) answers again: the box writer's act for a `null` on an `auto` box key.
   In `server/test/ccrc-settings-set.test.ts` on a fixture HOME. Cases:
@@ -847,12 +847,12 @@ for `--from`, accepted after `set` only.
   - bare `ccrc settings --from timer` still runs, and `--from console` with no `set` is refused.
 
   The closed list is `BOX_SETTINGS_TABLE`'s `value` rows less family `testbox`, read from the table, never a second list.
-- [ ] **Task 2: the guards.** The classifier's forbidden row (`FORBIDDEN_PATTERNS`, `server/src/coord/approvalguard.ts`),
+- [x] **Task 2: the guards.** The classifier's forbidden row (`FORBIDDEN_PATTERNS`, `server/src/coord/approvalguard.ts`),
   the child deny file (`childDenyRules`, `shared/api.ts`) and the hook's verb row (`ccd/session-hook.sh`, the sizing rows'
   pattern and their command-position reading) all name `settings set` and `settings apply` (its `--box-only` form
   included) under both names, `ccrc` and `overlord`. Bare `ccrc settings` and `settings export` stay open. Guard corpus
   rows for each form, with must-allow rows for the reads. Mutation: deleting each row reds its own test.
-- [ ] **Task 3: SAFETY.** One CLAUDE.md bullet in the shape of the sizing-apply bullet, plus the manual's verb list, for
+- [x] **Task 3: SAFETY.** One CLAUDE.md bullet in the shape of the sizing-apply bullet, plus the manual's verb list, for
   both verbs. A session never runs `ccrc settings set`, `ccrc settings apply` or their `overlord` forms. The console
   reaches `settings set` through the `settings-write` agent op (S6) only.
 
@@ -1514,6 +1514,26 @@ writes its file, and the pinned list moves with it.
     falls back to the declared one, so the document can never read `null`. Each Apply would write the pool journal and
     move the epoch to no end, and over a different central pool would move the account to the declared one, which is
     neither the line's `from` nor its `to`. Writing the declared pool's own name stays a write.
+- **D-9961** (S5's claim list). S5 also changes two files the list leaves out:
+  - `ccd/install-session-hooks.sh`: the bash twin of `childDenyRules`, which writes the child deny file on a box and is held
+    equal to it by iteration, so naming both verbs in the deny file needs both copies;
+  - `server/test/rebrand-command-names.test.ts`: it pins the `overlord` twins of the `ccrc` deny rules as a literal list.
+- **D-9962** (S5 Task 1, the verb's contract). Four readings S6's op relies on, and one the guards add:
+  - `--expect` compares the value the box's own view resolves for the key (`ccrc settings --json`, the layer below included
+    when no line names it), not the raw line of the file. The op passes a change's `from`, which is the document's value,
+    so a key the file does not name is compared against its sized or built-in value;
+  - the answer is one line on stdout, `<word>: <sentence>`, because the op reads stdout only. `written`, `removed` and
+    `unchanged` exit 0; `not-settable`, `bad-value`, `moved`, `busy` and `unmeasured` exit 1; a usage refusal exits 2 on
+    stderr. A value equal to the file's line answers `unchanged` and rewrites nothing;
+  - a value passes the box settings view's envelope (`_set_fits`) as well as the table's own check, so the line reads back
+    whole;
+  - `settings export` and `settings apply` are dispatched on the first argument and refused "not in this build of ccrc
+    yet" until S6 builds them; `--from console` with no `set`, and `settings set … --from timer`, are refused;
+  - the guards' expansion arm, sizing's, refuses `ccrc settings --from $R`, a read with a variable operand (a safe-direction
+    over-refusal). `--from timer` written out stays open.
+- **D-9963** (S5, the growth waiver). `ccd/ccrc` grows +117 net code lines, measured armed against the merge-base:
+  +110 for the verb's functions beside `cmd_settings` and its dispatch, +7 for the usage text. The waiver is
+  `server/test/growth-waivers/D-9963-ccd-ccrc.json`.
 
 ## Where things stand
 
