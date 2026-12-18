@@ -16,6 +16,7 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { ts } from '../scan/parse.js';
 import { ALL, ccrcRoot, rel, stallCode } from './helpers.js';
 import { sqlWrites } from './sqlStatements.js';
 import { mkTmp } from '../tmpHelpers.js';
@@ -118,6 +119,56 @@ describe('admission_wake_mail: the notice helper is called by the producers\' tr
   it('the source files under server/src, agent/src and shared that call it are exactly the producers\' transactions', () => {
     const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
     expect(helperCallersOf(files)).toEqual(HELPER_CALLERS);
+  });
+});
+
+const ANCHOR_CALLERS = ['server/src/coord/endRequest.ts', 'server/src/coord/reviewRelease.ts',
+  'server/src/coord/runCloseRefusals.ts', 'server/src/coord/rundefsTx.ts'];
+
+const anchorCallersOf = (fs: readonly string[]): string[] => fs.filter((f) => {
+  const text = readFileSync(f, 'utf8').replace(/^\s*(?:\*|\/\*|\/\/).*$/gm, '');
+  return /(?<!function\s+)\bsendRunNoticeTx\s*\(/.test(text);
+}).map((f) => rel(f)).sort();
+
+/** Find calls within named function declarations, excluding the declaration itself. */
+const functionCallers = (text: string, called: string): string[] => {
+  const source = ts.createSourceFile('source.ts', text, ts.ScriptTarget.Latest, true);
+  const names = new Set<string>();
+  const visit = (node: ts.Node, owner?: string): void => {
+    if (ts.isFunctionDeclaration(node) && node.name) owner = node.name.text;
+    if (owner && ts.isCallExpression(node)) {
+      const target = node.expression;
+      if ((ts.isIdentifier(target) && target.text === called) ||
+          (ts.isPropertyAccessExpression(target) && target.name.text === called)) names.add(owner);
+    }
+    ts.forEachChild(node, (child) => visit(child, owner));
+  };
+  visit(source);
+  return [...names].sort();
+};
+
+describe('run notice anchor caller census', () => {
+  it('CONTROL: finds calls but not definitions, comments or quoted names', () => {
+    const d = mkTmp('ccrc-anchor-callers-');
+    const calls = path.join(d, 'calls.ts');
+    const quiet = path.join(d, 'quiet.ts');
+    writeFileSync(calls, 'export function producer() { sendRunNoticeTx(); }\n');
+    writeFileSync(quiet, '// sendRunNoticeTx()\nexport function sendRunNoticeTx() {}\nconst name = "sendRunNoticeTx";\n');
+    expect(anchorCallersOf([calls, quiet]).map((p) => path.basename(p))).toEqual(['calls.ts']);
+    expect(functionCallers('function one() { x.insertRunNoticeMail(); } function two() {}', 'insertRunNoticeMail')).toEqual(['one']);
+    expect(functionCallers('function one() { sendRunNoticeTx(); } function sendRunNoticeTx() {}', 'sendRunNoticeTx')).toEqual(['one']);
+  });
+
+  it('names exactly the anchor caller files in code-unit order', () => {
+    expect(ANCHOR_CALLERS).toEqual([...ANCHOR_CALLERS].sort());
+    expect(anchorCallersOf(ALL.filter((f) => !rel(f).startsWith('pwa/')))).toEqual(ANCHOR_CALLERS);
+    expect(ANCHOR_CALLERS).not.toEqual(HELPER_CALLERS);
+  });
+
+  it('limits writer and anchor calls within the transaction helper to their two functions', () => {
+    const text = readFileSync(path.join(ccrcRoot, CALLER), 'utf8');
+    expect(functionCallers(text, 'insertRunNoticeMail')).toEqual(['bindRunNoticeMailTx', 'sendRunNoticeTx']);
+    expect(functionCallers(text, 'sendRunNoticeTx')).toEqual(['queueRunlessNoticeTx', 'queueSystemMail']);
   });
 });
 
