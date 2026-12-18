@@ -9,6 +9,17 @@ added tests and words only: no line of the three deploy files changed after e0cd
 (review 3533, on PR #3253's tip) were corrected after the merge by run 3538, in tests and words only, in a commit of their
 own: section 5's "Review 3533's corrections" lists them.
 
+**Superseded in part (wave 401, run 6344).** Ruling 5's machinery below is no longer the code's. Run 4809
+(`quiz-runs-itself.md`) replaced `repilotOf`, the one-act permission and the same-directory re-pilot with a fresh attempt
+in a directory of its own (`reopenOf`, at most two attempts a week), counted against a pilot key rather than a release, and
+the runner no longer passes `--repilot`. Wave 401 (`quiz-repilot-kill-window.md`) then counts the week's first pilot before
+its spawn too, and holds the driver to what was counted until its first pin. Read ruling 5 and fix round 1's F1 and F2 in
+"In short", section 3, and section 6's `repilot-same-directory`, `repilot-every-failed-release`,
+`pilots-counted-at-start`, `permission-one-act`, `bare-flag-for-true` and `repilot-legacy-row` as the record of run 3514's
+design, not of today's; section 3 and the bullets of section 7 are marked where they stand. Rulings 1 to 4 and 6, the
+pin's composer and its round, `repilot-release-moved` (a word the driver still refuses a hand `--repilot` with) and the
+pin's two readers still hold.
+
 ## In short
 
 - **Ruling 1, tools.** The build reports the Agent tool under its wire name `Task`. A one-row table,
@@ -80,6 +91,10 @@ changes.
 - `--repilot` belongs to the single-arm module alone. The gate's own re-pilot (`--section quiz`) is untouched.
 
 ## 3. Ruling 5 in detail
+
+Superseded (see the top of this note): this table describes run 3514's design. Today a closed week is reopened by
+`reopenOf` into `weeks/<week>.a2`, keyed by the pilot key; every pilot is counted, and its row saved, before its spawn; and
+the runner reads the pin through `pinnedPilotOf`, which answers a release and a key.
 
 | Question | Answer |
 |---|---|
@@ -322,12 +337,17 @@ another release. It is a stand-in: no process is killed.
 
 ## 7. Known limits
 
+Wave 401 measured these against `main` (its note's section 1). The re-pilot bullets, the two kill windows, the first
+pilot's count and the two readings describe run 3514's design: run 4809 changed the windows' shape, and wave 401 counts
+the first pilot before its spawn and holds the driver to the counted release and key. Each such bullet is marked below.
+
 - **Nothing here has been proven on the fleet box.** The pilot is expected to stop again with `pilot-failed`, on the
   plugins check (the marketplace entry), the persistence check (the Agent probe's leftover) and the skill check (absent
   under `restricted`). Each of those is now measured precisely: by the refused entry's name and source, by the leftover's
   shape, and by the skill list in each run's stream.
 - The re-pilot fires only on a release change, which includes the release that carries this change. It fires at most
-  twice more in a week, and only for the current ISO week.
+  twice more in a week, and only for the current ISO week. (Superseded by run 4809: one fresh attempt a week, on a changed
+  pilot key, or with no key compared after an attempt that ran nothing or closed on `release-moved`.)
 - A week whose re-pilot fails after an arm batch was planned stays closed with `out-refused`. That cannot happen while
   the pilot fails before any arm runs, as it does today.
 - A release stamp that cannot be read on the box (`absent`, `untagged`, unreadable) keeps every failed week closed.
@@ -339,7 +359,8 @@ another release. It is a stand-in: no process is killed.
   it `out-refused`, so the week's word changes. Nothing is spent.
 - **A re-pilot whose release moves mid-pilot ends the week's re-pilots.** If the re-pilot stopped resumably and the
   installed release then moved, forward or back, the permission is not passed. The driver refuses `release-moved`, and
-  the week stays closed on that word, with no further pilot this week.
+  the week stays closed on that word, with no further pilot this week. (Superseded by run 4809: there is no permission,
+  and a first attempt closed on `release-moved` opens the week's one fresh attempt with no key compared.)
 - **`--repilot` by hand decides nothing** (F2). Outside the runner the flag stays a permission: it applies no cap and no
   same-release rule. It only refuses a pin that is not this setup's, an arm batch already planned, and a round under way
   on another release.
@@ -358,9 +379,15 @@ another release. It is a stand-in: no process is killed.
     round's box run and probe runs had already spent stays in the week's ledger with no result; nothing more is spent.
     One later release reopens the week once, takes the last pilot slot and is refused with the round's own word,
     `repilot-release-moved`; nothing after that reopens it.
+  - (Superseded: both windows now behave as `quiz-repilot-kill-window.md` section 4 says. With no permission, a kill
+    before the pin leaves a directory with no pin, which proves the pilot unrun, and the next tick counts it again and runs
+    it, unless its key moved to one the week already piloted; a kill after the pin leaves the pilot spent as counted.)
 - **The week's first pilot is counted when its refusal returns** (fix round 2, A1). A kill after the driver wrote its failed
   result and before that save, followed by a release move, closes the week on the `release-moved` word, and the week is
-  not piloted again. This is fail-closed: nothing is spent.
+  not piloted again. This is fail-closed: nothing is spent. (Superseded by wave 401: the first pilot is counted, and its
+  row saved, before its spawn, and takes its pin's key when the week closes.)
 - **Two readings of the release** (fix round 2, A2). The pilot is counted against the runner's reading of the installed
   release, and the driver pins its own reading seconds later. An update that lands between the two readings can let one
-  more pilot run on a release already piloted. The cap of three and the week's one budget still hold.
+  more pilot run on a release already piloted. The cap of three and the week's one budget still hold. (Superseded by
+  wave 401: the runner passes the counted release, and the counted key, to the driver, which refuses `release-moved` and
+  pins nothing when its own reading differs; the pin is then what was counted.)

@@ -2253,6 +2253,16 @@ describe('measuredPilotKeyOf: the pilot key as the driver measures it (stage B, 
     expect(await U.measuredPilotKeyOf({ home: m.home, out: m.out, account: 'up-a', lang: undefined })).toMatchObject({ state: 'unmeasured' });
   });
 
+  it('wave 401: given the account an arms act runs on, the real measure reads the key through it, with no record in the act\'s folder', async () => {
+    const { home, out } = keyHome();
+    const act = join(home, 'week.a2');   // the act's --out: the driver's to make, so it does not exist yet
+    const ctx = { home, env: {}, state: { setup: { out, setup_sha256: 'f'.repeat(64), account: 'up-a' } } };
+    expect(await U.weekPilotKey(ctx, { out: act }, 'up-a'), 'through the act\'s account').toMatchObject({ state: 'value', key: { claude_code: '2.9.1 (Claude Code)' } });
+    expect(existsSync(act), 'nothing written in the act\'s folder').toBe(false);
+    expect(await U.weekPilotKey(ctx, { out: act }), 'CONTROL: with no account given, the folder\'s own record decides, and there is none')
+      .toEqual({ state: 'unmeasured', why: 'the week\'s account is none' });
+  });
+
   it('a tick with no stand-in measures through the driver\'s own roster reader: a roster it cannot admit keeps the week closed', async () => {
     const b = mkBox();
     const pinPath = join(b.root, 'weeks', WEEK, 'quiz', 'arms-release.json');

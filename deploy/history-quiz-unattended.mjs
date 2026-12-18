@@ -1096,8 +1096,8 @@ async function bindPilot(ctx, w, account) {
 /** The real measure: the week's own account as its folder records it (a week with no record has nothing to pilot again), or,
  *  wave 401, the account an `arms` act is about to run on (bindPilot), which a directory with no pin may not have recorded yet;
  *  its `gh` stub then goes under the setup's own folder, which the setup's act already measured through, never under the act's
- *  --out, which is the driver's to make. */
-function weekPilotKey(ctx, w, account) {
+ *  --out, which is the driver's to make. Exported for its test. */
+export function weekPilotKey(ctx, w, account) {
   const s = ctx.state.setup;
   if (typeof account === 'string') return measuredPilotKeyOf({ home: ctx.home, out: s.out, account, lang: ctx.env.LANG });
   const rec = weekAccountOf(w.out, s.setup_sha256, s.account);
