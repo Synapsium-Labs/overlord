@@ -1,11 +1,16 @@
 // The Overlord's own lists have ONE reader (Overlord own lists W3, the reader switch; spec 2026-12-14-overlord-own-lists-capture-design.md
 // sections 4.3 and 8). Before the switch the release carried a hard-coded constant that listed no build; now the own-lists table,
 // read through `continuity/overlordExpectedSurface.ts#overlordExpectedSurface`, is the only source, and every caller that needs the
-// Overlord's expected surface goes through that helper. Three arms, each over parsed source (`scan/parse.ts`, `scan/symbols.ts`),
+// Overlord's expected surface goes through that helper. Four arms, each over parsed source (`scan/parse.ts`, `scan/symbols.ts`),
 // never a literal text pin over a `server/src` file, each with a planted-path CONTROL that reds:
 //   (a) the retired constant is named in no `server/src` or `shared` file;
 //   (b) `expectedSurfaceOf` is called only in the helper (its definition file names it, and calls nothing);
-//   (c) `claudeBuildOwnLists`, the store's read, is read only by the helper (its definition and the store's facade method name it).
+//   (c) `claudeBuildOwnLists`, the store's read, is read only by the helper (its definition and the store's facade method name it);
+//   (d) `ownListsServedOf`, the one rule that builds the lists from the table's rows, is named in `server/src` only by the store's
+//       adapter that serves `claudeBuildOwnLists` (review 6176 F6): the rows are readable by design (the builds read and the lane
+//       use them), so without (d) a new caller could build the lists from `claudeBuildOwnListRows()` past (a) to (c).
+// What the four pin together: in `server/src`, the Overlord's own lists are built only by the store's adapter, read only through
+// the helper, and turned into an expected surface only by the helper. Neither `shared` nor `pwa` is in (b) to (d).
 // KNOWN WIDTH: syntax only, no type checker. A call through a computed member name or an element access is outside the call
 // scan; the alias-aware reference scan below catches an import renamed with `as`, but not a function value copied onto an object
 // under another name and called from there.
@@ -72,7 +77,7 @@ describe('(b) every caller that builds the Overlord\'s expected surface goes thr
   });
 });
 
-describe('(c) the helper is the only reader of the own-lists table in server/src', () => {
+describe('(c) in server/src, the store\'s read claudeBuildOwnLists is called only by the helper and by the facade that hands over to its adapter', () => {
   const NAME = 'claudeBuildOwnLists';
   it('the files that call the store\'s read are the helper and the facade that hands over to its adapter', () => {
     const callers = mentioning(SRC, NAME).filter((f) => callsOf(parsedFile(f), NAME) > 0);
@@ -89,5 +94,26 @@ describe('(c) the helper is the only reader of the own-lists table in server/src
     expect(callsOf(parsedFile(HELPER), NAME)).toBe(1);
     expect(callsOf(parsedFile(READ_FACADE), NAME)).toBe(1); // the facade's method hands over to the adapter's function of the same name
     expect(outside([HELPER, READ_FACADE, planted], [HELPER, READ_FACADE], (f) => (f === planted ? 1 : 0))).toEqual([planted]);
+  });
+});
+
+describe('(d) in server/src, the one rule ownListsServedOf is named only by the store\'s adapter that serves claudeBuildOwnLists', () => {
+  const NAME = 'ownListsServedOf';
+  it('the adapter is the one file in server/src that calls it', () => {
+    const callers = mentioning(SRC, NAME).filter((f) => callsOf(parsedFile(f), NAME) > 0);
+    expect(callers).toEqual([READ_DEFINITION]);
+  });
+  it('no other file imports, aliases or passes it on: only the adapter names it (a comment naming it is not a reference)', () => {
+    expect(outside(mentioning(SRC, NAME), [READ_DEFINITION], (f) => referencesIn(textOf(f), f, NAME))).toEqual([]);
+  });
+  it('CONTROL: a planted call over the rows, an aliased import and a pass-on are seen outside the adapter; the adapter\'s own call is a home', () => {
+    const planted = 'server/src/planted.ts';
+    expect(callsOf(parseSource('const l = ownListsServedOf(coord.claudeBuildOwnListRows(), digest, version);', planted), NAME)).toBe(1);
+    expect(callsOf(parseSource('const l = lane.ownListsServedOf(rows, digest, version);', planted), NAME)).toBe(1);
+    expect(referencesIn("import { ownListsServedOf as served } from '../../shared/ownListsLane.js';\nconst l = served(rows, d, v);", planted, NAME)).toBeGreaterThan(0);
+    expect(referencesIn('const f = ownListsServedOf;', planted, NAME)).toBe(1);
+    expect(referencesIn('// ownListsServedOf builds the lists', planted, NAME)).toBe(0);
+    expect(callsOf(parsedFile(READ_DEFINITION), NAME)).toBe(1);
+    expect(outside([READ_DEFINITION, planted], [READ_DEFINITION], (f) => (f === planted ? 1 : 0))).toEqual([planted]);
   });
 });
