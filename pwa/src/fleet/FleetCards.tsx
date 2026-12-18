@@ -465,8 +465,8 @@ const TAP_CLICK_WAIT_MS = 500;
  *  ends another's, and a keyboard's click (pointer id -1, no detail) lands no press. What each event does to the hand and
  *  to the presses is decided by `handStep` (`cardHand.ts`, pure); this hook owns the listeners and the timers, one click
  *  wait and one landing a pointer, and sets the returned set only when its members change. A primary touch or pen press
- *  ends the held presses of its own pointer type, whose release was lost (the model decides; the hook clears their
- *  timers). */
+ *  ends the held presses of its own pointer type, whose release was lost (the model decides; the hook passes the press's
+ *  pointer type and whether it is primary). */
 function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [cards, setCards] = useState<ReadonlySet<string>>(NO_HAND);
   useEffect(() => {
@@ -526,15 +526,12 @@ function useCardHand(list: RefObject<HTMLElement | null>): ReadonlySet<string> {
       const pointerId = pointerOf(e);
       clearTimer(landings, pointerId);
       clearTimer(clickWaits, pointerId);
-      const before = [...state.presses.keys()];
+      // A press the model ends here (a primary touch or pen press ends the stale ones of its type) may leave a timer:
+      // it acts on a pointer with no press down, which the model ignores, and a new press of that id clears it above.
       apply({
         kind: 'press', pointerId, pointerType: typeof e.pointerType === 'string' ? e.pointerType : '',
         primary: e.isPrimary === true, card: cardOf(e.target), said: readOf(e.target),
       });
-      // A press the model ended (a primary touch or pen press ends the stale ones of its type) leaves no timer behind.
-      for (const id of before) {
-        if (id !== pointerId && !state.presses.has(id)) { clearTimer(clickWaits, id); clearTimer(landings, id); }
-      }
     };
     /** A press that ends with no click: as if there had been none. */
     const unclick = (pointerId: number): void => {

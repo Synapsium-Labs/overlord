@@ -61,8 +61,9 @@ no I/O). The hook keeps the listeners and the timers and asks the model.
 - A lost release (fix round 1, review 6336 F2, call 6363). A primary touch or pen press ends every other held press of
   its own pointer type, each as a press that ended with no click (the hand takes what focus said). A primary pointer
   means no other pointer of that type is active, so such a press lost its release. The model decides it; the hook
-  passes the press's pointer type and whether it is primary, and clears the timers of the presses it ended. A mouse
-  press, a second finger's press (not primary) and a press of another pointer type end nothing.
+  passes the press's pointer type and whether it is primary. A timer an ended press leaves acts on a pointer with no
+  press down, which the model ignores, and a new press of that id clears it. A mouse press, a second finger's press
+  (not primary) and a press of another pointer type end nothing.
 
 For a single pointer the hook behaves as before, with three differences. Two are intended: a click with `detail` 0 and
 no pointer id lands no press, and a click from a pointer with no press down lands nothing. The third follows from the

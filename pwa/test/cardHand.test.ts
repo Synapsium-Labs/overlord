@@ -15,7 +15,7 @@ const press = (
 // A press whose own read said nothing (the hand is kept).
 const mute = (pointerId: number, card: string | null, pointerType = 'mouse'): HandEvent =>
   ({ kind: 'press', pointerId, pointerType, primary: true, card, said: undefined });
-const ids =(s: HandState): number[] => [...s.presses.keys()];
+const ids = (s: HandState): number[] => [...s.presses.keys()];
 
 describe('the card hand model', () => {
   it('a read with no press down moves the hand', () => {
