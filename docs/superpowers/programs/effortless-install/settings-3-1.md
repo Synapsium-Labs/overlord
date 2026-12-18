@@ -69,8 +69,12 @@ settings set …`, the `--box-only`, `--unset` and `--expect … --from console`
 the verb word would stand. The child deny rules are prefix rules, so `apply --box-only` is covered.
 
 Must-allow rows in the guard corpus: `ccrc settings` and `overlord settings`, `--json`, `--write --json --from timer`,
-`--from timer`, `settings export` with `--json` before or after it, a commit message and a `grep` naming the words,
-`settings-check` and `settingsx`.
+the settings timer's own form `--write --from timer` (`deploy/systemd/ccrc-settings.service`), `--from timer`, `settings
+export` alone and with `--json` before or after it, a commit message, an `echo` and a `grep` naming the words, a read
+of `ccd/ccrc`, `settings-check` and `settingsx`.
+
+The hook's `$VAR` twin reads its flag run bounded at 32 (`FLAGSB`), as `SETANY` does; the Task 2 reviewer measured the
+unbounded run quadratic. Sizing's twin keeps the unbounded run, as on `main`.
 
 ## Residuals, measured on the row
 
@@ -85,13 +89,14 @@ unless said. Both comment blocks carry the full list.
 - **Escapes and indirection:** a fed shell given an operand (`| bash /dev/stdin`), an ANSI-C escape in a word, `trap`,
   `alias`, a backtick in the verb's slot, an assembled string, a script file, another interpreter (`perl -e`, a
   `python3` argument list), a redirection between a wrapper and the program or glued to the program, `>|` and `{fd}>`
-  before it, a here-string before it, a glob in the program name, `timeout inf`, `1e3` or `$T`, a quoted assignment
+  before it, a here-string before it or inside the flag run (`ccrc settings <<< x set K V`, sizing's too), a glob in the
+  program name, `timeout inf`, `1e3` or `$T`, a quoted assignment
   holding whitespace, five nested `{` groups, and `printf 'ccrc settings apply\n' | bash`.
 - **Differences between the copies:** the hook's `xmatch` refuses `X=ccrc; $X settings set K V` and the same inside
   `bash -c`, and the hook refuses a doubled backslash before the program (M5); the classifier allows these.
 - **Over-refusals, the safe direction:** a mention whose own line or piece begins with the verb (a multi-line commit
   message, a Markdown code span in a PR body); `ccrc settings --from $R` and `ccrc settings $X` (D-9962); `ccrc settings
-  --json set K V`, which runs nothing because `cmd_settings` reads `set` as its first word only.
+  --json set K V`, which runs nothing because `cmd_settings` reads `set` as its first word only; `ccrc settings set.x`.
 - **Allowed and no bypass:** `ccrc settings --from console set K V`. The reading does not take `--from`'s operand as a
   flag, and the verb refuses that form as a usage error.
 - **The verb's own refusals are speed bumps, not walls:** `env -u CLAUDECODE` with a terminal outside a `cc-*` pane
@@ -124,8 +129,9 @@ and `rebrand-command-names.test.ts`.
 
 ## Deviations
 
-- **D-9961:** two files outside the claim list, `ccd/install-session-hooks.sh` (the deny file's bash twin) and
-  `server/test/rebrand-command-names.test.ts` (the both-names pin).
+- **D-9961:** three files outside the claim list, `ccd/install-session-hooks.sh` (the deny file's bash twin),
+  `server/test/rebrand-command-names.test.ts` (the both-names pin) and `server/test/session-hook-atcmd-linear.test.ts`
+  (its cost payloads now name `settings`, so the hook's row is run there).
 - **D-9962:** the verb's contract (the view's resolved value for `--expect`, the stdout answer line, the envelope, export
   and apply refused until S6) and the guards' refusal of `ccrc settings --from $R`.
 - **D-9963:** the growth waiver, `ccd/ccrc` +117 (`server/test/growth-waivers/D-9963-ccd-ccrc.json`).
@@ -143,5 +149,6 @@ second merges `main`.
   line; its word is the outcome.
 - `settings export` and `settings apply` are already dispatched in `cmd_settings` and already guarded; S6 replaces the
   refusal with their bodies. `settings apply --box-only` calls `_ccrc_operator_only`.
-- `session-hook-atcmd-linear.test.ts` names only the four older literals in its linearity cases; adding `settings`
-  there is a cheap follow-up.
+- On `main`, the whole hook program in deny mode is slow on a long line of `ccrc ` and flag words holding `$` (the Task 2
+  reviewer measured 6.4 s at 12 KB and 26 s at 24 KB at the merge-base, the same with or without the settings row).
+  `EXPV`'s and the sizing twin's unbounded flag runs are candidates; it needs its own follow-up.

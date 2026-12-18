@@ -467,7 +467,8 @@ const runsAccountOp = (t: string): boolean => /account-op/.test(t) && t.replace(
  *  five wrappers (four are refused), a fed shell given an operand (`… | bash /dev/stdin`, `bash /dev/stdin <<< '…'`), an ANSI-C
  *  escape in the program's or the verb's word (`ccrc $'\x73ettings' set K V`), `trap` and `alias`. (c) A redirection word between
  *  a wrapper and the program (`sudo >/dev/null ccrc settings set K V`) or before an assignment, a here-string, `>|` or `{fd}>`
- *  before the program, a redirection glued to the program name (`ccrc>/dev/null settings set K V`), a wrapper duration that is not
+ *  before the program, a here-string inside the flag run (`ccrc settings <<< x set K V`, `ccrc <<<x settings set K V`; sizing's
+ *  too), a redirection glued to the program name (`ccrc>/dev/null settings set K V`), a wrapper duration that is not
  *  read as a number (`timeout inf …`, `timeout 1e3 …`, `timeout $T …`; `5`, `1.5`, `5s`, `1m` and `1d` are refused), a glob in the
  *  program name (`ccr? settings set K V`, `/usr/bin/ccr[c] settings set K V`), a backtick expansion in the verb's slot
  *  (`ccrc settings \`echo set\` K V`; `$(echo set)` is refused, through the `$` arm), an assembled string, a script file or another
@@ -484,7 +485,8 @@ const runsAccountOp = (t: string): boolean => /account-op/.test(t) && t.replace(
  *  one (`bash ccd/ccrc settings set …` is this row, by `RUN_WRAP` and `RUN_CCRC`'s optional path); a verb from positional parameters
  *  (`set -- set K V; ccrc settings "$@"`) is refused instead, by the `$` arm. Safe-direction over-refusals, named: `ccrc settings $X`
  *  and `ccrc settings --from $R` (the `$` arm reads any expansion after the flags, a read with a variable operand included), and
- *  `ccrc settings --json set K V` (the verb is dispatched only as `settings`' first word, so it runs nothing). Allowed and no
+ *  `ccrc settings --json set K V` (the verb is dispatched only as `settings`' first word, so it runs nothing), and `ccrc settings
+ *  set.x` (`(?![\w-])` lets a `.` through, as sizing's `apply.x`). Allowed and no
  *  bypass: `ccrc settings --from console set K V`, whose `--from` operand `RUN_FLAGS` does not read; `cmd_settings` takes `set`
  *  only as its first word, so that form is a usage refusal. */
 const RUN_CUT = /[\n;|(\x60)]|(?<![<>])&(?!>)|\s-(?:exec|execdir|ok|okdir)\s/;

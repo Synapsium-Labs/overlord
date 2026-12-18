@@ -1514,10 +1514,12 @@ writes its file, and the pinned list moves with it.
     falls back to the declared one, so the document can never read `null`. Each Apply would write the pool journal and
     move the epoch to no end, and over a different central pool would move the account to the declared one, which is
     neither the line's `from` nor its `to`. Writing the declared pool's own name stays a write.
-- **D-9961** (S5's claim list). S5 also changes two files the list leaves out:
+- **D-9961** (S5's claim list). S5 also changes three files the list leaves out:
   - `ccd/install-session-hooks.sh`: the bash twin of `childDenyRules`, which writes the child deny file on a box and is held
     equal to it by iteration, so naming both verbs in the deny file needs both copies;
-  - `server/test/rebrand-command-names.test.ts`: it pins the `overlord` twins of the `ccrc` deny rules as a literal list.
+  - `server/test/rebrand-command-names.test.ts`: it pins the `overlord` twins of the `ccrc` deny rules as a literal list;
+  - `server/test/session-hook-atcmd-linear.test.ts`: its cost payloads name each command-position literal, so the hook's
+    settings row is run by its linearity cases only once `settings` is among them.
 - **D-9962** (S5 Task 1, the verb's contract). Four readings S6's op relies on, and one the guards add:
   - `--expect` compares the value the box's own view resolves for the key (`ccrc settings --json`, the layer below included
     when no line names it), not the raw line of the file. The op passes a change's `from`, which is the document's value,

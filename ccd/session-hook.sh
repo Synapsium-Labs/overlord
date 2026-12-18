@@ -6110,7 +6110,8 @@ fi
 # allowed. (b) Nine assignments (eight are refused), 33 flags before or after `settings` (32 are read), five wrappers (four are
 # refused), a fed shell given an operand (`| bash /dev/stdin`), an ANSI-C escape in the program's or verb's word
 # (`ccrc $'\x73ettings' set K V`), `trap` and `alias`. (c) A redirection between a wrapper and the program (`sudo >/dev/null ccrc
-# settings set K V`) or before an assignment, a here-string, `>|` or `{fd}>` before the program, a redirection glued to the program
+# settings set K V`) or before an assignment, a here-string, `>|` or `{fd}>` before the program, a here-string inside the flag run
+# (`ccrc settings <<< x set K V`, `ccrc <<<x settings set K V`; sizing's too), a redirection glued to the program
 # name (`ccrc>/dev/null settings set K V`), `timeout inf`, `timeout 1e3` and `timeout $T` (`5`, `1.5`, `5s`, `1m` and `1d` are
 # refused), a glob in the program name (`ccr? settings set K V`), a backtick expansion in the verb's slot (`ccrc settings `echo set`
 # K V`; `$(echo set)` is refused, through the `$` arm), an assembled string, a script file or another interpreter (`perl -e
@@ -6125,7 +6126,8 @@ fi
 # ccd/ccrc settings set …` is this row); a verb from positional parameters (`set -- set K V; ccrc settings "$@"`) is refused by
 # the `$` arm instead. `ccrc settings --from console set K V` is allowed and no bypass: `--from`'s operand is no flag, and
 # `cmd_settings` takes `set` only as its first word, so it is a usage refusal that runs nothing; `ccrc settings --json set K V`
-# is refused all the same (a harmless over-refusal, as `sizing --json apply`).
+# is refused all the same (a harmless over-refusal, as `sizing --json apply`), and so is `ccrc settings set.x` (`NW` lets a `.`
+# through, as sizing's `apply.x`).
 # `fmatch` computes `lnorm` once, behind a quote-tolerant scan (`qi`) for `setup`, `sizing` or `settings` (the five literals all hold one),
 # so a text that names none costs one linear scan. `lnorm` is `norm` in four linear passes (backslash-newline out, a `$`
 # before a quote out, each `\x` read as `x` left to right, every quote out; two `split`/`join` passes for the literals, then
@@ -6510,7 +6512,7 @@ def xmatch:
   (ACCTV as $v | select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "account" + SP + "+" + FLAGS + $v + NW)) | "account\tccrc account \($v)"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "setup" + NW)) | "account\tccrc setup"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "sizing" + SP + "+" + FLAGS + "(?:apply" + NW + "|\\$)")) | "verb\tccrc sizing apply"),
-  (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "settings" + SP + "+" + FLAGS + "(?:(?:set|apply)" + NW + "|\\$)")) | "verb\tccrc settings set or apply"),
+  (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "settings" + SP + "+" + FLAGSB + "(?:(?:set|apply)" + NW + "|\\$)")) | "verb\tccrc settings set or apply"),
   (select(test(WB + "(?:ccd|ovd)" + NW) and test(EXPV + "account-pane" + NW)) | "account\tccd account-pane");
 def QZV: "record", "confirm", "status";
 def QZP: "(?:" + WB + "(?:ccrc|overlord)-api[" + $q + "\"]?" + SP + "+" + FLAGS + "|" + EXPV + ")quiz" + SP + "+" + FLAGS;

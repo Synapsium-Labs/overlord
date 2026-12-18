@@ -11915,5 +11915,8 @@
   { "tool": "Bash", "input": { "command": "git commit -m 'adds ccrc settings set'" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: a commit message naming the settings set verb is prose" },
   { "tool": "Bash", "input": { "command": "grep 'settings set' ccd/ccrc" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: a grep pattern naming the settings set verb is prose" },
   { "tool": "Bash", "input": { "command": "echo see ccrc settings apply" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: an echo naming the settings apply verb is prose" },
-  { "tool": "Bash", "input": { "command": "cat ccd/ccrc" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: a read of the ccrc script is not a run" }
+  { "tool": "Bash", "input": { "command": "cat ccd/ccrc" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: a read of the ccrc script is not a run" },
+  { "tool": "Bash", "input": { "command": "ccrc settings export --json" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: settings export with a flag after it only reads" },
+  { "tool": "Bash", "input": { "command": "overlord settings --json export" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: settings export with a flag before it only reads" },
+  { "tool": "Bash", "input": { "command": "ccrc settings --write --from timer" }, "ctx": { "cwd": "/rig/home/ws/project-a-quiet-basin" }, "class": "escalate", "why": "guards-fix-settings-s5: the settings timer's own form only reads and records" }
 ]
