@@ -7,10 +7,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { endRequestRun, type EndRequestDeps } from '../src/coord/endRequest.js';
 import { routeReviewReleases, type ReviewReleaseSighting } from '../src/coord/reviewRelease.js';
 import { routeRefusals, type RefusedClose } from '../src/coord/runCloseRefusals.js';
+import { createRunCloseMemory, runClosePass, type RunCloseLaneDeps } from '../src/coord/runCloseLane.js';
+import { createRunVerdicts } from '../src/coord/runVerdicts.js';
+import { abandonRefusal } from '../src/coord/close.js';
+import { RUNS_EXPIRE_NEVER_STARTED_MARKER } from '../../shared/switches.js';
 import type { CoordStore } from '../src/coord/store.js';
 import type { ChildReclaimSweepVerdict } from '../src/childReclaimSweep.js';
 import { ASK_GRACE_MS } from '../src/askwindow.js';
-import { COORD, WORKER, countsOf, evidenceRows, newStore, plannedRun, wrapAnchor, workingRun, type AnchorRead } from './runNoticeFixture.js';
+import { COORD, WORKER, countsOf, evidenceRows, newStore, plannedRun, wrapAnchor, wrapStore, workingRun, type AnchorRead } from './runNoticeFixture.js';
 
 let warn: { mock: { calls: unknown[][] } };
 beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
@@ -25,6 +29,30 @@ const mailOf = (s: CoordStore): { id: number; toId: string; runId: number | null
   s.db.prepare('SELECT id, toId, runId, subject FROM mail ORDER BY id').all() as unknown as { id: number; toId: string; runId: number | null; subject: string }[];
 const newestMove = (s: CoordStore, runId: number): number => (s.db.prepare(
   'SELECT MAX(id) AS id FROM run_events WHERE runId = ? AND fromState <> toState').get(runId) as { id: number }).id;
+
+/** Inspect the real transaction after its mail callback, and optionally fail it before commit. */
+function inspectedRaise(real: CoordStore, notice: string, fail: boolean) {
+  let callbackRan = false;
+  let warningsBeforeCommit = -1;
+  let committed = false;
+  const coord = wrapStore(real, {
+    runNoticeAnchor: (call, args) => otherClaimant(call(...args) as AnchorRead | null),
+    raiseItemWithMail: (call, args) => {
+      const queue = args[3] as (id: number) => unknown;
+      args[3] = (id: number) => {
+        const result = queue(id);
+        callbackRan = true;
+        warningsBeforeCommit = unboundLines(notice).length;
+        if (fail) throw new Error('injected failure after mail');
+        return result;
+      };
+      const result = call(...args);
+      committed = true;
+      return result;
+    },
+  });
+  return { coord, observed: () => ({ callbackRan, warningsBeforeCommit, committed }) };
+}
 
 // ---- the end request ask ----------------------------------------------------------------------------------------------
 
@@ -63,6 +91,18 @@ describe('the end request ask', () => {
     expect(mailOf(real)).toHaveLength(1);
     expect(countsOf(real).evidence).toBe(0);
     expect(unboundLines('end-request-ask')).toHaveLength(1);
+  });
+
+  it.each([false, true])('warns only after the item transaction commits (failure=%s)', (fail) => {
+    const real = newStore();
+    const run = workingRun(real);
+    const inspected = inspectedRaise(real, 'end-request-ask', fail);
+    if (fail) expect(() => ask(inspected.coord, run)).toThrow('injected failure after mail');
+    else expect(ask(inspected.coord, run).ok).toBe(true);
+    expect(inspected.observed()).toEqual({ callbackRan: true, warningsBeforeCommit: 0, committed: !fail });
+    expect(items(real)).toBe(fail ? 0 : 1);
+    expect(countsOf(real)).toMatchObject({ mails: fail ? 0 : 1, deliveries: fail ? 0 : 1, evidence: 0 });
+    expect(unboundLines('end-request-ask')).toHaveLength(fail ? 0 : 1);
   });
 
   it('mails only when held and with a claimant: the coordinator\'s own ask, and a run with no claimant, give the item and no mail', () => {
@@ -174,13 +214,44 @@ describe('the close refused ask', () => {
     expect(unboundLines('close-refused-ask')).toEqual([]);
   });
 
-  it('no-witness: a planned run with a bound session sends unbound, with no evidence and one warn', () => {
+  it('no-witness through the close lane: a planned bound run with an unreadable child marker and living coordinator', async () => {
     const s = newStore();
-    const run = plannedRun(s);
-    expect(route(s, [refused(s, run)]).raised).toHaveLength(1);
-    expect(mailOf(s)).toHaveLength(1);
+    const opened = s.openRun({ program: 'prog-a', title: 'planned', project: 'project-a', wave: 1, waveOf: 1, claimedBy: COORD });
+    if (!('id' in opened)) throw new Error('fixture: openRun refused');
+    const run = opened.id;
+    const H = 3_600_000;
+    let now = T;
+    s.db.prepare('UPDATE runs SET openedAt = ? WHERE id = ?').run(T - 100 * H, run);
+    // The first pass establishes the lane's own warning before the session is bound.
+    s.setRunCloseAnchor('never-started', 'prog-a', { firstAt: T - 49 * H, lastAt: T - 60_000 });
+    const deps: RunCloseLaneDeps = {
+      coord: s, verdicts: createRunVerdicts(), memory: createRunCloseMemory(), now: () => now,
+      registryNames: async () => [RUNS_EXPIRE_NEVER_STARTED_MARKER],
+      measure: async (id) => id === COORD ? { state: 'alive', why: 'live' } : { state: 'dead', cause: 'orphan', why: 'gone' },
+      claimantBusyAt: () => null,
+      branchFacts: async () => ({ readAt: now, openPr: false, unpushed: false }),
+      childMark: async () => ({ kind: 'unreadable' }),
+      abandonRefusal: (id) => abandonRefusal(s, id),
+      serial: async (_coord, fn) => fn(async () => { throw new Error('unexpected close'); }),
+    };
+    const first = await runClosePass(deps);
+    expect(first.warned).toContain('prog-a');
+    s.markDelivered(s.runCloseWarning('prog-a')!.deliveryId, now);
+    now = T + 30 * H;
+    s.setRunCloseAnchor('never-started', 'prog-a', { firstAt: T - 49 * H, lastAt: now - 60_000 });
+    s.setSession(run, WORKER);
+    expect(s.runNoticeAnchor(run)).toMatchObject({ state: 'planned', sessionId: WORKER, claimedBy: COORD, transitionId: null });
+    const out = await runClosePass(deps);
+    expect(out.held).toBeNull();
+    const open = s.openCloseRefusedItems();
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ runId: run, heldUntil: now + ASK_GRACE_MS });
+    const mailed = mailOf(s).filter((m) => m.subject.startsWith('close refused:'));
+    expect(mailed).toHaveLength(1);
+    expect(mailed[0]).toMatchObject({ toId: COORD, runId: null });
     expect(countsOf(s).evidence).toBe(0);
     expect(unboundLines('close-refused-ask')).toHaveLength(1);
+    expect(unboundLines('close-refused-ask')[0]).toContain('no-witness');
   });
 
   it('a changed recipient (the case that kills a flip to hold): item and mail kept, no evidence, one warn', () => {
@@ -192,6 +263,18 @@ describe('the close refused ask', () => {
     expect(mailOf(real)).toHaveLength(1);
     expect(countsOf(real).evidence).toBe(0);
     expect(unboundLines('close-refused-ask')).toHaveLength(1);
+  });
+
+  it.each([false, true])('warns only after the item transaction commits (failure=%s)', (fail) => {
+    const real = newStore();
+    const run = workingRun(real);
+    const inspected = inspectedRaise(real, 'close-refused-ask', fail);
+    const out = route(inspected.coord, [refused(real, run)]);
+    expect(out.raised).toHaveLength(fail ? 0 : 1);
+    expect(inspected.observed()).toEqual({ callbackRan: true, warningsBeforeCommit: 0, committed: !fail });
+    expect(items(real)).toBe(fail ? 0 : 1);
+    expect(countsOf(real)).toMatchObject({ mails: fail ? 0 : 1, deliveries: fail ? 0 : 1, evidence: 0 });
+    expect(unboundLines('close-refused-ask')).toHaveLength(fail ? 0 : 1);
   });
 
   it('a redraw: an open item whose doors changed is settled, and the new one is raised and mailed once', () => {
