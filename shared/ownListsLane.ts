@@ -153,11 +153,16 @@ export function ownListsTryOutcome(answer: { readonly kind: string; readonly why
  *
  *  KNOWN LIMIT: a head build that keeps answering `unread` is never given up by the unread bound itself. Below the bound (its
  *  first two unreads under a version) it still makes the lane wait its spacing, so an older candidate waits that long. At the
- *  bound the older candidates are asked while it waits, and it is asked again at each spacing, staying `unmeasured` (fail
- *  closed) until one of these: it is read (a stored result); a later box fault reaches the retry bound and gives it up; a newer
- *  trusted build takes the head (it is then a candidate only while a session runs it); or the recipe version moves, which resets
- *  its count but not its retry clock, so the lane waits out the spacing and asks it again, and it holds the older candidates
- *  again until it has answered `unread` up to the bound under the new version.
+ *  bound the older candidates are asked while it waits, and it is asked again at each spacing. It stays `unmeasured` (fail
+ *  closed) until a stored result that is current ({@link isCurrentOwnLists}: the current recipe version, word `listed`, both
+ *  lists, a time) and whose evidence is clean ({@link ownListsServedOf}) reads it. A stored result of any other kind (another
+ *  word, an unclean one) zeroes the count (`recordOwnLists`) but leaves the build `unmeasured`: it is retried at its spacing, and with
+ *  the count back at 0 it holds the older candidates again until it has answered `unread` up to the bound once more. The
+ *  other ways out do not end `unmeasured`: they only stop the head being asked, or holding older candidates. A later
+ *  box fault reaches the retry bound and gives it up. A newer trusted build takes the head (it is then a candidate only while
+ *  a session runs it). The recipe version moving resets its count but not its retry clock, so the lane waits out the spacing
+ *  and asks it again, and it holds the older candidates again until it has answered `unread` up to the bound under the new
+ *  version. A given-up, displaced or version-moved head stays `unmeasured` (`ownListsServedOf` needs a current `listed` row).
  *
  *  THE RETRY BOUND (review 6098 F1; the build-trust lane's own `BUILD_CAPTURE_FAIL_CEILING` and `captureRetryAfterMs`, no
  *  second mechanism): a build the test box keeps giving no answer to (a box fault, {@link ownListsTryIsFault}: only that
