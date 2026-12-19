@@ -325,6 +325,122 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
     });
   });
 
+  it('uses the completed tool input once per call ID even across slots, preserving distinct parallel calls', async () => {
+    const pending = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'in_progress', arguments: '{"file_path":"partial"}' };
+    const final = { ...pending, status: 'completed', arguments: '{"file_path":"final"}' };
+    const second = { ...final, id: 'fc_b', call_id: 'call_b' };
+    const duplicate = { type: 'custom_tool_call', id: 'fc_c', call_id: 'call_a', name: 'Read', input: 'duplicate' };
+    const sse = created() + done(0, pending) + done(1, second)
+      + completed({}, { output: [final, second, duplicate] });
+    await withBridge([{ status: 200, sse }, { status: 200, sse }], async ({ bridge, lane }) => {
+      const streamed = await call(bridge, '/v1/messages', { body: messages() });
+      const starts = streamed.frames.filter((f) => f.event === 'content_block_start');
+      expect(starts.map((f) => f.data.content_block.id)).toEqual(['call_a', 'call_b']);
+      const deltas = streamed.frames.filter((f) => f.event === 'content_block_delta');
+      expect(deltas.map((f) => f.data.delta.partial_json)).toEqual([final.arguments, final.arguments]);
+      const buffered = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+      expect(buffered.json?.content).toEqual(['call_a', 'call_b'].map((id) =>
+        ({ type: 'tool_use', name: 'Read', id, input: { file_path: 'final' } })));
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 2);
+      expect(stats.outcomes.duplicateToolCall).toBe(2);
+    });
+  });
+
+  it('recovers a malformed done payload from the matching terminal call before releasing later calls', async () => {
+    const first = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', arguments: '{"file_path":' };
+    const repaired = { ...first, status: 'completed', arguments: '{"file_path": "a"}' };
+    const second = { ...first, id: 'fc_b', call_id: 'call_b', arguments: '{"file_path":"b"}' };
+    const sse = created() + done(0, first) + done(1, second)
+      + completed({}, { output: [repaired, { ...second, arguments: '{"file_path":"changed"}' }] });
+    await withBridge([{ status: 200, sse }, { status: 200, sse }], async ({ bridge, lane }) => {
+      const streamed = await call(bridge, '/v1/messages', { body: messages() });
+      expect(streamed.frames.filter((f) => f.event === 'content_block_delta').map((f) => f.data.delta.partial_json))
+        .toEqual([repaired.arguments, second.arguments]);
+      const buffered = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+      expect(buffered.json?.content.map((b: Json) => b.input)).toEqual([{ file_path: 'a' }, { file_path: 'b' }]);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 2);
+      expect(stats.outcomes.recoveredArguments).toBe(2);
+      expect(stats.outcomes.invalidArguments).toBeUndefined();
+    });
+  });
+
+  it('rejects ambiguous or overflowing inputs in both modes unless the same terminal call repairs them', async () => {
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Optional' };
+    const invalid = ['{"options":{"limit":2,"\\u006cimit":99}}', '{"values":[1e999]}', `{"limit":${'9'.repeat(310)}}`];
+    const valid = '{"options":[{"limit":2},{"limit":3}],"scale":1e-3,"label":"1e999"}';
+    const answers = invalid.flatMap((args) => [false, true].flatMap((repair) => [false, true].map((stream) => ({
+      stream, repair, status: 200, sse: created() + done(0, { ...tool, arguments: args })
+        + completed({}, { output: [{ ...tool, arguments: repair ? valid : args }] }),
+    }))));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      for (const { stream, repair } of answers) {
+        const reply = await call(bridge, '/v1/messages', { body: messages({ stream }) });
+        if (!repair) {
+          expect(reply.status).toBe(502);
+          expect(reply.headers['x-should-retry']).toBe('false');
+          expect(reply.text).not.toMatch(/tool_use|limit|Infinity/);
+        } else if (stream) {
+          expect(reply.frames.find((f) => f.event === 'content_block_delta')?.data.delta.partial_json).toBe(valid);
+        } else expect(reply.json?.content[0].input).toEqual(JSON.parse(valid));
+      }
+      expect(up.requests).toHaveLength(12);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 6);
+      expect(stats.outcomes).toMatchObject({ invalidArguments: 6, recoveredArguments: 6, '5xx': 6 });
+    });
+  });
+
+  it('never turns broken arguments into an executable default, but keeps explicit empty objects', async () => {
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Optional', arguments: '{"limit":"private' };
+    const valid = { ...tool, id: 'fc_b', call_id: 'call_b', arguments: '{}' };
+    const answers = [done(0, tool), done(0, msgItem('msg_a', 'starting')) + done(1, tool), done(0, tool) + done(1, valid)]
+      .map((items) => ({ status: 200, sse: created() + items + completed() }));
+    await withBridge(answers, async ({ bridge, up, lane }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ stream }), headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+      const empty = await ask(false);
+      expect(empty.status).toBe(502);
+      expect(empty.headers['x-should-retry']).toBe('false');
+      expect(empty.text).not.toMatch(/private|tool_use/);
+      const started = await ask(true);
+      expect(events(started).at(-1)).toBe('error');
+      expect(started.text).not.toMatch(/private|tool_use|message_stop/);
+      const mixed = await ask(false);
+      expect(mixed.json?.content).toEqual([{ type: 'tool_use', id: 'call_b', name: 'Optional', input: {} }]);
+      expect(up.requests).toHaveLength(3);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 1);
+      expect(stats.outcomes).toMatchObject({ invalidArguments: 3, '5xx': 2 });
+    });
+  });
+
+  it('rejects a tool without a usable identity instead of returning an empty success or unnamed call', async () => {
+    const tool = { type: 'function_call', call_id: 'call_a', name: 'Read', arguments: '{"path":"private"}' };
+    const answers = [{ ...tool, call_id: ' ' }, { ...tool, name: null }].map((item) => ({
+      status: 200, sse: created() + done(0, item) + completed(),
+    }));
+    await withBridge(answers, async ({ bridge, up, lane }) => {
+      for (let i = 0; i < answers.length; i++) {
+        const answer = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+        expect(answer.status).toBe(502);
+        expect(answer.headers['x-should-retry']).toBe('false');
+        expect(answer.text).not.toMatch(/private|tool_use|end_turn/);
+      }
+      expect(up.requests).toHaveLength(2);
+      const stats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 2);
+      expect(stats.outcomes.invalidToolIdentity).toBe(2);
+    });
+  });
+
+  it('rejects a completed response containing only a failed tool instead of issuing that call or claiming success', async () => {
+    const tool = { type: 'custom_tool_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'failed', input: 'private-body' };
+    const sse = created() + done(0, tool) + completed({}, { output: [tool] });
+    await withBridge([{ status: 200, sse }], async ({ bridge, up }) => {
+      const answer = await call(bridge, '/v1/messages', { body: messages({ stream: false }), headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+      expect(answer.status).toBe(502);
+      expect(answer.headers['x-should-retry']).toBe('false');
+      expect(answer.text).not.toMatch(/private-body|tool_use|end_turn/);
+      expect(up.requests).toHaveLength(1);
+    });
+  });
+
   it('a tool round trip: two parallel calls with full inputs, then their results replayed with the reasoning', async () => {
     const first = created()
       + done(0, { type: 'reasoning', id: 'rs_fx1', summary: [], encrypted_content: 'ENC-1' })

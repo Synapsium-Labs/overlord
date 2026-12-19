@@ -237,7 +237,7 @@ describe.skipIf(!PY)('inbound: the mapping table (codex-bridge spec §2.3)', () 
   // The rows `assistant tool_use … preceded by the stored reasoning items` and `assistant text … preceded by the
   // stored reasoning items` are the named case 'stored reasoning is re-inserted …' below.
 
-  it('a tool_result is a function_call_output: is_error dropped and counted, its text kept, no size cap', async () => {
+  it('a tool_result carries the failure signal in its output, keeps the original text and has no size cap', async () => {
     const big = 'x'.repeat(700_000);
     const l = await one(body({
       messages: [{
@@ -252,7 +252,7 @@ describe.skipIf(!PY)('inbound: the mapping table (codex-bridge spec §2.3)', () 
       }],
     }));
     expect(l.request.items).toEqual([
-      out('call_fx3', 'boom: exit 1'),
+      out('call_fx3', '[Tool error]\nboom: exit 1'),
       out('call_fx4', [inText('line1'), inText('line2')]),
       out('call_fx5', big),
       out('call_fx6', ''),
@@ -260,6 +260,22 @@ describe.skipIf(!PY)('inbound: the mapping table (codex-bridge spec §2.3)', () 
     ]);
     expect(fam(l, 'requestField')).toEqual(['is_error']);
     expect(JSON.stringify(l.request.items)).not.toContain('is_error');
+  });
+
+  it('distinguishes empty failures from success and preserves multimodal output order', async () => {
+    const image = { type: 'image', source: { type: 'url', url: 'https://example.invalid/img' } };
+    const l = await one(body({ messages: [{ role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'a', is_error: true },
+      { type: 'tool_result', tool_use_id: 'b', is_error: false, content: '' },
+      { type: 'tool_result', tool_use_id: 'c', is_error: true, content: [image, { type: 'text', text: 'partial' }] },
+      { type: 'tool_result', tool_use_id: 'd', is_error: false, content: 'ok' },
+    ] }] }));
+    expect(l.request.items).toEqual([
+      out('a', '[Tool error]'),
+      out('b', ''),
+      out('c', [inText('[Tool error]'), { type: 'input_image', image_url: image.source.url, detail: 'auto' }, inText('partial')]),
+      out('d', 'ok'),
+    ]);
   });
 
   it('tools are top-level functions; DeferredToolPlaceholder and defer_loading dropped; required ones tracked', async () => {

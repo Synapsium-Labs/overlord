@@ -1493,6 +1493,10 @@ class _Request:
         if timed_out:
             return errors.unavailable("the upstream was silent past the idle bound", code="idle-timeout", rid=rid)
         if term.error is not None:
+            # A rejected call never reaches the normal success-side reducer tally.
+            for key in ("invalidArguments", "invalidToolIdentity"):
+                for _ in range(red.counts.get(key, 0)):
+                    st.stats.outcome(key)
             err = term.error
             if err.request_id is None:
                 err.request_id = rid
