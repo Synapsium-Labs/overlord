@@ -29953,14 +29953,21 @@ _set_reads() {
 # nothing; a symlink refuses too, since a rename would replace the link), then `--expect`, when given, is compared with the
 # value the FILE LAYER gives the key now: the box's own view read with KNOB_FILE_ONLY=1 (`_settings_file_json`), so ccrc.env,
 # else sized.env, else the built-in default, never the process environment, since the write rewrites the file (D-9962, the
-# coordinator's call 6623); anything else refuses `moved`, and a layer that reads unmeasured `unmeasured`, writing nothing
-# (D-9651: a compare-and-set, the value Check read). Then one awk pass in bytes replaces the first `<KEY>=` line in place
+# coordinator's call 6623); anything else refuses `moved`, and a layer that shows the key `refused` or `unmeasured` answers
+# `unmeasured`, writing nothing (D-9651: a compare-and-set, the value Check read). A refused value stays uncomparable, since
+# comparing its raw text would put that text on the wire and it may be a secret pasted into a non-secret key: the plain form,
+# on a terminal, repairs it (the coordinator's call 6658). Then one awk pass in bytes replaces the first `<KEY>=` line in place
 # (after leading blanks, as the reader reads it) and drops any later one, so one line answers, every other line copied as
-# read, a comment always kept; with no such line it appends one. `--unset` drops every `<KEY>=` line. The temp file
-# (`_tmp_guard`) is READ BACK by the same measure before the rename: a line above that carries on across lines (a backslash at
-# its end, an open quote) would swallow an appended line, so a key that does not read as the value written (or, unset, as no
-# line) refuses `unmeasured` and the file is left as it was (review 6418 F1). A result equal to the file writes nothing
-# (`unchanged`); else the mode is kept (0600 for a new file) and the temp file renamed over it.
+# read, a comment always kept; with no such line it appends one. `--unset` drops every `<KEY>=` line. A line it would replace
+# or drop that ends in a backslash, with a line after it, refuses `unmeasured`: systemd carries it on into that next line,
+# which the rewrite would bring to life as a line of its own (review 6428 F1). The temp file (`_tmp_guard`) is READ BACK by
+# the same measure before the rename: a line above that carries on across lines (a backslash at its end, an open quote) would
+# swallow an appended line, so a key that does not read as the value written (or, unset, as no line) refuses `unmeasured` and
+# the file is left as it was (review 6418 F1). A byte-equal result writes nothing (`unchanged`; a rewrite that only
+# normalises the file, a final newline or a quoted value made plain, answers `written`: the coordinator's call 6659). A file
+# with no write bit for its owner refuses `unmeasured`, since a rename would replace it all the same (review 6428 F5); else
+# the mode is kept (0600 for a new file) and the temp file renamed over it. `--unset` answers that the layer below answers
+# again, or, when that layer cannot be measured for the key, that the view will read it unmeasured (review 6428 F4).
 # THE ANSWER, for the op that drops stderr: one line on stdout, `<word>: <sentence>`. rc 0 with `written`, `removed` or
 # `unchanged`; rc 1 with `moved`, `not-settable`, `bad-value`, `unmeasured` or `busy`. A guard's or a usage refusal is a
 # sentence on stderr alone (rc 1 or 2), so the op reads an empty stdout as refused before the verb looked at anything.
@@ -29992,7 +29999,7 @@ _settings_now() {
   SETTINGS_NOW="${BASH_REMATCH[1]}"
 }
 _settings_set() {
-  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0 f="$BOX_ENV_FILE" shown="${BOX_ENV_FILE/#"$HOME"/\~}" tmp mode lrc=0 what word
+  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0 f="$BOX_ENV_FILE" shown="${BOX_ENV_FILE/#"$HOME"/\~}" tmp mode lrc=0 arc=0 what word below=""
   _ccrc_ask_names
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -30046,7 +30053,7 @@ _settings_set() {
   [ ! -L "$f" ] || _settings_answer unmeasured "the settings file $shown is a symlink, and a rename would replace the link with a file; set the key by hand; nothing was written"
   _settings_measured "$f" "$key" || _settings_answer unmeasured "${KNOB_WHY:-$key cannot be measured}; nothing was written"
   if [ "$have_expect" = 1 ]; then
-    _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings files give it no value now (refused or unmeasured), so --expect cannot be compared; nothing was written"
+    _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings files give it no value now (refused or unmeasured), so --expect cannot be compared (a refused value is repaired by the plain form, on a terminal); nothing was written"
     [ "$SETTINGS_NOW" = "$expect" ] || _settings_answer moved "$key: the box's settings files no longer give the value --expect names; nothing was written"
   fi
   if [ ! -e "$f" ]; then
@@ -30056,37 +30063,44 @@ _settings_set() {
   tmp="$f.tmp.$$"
   _tmp_guard "$tmp"
   what='set'; word=written; [ "$unset" = 0 ] || { what='unset'; word=removed; }
-  if ! { ( umask 077
+  # The awk exits 3 when a line it replaces or drops ends in a backslash and a line follows it (review 6428 F1): systemd carries
+  # that line on into the next, so the next is no line of its own now, and the rewrite would bring it to life.
+  { ( umask 077
            if [ -e "$f" ]; then
              LC_ALL=C awk -v k="$key" -v v="$val" -v m="$what" '
-               { t = $0; sub(/^[ \t\r]+/, "", t) }
-               index(t, k "=") == 1 { if (m == "set" && !d) { print k "=" v; d = 1 }; next }
+               c { j = 1 }
+               { t = $0; sub(/^[ \t\r]+/, "", t); c = 0 }
+               index(t, k "=") == 1 { c = t ~ /\\\r*$/; if (m == "set" && !d) { print k "=" v; d = 1 }; next }
                { print }
-               END { if (m == "set" && !d) print k "=" v }' "$f"
+               END { if (m == "set" && !d) print k "=" v; exit (j ? 3 : 0) }' "$f"
            else
              printf '%s=%s\n' "$key" "$val"
-           fi > "$tmp" ); } 2>/dev/null; then
-    rm -f -- "$tmp" 2>/dev/null
-    _settings_answer unmeasured "the settings file $shown could not be read and rewritten; nothing was written"
-  fi
+           fi > "$tmp" ); } 2>/dev/null || arc=$?
+  [ "$arc" = 0 ] || rm -f -- "$tmp" 2>/dev/null
+  [ "$arc" != 3 ] || _settings_answer unmeasured "a line naming $key in $shown ends in a backslash, which carries it on into the line below, so the rewrite would bring that line to life as a line of its own; fix the line by hand; nothing was written"
+  [ "$arc" = 0 ] || _settings_answer unmeasured "the settings file $shown could not be read and rewritten; nothing was written"
   # The read-back (review 6418 F1): the key must read from the temp file as the value written, or, unset, as no line.
   if ! _settings_measured "$tmp" "$key" || { [ "$unset" = 0 ] && [ "$KNOB_FROM:$KNOB" != "file:$val" ]; } \
      || { [ "$unset" = 1 ] && { [ "$KNOB_FROM" = file ] || [ "$KNOB_FROM" = empty ]; }; }; then
     rm -f -- "$tmp" 2>/dev/null
     _settings_answer unmeasured "$key would not read back from the rewritten $shown as $word (a line before it may carry on across lines: a backslash at its end, or an open quote); fix that line by hand; nothing was written"
   fi
+  # Unset, a refusal of the layer below (sized.env) is what the view will answer for the key (review 6428 F4).
+  [ "$unset" = 0 ] || [ -z "$KNOB_REFUSER" ] || below="$KNOB_WHY"
   if [ -e "$f" ] && cmp -s -- "$f" "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null
     _settings_answer unchanged "$key: $shown already says so"
   fi
   mode=600
   if [ -e "$f" ]; then mode="$(_plat_mode "$f" 2>/dev/null)" || mode=600; [[ "$mode" =~ ^[0-7]{1,4}$ ]] || mode=600; fi
+  [ $((8#$mode & 8#200)) != 0 ] || { rm -f -- "$tmp" 2>/dev/null; _settings_answer unmeasured "the settings file $shown is read-only (no write bit for its owner), and a rename would replace it all the same; make it writable first if the change is meant; nothing was written"; }
   if ! { chmod "$mode" "$tmp" && mv -f -- "$tmp" "$f"; } 2>/dev/null; then
     rm -f -- "$tmp" 2>/dev/null
     _settings_answer unmeasured "the settings file $shown could not be replaced; the last good file is unchanged"
   fi
   local when="read the next time its act runs"; [ "$SET_APPLIES" != update ] || when="takes effect at the next ccrc update"
   if [ "$unset" = 0 ]; then _settings_answer "$word" "$key=$val in $shown ($when)"
+  elif [ -n "$below" ]; then _settings_answer "$word" "$key from $shown, but the layer below it cannot answer ($below), so the box's view will read the key unmeasured until that is fixed ($when)"
   else _settings_answer "$word" "$key from $shown: the layer below it answers again ($when)"; fi
 }
 
