@@ -168,7 +168,7 @@ def C(n, args, name="probe_tool"):
         parsed = None
     if isinstance(parsed, dict):
         return {"type": "tool_use", "id": "call_fx%d" % n, "name": name, "input": parsed, "json": args}
-    return {"type": "tool_use", "id": "call_fx%d" % n, "name": name, "input": {}, "json": "{}"}
+    raise ValueError("a tool block requires object arguments")
 
 
 def CUSTOM(n, raw, name="probe_custom"):
@@ -360,8 +360,8 @@ stream("synth-duplicate-done",
 stream("synth-empty-and-bad-arguments",
        Stream().created().done(0, fc(0, "", name="needs_args")).done(1, fc(1, "{not json", name="needs_args"))
        .completed([fc(0, "", name="needs_args"), fc(1, "{not json", name="needs_args")], usage(3, 2)),
-       expect([C(0, "", name="needs_args"), C(1, "{not json", name="needs_args")], stop="tool_use",
-              use=AU(3, 0, 0, 2), counts={"emptyArguments": 2, "invalidArguments": 2},
+       expect(error=ERR("api_error", 502, "no valid tool arguments in the response"), committable=False,
+              use=AU(3, 0, 0, 2), counts={"invalidArguments": 2},
               tools_required=["needs_args"]))
 
 # ── 30: unmapped items, unknown events, end_turn false ──

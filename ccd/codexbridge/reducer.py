@@ -22,8 +22,8 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       open for a completed replacement. An otherwise empty completion with only unfinished tools fails.
 - R8  `function_call` -> `tool_use{id: call_id, name: name_map.get(n, n), input: {}}` and ONE `input_json_delta`
       carrying the arguments verbatim when they parse as a JSON object. For malformed arguments first check
-      the same completed call in terminal output. Unrecovered `''`, invalid JSON or a non-object is `{}`,
-      counted `invalidArguments` (the raw text is never counted or kept); an emitted `{}` for a tool in
+      the same completed call in terminal output. Unrecovered `''`, invalid JSON or a non-object is skipped,
+      counted `invalidArguments` and never substituted with defaults. An emitted `{}` for a tool in
       `tools_required` is counted `emptyArguments`. `custom_tool_call` -> `{"input": <raw>}`.
 - R9  an `incomplete` item not yet released (a call, a message never streamed live) is skipped with a warning; a
       message already streaming live keeps its block, closed with what was sent, and that text is what is keyed.
@@ -496,17 +496,20 @@ class Reducer:
         upstream = upstream if isinstance(upstream, str) else ""
         if item.get("type") == "custom_tool_call":
             raw = item.get("input")
-            partial = json.dumps({"input": raw if isinstance(raw, str) else ""}, ensure_ascii=False,
-                                 separators=(",", ":"))
+            if not isinstance(raw, str):
+                self.counts["invalidArguments"] += 1
+                self._unkeyed = []
+                return
+            partial = json.dumps({"input": raw}, ensure_ascii=False, separators=(",", ":"))
             empty = False
         else:
             raw = item.get("arguments")
             obj = _json_object(raw)
             if obj is None:
                 self.counts["invalidArguments"] += 1
-                partial, obj = "{}", {}
-            else:
-                partial = raw
+                self._unkeyed = []  # its reasoning does not belong to the next parallel call
+                return
+            partial = raw
             empty = not obj
         if empty and upstream in self.tools_required:
             self.counts["emptyArguments"] += 1
@@ -574,6 +577,10 @@ class Reducer:
         for _ in self._pending_tools:
             self._warn(W_UNFINISHED)
         end_turn = resp.get("end_turn")
+        if self.counts["invalidArguments"] and not self.emitted_tool_use and not self.refusal and kind == "completed":
+            self._fail(errors.BridgeError(502, errors.API_ERROR, "no valid tool arguments in the response",
+                                          dict(errors.NO_RETRY)), resp, "failed", None)
+            return
         if self._pending_tools and not self._released_any and kind == "completed" and end_turn is not False:
             self._fail(errors.BridgeError(502, errors.API_ERROR, "no completed tool call in the response",
                                           dict(errors.NO_RETRY)), resp, "failed", None)

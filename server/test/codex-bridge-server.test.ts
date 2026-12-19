@@ -336,6 +336,28 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
     });
   });
 
+  it('never turns broken arguments into an executable default, but keeps explicit empty objects', async () => {
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Optional', arguments: '{"limit":"private' };
+    const valid = { ...tool, id: 'fc_b', call_id: 'call_b', arguments: '{}' };
+    const answers = [done(0, tool), done(0, msgItem('msg_a', 'starting')) + done(1, tool), done(0, tool) + done(1, valid)]
+      .map((items) => ({ status: 200, sse: created() + items + completed() }));
+    await withBridge(answers, async ({ bridge, up, lane }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ stream }), headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+      const empty = await ask(false);
+      expect(empty.status).toBe(502);
+      expect(empty.headers['x-should-retry']).toBe('false');
+      expect(empty.text).not.toMatch(/private|tool_use/);
+      const started = await ask(true);
+      expect(events(started).at(-1)).toBe('error');
+      expect(started.text).not.toMatch(/private|tool_use|message_stop/);
+      const mixed = await ask(false);
+      expect(mixed.json?.content).toEqual([{ type: 'tool_use', id: 'call_b', name: 'Optional', input: {} }]);
+      expect(up.requests).toHaveLength(3);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 1);
+      expect(stats.outcomes).toMatchObject({ invalidArguments: 3, '5xx': 2 });
+    });
+  });
+
   it('rejects a completed response containing only a failed tool instead of issuing that call or claiming success', async () => {
     const tool = { type: 'custom_tool_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'failed', input: 'private-body' };
     const sse = created() + done(0, tool) + completed({}, { output: [tool] });

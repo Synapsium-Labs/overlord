@@ -356,8 +356,24 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
     for (const reply of replies) {
       expect(reply.counted.counts.invalidArguments).toBe(1);
       expect(reply.counted.counts.recoveredArguments).toBeUndefined();
-      expect(fold(reply.events as Ev[])).toEqual([{ type: 'tool_use', id: 'call_a', name: 'Read', input: {}, json: '{}' }]);
+      expect(reply.events).toEqual([]);
+      expect(reply.terminal.error).toMatchObject({ status: 502 });
     }
+  });
+
+  it('keeps an explicit empty object and never assigns a dropped custom call’s reasoning to it', async () => {
+    const at = (index: number, item: object) => ({ type: 'response.output_item.done', output_index: index, item });
+    const [reply] = await run([{ ...inline([
+      at(0, { type: 'reasoning', id: 'rs_a', encrypted_content: 'ENC-A', summary: [] }),
+      at(1, { type: 'custom_tool_call', name: 'Custom', call_id: 'call_a', input: null }),
+      at(2, { type: 'reasoning', id: 'rs_b', encrypted_content: 'ENC-B', summary: [] }),
+      at(3, { type: 'function_call', name: 'Read', call_id: 'call_b', arguments: '{}' }),
+      { type: 'response.completed', response: { id: 'resp_fx1', output: [] } },
+    ]), tools_required: ['Read'] }]);
+    expect(reply.counted.counts).toEqual({ invalidArguments: 1, emptyArguments: 1 });
+    expect(reply.reasoning[0].key).toBeNull();
+    expect(reply.reasoning[1].key).toEqual(['call', 'call_b']);
+    expect(fold(reply.events as Ev[])).toEqual([{ type: 'tool_use', id: 'call_b', name: 'Read', input: {}, json: '{}' }]);
   });
 
   it('a call with no call_id is skipped, and arguments that are not strict JSON are invalid', async () => {
@@ -367,7 +383,8 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
       { type: 'response.completed', response: { id: 'resp_fx1', output: [] } },
     ])]);
     check(line.events as Ev[]);
-    expect(fold(line.events as Ev[])).toEqual([{ type: 'tool_use', id: 'call_fx1', name: 'probe_tool', input: {}, json: '{}' }]);
+    expect(line.events).toEqual([]);
+    expect(line.terminal.error).toMatchObject({ status: 502 });
     expect(line.counted.counts).toEqual({ invalidArguments: 1 });
     expect(line.warnings).toEqual(['a tool call with no call_id was skipped']);
   });
