@@ -251,6 +251,7 @@ class Reducer:
         self._seen = set()  # type: set  (every output_index that got a finished item)
         self._finished = {}  # type: Dict[int, dict]
         self._added = {}  # type: Dict[str, int]  (item id -> output_index, from output_item.added)
+        self._announced = {}  # type: Dict[int, Tuple[str, str]]  (message id, phase)
         self._live = None  # type: Optional[dict]  ({"oi", "block", "sent"})
         self._reasoning = []  # type: List[list]  ([item, key])
         self._unkeyed = []  # type: List[int]  (indexes into _reasoning still waiting for their key)
@@ -289,6 +290,8 @@ class Reducer:
                 msg = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": sent}]}
                 if item and item.get("type") == "message" and item.get("phase") in ("commentary", "final_answer"):
                     msg["phase"] = item["phase"]
+                elif item is None and oi in self._announced:
+                    msg["phase"] = self._announced[oi][1]
                 items.append(msg)
             if item is not None and item.get("type") not in ("message", "function_call", "custom_tool_call"):
                 items.append(item)
@@ -321,6 +324,14 @@ class Reducer:
             oi = _index(d.get("output_index"))
             if isinstance(item, dict) and isinstance(item.get("id"), str) and oi is not None:
                 self._added[item["id"]] = oi
+                # A terminal interruption can leave only this announcement and live deltas.
+                # Never attribute a late or conflicting announcement to already emitted text.
+                if oi < self._cursor or oi in self._seen:
+                    return
+                self._announced.pop(oi, None)
+                if (item.get("type") == "message" and item.get("phase") in ("commentary", "final_answer")
+                        and item["id"] and (self._live is None or self._live["oi"] != oi)):
+                    self._announced[oi] = (item["id"], item["phase"])
         elif etype == "response.output_text.delta":
             self._live_delta(d)
         elif etype == "response.output_item.done":
@@ -387,6 +398,8 @@ class Reducer:
             return
         if self._live is None:
             self._live = {"oi": oi, "block": self._open({"type": "text", "text": ""}), "sent": ""}
+        if oi in self._announced and self._announced[oi][0] != d.get("item_id"):
+            del self._announced[oi]
         self._delta(self._live["block"], {"type": "text_delta", "text": delta})
         self._live["sent"] += delta
 
@@ -399,6 +412,8 @@ class Reducer:
         self.emitted_text[live["oi"]] = live["sent"]
         self._key(("text", live["sent"]))
         phase = item.get("phase") if isinstance(item, dict) else None
+        if item is None and live["oi"] not in self._finished and live["oi"] in self._announced:
+            phase = self._announced[live["oi"]][1]
         if isinstance(phase, str) and phase:
             self.phases[live["sent"]] = phase
         return live["sent"]

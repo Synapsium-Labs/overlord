@@ -791,6 +791,38 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     });
   });
 
+  it('retains the announced message phase only for matching interrupted deltas', async () => {
+    const cases = [
+      ['msg_fx1', 'commentary', 'commentary'],
+      ['msg_fx1', 'final_answer', 'final_answer'],
+      ['msg_other', 'final_answer', undefined],
+      ['msg_fx1', 'unknown', undefined],
+    ] as const;
+    const answers = cases.flatMap(([id, phase]) => [
+      { status: 200, sse: created() + ev('response.output_item.added', {
+        output_index: 0, item: { type: 'message', id, role: 'assistant', phase, content: [] },
+      }) + delta(0, 'msg_fx1', 'visible') + ev('response.incomplete', { response: {
+        id: 'resp_fx1', status: 'incomplete', incomplete_details: { reason: 'interrupted' }, output: [], usage: usage(),
+      } }) },
+      { status: 200, sse: textReply('next') },
+      { status: 200, sse: textReply('after') },
+    ]);
+    await withBridge(answers, async ({ bridge, up }) => {
+      for (const [i, [, , expected]] of cases.entries()) {
+        const headers = { 'x-claude-code-session-id': 'interrupted-' + i };
+        const reply = await call(bridge, '/v1/messages', { headers, body: messages({ stream: true }) });
+        expect(textOf(reply)).toBe('visiblenext');
+        expect(up.requests[i * 3 + 1].body!.input.at(-1).phase).toBe(expected);
+        const body = messages();
+        body.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'visible' }, { type: 'text', text: 'next' }] },
+          { role: 'user', content: 'continue' });
+        const follow = await call(bridge, '/v1/messages', { headers, body });
+        expect(textOf(follow)).toBe('after');
+        expect(up.requests[i * 3 + 2].body!.input.find((item: Json) => item.role === 'assistant').phase).toBe(expected);
+      }
+    });
+  });
+
   it('a continued message pings while it waits for the next head', async () => {
     const first: ResponsesAnswer = { status: 200, sse: created(1) + done(0, msgItem('msg_fx1', 'part 1')) + completed({}, { end_turn: false }) };
     const second: ResponsesAnswer = { status: 200, sse: textReply('part 2'), holdHeadMs: 1000 };
