@@ -72,6 +72,7 @@ class AnthropicStream:
         self.drain_cut = False  # the drain cut it (`cut`), which counts it `drain-cut` itself (D-6835)
         self.events = []  # type: List[Tuple[str, dict]]
         self.text_chars = 0  # across all continuations, without retaining streamed text
+        self.has_text = False
         self.last_write_at = time.monotonic()
         self._lock = threading.Lock()
         self._base = 0  # this response's first message-level index
@@ -134,7 +135,10 @@ class AnthropicStream:
                 if name == "content_block_start":
                     self._open = index
                 elif name == "content_block_delta" and data["delta"]["type"] == "text_delta":
-                    self.text_chars += len(data["delta"]["text"])
+                    text = data["delta"]["text"]
+                    self.text_chars += len(text)
+                    if text and not self.has_text and not text.isspace():
+                        self.has_text = True
                 elif name == "content_block_stop" and self._open == index:
                     self._open = None
                 self._frame(name, data)

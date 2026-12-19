@@ -868,6 +868,35 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     });
   });
 
+  it('does not settle an empty guided handoff as successful or treat a refusal or limit as a short summary', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Summarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const incomplete = (reason: string) => created() + done(0, msgItem('msg_a', 'partial')) +
+      ev('response.incomplete', { response: { id: 'resp_fx1', status: 'incomplete', usage: usage(),
+        incomplete_details: { reason }, output: [] } });
+    const skipped = created() + completed({}, { output: [{ ...msgItem('msg_a', 'discarded'), status: 'incomplete' }] });
+    const answers = [skipped, textReply(' \n\t'), incomplete('max_output_tokens'), incomplete('content_filter'),
+      created() + completed()].map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      const empty = await ask(false);
+      expect(empty.status).toBe(502);
+      expect(empty.headers['x-should-retry']).toBe('false');
+      const blank = await ask(true);
+      expect(events(blank).at(-1)).toBe('error');
+      expect(events(blank)).not.toContain('message_stop');
+      expect((await ask(false)).json?.stop_reason).toBe('max_tokens');
+      expect((await ask(false)).json?.stop_reason).toBe('refusal');
+      const ordinary = await call(bridge, '/v1/messages', { body: messages({ stream: false }), headers });
+      expect(ordinary.json?.stop_reason).toBe('end_turn');
+      expect(up.requests).toHaveLength(5);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 3);
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:empty': 2, 'compact-guide:max_tokens': 1,
+        'compact-guide:refusal': 1, '5xx': 2 });
+      expect(stats.outcomes['compact-guide:within-target']).toBeUndefined();
+    });
+  });
+
   it('the stream:false re-send after a mid-stream error is served', async () => {
     const dropped: ResponsesAnswer = { status: 200, sse: created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'hal') };
     await withBridge([dropped, { status: 200, sse: textReply('hello', { input: 50, output: 3 }) }], async ({ bridge, lane }) => {

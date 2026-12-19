@@ -997,6 +997,17 @@ class _Request:
         return _json_answer(200, {"input_tokens": n})
 
     # ── the message ──
+    def _message_failure(self, out: stream.AnthropicStream, failure: errors.BridgeError,
+                         compact: bool, continued: int) -> str:
+        out.error(failure)
+        outcome = _count_failure(self.state.stats, out, failure)
+        if compact and outcome == "5xx":
+            # A ping commits the stream without generating any summary.
+            started = continued > 0 or (self.pending is not None and self.pending.first_ms is not None)
+            self.state.stats.outcome("compact-failure:after-output" if started else "compact-failure:before-output")
+        self.settle(outcome)
+        return outcome
+
     def messages(self, out: stream.AnthropicStream) -> None:
         st = self.state
         cfg = st.cfg
@@ -1052,14 +1063,7 @@ class _Request:
             if isinstance(result, errors.BridgeError):
                 if result.kind == "overflow":
                     result = overflow_answer(result, req, st.stats, cfg.config_dir, self._guarded())
-                out.error(result)
-                outcome = _count_failure(st.stats, out, result)
-                if req.compaction and outcome == "5xx":
-                    # A ping commits the stream without generating any summary.
-                    # Observe actual upstream output, including a prior continuation.
-                    started = continued > 0 or (self.pending is not None and self.pending.first_ms is not None)
-                    st.stats.outcome("compact-failure:after-output" if started else "compact-failure:before-output")
-                self.settle(outcome)
+                self._message_failure(out, result, req.compaction, continued)
                 return
             red, term, reading = result
             store.remember(st.store, red, req.session_id)
@@ -1086,6 +1090,13 @@ class _Request:
                 out.continuation()
                 continue
             break
+        if req.handoff_guided and stop == "end_turn" and not out.has_text:
+            # A completed envelope may contain only unfinished output items. Never
+            # authorize a context replacement with no text. Preserve explicit stops.
+            failure = _local_error(502, errors.API_ERROR, "compaction produced no summary text", retry=False)
+            if self._message_failure(out, failure, True, continued) == "5xx":
+                st.stats.outcome("compact-guide:empty")
+            return
         usage = reducer.anthropic_usage(reducer.Usage(last.input, last.cached, last.cache_write, output_sum))
         st.stats.usage(ROUTE, req.model, req.countable_bytes, last.input, image_count=req.image_count,
                        continued=continued > 0)
@@ -1094,7 +1105,7 @@ class _Request:
         if req.compaction:  # a success only, beside 2xx (the plan's request sequence)
             if req.handoff_guided:
                 size = "over-target" if out.text_chars > inbound.HANDOFF_TARGET else "within-target"
-                st.stats.outcome("compact-guide:" + (size if out.text_chars else "empty"))
+                st.stats.outcome("compact-guide:" + (size if stop == "end_turn" else stop))
             st.stats.outcome("compactionRequests")
         if out.buffered:
             out.commit()
