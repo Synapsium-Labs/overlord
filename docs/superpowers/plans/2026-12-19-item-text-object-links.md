@@ -33,7 +33,10 @@
 
   Calls, waves and D-numbers stay text, and so does a bare `#N` after a deny cue word (call 6721). A writer's own Markdown link whose address is a pull, run or commit reference stays words (D-9978). `ledgerLinks.ts`'s header comment cites this number.
 - **D-9978** (allocated by the coordinator, call 6721). `hastLinkRuns`' `judgeAnchor` and `judgeImage` keep a writer's link only when the splitter reads its whole address as one link. Once `#N` and a hex word are references, `[x](#12)` would become a pull request link. The guard refuses a link run whose `ref` is a pull, run or commit reference. An item-reference run keeps today's judgement. Measured during the build: `[x](<item 12>)` was already words on main, because its address reaches the guard percent-encoded (`item%2012`), which is not an item reference; so the narrow guard is pinned with a stub splitter that hands it an item-reference run (kept) and a run-reference run (refused). `hastLinkRuns.ts` names this number at the guard.
-- **D-9979** (allocated by the coordinator, call 6721). The list's `Mentions` line (D-8194) listed item references only. It now lists every link the splitter finds in the row's title, why and sent-back note: items, pull requests, runs, commits, document paths, console paths and `https` addresses, each once. The row's text sits inside one button and cannot hold a link. That makes this line the only place a list row's links can be made clickable, which is the operator's request.
+- **D-9979** (allocated by the coordinator, call 6721). The list's `Mentions` line (D-8194) listed item references only. It now lists the links the splitter finds in the PROSE of the row's title, why and sent-back note (`itemProseText`: code spans, fenced blocks and a writer's own Markdown links and images dropped, so a writer's own link is not listed): items, pull requests, runs, commits, document paths, console paths and `https` addresses, each once. Amended in fix round 1 (review 6470 F6, F10): the build read the prose from the whole-branch review's fix wave on, and this entry said the raw text until then. The row's text sits inside one button and cannot hold a link. That makes this line the only place a list row's links can be made clickable, which is the operator's request.
+- **D-10002** `list-continuation` (allocated by the coordinator, fix round 1 of run 6451, review 6470 F2). A later number of a pull request or run list links only when it is written with `#` ("PR #12 and #13"), or when the list's head is plural (`PRs`, `pull requests`, `runs`, `reviews`, `review runs`: "PRs 12 and 13", "runs 5 and 6"). So a count after a reference stays text: the `2` of "PR #12, 2 files changed", the `3` of "PR #12 and 3 others" and of "run 7, 3 times". Item lists keep main's grammar (D-8194, `REF_MORE`), and so do a deny word's lists. This departs from Task 2's "reuse `REF_MORE`" for pull and run lists after a singular head. `ledgerLinks.ts` names this number at `REF_MORE_HASH`.
+- **D-10003** `plural-head` (allocated by the coordinator, fix round 1 of run 6451, review 6470 F3). A plural head followed by one number is a verb or a count ("the suite runs 10 tests", "it reviews 3 files"), so it stays text, held whole, so that a `#N` in it ("Runs #7") is not taken as a bare pull request number. A plural head followed by a list of two or more links every number ("runs 5 and 6", "reviews 6408 and 6431"). `ledgerLinks.ts` names this number at `objectListSpansIn`.
+- **D-10004** `spaced-repository` (allocated by the coordinator, fix round 1 of run 6451, review 6470 F4). A repository-shaped `owner/repo` name before a pull request number or a commit, apart from it only by white space or a pull head ("owner-b/repo-b #12", "owner-b/repo-b PR 12", "owner-b/repo-b <hash>"), keeps that reference text, with any list after it, whether or not the name is a measured slug: the name says where the reference lives, in a form the qualified grammar does not take, so it never opens the home repository. A run after such a name still links. `ledgerLinks.ts` names this number at `SPACED_REPO`.
 
 ## Review Focus
 
@@ -85,18 +88,20 @@
   - `export function objectRefsIn(text: string): readonly { start: number; text: string; ref: TextRef }[]`, giving the qualified, pull, run and commit references of a text in order.
 
 The grammar is decided here; the implementer writes the regexes.
-- **Pull:** a head `PR`, `PRs`, `pull request` or `pull requests` (any case), white space, then `#?N`, followed by later numbers of the same list. Later numbers use the same continuation grammar as `REF_MORE` (", #M", " and M", " or M", " & M"); reuse it, do not copy it. Also a bare `#N` that is not preceded by a word character, `&`, `/` or `-`.
-- **Run:** a head `run`, `runs`, `review`, `reviews`, `review run` or `review runs`, white space, then `#?N`, followed by the same list continuation.
+- **Pull:** a head `PR`, `PRs`, `pull request` or `pull requests` (any case), white space, then `#?N`, followed by later numbers of the same list. Later numbers use the same continuation grammar as `REF_MORE` (", #M", " and M", " or M", " & M"); reuse it, do not copy it. Also a bare `#N` that is not preceded by a word character, `&`, `/` or `-`. Amended in fix round 1: after a singular head a later number needs its `#` (D-10002), and a plural head before one number stays text (D-10003).
+- **Run:** a head `run`, `runs`, `review`, `reviews`, `review run` or `review runs`, white space, then `#?N`, followed by the same list continuation, under the same two amendments.
 - **Numbers:** no leading zero, safe integer only, and not glued to a following word character (the existing `refId` rule).
-- **Commit:** `[0-9a-f]{7,40}` holding at least one digit and one letter. It is not preceded by `[A-Za-z0-9_./#-]`, so `@<sha>` links. It is not followed by `[A-Za-z0-9_/-]`, nor by a `.` that is followed by a letter or digit.
+- **Commit:** `[0-9a-f]{7,40}` holding at least one digit and one letter. It is not preceded by `[A-Za-z0-9_./#-]`, so `@<sha>` links. It is not followed by `[A-Za-z0-9_/-]`, nor by a `.` that is followed by a letter or digit. Added by the whole-branch review's fix wave (I2): after an `@` it is a commit unless the `@` is glued on its left to a word character, `/`, `.` or `-` (`name@<sha>` and `host/owner/repo@<sha>` stay text; `(@<sha>)` and `:@<sha>` link).
 - **Qualified (call 6719):** `owner/repo#N` or `owner/repo@<sha>`, where `owner` and `repo` are each `[A-Za-z0-9_.-]+` names that `isReleaseSourceName` accepts, the span is not preceded by a word character, `/`, `.` or `-`, `N` follows the number rule and `<sha>` the commit rule (shape and tail). The link's text is the whole span. It is one function's extra case: the same scan, one more pattern, and a slug lookup in `objects.measured`.
 - **Stays text:** a bare `#N` whose preceding word is one of these, singular or plural, case-insensitive: `call`, `wave`, `issue`, `D`, `note`, `mail`, `claim`, `entry`, `delivery`, `timer`, `ask`, `block`, `task`, `step`, `option`, `phase`, `round`, `finding`, `modification`, `ticket`, `checkpoint`, `epic` (call 6721; plurals `entries`, `deliveries` included). The list is one exported constant, `BARE_NUMBER_DENY_WORDS`. D-numbers (`D-9977`) never match: the `-` before the digits, and no `#`.
 - **Precedence inside the words between address candidates:**
   1. item references are reserved first, whether or not `itemHref` links them;
-  2. then qualified references, reserved whether or not their slug is measured, so an unmeasured `owner-b/repo-b@<sha>` never yields a home commit;
-  3. then pull and run heads;
-  4. then bare `#N`;
-  5. then commits.
+  2. then the address candidates `linkOf` refused, as words (added by the whole-branch review's fix wave: a refused address is searched for item references only);
+  3. then qualified references, reserved whether or not their slug is measured, so an unmeasured `owner-b/repo-b@<sha>` never yields a home commit; a qualified span whose name `isReleaseSourceName` refuses is reserved as words (fix wave, I2);
+  4. then a repository name before a reference with only white space or a pull head between, held as words (D-10004);
+  5. then pull and run heads;
+  6. then bare `#N`;
+  7. then commits.
 
   A later span that overlaps an earlier one is dropped.
 
@@ -195,7 +200,7 @@ The grammar is decided here; the implementer writes the regexes.
   - `commit <first 7 hex>` for a commit, `commit <owner/repo>@<first 7 hex>` for a qualified one;
   - the link's text as written for any address.
 - Produces: the `WaitingScreen`, `ItemRows` and `ListGroup` props gain `repoSlugs?: { repoOf: (project: string | null) => string | null; measured: readonly string[] }` (the value `useRepoSlugs` answers). When it is absent, the list links no pull or commit reference, so other callers are unchanged.
-- `Mentions` draws the link runs of `linkRuns(text, home, itemHref ?? undefined, { repo, measured })` over the title, the why and the sent-back note, where `home = homeProjectOf(item.program, runs)`, `repo = repoSlugs?.repoOf(home) ?? null` and `measured = repoSlugs?.measured ?? []`:
+- `Mentions` draws the link runs of `mentionLinks`, which asks `linkRuns(itemProseText(text), home, itemHref ?? undefined, { repo, measured })` over the title, the why and the sent-back note (amended in fix round 1 to the prose read the fix wave built: D-9979), where `home = homeProjectOf(item.program, runs)`, `repo = repoSlugs?.repoOf(home) ?? null` and `measured = repoSlugs?.measured ?? []`:
   - each href appears once, in first-named order, and the item's own reference is excluded;
   - external links are drawn as `<TextLink href target="_blank" rel="noopener noreferrer" onClick={(e) => openExternal(e, href)}>`;
   - internal links are drawn through `useTabLink()`;
@@ -232,7 +237,7 @@ The fixture is one item of programme `prog-a`:
 - [ ] **Step 1: Write the test.** For each width in `[390, 1280]`:
   - open `/waiting/<id>`;
   - for the `PR #12` and `b00b4ab4a0` links, assert `href` (`https://github.com/owner-a/repo-a/pull/12` and `…/commit/b00b4ab4a0`), `target` `_blank` and `rel` containing `noopener`;
-  - click each code host link with the context's `page` event captured, assert a new page opened whose `window.opener` is null, then route the outside host to a 204 so nothing leaves the box;
+  - click each code host link with the context's `page` event captured, assert a new page opened whose `window.opener` is null, then route the outside host to an empty 200 page so nothing leaves the box (amended in fix round 1: the build measured that Chrome drops the new tab on a 204, so the tab could not be asserted; the browser file's comment says so);
   - assert the item page's URL did not change;
   - follow `Review run 31`, `run 30` and the document link each in turn: click, assert the location is `/runs/31`, `/runs/30` and `/docs/project-a/specs/a.md`, then go back.
 - [ ] **Step 2: Run it** on the branch tip. From `pwa/`: `ccrc test -- env CCRC_CHROME=<chrome> ./node_modules/.bin/vitest run --config vitest.browser.config.ts --maxWorkers=2 browser/item-object-links.browser.test.ts`. The build comes from `sharedDist()`. Expected: PASS.

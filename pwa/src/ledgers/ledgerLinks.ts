@@ -31,12 +31,16 @@
 // `linkRuns` draws each as a link when its fourth argument, `ObjectLinks`, names the repository they belong to: a pull request or
 // a commit opens on the code host in the programme's home repository, a run on its console page. The words between two address
 // candidates are claimed in a fixed order, and a later span that overlaps an earlier one is dropped: item references first
-// (always reserved, linked or not), then qualified references (reserved whether or not their repository is measured, so an
-// unmeasured "owner-b/repo-b@<hash>" never yields a hash of the home repository), then pull and run heads with their lists,
-// then a bare "#N", then a commit. A qualified reference links only when its slug equals a MEASURED one, compared without
-// case, and its address is built from the measured spelling, never from the home repository. A span that is claimed but not
-// linked, an item no page knows, a repository unmeasured, no repository at all, stays its words. With no `ObjectLinks`
-// nothing but an item reference links. A word that names another kind of numbered thing (`BARE_NUMBER_DENY_WORDS`: "call",
+// (always reserved, linked or not), then the address candidates `linkOf` refused (words), then qualified references (reserved
+// whether or not their repository is measured, so an unmeasured "owner-b/repo-b@<hash>" never yields a hash of the home
+// repository), then a repository name before a reference with only white space or a pull head between ("owner-b/repo-b #12",
+// held as words, D-10004), then pull and run heads with their lists, then a bare "#N", then a commit. A list goes on after a
+// singular head only with a `#` ("PR #12 and #13", not the "2" of "PR #12, 2 files changed": D-10002), and a plural head before
+// one number is a verb or a count and stays words ("the suite runs 10 tests": D-10003). A link leads to the object its words
+// name, so a reference that could name another stays words. A qualified reference links only when its slug equals a MEASURED
+// one, compared without case, and its address is built from the measured spelling, never from the home repository. A span
+// that is claimed but not linked, an item no page knows, a repository unmeasured, no repository at all, stays its words. With
+// no `ObjectLinks` nothing but an item reference links. A word that names another kind of numbered thing (`BARE_NUMBER_DENY_WORDS`: "call",
 // "wave", "issue") heads a list like a pull or run head does, and the whole list, "calls #5 and #6", "wave: 275", stays text.
 // Text that names another repository in a form this grammar does not take is words, never the home repository: a qualified
 // span whose owner or repo the address builders refuse (`owner-b/..#12`) is reserved, an `@<hash>` glued to a word, `/`, `.` or
@@ -168,33 +172,44 @@ const REF_HEAD = /\b(items?)\s+(#?[1-9]\d{0,15})(?!\w)/gi;
 const PULL_HEAD = /\b(PRs?|pull\s+requests?)\s+(#?[1-9]\d{0,15})(?!\w)/gi;
 /** The head of a run reference (D-9977): "run 7", "runs 7", "review 7", "reviews 7", "review run 7", "review runs 7". */
 const RUN_HEAD = /\b(review\s+runs?|runs?|reviews?)\s+(#?[1-9]\d{0,15})(?!\w)/gi;
-/** A later number of the same list: ", 5", ", and 6", " and 6", " or 6", " & 6". One grammar for item, pull request and run lists. */
+/** A later number of the same list: ", 5", ", and 6", " and 6", " or 6", " & 6". The grammar of an item list (D-8194), of a
+ *  denied word's list, and of a pull request or run list after a plural head ("PRs 12 and 13", "runs 5 and 6"). */
 const REF_MORE = /(\s*,\s*(?:(?:and|or)\s+|&\s*)?|\s+(?:and|or)\s+|\s*&\s*)(#?[1-9]\d{0,15})(?!\w)/iy;
+/** A later number of a pull request or run list after a singular head (D-10002): only one written with `#` ("PR #12 and #13"),
+ *  so a count after a reference ("PR #12, 2 files changed", "run 7, 3 times") is no second object. */
+const REF_MORE_HASH = /(\s*,\s*(?:(?:and|or)\s+|&\s*)?|\s+(?:and|or)\s+|\s*&\s*)(#[1-9]\d{0,15})(?!\w)/iy;
 const refId = (digits: string): number | null => {
   const n = Number(digits.replace('#', ''));
   return Number.isSafeInteger(n) ? n : null;
 };
 
-/** Every number a `head` names in a text, in order: the first of a list carries its head ("items 12", "PR #12"), each later number
- *  of the same list, read by `REF_MORE`, is its own ("13"). The one walk of a list that items, pull requests and runs share. */
-function numberListsIn(text: string, head: RegExp): readonly ItemRef[] {
-  const out: ItemRef[] = [];
+/** One list a head starts: the head's word as written ("PRs", "review run") and its numbers in order, the first carrying the
+ *  head ("PR #12"), each later one its own ("13"). */
+interface NumberList { readonly head: string; readonly refs: readonly ItemRef[] }
+
+/** Every list a `head` starts in a text, in order, each later number read by `more` (by default `REF_MORE`), which is asked
+ *  with the head's word. The one walk of a list that items, pull requests, runs and denied words share. */
+function numberListsIn(text: string, head: RegExp, more: (word: string) => RegExp = () => REF_MORE): readonly NumberList[] {
+  const lists: NumberList[] = [];
   for (const m of text.matchAll(head)) {
+    const refs: ItemRef[] = [];
     const id = refId(m[2]!);
-    if (id !== null) out.push({ start: m.index, text: m[0], id });
-    REF_MORE.lastIndex = m.index + m[0].length;
-    for (let more = REF_MORE.exec(text); more !== null; more = REF_MORE.exec(text)) {
-      const next = refId(more[2]!);
-      if (next !== null) out.push({ start: more.index + more[1]!.length, text: more[2]!, id: next });
+    if (id !== null) refs.push({ start: m.index, text: m[0], id });
+    const later = more(m[1]!);
+    later.lastIndex = m.index + m[0].length;
+    for (let next = later.exec(text); next !== null; next = later.exec(text)) {
+      const nextId = refId(next[2]!);
+      if (nextId !== null) refs.push({ start: next.index + next[1]!.length, text: next[2]!, id: nextId });
     }
+    lists.push({ head: m[1]!, refs });
   }
-  return out;
+  return lists;
 }
 
 /** Every reference to an item in a text, in order (D-8194). The first number of a reference carries its word ("items 12"),
  *  each later number of the same list is its own ("13"). */
 export function itemRefsIn(text: string): readonly ItemRef[] {
-  return numberListsIn(text, REF_HEAD);
+  return numberListsIn(text, REF_HEAD).flatMap((l) => l.refs);
 }
 
 /** The words that head a list of numbers that are not pull requests (D-9977; calls 6719 and 6721): other things the fleet numbers,
@@ -213,9 +228,9 @@ interface Span { readonly start: number; readonly end: number; readonly text: st
 const spanOf = (start: number, text: string, ref: TextRef | null): Span => ({ start, end: start + text.length, text, ref });
 
 /** A commit hash: 7 to 40 lowercase hex digits (`COMMIT_SHA_SOURCE`, the one rule), not glued to what makes it a word, a path, a
- *  file name or a longer number. After an `@` it is a commit only when the `@` stands after a space or at the start: `name@<hash>`
- *  and `host/owner/repo@<hash>` name no repository this grammar knows, so they stay text (an `@` after a word character, `/`,
- *  `.` or `-` is no tag of the home repository). */
+ *  file name or a longer number. After an `@` it is a commit unless the `@` is glued on its left to a word character, `/`, `.`
+ *  or `-`: `name@<hash>` and `host/owner/repo@<hash>` name no repository this grammar knows, so they stay text, while an `@` at
+ *  the start, after a space or after other punctuation (`(@<hash>)`, `:@<hash>`) leaves the hash a commit of the home repository. */
 const COMMIT_TAIL = String.raw`(?![A-Za-z0-9_/-])(?!\.[A-Za-z0-9])`;
 const COMMIT = new RegExp(String.raw`(?<![A-Za-z0-9_./#-])(?<![\w/.-]@)(${COMMIT_SHA_SOURCE})${COMMIT_TAIL}`, 'g');
 /** A hash holds a digit and a letter: `deadbeef` and `1797679200` are words and numbers. */
@@ -241,13 +256,45 @@ function qualifiedSpansIn(text: string): Span[] {
   return out;
 }
 
+/** A plural head: "PRs", "pull requests", "runs", "reviews", "review runs". */
+const isPluralHead = (word: string): boolean => /s$/i.test(word);
+
+/** The spans of a pull request or run head's lists. After a singular head a later number needs its `#` (D-10002). A plural head
+ *  before one number is a verb or a count ("the suite runs 10 tests", "it reviews 3 files"), so it is held as words, whole, and
+ *  its `#N` is no bare one (D-10003); before a list of two or more it links every number. */
+function objectListSpansIn(text: string, head: RegExp, ref: (id: number) => TextRef): Span[] {
+  return numberListsIn(text, head, (word) => (isPluralHead(word) ? REF_MORE : REF_MORE_HASH)).flatMap(({ head: word, refs }) =>
+    (isPluralHead(word) && refs.length === 1
+      ? [spanOf(refs[0]!.start, refs[0]!.text, null)]
+      : refs.map((r) => spanOf(r.start, r.text, ref(r.id)))));
+}
+
+/** A repository-shaped name, then white space or a pull head only, then a pull request number or a commit (D-10004):
+ *  "owner-b/repo-b #12", "owner-b/repo-b PR 12", "owner-b/repo-b <hash>". The name says where the reference lives in a form the
+ *  qualified grammar does not take. */
+const SPACED_REPO = new RegExp(String.raw`(?<![\w/.-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\s+` +
+  String.raw`(?:(?:PRs?|pull\s+requests?)\s+#?[1-9]\d{0,15}(?!\w)|#[1-9]\d{0,15}(?!\w)|${COMMIT_SHA_SOURCE}${COMMIT_TAIL})`, 'gi');
+
+/** The spaced repository references of a text (D-10004), each with the list after it, held as words: never the home
+ *  repository, whether or not the name is a measured slug. */
+function spacedRepoSpansIn(text: string): Span[] {
+  const out: Span[] = [];
+  for (const m of text.matchAll(SPACED_REPO)) {
+    let end = m.index + m[0].length;
+    REF_MORE.lastIndex = end;
+    for (let next = REF_MORE.exec(text); next !== null; next = REF_MORE.exec(text)) end = REF_MORE.lastIndex;
+    out.push(spanOf(m.index, text.slice(m.index, end), null));
+  }
+  return out;
+}
+
 /** The lists of a text that claim their numbers and stay text (a denied word's), then its pull request and run references, with
  *  their lists. All are heads, so a bare number and a commit never take words from them. */
 function headSpansIn(text: string): Span[] {
   return [
-    ...numberListsIn(text, TEXT_HEAD).map((r) => spanOf(r.start, r.text, null)),
-    ...numberListsIn(text, PULL_HEAD).map((r) => spanOf(r.start, r.text, { kind: 'pull', id: r.id })),
-    ...numberListsIn(text, RUN_HEAD).map((r) => spanOf(r.start, r.text, { kind: 'run', id: r.id })),
+    ...numberListsIn(text, TEXT_HEAD).flatMap((l) => l.refs.map((r) => spanOf(r.start, r.text, null))),
+    ...objectListSpansIn(text, PULL_HEAD, (id) => ({ kind: 'pull', id })),
+    ...objectListSpansIn(text, RUN_HEAD, (id) => ({ kind: 'run', id })),
   ];
 }
 
@@ -281,10 +328,10 @@ function claim(length: number, groups: readonly (readonly Span[])[]): Span[] {
   return won.sort((a, b) => a.start - b.start);
 }
 
-/** The object-reference groups of a text, in the order they claim words: qualified, then pull and run heads, then bare numbers,
- *  then commits. */
+/** The object-reference groups of a text, in the order they claim words: qualified, then spaced repository references (held as
+ *  words), then pull and run heads, then bare numbers, then commits. */
 const objectGroupsIn = (text: string): readonly (readonly Span[])[] =>
-  [qualifiedSpansIn(text), headSpansIn(text), bareSpansIn(text), commitSpansIn(text)];
+  [qualifiedSpansIn(text), spacedRepoSpansIn(text), headSpansIn(text), bareSpansIn(text), commitSpansIn(text)];
 
 /** Every qualified, pull request, run and commit reference of a text, in order (D-9977): where it starts, its words as written
  *  and what it names. The first number of a list carries its head ("PR #12"), a later one is its own ("#13"); a commit's words are
@@ -321,11 +368,13 @@ export function itemRefIds(texts: readonly string[]): number[] {
   return [...new Set(texts.flatMap((t) => itemRefsIn(t).map((r) => r.id)))];
 }
 
-/** The links of a list row's texts, for its Mentions line (D-9979): every link `linkRuns` finds over the PROSE of the texts in the
- *  order given (the title, the why, the sent-back note: `itemProseText`, so code, a fenced block and a writer's own link name
- *  nothing: the page keeps the writer's address, the list omits it), the words dropped, each address once at the place it is first named, and the row's own item
- *  left out (its reference, or a console path to it: an item linking itself). `itemHref` and `objects` are `linkRuns`'s, so what
- *  links there links here and what stays words stays words. */
+/** The links of a list row's texts, for its Mentions line (D-9979): every link `linkRuns` finds over the PROSE of the texts in
+ *  the order given (the title, the why, the sent-back note: `itemProseText`, so code, a fenced block and a writer's own link
+ *  name nothing: the page keeps the writer's address, the list omits it), the words dropped, each address once at the place it
+ *  is first named, and the row's own item page left out (its reference or a console path to it: an item linking itself; an
+ *  item reference links to `itemHref`'s address, so one check covers both). `itemHref` and `objects` are `linkRuns`'s, so
+ *  every link here leads to the object its words name. The page splits each text node of the Markdown alone, so where
+ *  emphasis splits a reference ("run **7**") the list links it and the page does not. */
 export function mentionLinks(
   texts: readonly string[], homeProject: string | null, itemHref: ((id: number) => string | null) | undefined,
   objects: ObjectLinks | undefined, ownItemId: number,
@@ -335,9 +384,7 @@ export function mentionLinks(
   const ownHref = itemHref?.(ownItemId) ?? null;
   for (const text of texts) {
     for (const run of linkRuns(itemProseText(text), homeProject, itemHref, objects)) {
-      if (run.kind !== 'link' || seen.has(run.href)) continue;
-      if (run.ref?.kind === 'item' && run.ref.id === ownItemId) continue;
-      if (run.href === ownHref) continue;
+      if (run.kind !== 'link' || seen.has(run.href) || run.href === ownHref) continue;
       seen.add(run.href);
       out.push(run);
     }

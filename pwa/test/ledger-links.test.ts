@@ -327,7 +327,7 @@ describe('object references in item text (D-9977)', () => {
     ]);
     expect(links(obj('PR 12')).map((r) => r.text)).toEqual(['PR 12']);
     expect(links(obj('pull request #12')).map((r) => r.text)).toEqual(['pull request #12']);
-    expect(links(obj('Pull Requests 12')).map((r) => r.text)).toEqual(['Pull Requests 12']);
+    expect(links(obj('Pull Request 12')).map((r) => r.text)).toEqual(['Pull Request 12']);
   });
 
   it('a list of pull requests links each number: the head with the first, the rest alone; a bare #N is one too', () => {
@@ -341,7 +341,7 @@ describe('object references in item text (D-9977)', () => {
   });
 
   it('a run or review is an in-console link to the run page; "runs 5 and 6" is two', () => {
-    for (const [t, n] of [['run 6451', 6451], ['review 6408', 6408], ['review run 6431', 6431], ['Runs #7', 7]] as const) {
+    for (const [t, n] of [['run 6451', 6451], ['review 6408', 6408], ['review run 6431', 6431], ['Run #7', 7]] as const) {
       expect(links(obj(t)), t).toEqual([{ kind: 'link', text: t, href: runPath(n), external: false, ref: { kind: 'run', id: n } }]);
     }
     expect(links(obj('runs 5 and 6'))).toEqual([
@@ -396,6 +396,51 @@ describe('object references in item text (D-9977)', () => {
 
   it('a commit after a space and an @ links: "tip @f83da62754"', () => {
     expect(links(obj('tip @f83da62754')).map((r) => r.text)).toEqual(['f83da62754']);
+  });
+
+  // D-10002 (list-continuation): a later number of a pull or run list links only with a `#`, or after a plural head.
+  it.each([
+    ['PRs #12 and #13', ['PRs #12', '#13']], ['PR #12 and #13', ['PR #12', '#13']],
+    ['runs 5 and 6', ['runs 5', '6']], ['PRs 12 and 13', ['PRs 12', '13']],
+  ] as const)('a list goes on with a # or after a plural head: %s', (t, want) => {
+    expect(links(obj(t)).map((r) => r.text)).toEqual(want);
+  });
+
+  it.each([['PR #12, 2 files changed', 'PR #12'], ['PR #12 and 3 others', 'PR #12'], ['run 7, 3 times', 'run 7']] as const)(
+    'a later number with no # after a singular head is words, not another object: %s', (t, head) => {
+      const runs = obj(t);
+      expect(links(runs).map((r) => r.text)).toEqual([head]);
+      expect(joined(runs)).toBe(t);
+    });
+
+  // D-10003 (plural-head): a plural head followed by one number is a verb or a count, so it stays words, the `#` of a bare
+  // number in it included; with a list after it, every number links.
+  it.each(['the suite runs 10 tests', 'it reviews 3 files', 'Runs #7', 'Pull Requests 12'])(
+    'a plural head before one number is words: %s', (t) => {
+      const runs = obj(t);
+      expect(links(runs)).toEqual([]);
+      expect(joined(runs)).toBe(t);
+    });
+
+  it('a plural head before a list links every number: "reviews 6408 and 6431"', () => {
+    expect(links(obj('reviews 6408 and 6431')).map((r) => [r.text, r.href])).toEqual([
+      ['reviews 6408', runPath(6408)], ['6431', runPath(6431)],
+    ]);
+  });
+
+  // D-10004 (spaced-repository): a repository-shaped name before a reference, apart from it only by white space or a pull
+  // head, names where the reference lives, so the reference stays words, measured slug or not: never the home repository.
+  it.each([
+    'see owner-b/repo-b #12', 'see owner-b/repo-b PR 12', 'owner-b/repo-b PRs 12 and 13', 'owner-b/repo-b b00b4ab4a0',
+    'see owner-a/repo-a #12', 'see owner-c/repo-c PR 12', 'owner-c/repo-c  pull request #12',
+  ])('a repository name before a reference keeps it words: %s', (t) => {
+    const runs = obj(t);
+    expect(links(runs), t).toEqual([]);
+    expect(joined(runs)).toBe(t);
+  });
+
+  it('a run after a repository name still links: a run is no repository\'s object', () => {
+    expect(links(obj('owner-b/repo-b run 7')).map((r) => r.text)).toEqual(['run 7']);
   });
 
   it('a qualified reference is found whatever follows and ahead of the owner it could be mistaken for', () => {

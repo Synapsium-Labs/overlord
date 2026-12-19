@@ -53,6 +53,25 @@ describe('ItemRoute: the item text\'s object references (D-9977)', () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 
+  // Review Focus 3 at the route (F7 of review 6470): a list that is read but does not measure the item's home project gives
+  // the page no repository. It never borrows another measured one.
+  it.each([
+    ['holds no row for it', [{ name: 'project-b', workdir: '/w/project-b', linking: measured('owner-b/repo-b') }]],
+    ['holds it unmeasured', [
+      { name: 'project-a', workdir: '/w/project-a' },
+      { name: 'project-b', workdir: '/w/project-b', linking: measured('owner-b/repo-b') },
+    ]],
+  ])('a project list that %s leaves the pull request and commit as words; the run still links', async (_how, projects) => {
+    const list = vi.spyOn(api, 'projects').mockResolvedValue({ roots: ['/w'], projects } as never);
+    render(<ItemRoute id={5} store={setup()} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'b00b4ab4a0' })).toBeNull();
+    expect(document.body.innerHTML).not.toContain('owner-b/repo-b');
+  });
+
   it('a project list that cannot be read leaves the pull request and commit as words, without a retry', async () => {
     const list = vi.spyOn(api, 'projects').mockRejectedValue(new Error('offline'));
     render(<ItemRoute id={5} store={setup()} />);
