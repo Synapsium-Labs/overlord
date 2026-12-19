@@ -23,6 +23,9 @@ const GATE_TS = path.join(ROOT, 'server/src/coord/overlordGate.ts');
 const OVERLORD = 'lane-a-project-a';
 const OTHER = 'lane-b-project-a';
 const designated = { kind: 'designated', sessionId: OVERLORD } as const;
+/** Overlord wave 406, task 4: what a mail the table has no row for types to the designated session, a literal measured once. The
+ *  Overlord has no mail verb, so it names its inbox door, never the generic nudge's client commands. */
+const OVERLORD_MAIL_LINE = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
 const mailTo = (toId: string, fromId: string, subject: string) => ({ fromId, subject, toId });
 
 // ------------------------------------------------------------------------------------------------------ fixedLineMailOf
@@ -332,10 +335,10 @@ export function timerLineCases(m: EnvelopeModule): Record<string, SuiteCase> {
       for (const subject of ['timer: 3 due (4, 5, 6)', 'x']) expect(m.renderTimerFiredLine(subject)).not.toContain('ccrc-api');
       expect(nudge('timer: 1 due (4)').line).not.toContain('the notes');
     },
-    'the role\'s timer mail types its own line, acked on first delivery, waiting for the card; a session-keyed one keeps the generic nudge': () => {
+    'the role\'s timer mail types its own line, acked on first delivery, waiting for the card; a session-keyed one keeps the plain nudge of its recipient (the Overlord\'s, wave 406)': () => {
       expect(nudge('timer: 1 due (4)')).toStrictEqual({ line: m.renderTimerFiredLine('timer: 1 due (4)'), operatorMessageId: null, firstDelivery: 'none', hold: 'card' });
       const keyed = m.mailNudgeOf(OVERLORD, { fromId: 'timer', subject: 'timer: 1 due (4)', body: '', toId: OVERLORD }, designated, 0);
-      expect(keyed).toStrictEqual({ line: m.renderMailNudge(OVERLORD), operatorMessageId: null });
+      expect(keyed).toStrictEqual({ line: OVERLORD_MAIL_LINE, operatorMessageId: null });
       expect(m.mailNudgeOf(OVERLORD, { fromId: 'operator', subject: SPOT_PROBE_SUBJECT, body: '' }, designated, 0).hold).toBeUndefined();
     },
   };
@@ -368,10 +371,10 @@ export function pairLineCases(m: EnvelopeModule): Record<string, SuiteCase> {
       const line = nudge('pair: overlap:prog-a:prog-b#1').line;
       for (const bad of ['ccrc-api', 'secret', 'claim 9']) expect(line).not.toContain(bad);
     },
-    'the role\'s pair mail types its own line, acked on first delivery, waiting for the card; a session-keyed one keeps the generic nudge': () => {
+    'the role\'s pair mail types its own line, acked on first delivery, waiting for the card; a session-keyed one keeps the plain nudge of its recipient (the Overlord\'s, wave 406)': () => {
       expect(nudge('pair: overlap:prog-a:prog-b#1')).toStrictEqual({ line: m.renderPairStandsLine('pair: overlap:prog-a:prog-b#1'), operatorMessageId: null, firstDelivery: 'none', hold: 'card' });
       const keyed = m.mailNudgeOf(OVERLORD, { fromId: 'server', subject: 'pair: overlap:prog-a:prog-b#1', body: '', toId: OVERLORD }, designated, 0);
-      expect(keyed).toStrictEqual({ line: m.renderMailNudge(OVERLORD), operatorMessageId: null });
+      expect(keyed).toStrictEqual({ line: OVERLORD_MAIL_LINE, operatorMessageId: null });
     },
   };
 }

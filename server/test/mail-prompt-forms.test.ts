@@ -83,7 +83,9 @@ describe('a row left out of the forms census is a row the mail lane never types'
 
   // The control: the rig does type an ordinary mail, so "nothing typed" below is not a rig that cannot type.
   it('control: an ordinary peer mail to the session is typed by the same rig', async () => {
-    const nudge = renderMailNudge(ID);
+    // Overlord wave 406, task 4: the session is the designated Overlord, which has no mail verb, so an ordinary mail types the
+    // Overlord's nudge, naming its inbox door, never the generic one's client commands.
+    const nudge = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
     const { h, coord, w } = await primed([emptyBox, echoedBox(nudge), emptyBox]);
     designate(coord, ID);
     queueMail(coord, PEER, ID, ID, 'ordinary news');
