@@ -764,7 +764,7 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(plugin(extra as Record<string, F>, m));
     });
     const unreadKeys = (r: ReturnType<typeof checkKitTree>, i = 0): string[] => accepted(r).packages[i]!.parts.unreadKeys;
-    it('lists the manifest keys it does not read in parts.unreadKeys (sorted), and refuses none of them', () => {
+    it('lists the manifest keys it does not read in parts.unreadKeys (sorted), and refuses none whose name the screen can show', () => {
       const t = plugin({ 'README.md': 'r' }, manifest({ widgets: './s', gizmo: {}, description: 'd', version: '1', author: { name: 'a' }, keywords: [] }));
       const r = accepted(checkKitTree(REPO, COMMIT, t));
       expect(r.packages[0]!.parts.unreadKeys).toEqual(['gizmo', 'widgets']);
@@ -1132,8 +1132,21 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
 
   // D-9973: one row per file the check parses, pinning what an unknown key does there
   describe('an unknown key, file by file', () => {
-    it('plugin.json: listed in unreadKeys, never refused', () => {
+    it('plugin.json: a key the screen can show is listed in unreadKeys, not refused', () => {
       expect(parts(plugin({}, manifest({ widgets: 1 }))).unreadKeys).toEqual(['widgets']);
+      // the bound is 256 UTF-16 code units: a key of exactly 256 is listed
+      const at = 'k'.repeat(KIT_CHECK_LIMITS.partNameChars);
+      expect(parts(plugin({}, json({ name: 'pkg-a', [at]: 1 }))).unreadKeys).toEqual([at]);
+    });
+    // fix round 5, F1: a key the screen cannot show is refused by refuseUnshowable's unreadKeys arm (one case a key, so each is proven)
+    it.each([
+      ['an invisible key (a zero-width space inside it)', 'a\u200Bb'],
+      ['an empty key', ''],
+      ['a key of 257 UTF-16 code units', 'k'.repeat(KIT_CHECK_LIMITS.partNameChars + 1)],
+    ])('plugin.json: %s is refused unholdable, naming the unread keys', (_n, key) => {
+      const r = refused(checkKitTree(REPO, COMMIT, plugin({}, json({ name: 'pkg-a', [key]: 1 }))));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toContain("a name in the package's unreadKeys (");
     });
     it('the manifest\'s inline hooks: refused beside a wrapper, and an unknown name is an event that must be a list', () => {
       expect(unreadable(plugin({}, manifest({ hooks: { hooks: {}, widgets: 1 } })))).toContain('"widgets" beside a hooks wrapper');
@@ -1162,6 +1175,13 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
       expect(unreadable(plugin({}, manifest({ monitors: { monitors: [{ name: 'mon-a' }], widgets: 1 } })))).toContain('the manifest\'s monitors holds "widgets" beside a monitors wrapper');
       expect(unreadable(plugin({}, manifest({ monitors: { widgets: 1 } })))).toContain('the manifest\'s monitors holds "widgets" in a form this check does not read');
       expect(parts(plugin({}, manifest({ monitors: { widgets: {} } }))).monitors).toEqual(['widgets']);
+    });
+    // fix round 5, F4: a monitors file the manifest names by path is read by the same rule (`monitorNames`' `fromFile`)
+    it('a monitors file the manifest\'s monitors names: as monitors/monitors.json', () => {
+      const named = (file: unknown): KitTree => plugin({ 'm.json': json(file) }, manifest({ monitors: './m.json' }));
+      expect(unreadable(named({ monitors: [{ name: 'mon-a' }], widgets: 1 }))).toContain('m.json holds "widgets" beside a monitors wrapper');
+      expect(unreadable(named({ widgets: 1 }))).toContain('m.json holds "widgets" in a form this check does not read');
+      expect(parts(named({ widgets: {} })).monitors).toEqual(['widgets']);
     });
     it('marketplace.json: a key of its own is ignored, and a key of an entry is listed in unreadKeys', () => {
       const mk = (top: Record<string, unknown>, entry: Record<string, unknown>) => tree({
@@ -1207,6 +1227,47 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
       for (const bad of ['a\u200Bb', 'run\u202Egnp.sh', 'a\u2066b', 'a\ufeffb', 'a\u0007b', 'a\u0085b', 'a\u2028b', 'a\u2029b', 'a\u115Fb', 'a\u1160b', 'a\u3164b', 'a\uFFA0b', 'a\u2800b']) {
         expect(mk(bad), JSON.stringify(bad)).toBeNull();
       }
+    });
+  });
+
+  // fix round 5, F1 as a class: refuseUnshowable walks every part list and the manifest name; one case per list, each naming the
+  // list its refusal comes from, so each arm has a case that goes red with that arm skipped
+  describe('every list refuseUnshowable walks refuses a name the screen cannot show, naming the list', () => {
+    const Z = 'a\u200Bb';
+    it.each([
+      ['skills', plugin({ [`skills/${Z}/SKILL.md`]: '# s' })],
+      ['agents', plugin({ [`agents/${Z}.md`]: 'a' })],
+      ['commands', plugin({ [`commands/${Z}.md`]: 'c' })],
+      ['hookEvents', plugin({ 'hooks/hooks.json': json({ hooks: { [Z]: [] } }) })],
+      ['mcpServers', plugin({ '.mcp.json': json({ [Z]: {} }) })],
+      ['scripts', plugin({ [`bin/${Z}`]: 'x' })],
+      ['unreadKeys', plugin({}, manifest({ [Z]: 1 }))],
+      ['lspServers', plugin({ '.lsp.json': json({ [Z]: {} }) })],
+      ['monitors', plugin({ 'monitors/monitors.json': json([{ name: Z, command: 'x' }]) })],
+      ['otherLocations', plugin({ [`${Z}/t.json`]: '{}' }, manifest({ themes: `./${Z}` }))],
+      ['unknownEntries', plugin({ [`${Z}.txt`]: 'x' })],
+    ] as [string, KitTree][])('%s', (list, t) => {
+      const r = refused(checkKitTree(REPO, COMMIT, t));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toContain(`a name in the package's ${list} (`);
+    });
+    it('scripts, of a wrapped skill folder', () => {
+      const r = refused(checkKitTree({ ...REPO, path: 'skill-a' }, COMMIT, tree({ 'skill-a/SKILL.md': '# a', [`skill-a/scripts/${Z}.sh`]: 'x' })));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toContain("a name in the package's scripts (");
+    });
+    it('manifest name: a marketplace plugin whose own manifest names it with a name the screen cannot show', () => {
+      const t = marketTree([{ name: 'pkg-a', source: './p' }], { 'p/.claude-plugin/plugin.json': json({ name: Z }) });
+      const r = refused(checkKitTree(MARKET, COMMIT, t));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toContain("a name in the package's manifest name (");
+    });
+    // An output style's place is listed in outputStyles and in otherLocations alike, and otherLocations is walked first, so the
+    // outputStyles arm never answers alone: the refusal names otherLocations, and only both arms skipped let the name through.
+    it('outputStyles: refused, through otherLocations, which holds every output style\'s place too', () => {
+      const r = refused(checkKitTree(REPO, COMMIT, plugin({ [`${Z}/x.md`]: 'x' }, manifest({ outputStyles: `./${Z}` }))));
+      expect(r.refusal).toBe('unholdable');
+      expect(r.detail).toMatch(/a name in the package's (?:otherLocations|outputStyles) \(/);
     });
   });
 
