@@ -344,6 +344,16 @@ const PLUGIN_DEFAULT_DIRS: readonly string[] = [
 ];
 const PLUGIN_DEFAULT_FILES: readonly string[] = ['.mcp.json', '.lsp.json', 'SKILL.md'];
 const DEFAULT_MONITORS = 'monitors/monitors.json';
+/** The root entries a plugin may hold that Claude Code loads nothing from, beside the defaults above, `flows/` (the package's
+ *  templates) and whatever a manifest names: these prefixes (case as written) and git's own two dotfiles. Every other root entry is
+ *  one the check does not know, listed in `parts.unknownEntries` and stored unmeasured (D-9980): the table above is hand-kept, so
+ *  an entry it misses (a root `settings.json`, which Claude Code loads) is shown and fails closed rather than passing unread. */
+const INERT_ROOT_PREFIXES: readonly string[] = ['README', 'LICENSE', 'LICENCE', 'CHANGELOG', 'NOTICE'];
+const INERT_ROOT_FILES: readonly string[] = ['.gitignore', '.gitattributes'];
+/** The manifest keys that may name a path in the package (inline objects name none). */
+const PATH_NAMING_KEYS: readonly string[] = [
+  'skills', 'agents', 'commands', 'outputStyles', 'workflows', 'themes', 'hooks', 'mcpServers', 'lspServers', 'monitors',
+];
 /** The keys that REPLACE their default location (the rest of the table above merges or adds). `outputStyles`, `workflows` and
  *  `themes` replace `output-styles/`, `workflows/` and `themes/`; they are named, never read. */
 const NAMED_LOCATIONS: readonly { key: 'outputStyles' | 'workflows' | 'themes'; dir: string }[] = [
@@ -415,6 +425,29 @@ function scriptsOf(s: Scope): string[] {
   for (const [rel, e] of s.files) {
     const inDir = rel.startsWith('scripts/') || rel.startsWith('bin/');
     if ((e.kind === 'file' && (e.exec || inDir)) || (e.kind === 'link' && inDir)) out.push(rel);
+  }
+  return sortedUnique(out);
+}
+
+/** The plugin root's entries the check does not know (D-9980), by name, a folder without its trailing slash: neither a default
+ *  location (a directory of `PLUGIN_DEFAULT_DIRS` or `flows`, a file of `PLUGIN_DEFAULT_FILES`), nor the first segment of a path a
+ *  manifest key names (resolved as the check resolves it), nor an inert name. Run after every key has been read, so a path a key
+ *  names has already passed `resolveRel`. The tree reader never walks `.git` (`agent/src/testbox/kitFetch.ts#KIT_WALK_EXCLUDE`),
+ *  and git tracks no `.git` below it, so no `.git` entry reaches this. */
+function unknownRootEntries(s: Scope, declared: readonly Record<string, unknown>[]): string[] {
+  const named = new Set<string>();
+  for (const d of declared) {
+    for (const key of PATH_NAMING_KEYS) {
+      for (const p of pathListOf(d[key]) ?? []) named.add(resolveRel(p, key).split('/')[0]!);
+    }
+  }
+  const out: string[] = [];
+  for (const rel of s.files.keys()) {
+    const cut = rel.indexOf('/');
+    const name = cut < 0 ? rel : rel.slice(0, cut);
+    const known = cut < 0 ? PLUGIN_DEFAULT_FILES.includes(name) : PLUGIN_DEFAULT_DIRS.includes(name) || name === 'flows';
+    if (known || named.has(name) || INERT_ROOT_FILES.includes(name) || INERT_ROOT_PREFIXES.some((x) => name.startsWith(x))) continue;
+    out.push(name);
   }
   return sortedUnique(out);
 }
@@ -603,6 +636,7 @@ function buildPlugin(
     lspServers,
     monitors,
     otherLocations: sortedUnique(otherLocations),
+    unknownEntries: unknownRootEntries(s, declared),
   };
   refuseUnshowable(parts, manifestName);
   return { truncated, root: s.root, pkg: { name, plugin, manifestName, version, bytes, files, wrapped: false, parts, templates } };
@@ -630,7 +664,9 @@ function buildWrapped(tree: KitTree, s: Scope, skill: string, sourceName: string
   const parts: KitCheckedParts = {
     skills: [skill], agents: [], commands: [], hookEvents, mcpServers: [],
     scripts: scriptsOf(s).map((p) => `skills/${skill}/${p}`),
-    unreadKeys: [], lspServers: [], monitors: [], otherLocations: [],
+    // A skill folder is no plugin root: the box packs it under `skills/<skill>/` beside the manifest it generates, so nothing in it
+    // sits at a root Claude Code loads from (D-9980).
+    unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [],
   };
   refuseUnshowable(parts, null);
   return { truncated: false, root: s.root, pkg: { name, plugin: skill, manifestName: null, version, bytes, files, wrapped: true, parts, templates: [] } };

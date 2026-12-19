@@ -73,7 +73,7 @@ const CHECK = {
   commit: 'a'.repeat(40), source: { name: 'owner-a--repo-a', location: 'owner-a/repo-a' },
   packages: [{
     name: 'pkg-a@owner-a--repo-a', plugin: 'pkg-a', manifestName: null, version: '1.0.0', bytes: 10, files: 1, wrapped: false,
-    parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [] }, templates: [],
+    parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [] }, templates: [],
   }],
   tarSha256: HASH, tarBytes: 100, listing: 'pkg-a@owner-a--repo-a/README.md 10\n', listingSha256: 'f'.repeat(64),
 };

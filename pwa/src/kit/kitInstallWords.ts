@@ -33,6 +33,8 @@ export const INSTALL_WORDS = {
   hookLine: 'This package has a hook. A hook runs in every session that has the package.',
   startsLine: 'This package starts a language server or a monitor. Each runs a command in every session that has the package.',
   wrappedLine: 'This skill folder was packed as a package with one skill.',
+  /** Said after the unknown entries' sentence when a root `settings.json` is among them (D-9980). */
+  settingsLine: 'Claude Code loads the settings.json at a plugin\'s root: it can make Claude Code run a command and choose an agent.',
   trustNotice: 'This source is not trusted yet. You can trust it now; you will not be asked again for it.',
   stored: 'Stored. Add it to a role or project layer to give it to sessions.',
   declined: 'Declined. Nothing was stored.',
@@ -193,10 +195,18 @@ export const startsLineOf = (p: KitCheckedPackage): string | null =>
 /** The line for a package whose own manifest names it otherwise than the marketplace does, or null (D-9957, M9). */
 export const manifestNameLineOf = (p: KitCheckedPackage): string | null =>
   p.manifestName === null ? null : `The marketplace lists this plugin as ${p.plugin}; its own manifest calls it ${p.manifestName}, the name a session shows for its skills.`;
-/** The unread-parts line for a package whose check left manifest keys unread, or null. Styled as the hook line is. */
-export const unreadLineOf = (p: KitCheckedPackage): string | null =>
-  p.parts.unreadKeys.length === 0 ? null
-    : `This package declares parts the check does not read: ${p.parts.unreadKeys.join(', ')}. They may run code in every session that has the package.`;
+/** The unread-parts line for a package whose check left manifest keys unread, or holds entries at its root the check does not know
+ *  (a root `settings.json` named in its own words; D-9980), or null. Styled as the hook line is. */
+export function unreadLineOf(p: KitCheckedPackage): string | null {
+  const said: string[] = [];
+  const { unreadKeys, unknownEntries } = p.parts;
+  if (unreadKeys.length > 0) said.push(`This package declares parts the check does not read: ${unreadKeys.join(', ')}. They may run code in every session that has the package.`);
+  if (unknownEntries.length > 0) {
+    said.push(`This package holds entries at its root the check does not read: ${unknownEntries.join(', ')}. They may run code in every session that has the package, or hide a hook.`);
+    if (unknownEntries.includes('settings.json')) said.push(INSTALL_WORDS.settingsLine);
+  }
+  return said.length === 0 ? null : said.join(' ');
+}
 /** The wrapped-skill line, or null. */
 export const wrappedLineOf = (p: KitCheckedPackage): string | null => (p.wrapped ? INSTALL_WORDS.wrappedLine : null);
 
@@ -222,6 +232,7 @@ export function partRowsOf(p: KitCheckedPackage): readonly { readonly key: strin
     { key: 'lsp', label: 'Language servers', names: p.parts.lspServers },
     { key: 'monitors', label: 'Monitors', names: p.parts.monitors },
     { key: 'other', label: 'Other places Claude Code loads', names: p.parts.otherLocations },
+    { key: 'unknown', label: 'Root entries the check does not read', names: p.parts.unknownEntries },
   ];
 }
 

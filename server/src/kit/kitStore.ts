@@ -225,8 +225,11 @@ const CATALOGUE_PARTS = (c: KitCheckedParts): KitPackageParts | 'unmeasured' =>
   // anywhere in the package, or a file or link under `scripts/` or `bin/`: `scriptsOf`; and every workflow file, D-9974), so a skill with an executable script is
   // unmeasured too and is refused for the Overlord's role. The catalogue row keeps
   // only skills, agents, MCP servers and hook events, and the rule is about code that runs without being asked for, so these are
-  // counted where a hook is rather than dropped from the summary (Kit W25 fix round 1, A's carry; D-9970).
-  (c.unreadKeys.length > 0 || c.lspServers.length > 0 || c.monitors.length > 0 || c.scripts.length > 0
+  // counted where a hook is rather than dropped from the summary (Kit W25 fix round 1, A's carry; D-9970). So is a package with an
+  // entry at its plugin root the check does not know (`unknownEntries`, a root `settings.json` among them, which Claude Code loads
+  // and which can make it run a command and choose an agent): the check's picture of a plugin root is a hand-kept table, so an
+  // entry outside it fails closed here rather than passing unread (D-9980).
+  (c.unreadKeys.length > 0 || c.lspServers.length > 0 || c.monitors.length > 0 || c.scripts.length > 0 || c.unknownEntries.length > 0
     ? 'unmeasured' : { skills: c.skills, agents: c.agents, mcpServers: c.mcpServers, hookEvents: c.hookEvents });
 
 /** Starts one install, `fetching`, unless another is `fetching` or `placing` (`busy`: one at a time, as the box's desk is). */

@@ -18,7 +18,7 @@ const view = (over: Partial<KitInstallView> = {}): KitInstallView => ({
 });
 const pkgOf = (over: Partial<KitCheckedPackage['parts']> = {}): KitCheckedPackage => ({
   name: 'pkg-a@market-a', plugin: 'pkg-a', manifestName: null, version: '1.0.0', bytes: 10, files: 1, wrapped: false, templates: [],
-  parts: { skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], ...over },
+  parts: { skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], ...over },
 });
 
 describe('M1: the shared delivery sentences name the test box and the fleet box, never one for the other\'s fault', () => {
@@ -80,8 +80,29 @@ describe('the code-running and named locations (D-9970), and the manifest\'s own
   });
   it('the part rows carry the language servers, monitors and the other places, in that order after scripts', () => {
     const rows = partRowsOf(pkgOf({ lspServers: ['lang-a'], monitors: ['mon-a'], otherLocations: ['themes/'] }));
-    expect(rows.map((r) => r.key)).toEqual(['skills', 'agents', 'commands', 'hooks', 'mcp', 'scripts', 'lsp', 'monitors', 'other']);
-    expect(rows.slice(6).map((r) => r.names)).toEqual([['lang-a'], ['mon-a'], ['themes/']]);
+    expect(rows.map((r) => r.key)).toEqual(['skills', 'agents', 'commands', 'hooks', 'mcp', 'scripts', 'lsp', 'monitors', 'other', 'unknown']);
+    expect(rows.slice(6).map((r) => r.names)).toEqual([['lang-a'], ['mon-a'], ['themes/'], []]);
+  });
+  it('D-9980: the root entries the check does not read are their own part row, by name', () => {
+    const row = partRowsOf(pkgOf({ unknownEntries: ['CLAUDE.md', 'assets'] })).find((r) => r.key === 'unknown')!;
+    expect(row).toEqual({ key: 'unknown', label: 'Root entries the check does not read', names: ['CLAUDE.md', 'assets'] });
+  });
+  it('D-9980: the may-run-code warning fires for unknown root entries as for unread keys, and a settings.json gets its own words', () => {
+    expect(unreadLineOf(pkgOf({ unknownEntries: ['assets'] }))).toBe(
+      'This package holds entries at its root the check does not read: assets. They may run code in every session that has the package, or hide a hook.',
+    );
+    const settings = unreadLineOf(pkgOf({ unknownEntries: ['assets', 'settings.json'] }))!;
+    expect(settings).toBe(
+      'This package holds entries at its root the check does not read: assets, settings.json. They may run code in every session that has the package, or hide a hook. '
+      + 'Claude Code loads the settings.json at a plugin\'s root: it can make Claude Code run a command and choose an agent.',
+    );
+    expect(INSTALL_WORDS.settingsLine).toContain('run a command and choose an agent');
+    expect(unreadLineOf(pkgOf({ unknownEntries: ['assets'] }))).not.toContain('settings.json');
+    // both lists: the unread keys' sentence first, then the entries'
+    expect(unreadLineOf(pkgOf({ unreadKeys: ['widgets'], unknownEntries: ['CLAUDE.md'] }))).toBe(
+      'This package declares parts the check does not read: widgets. They may run code in every session that has the package. '
+      + 'This package holds entries at its root the check does not read: CLAUDE.md. They may run code in every session that has the package, or hide a hook.',
+    );
   });
   it('the manifest-name line shows both names when they differ, and nothing when they do not', () => {
     expect(manifestNameLineOf(pkgOf())).toBeNull();

@@ -130,7 +130,7 @@ const checkOf = (): KitCheck => {
     source: { name: 'market-a', location: 'owner-a/market-a' },
     packages: [{
       name: 'pkg-a@market-a', plugin: 'pkg-a', manifestName: null, version: '1.0.0', bytes: 13, files: 2, wrapped: false,
-      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [] },
+      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [] },
       templates: [{ path: 'flows/flow-a.json', text: 'hey' }],
     }],
     tarSha256: SHA, tarBytes: 2048,
@@ -200,6 +200,12 @@ describe('readKitCheck', () => {
       const { otherLocations: _o, ...rest } = c.packages[0]!.parts;
       return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
     }],
+    // and one built before D-9980 lacks the unknown root entries: refused alike, so the console reads `box-unsupported`
+    ['a package from an older box, with no unknownEntries', (c: KitCheck) => {
+      const { unknownEntries: _e, ...rest } = c.packages[0]!.parts;
+      return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
+    }],
+    ['an unknown root entry that is not showable', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unknownEntries: ['a\u200bb'] } }] })],
     ['a package from an older box, with no manifestName', (c: KitCheck) => {
       const { manifestName: _n, ...rest } = c.packages[0]!;
       return { ...c, packages: [rest] };

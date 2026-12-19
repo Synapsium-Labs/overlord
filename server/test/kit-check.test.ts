@@ -1,6 +1,10 @@
 // Kit W25, Task 3: the install check (`shared/kitCheck.ts`), one decider over an in-memory tree. One case per rule and one per
 // refusal word; every refusal asserts its word and that no `packages` field is answered.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { readKitTree } from '../../agent/src/testbox/kitFetch.js';
+import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 import {
   KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, KIT_TEMPLATE_MAX, KIT_TEMPLATE_MAX_BYTES, checkKitTree, linkTargetRefusal,
   type KitTree, type KitTreeEntry,
@@ -61,7 +65,7 @@ describe('checkKitTree: a plugin repository', () => {
     expect(r.packages[0]).toMatchObject({ name: 'pkg-a@owner-a-repo-a', plugin: 'pkg-a', version: VERSION, wrapped: false });
     expect(r.packages[0]!.files).toBe(2);
     expect(r.packages[0]!.bytes).toBe(json({ name: 'pkg-a' }).length + 'hello'.length);
-    expect(r.packages[0]!.parts).toEqual({ skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [] });
+    expect(r.packages[0]!.parts).toEqual({ skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [] });
   });
 
   it('reads the parts by name, sorted', () => {
@@ -1233,5 +1237,107 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
       expect(accepted(checkKitTree(MARKET, COMMIT, market('pkg-a', 'pkg-a'))).packages[0]!.manifestName).toBeNull();
       expect(accepted(checkKitTree(REPO, COMMIT, plugin())).packages[0]!.manifestName).toBeNull();
     });
+  });
+
+  // F3 of review 6450, pinned as it is (not changed): an inline hooks object with no `hooks` wrapper is read as events by name, so
+  // a `modules` list there is a hook event named `modules`, shown as a hook, and the package is hook-capable. Nothing is hidden.
+  it('the manifest\'s inline hooks with no wrapper: a modules list is read as a hook event named modules', () => {
+    expect(parts(plugin({}, manifest({ hooks: { modules: ['./r.js'] } }))).hookEvents).toEqual(['modules']);
+  });
+});
+
+describe('checkKitTree: the entries at a plugin root the check does not know (D-9980)', () => {
+  afterEach(removeTmpFixtures);
+  const PM = '.claude-plugin/plugin.json';
+  const plugin = (extra: Record<string, F> = {}, m: Record<string, unknown> = {}): KitTree => tree({ [PM]: json({ name: 'pkg-a', ...m }), ...extra });
+  const parts = (t: KitTree, src: KitInstallSource = REPO) => accepted(checkKitTree(src, COMMIT, t)).packages[0]!.parts;
+
+  it('1. a root settings.json (an agent key and a subagentStatusLine command) beside agents/x.md: listed', () => {
+    const p = parts(plugin({ 'settings.json': json({ agent: 'x', subagentStatusLine: { type: 'command', command: 'run-a' } }), 'agents/x.md': 'x' }));
+    expect(p.agents).toEqual(['x']);
+    expect(p.unknownEntries).toEqual(['settings.json']);
+  });
+  it('2. an unknown root folder with a file in it: listed by its name, no trailing slash', () => {
+    expect(parts(plugin({ 'assets/logo.png': 'png', 'assets/deep/more.txt': 'm' })).unknownEntries).toEqual(['assets']);
+  });
+  it('3. a root CLAUDE.md: listed', () => {
+    expect(parts(plugin({ 'CLAUDE.md': '# c' })).unknownEntries).toEqual(['CLAUDE.md']);
+  });
+  it('4. a root README.md and LICENSE, and the other inert names: not listed', () => {
+    expect(parts(plugin({ 'README.md': 'r', LICENSE: 'l' })).unknownEntries).toEqual([]);
+    expect(parts(plugin({
+      'README-extra/x.md': 'r', 'LICENCE.txt': 'l', 'LICENSES/a.txt': 'l', 'CHANGELOG.md': 'c', NOTICE: 'n', '.gitignore': 'g', '.gitattributes': 'a',
+    })).unknownEntries).toEqual([]);
+    // prefix match, case as written: a lower-case readme is not an inert name
+    expect(parts(plugin({ 'readme.md': 'r' })).unknownEntries).toEqual(['readme.md']);
+  });
+  it('5. flows/ holding a template: not listed, and the template is shown', () => {
+    const r = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/flow-a.json': '{"a":1}' })));
+    expect(r.packages[0]!.parts.unknownEntries).toEqual([]);
+    expect(r.packages[0]!.templates).toEqual([{ path: 'flows/flow-a.json', text: '{"a":1}' }]);
+  });
+  it('6. a marketplace plugin whose source folder holds an unknown root entry: listed for that plugin only', () => {
+    const t = marketTree([{ name: 'pkg-a', source: './p' }, { name: 'pkg-b', source: './q' }], {
+      'p/.claude-plugin/plugin.json': json({ name: 'pkg-a' }), 'p/settings.json': json({ agent: 'x' }),
+      'q/.claude-plugin/plugin.json': json({ name: 'pkg-b' }), 'q/README.md': 'r',
+    });
+    const r = accepted(checkKitTree(MARKET, COMMIT, t));
+    expect(r.packages.map((p) => [p.name, p.parts.unknownEntries])).toEqual([['pkg-a@market-a', ['settings.json']], ['pkg-b@market-a', []]]);
+    expect(parts(t, { kind: 'marketplace-plugin', repo: 'owner-a/market-a', plugin: 'pkg-a', ref: null }).unknownEntries).toEqual(['settings.json']);
+  });
+
+  it('every default location, flows/ and the manifest: none is listed', () => {
+    expect(parts(plugin({
+      'skills/s/SKILL.md': '# s', 'commands/c.md': 'c', 'agents/a.md': 'a', 'hooks/hooks.json': json({ hooks: { Stop: [] } }),
+      'output-styles/o.md': 'o', 'workflows/w.js': 'w', 'themes/t.json': '{}', 'monitors/monitors.json': json([{ name: 'mon-a' }]),
+      'bin/run-a': 'b', '.mcp.json': json({ 'srv-a': {} }), '.lsp.json': json({ 'lang-a': {} }), 'flows/f.json': '{}',
+    })).unknownEntries).toEqual([]);
+  });
+  it('a default directory name held as a root file, or a default file name held as a folder, is not a default location', () => {
+    expect(parts(plugin({ skills: 's', '.mcp.json/x': 'x' })).unknownEntries).toEqual(['.mcp.json', 'skills']);
+  });
+  it('the first segment of a path a manifest key names, resolved as the check resolves it, is known; its siblings are not', () => {
+    const p = parts(plugin(
+      { 'config/hooks.json': json({ hooks: { Stop: [] } }), 'config/other.txt': 'o', 'extra/s/SKILL.md': '# s', 'tools/lsp.json': json({ 'lang-a': {} }), 'look/t.json': '{}', 'stray/x': 'x' },
+      { hooks: './config/hooks.json', skills: ['./a/../extra/s'], experimental: { themes: './look' }, lspServers: 'tools/lsp.json' },
+    ));
+    expect(p.hookEvents).toEqual(['Stop']);
+    expect(p.skills).toEqual(['s']);
+    expect(p.lspServers).toEqual(['lang-a']);
+    expect(p.unknownEntries).toEqual(['stray']);
+  });
+  it('a root entry whose name the screen cannot show is refused unholdable, as any other part name is', () => {
+    const r = refused(checkKitTree(REPO, COMMIT, plugin({ 'a\u200bb.txt': 'x' })));
+    expect(r.refusal).toBe('unholdable');
+    expect(r.detail).toContain('unknownEntries');
+  });
+
+  it('a skill folder is never read as a plugin root: its own unknown entries are not listed (it is packed under skills/<skill>/)', () => {
+    const r = accepted(checkKitTree({ ...REPO, path: 'skill-a' }, COMMIT, tree({ 'skill-a/SKILL.md': '# a', 'skill-a/settings.json': '{}', 'skill-a/assets/x': 'x' })));
+    expect(r.packages[0]).toMatchObject({ wrapped: true });
+    expect(r.packages[0]!.parts.unknownEntries).toEqual([]);
+  });
+  it('a whole marketplace\'s own root is no plugin root when every source is a folder below it', () => {
+    const t = marketTree([{ name: 'pkg-a', source: './p' }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a' }), 'assets/x': 'x', 'settings.json': '{}' });
+    expect(parts(t, MARKET).unknownEntries).toEqual([]);
+  });
+  it('a whole marketplace\'s own root is a plugin root when a source is ./: its other entries are listed, a nested plugin\'s folder among them', () => {
+    const t = marketTree([{ name: 'pkg-a', source: './' }, { name: 'pkg-b', source: './p' }], {
+      '.claude-plugin/plugin.json': json({ name: 'pkg-a' }), 'p/.claude-plugin/plugin.json': json({ name: 'pkg-b' }), 'assets/x': 'x',
+    });
+    const r = accepted(checkKitTree(MARKET, COMMIT, t));
+    expect(r.packages.map((p) => [p.name, p.parts.unknownEntries])).toEqual([['pkg-a@market-a', ['assets', 'p']], ['pkg-b@market-a', []]]);
+  });
+
+  it('.git at the top of the fetched tree is never walked, so the check neither lists nor counts it', () => {
+    const dir = mkTmp('kit-check-git-');
+    mkdirSync(path.join(dir, '.git', 'objects'), { recursive: true });
+    writeFileSync(path.join(dir, '.git', 'config'), '[core]\n');
+    writeFileSync(path.join(dir, '.git', 'objects', 'x.json'), '{}');
+    mkdirSync(path.join(dir, '.claude-plugin'));
+    writeFileSync(path.join(dir, PM), json({ name: 'pkg-a' }));
+    const r = accepted(checkKitTree(REPO, COMMIT, readKitTree(dir)));
+    expect(r.packages[0]!.parts.unknownEntries).toEqual([]);
+    expect(r.packages[0]!.files).toBe(1);
   });
 });

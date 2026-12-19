@@ -14,7 +14,7 @@ import type { KitRead } from '../src/kit/kitWords';
 
 const pkgOf = (name: string, parts: Partial<KitCheckedPackage['parts']> = {}, over: Partial<KitCheckedPackage> = {}): KitCheckedPackage => ({
   name: `${name}@market-a`, plugin: name, manifestName: null, version: '1.0.0', bytes: 2048, files: 3, wrapped: false, templates: [],
-  parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], ...parts }, ...over,
+  parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], ...parts }, ...over,
 });
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 const installOf = (over: Partial<KitInstallView> = {}, packages: KitCheckedPackage[] = [pkgOf('pkg-a')]): KitInstallView => ({
@@ -94,6 +94,18 @@ describe('what a checked package brings', () => {
     expect(hookClass).not.toBe('');
     expect(line.className).toBe(hookClass);
     expect(root().querySelectorAll('[data-kit-install-unread]')).toHaveLength(1);
+  });
+
+  it('D-9980: a package with a root settings.json shows it in its own row and the warning, in the hook line\'s style', async () => {
+    await open([installOf({}, [pkgOf('pkg-a', { hookEvents: ['PreToolUse'] }), pkgOf('pkg-b', { unknownEntries: ['settings.json'] })])]);
+    const a = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-a@market-a"]')!;
+    const b = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-b@market-a"]')!;
+    expect(b.querySelector('[data-kit-install-list="unknown"]')!.textContent).toBe('Root entries the check does not read: settings.json');
+    const line = b.querySelector<HTMLElement>('[data-kit-install-unread]')!;
+    expect(line.textContent).toContain('settings.json');
+    expect(line.textContent).toContain(INSTALL_WORDS.settingsLine);
+    expect(line.className).toBe(a.querySelector<HTMLElement>('[data-kit-install-hook]')!.className);
+    expect(a.querySelector('[data-kit-install-unread]')).toBeNull();
   });
 
   it('shows a language server, a monitor and the named places as rows, a starts warning, and both names of a renamed plugin', async () => {

@@ -209,6 +209,39 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
     expect(store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!)).toBe(true);
     db.close();
   });
+  describe('D-9980: an entry at the plugin root the check does not know, as the real check lists it', () => {
+    /** The stored catalogue parts of a plugin `pkg-a` whose tree is the manifest and `extra` (a file's text is its content). */
+    const storedOf = (extra: Record<string, string>): { stored: unknown; hookCapable: boolean } => {
+      const files: Record<string, string> = { '.claude-plugin/plugin.json': '{"name":"pkg-a"}', ...extra };
+      const r = checkKitTree(SOURCE, COMMIT, {
+        entries: Object.entries(files).map(([p, t]) => ({ path: p, kind: 'file' as const, bytes: t.length, exec: false, target: null })),
+        texts: new Map(Object.entries(files)),
+      });
+      if (!r.ok) throw new Error(`refused: ${r.detail}`);
+      const db = openFresh();
+      recordInstall(db, placing(db, 1, checkOf({ parts: { ...r.packages[0]!.parts } })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
+      const stored = JSON.parse(rows(db, 'SELECT parts FROM kit_packages')[0]!['parts'] as string) as unknown;
+      const store = kitStoreView(db);
+      const hookCapable = store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!);
+      db.close();
+      return { stored, hookCapable };
+    };
+    it.each([
+      ['1. a root settings.json holding an agent key and a subagentStatusLine command, beside agents/x.md', {
+        'settings.json': '{"agent":"x","subagentStatusLine":{"type":"command","command":"run-a"}}', 'agents/x.md': 'x',
+      }],
+      ['2. an unknown root folder assets/ with a file in it', { 'assets/logo.png': 'png' }],
+      ['3. a root CLAUDE.md', { 'CLAUDE.md': '# c' }],
+    ])('%s: stored unmeasured, which mayCarryHook fails closed on', (_n, extra) => {
+      expect(storedOf(extra)).toEqual({ stored: 'unmeasured', hookCapable: true });
+    });
+    it.each([
+      ['4. a root README.md and LICENSE', { 'README.md': 'r', LICENSE: 'l' }],
+      ['5. flows/ holding one template', { 'flows/flow-a.json': '{"a":1}' }],
+    ])('%s: the row stays measured', (_n, extra) => {
+      expect(storedOf(extra)).toEqual({ stored: { skills: [], agents: [], mcpServers: [], hookEvents: [] }, hookCapable: false });
+    });
+  });
   it('a package with none of them stays measured and carries no hook', () => {
     const db = openFresh();
     recordInstall(db, placing(db, 1, checkOf()), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
