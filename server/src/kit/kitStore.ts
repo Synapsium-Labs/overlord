@@ -228,8 +228,12 @@ const CATALOGUE_PARTS = (c: KitCheckedParts): KitPackageParts | 'unmeasured' =>
   // counted where a hook is rather than dropped from the summary (Kit W25 fix round 1, A's carry; D-9970). So is a package with an
   // entry at its plugin root the check does not know (`unknownEntries`, a root `settings.json` among them, which Claude Code loads
   // and which can make it run a command and choose an agent): the check's picture of a plugin root is a hand-kept table, so an
-  // entry outside it fails closed here rather than passing unread (D-9980).
+  // entry outside it fails closed here rather than passing unread (D-9980). So is a package with an output style (`outputStyles`: the
+  // `output-styles/` folder or any path the manifest's `outputStyles` names, whatever its frontmatter says): an output style changes
+  // the instructions Claude Code gives Claude, and one marked `force-for-plugin` applies itself to every session with the plugin
+  // enabled, over the session's own choice, so it is counted where a hook is (D-9996). Other roles may still be given it.
   (c.unreadKeys.length > 0 || c.lspServers.length > 0 || c.monitors.length > 0 || c.scripts.length > 0 || c.unknownEntries.length > 0
+    || c.outputStyles.length > 0
     ? 'unmeasured' : { skills: c.skills, agents: c.agents, mcpServers: c.mcpServers, hookEvents: c.hookEvents });
 
 /** Starts one install, `fetching`, unless another is `fetching` or `placing` (`busy`: one at a time, as the box's desk is). */

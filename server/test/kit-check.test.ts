@@ -65,7 +65,7 @@ describe('checkKitTree: a plugin repository', () => {
     expect(r.packages[0]).toMatchObject({ name: 'pkg-a@owner-a-repo-a', plugin: 'pkg-a', version: VERSION, wrapped: false });
     expect(r.packages[0]!.files).toBe(2);
     expect(r.packages[0]!.bytes).toBe(json({ name: 'pkg-a' }).length + 'hello'.length);
-    expect(r.packages[0]!.parts).toEqual({ skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [] });
+    expect(r.packages[0]!.parts).toEqual({ skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], outputStyles: [] });
   });
 
   it('reads the parts by name, sorted', () => {
@@ -1069,6 +1069,16 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
     expect(parts(t).otherLocations).toEqual(['os', 'th', 'wf']);
     expect(parts(plugin({}, manifest({ themes: { dark: {} } }))).otherLocations).toEqual(['themes (in the manifest)']);
   });
+  // D-9996: an output style changes the instructions Claude Code gives Claude, so the check says which places are output styles
+  it('lists the output styles apart, by place: the default folder, the paths the key names, or the key itself in another form', () => {
+    expect(parts(plugin({ 'output-styles/x.md': 'x', 'workflows/w.js': 'w', 'themes/t.json': '{}' })).outputStyles).toEqual(['output-styles/']);
+    const t = plugin({ 'os/x.md': 'x', 'wf/y.js': 'y', 'th/z.json': '{}' },
+      manifest({ outputStyles: './os', workflows: ['./wf'], experimental: { themes: './th' } }));
+    expect(parts(t).outputStyles).toEqual(['os']);
+    expect(parts(plugin({}, manifest({ outputStyles: { s: {} } }))).outputStyles).toEqual(['outputStyles (in the manifest)']);
+    expect(parts(plugin({ 'workflows/w.js': 'w', 'themes/t.json': '{}' })).outputStyles).toEqual([]);
+    expect(parts(plugin({ 'th/z.json': '{}' }, manifest({ themes: './th' }))).outputStyles).toEqual([]);
+  });
   it('a root SKILL.md is a skill only without skills/ and a skills key, and its hooks are read', () => {
     const hooked = '---\nname: s\nhooks:\n  Stop: x\n---\nb\n';
     expect(parts(plugin({ 'SKILL.md': hooked })).hookEvents).toEqual(['Stop']);
@@ -1136,9 +1146,20 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
       expect(unreadable(plugin({ '.mcp.json': json({ widgets: 1 }) }))).toContain('holds "widgets" in a form this check does not read');
       expect(parts(plugin({ '.lsp.json': json({ widgets: {} }) })).lspServers).toEqual(['widgets']);
     });
+    it('a servers file the manifest\'s mcpServers or lspServers names: as .mcp.json and .lsp.json', () => {
+      expect(unreadable(plugin({ 'm.json': json({ mcpServers: {}, widgets: 1 }) }, manifest({ mcpServers: './m.json' })))).toContain('m.json holds "widgets" beside a mcpServers wrapper');
+      expect(unreadable(plugin({ 'l.json': json({ lspServers: {}, widgets: 1 }) }, manifest({ lspServers: './l.json' })))).toContain('l.json holds "widgets" beside a lspServers wrapper');
+      expect(unreadable(plugin({ 'm.json': json({ widgets: 1 }) }, manifest({ mcpServers: './m.json' })))).toContain('m.json (flat) holds "widgets" in a form this check does not read');
+      expect(parts(plugin({ 'l.json': json({ widgets: {} }) }, manifest({ lspServers: './l.json' }))).lspServers).toEqual(['widgets']);
+    });
     it('monitors/monitors.json: refused beside a wrapper, and a flat unknown key must be a monitor object', () => {
       expect(unreadable(plugin({ 'monitors/monitors.json': json({ monitors: [{ name: 'mon-a' }], widgets: 1 }) }))).toContain('holds "widgets" beside a monitors wrapper');
       expect(unreadable(plugin({ 'monitors/monitors.json': json({ widgets: 1 }) }))).toContain('holds "widgets" in a form this check does not read');
+    });
+    it('inline monitors (the manifest\'s monitors object): as monitors/monitors.json', () => {
+      expect(unreadable(plugin({}, manifest({ monitors: { monitors: [{ name: 'mon-a' }], widgets: 1 } })))).toContain('the manifest\'s monitors holds "widgets" beside a monitors wrapper');
+      expect(unreadable(plugin({}, manifest({ monitors: { widgets: 1 } })))).toContain('the manifest\'s monitors holds "widgets" in a form this check does not read');
+      expect(parts(plugin({}, manifest({ monitors: { widgets: {} } }))).monitors).toEqual(['widgets']);
     });
     it('marketplace.json: a key of its own is ignored, and a key of an entry is listed in unreadKeys', () => {
       const mk = (top: Record<string, unknown>, entry: Record<string, unknown>) => tree({
@@ -1315,10 +1336,15 @@ describe('checkKitTree: the entries at a plugin root the check does not know (D-
     expect(themes.unknownEntries).toEqual(['CLAUDE.md']);
     // matched without regard to case, listed under its own name as written
     expect(parts(plugin({ 'Settings.json': json({ agent: 'x' }) }, { themes: './Settings.json' })).unknownEntries).toEqual(['Settings.json']);
-    expect(parts(plugin({ 'claude.md': '# c', 'CLAUDE.MD': '# d' })).unknownEntries).toEqual(['CLAUDE.MD', 'claude.md']);
+    // both named by a manifest key, so only the always-listed rule lists them (M7)
+    expect(parts(plugin({ 'claude.md': '# c', 'CLAUDE.MD': '# d' }, { themes: ['./claude.md', './CLAUDE.MD'] })).unknownEntries).toEqual(['CLAUDE.MD', 'claude.md']);
     // and through the Unicode fold a case-folding filesystem applies: U+017F long s is a showable letter, folded to s
     expect(isShowableName('\u017Fettings.json')).toBe(true);
     expect(parts(plugin({ '\u017Fettings.json': json({ agent: 'x' }) }, { themes: './\u017Fettings.json' })).unknownEntries).toEqual(['\u017Fettings.json']);
+    // and through NFKC: U+FF53, a fullwidth s, is a showable letter that upper and lower case alone leave as it is (F1, call 6766)
+    expect(isShowableName('\uFF53ettings.json')).toBe(true);
+    expect('\uFF53ettings.json'.toUpperCase().toLowerCase()).not.toBe('settings.json');
+    expect(parts(plugin({ '\uFF53ettings.json': json({ agent: 'x' }) }, { themes: './\uFF53ettings.json' })).unknownEntries).toEqual(['\uFF53ettings.json']);
     // an ordinary name a named-only key names stays known, as the ruling's "a path the manifest names" says
     expect(parts(plugin({ 'look/t.json': '{}' }, { outputStyles: './look' })).unknownEntries).toEqual([]);
   });

@@ -607,13 +607,21 @@ function buildPlugin(
   const lspServers = declaredNames(tree, s, 'lspServers', '.lsp.json', declared);
   const monitors = monitorNames(tree, s, declared);
   // The locations that are named and not read: a replacing key gives its own paths (or says it is inline), else the default holds.
+  // The output styles' own share is kept apart too (D-9996): a named path alone does not say which key named it.
   const otherLocations: string[] = rootSkill ? ['SKILL.md'] : [];
+  const outputStyles: string[] = [];
   for (const { key, dir } of NAMED_LOCATIONS) {
-    if (!replaced(key)) { if ([...s.files.keys()].some((k) => k.startsWith(`${dir}/`))) otherLocations.push(`${dir}/`); continue; }
-    const named = customPaths(s, declared.filter((d) => pathListOf(d[key]) !== null), key);
-    refuseReplacedDir(s, key, dir, named);
-    otherLocations.push(...named);
-    if (declared.some((d) => d[key] !== undefined && pathListOf(d[key]) === null)) otherLocations.push(`${key} (in the manifest)`);
+    const locs: string[] = [];
+    if (!replaced(key)) {
+      if ([...s.files.keys()].some((k) => k.startsWith(`${dir}/`))) locs.push(`${dir}/`);
+    } else {
+      const named = customPaths(s, declared.filter((d) => pathListOf(d[key]) !== null), key);
+      refuseReplacedDir(s, key, dir, named);
+      locs.push(...named);
+      if (declared.some((d) => d[key] !== undefined && pathListOf(d[key]) === null)) locs.push(`${key} (in the manifest)`);
+    }
+    otherLocations.push(...locs);
+    if (key === 'outputStyles') outputStyles.push(...locs);
   }
   // A workflow is a script Claude Code runs, so every file of one (under `workflows/`, or under what the manifest's `workflows` names)
   // is listed with the scripts, and a package carrying one is stored unmeasured like a script (D-9974).
@@ -651,6 +659,7 @@ function buildPlugin(
     monitors,
     otherLocations: sortedUnique(otherLocations),
     unknownEntries: unknownRootEntries(s, declared),
+    outputStyles: sortedUnique(outputStyles),
   };
   refuseUnshowable(parts, manifestName);
   return { truncated, root: s.root, pkg: { name, plugin, manifestName, version, bytes, files, wrapped: false, parts, templates } };
@@ -680,7 +689,7 @@ function buildWrapped(tree: KitTree, s: Scope, skill: string, sourceName: string
     scripts: scriptsOf(s).map((p) => `skills/${skill}/${p}`),
     // A skill folder is no plugin root: the box packs it under `skills/<skill>/` beside the manifest it generates, so nothing in it
     // sits at a root Claude Code loads from (D-9980).
-    unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [],
+    unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], outputStyles: [],
   };
   refuseUnshowable(parts, null);
   return { truncated: false, root: s.root, pkg: { name, plugin: skill, manifestName: null, version, bytes, files, wrapped: true, parts, templates: [] } };

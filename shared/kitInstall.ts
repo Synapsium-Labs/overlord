@@ -175,6 +175,12 @@ export interface KitCheckedParts {
    *  manifest names (`shared/kitCheck.ts#ALWAYS_LISTED_ROOT_NAMES`). The confirm screen lists them and
    *  warns, and the catalogue row is stored unmeasured (D-9980). Always empty for a wrapped skill folder. */
   unknownEntries: string[];
+  /** The package's output styles, by place: `output-styles/` when it holds an entry and no `outputStyles` key replaces it, else
+   *  each path the key names, or `outputStyles (in the manifest)` for a form that is not a path (sorted, de-duplicated). Each is
+   *  in `otherLocations` too; this list says which of those are output styles, which a path alone does not. An output style
+   *  changes the instructions Claude Code gives Claude, and one marked `force-for-plugin` applies itself whenever the plugin is
+   *  enabled, so a non-empty list stores the catalogue row unmeasured (D-9996). Always empty for a wrapped skill folder. */
+  outputStyles: string[];
 }
 
 /** One package the box checked. `name` is the store name `<plugin>@<source>`, `plugin` the plugin's own name. `wrapped` is true
@@ -263,15 +269,16 @@ function readNames(v: unknown): string[] | null {
 
 function readParts(v: unknown): KitCheckedParts | null {
   // Exactly these keys: a check from a box that does not read `.lsp.json`, monitors, the other locations or the unknown root entries
-  // is not one this side trusts (no install row is stored yet, so no older shape needs a migration; D-9970, D-9980).
-  if (!isObj(v) || !hasExactly(v, ['skills', 'agents', 'commands', 'hookEvents', 'mcpServers', 'scripts', 'unreadKeys', 'lspServers', 'monitors', 'otherLocations', 'unknownEntries'])) return null;
+  // is not one this side trusts (no install row is stored yet, so no older shape needs a migration; D-9970, D-9980). So is one
+  // without the output styles' list (D-9996).
+  if (!isObj(v) || !hasExactly(v, ['skills', 'agents', 'commands', 'hookEvents', 'mcpServers', 'scripts', 'unreadKeys', 'lspServers', 'monitors', 'otherLocations', 'unknownEntries', 'outputStyles'])) return null;
   const skills = readNames(v['skills']); const agents = readNames(v['agents']); const commands = readNames(v['commands']);
   const hookEvents = readNames(v['hookEvents']); const mcpServers = readNames(v['mcpServers']); const scripts = readNames(v['scripts']);
   const unreadKeys = readNames(v['unreadKeys']);
   const lspServers = readNames(v['lspServers']); const monitors = readNames(v['monitors']); const otherLocations = readNames(v['otherLocations']);
-  const unknownEntries = readNames(v['unknownEntries']);
-  if (!skills || !agents || !commands || !hookEvents || !mcpServers || !scripts || !unreadKeys || !lspServers || !monitors || !otherLocations || !unknownEntries) return null;
-  return { skills, agents, commands, hookEvents, mcpServers, scripts, unreadKeys, lspServers, monitors, otherLocations, unknownEntries };
+  const unknownEntries = readNames(v['unknownEntries']); const outputStyles = readNames(v['outputStyles']);
+  if (!skills || !agents || !commands || !hookEvents || !mcpServers || !scripts || !unreadKeys || !lspServers || !monitors || !otherLocations || !unknownEntries || !outputStyles) return null;
+  return { skills, agents, commands, hookEvents, mcpServers, scripts, unreadKeys, lspServers, monitors, otherLocations, unknownEntries, outputStyles };
 }
 
 /** One package of a check whose source is `sourceName`: its name is exactly `<plugin>@<sourceName>`, so a package can never be

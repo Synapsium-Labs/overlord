@@ -35,6 +35,8 @@ export const INSTALL_WORDS = {
   wrappedLine: 'This skill folder was packed as a package with one skill.',
   /** Said after the unknown entries' sentence when a root `settings.json` is among them (D-9980). */
   settingsLine: 'Claude Code loads the settings.json at a plugin\'s root: it can make Claude Code run a command and choose an agent.',
+  /** Said after the output styles' names when the package holds any (D-9996). */
+  outputStylesLine: 'An output style can apply itself to every session that has the package and replace its instructions.',
   trustNotice: 'This source is not trusted yet. You can trust it now; you will not be asked again for it.',
   stored: 'Stored. Add it to a role or project layer to give it to sessions.',
   declined: 'Declined. Nothing was stored.',
@@ -196,15 +198,17 @@ export const startsLineOf = (p: KitCheckedPackage): string | null =>
 export const manifestNameLineOf = (p: KitCheckedPackage): string | null =>
   p.manifestName === null ? null : `The marketplace lists this plugin as ${p.plugin}; its own manifest calls it ${p.manifestName}, the name a session shows for its skills.`;
 /** The unread-parts line for a package whose check left manifest keys unread, or holds entries at its root the check does not know
- *  (a root `settings.json` named in its own words; D-9980), or null. Styled as the hook line is. */
+ *  (a root `settings.json` named in its own words; D-9980), or holds output styles, which the check names and does not read
+ *  (D-9996), or null. Styled as the hook line is. */
 export function unreadLineOf(p: KitCheckedPackage): string | null {
   const said: string[] = [];
-  const { unreadKeys, unknownEntries } = p.parts;
+  const { unreadKeys, unknownEntries, outputStyles } = p.parts;
   if (unreadKeys.length > 0) said.push(`This package declares parts the check does not read: ${unreadKeys.join(', ')}. They may run code in every session that has the package.`);
   if (unknownEntries.length > 0) {
     said.push(`This package holds entries at its root the check does not read: ${unknownEntries.join(', ')}. They may run code in every session that has the package, or hide a hook.`);
     if (unknownEntries.includes('settings.json')) said.push(INSTALL_WORDS.settingsLine);
   }
+  if (outputStyles.length > 0) said.push(`This package holds output styles: ${outputStyles.join(', ')}. ${INSTALL_WORDS.outputStylesLine}`);
   return said.length === 0 ? null : said.join(' ');
 }
 /** The wrapped-skill line, or null. */

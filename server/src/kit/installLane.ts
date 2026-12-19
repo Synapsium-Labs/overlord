@@ -66,7 +66,8 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
 
   /** The fetch's outcome, and whether this side sends the drop (`kept`): after a check came back, after an older box answered a check
    *  this side's reader refused, and after EVERY `box-unsupported`, including a 1008 close on `kit.submit` where the box kept nothing
-   *  (the drop is then harmless: an absent answer is logged, never retried). A refusal on this side after a check sends the drop, as
+   *  (the drop is then harmless: that box does not know `kit.act` either, so it refuses the drop's frame with 1008 too, which the
+   *  agent reads as `box-unsupported`; the drop is sent once, its failure logged, never retried). A refusal on this side after a check sends the drop, as
    *  Decline does (M8). A box's own refusal, a transport fault and a timeout send none: the box's reaper removes what remains at
    *  its own age. */
   const settleFetch = (r: TestboxKitReply): { outcome: Parameters<typeof recordCheck>[3]; kept: boolean } => {
@@ -75,7 +76,8 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
       if (r.reason === 'no-op') return refused('fleet-not-ready');
       // `box-unsupported` has two causes. An older box's check the strict reader refuses: the box has packed and kept the tar. And a 1008
       // close on `kit.submit` (a box that does not know the frame, Mixed versions row 3): the box kept NOTHING, so the drop that follows
-      // reaches a box with nothing to drop (logged, harmless). The lane cannot tell the two apart here, and the drop is safe for both.
+      // is sent to a box with nothing to drop, which refuses its frame with 1008 as well (read as `box-unsupported`, logged, harmless).
+      // The lane cannot tell the two apart here, and the drop is safe for both.
       if (r.reason === 'box-unsupported') return refused('box-unsupported', null, true);
       return refused('fetch-failed', r.reason === 'timeout' ? 'the test box did not answer in time' : 'the test box could not be reached');
     }

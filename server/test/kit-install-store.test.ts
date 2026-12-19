@@ -240,6 +240,7 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
       ['themes', '{"name":"pkg-a","themes":"./CLAUDE.md"}', { 'CLAUDE.md': '# c' }],
       ['themes (a case variant)', '{"name":"pkg-a","themes":"./Settings.json"}', { 'Settings.json': '{"agent":"x"}' }],
       ['themes (a Unicode fold, U+017F)', '{"name":"pkg-a","themes":"./\u017Fettings.json"}', { '\u017Fettings.json': '{"agent":"x"}' }],
+      ['themes (an NFKC fold, U+FF53 fullwidth s)', '{"name":"pkg-a","themes":"./\uFF53ettings.json"}', { '\uFF53ettings.json': '{"agent":"x"}' }],
     ])('a manifest whose %s names a root file Claude Code loads by name: still stored unmeasured', (_k, manifest, extra) => {
       expect(storedOf(extra, manifest)).toEqual({ stored: 'unmeasured', hookCapable: true });
     });
@@ -248,6 +249,36 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
       ['5. flows/ holding one template', { 'flows/flow-a.json': '{"a":1}' }],
     ])('%s: the row stays measured', (_n, extra) => {
       expect(storedOf(extra)).toEqual({ stored: { skills: [], agents: [], mcpServers: [], hookEvents: [] }, hookCapable: false });
+    });
+  });
+  describe('D-9996: a package with an output style, as the real check lists it', () => {
+    /** The real check's parts of a plugin `pkg-a` whose tree is the manifest and `extra`, and what the store keeps of them. */
+    const storedOf = (extra: Record<string, string>, manifest = '{"name":"pkg-a"}') => {
+      const files: Record<string, string> = { '.claude-plugin/plugin.json': manifest, ...extra };
+      const r = checkKitTree(SOURCE, COMMIT, {
+        entries: Object.entries(files).map(([p, t]) => ({ path: p, kind: 'file' as const, bytes: t.length, exec: false, target: null })),
+        texts: new Map(Object.entries(files)),
+      });
+      if (!r.ok) throw new Error(`refused: ${r.detail}`);
+      const checked = r.packages[0]!.parts;
+      const db = openFresh();
+      recordInstall(db, placing(db, 1, checkOf({ parts: { ...checked } })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
+      const stored = JSON.parse(rows(db, 'SELECT parts FROM kit_packages')[0]!['parts'] as string) as unknown;
+      const store = kitStoreView(db);
+      const hookCapable = store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!);
+      db.close();
+      return { outputStyles: checked.outputStyles, stored, hookCapable };
+    };
+    it('1. output-styles/x.md: stored unmeasured, which mayCarryHook fails closed on', () => {
+      expect(storedOf({ 'output-styles/x.md': '---\nname: x\n---\nx' })).toEqual({ outputStyles: ['output-styles/'], stored: 'unmeasured', hookCapable: true });
+    });
+    it('2. an outputStyles key naming another folder, with a file in it: stored unmeasured', () => {
+      expect(storedOf({ 'styles/x.md': 'x' }, '{"name":"pkg-a","outputStyles":"./styles"}'))
+        .toEqual({ outputStyles: ['styles'], stored: 'unmeasured', hookCapable: true });
+    });
+    it('3. neither (a themes folder and a skill): the row stays measured', () => {
+      expect(storedOf({ 'themes/t.json': '{}', 'skills/s/SKILL.md': '# s' }))
+        .toEqual({ outputStyles: [], stored: { skills: ['s'], agents: [], mcpServers: [], hookEvents: [] }, hookCapable: false });
     });
   });
   it('a package with none of them stays measured and carries no hook', () => {

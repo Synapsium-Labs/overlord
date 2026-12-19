@@ -18,7 +18,7 @@ const view = (over: Partial<KitInstallView> = {}): KitInstallView => ({
 });
 const pkgOf = (over: Partial<KitCheckedPackage['parts']> = {}): KitCheckedPackage => ({
   name: 'pkg-a@market-a', plugin: 'pkg-a', manifestName: null, version: '1.0.0', bytes: 10, files: 1, wrapped: false, templates: [],
-  parts: { skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], ...over },
+  parts: { skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], outputStyles: [], ...over },
 });
 
 describe('M1: the shared delivery sentences name the test box and the fleet box, never one for the other\'s fault', () => {
@@ -103,6 +103,18 @@ describe('the code-running and named locations (D-9970), and the manifest\'s own
       'This package declares parts the check does not read: widgets. They may run code in every session that has the package. '
       + 'This package holds entries at its root the check does not read: CLAUDE.md. They may run code in every session that has the package, or hide a hook.',
     );
+  });
+  it('D-9996: a package with output styles is warned that one can apply itself to every session and replace its instructions', () => {
+    expect(INSTALL_WORDS.outputStylesLine).toBe('An output style can apply itself to every session that has the package and replace its instructions.');
+    expect(unreadLineOf(pkgOf({ otherLocations: ['output-styles/'], outputStyles: ['output-styles/'] }))).toBe(
+      'This package holds output styles: output-styles/. An output style can apply itself to every session that has the package and replace its instructions.',
+    );
+    // after the entries' sentence, and absent for a package whose other places hold no output style
+    expect(unreadLineOf(pkgOf({ unknownEntries: ['assets'], otherLocations: ['os'], outputStyles: ['os'] }))).toBe(
+      'This package holds entries at its root the check does not read: assets. They may run code in every session that has the package, or hide a hook. '
+      + 'This package holds output styles: os. An output style can apply itself to every session that has the package and replace its instructions.',
+    );
+    expect(unreadLineOf(pkgOf({ otherLocations: ['themes/', 'workflows/'] }))).toBeNull();
   });
   it('the manifest-name line shows both names when they differ, and nothing when they do not', () => {
     expect(manifestNameLineOf(pkgOf())).toBeNull();

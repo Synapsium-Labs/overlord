@@ -130,7 +130,7 @@ const checkOf = (): KitCheck => {
     source: { name: 'market-a', location: 'owner-a/market-a' },
     packages: [{
       name: 'pkg-a@market-a', plugin: 'pkg-a', manifestName: null, version: '1.0.0', bytes: 13, files: 2, wrapped: false,
-      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [] },
+      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], outputStyles: [] },
       templates: [{ path: 'flows/flow-a.json', text: 'hey' }],
     }],
     tarSha256: SHA, tarBytes: 2048,
@@ -205,6 +205,12 @@ describe('readKitCheck', () => {
       const { unknownEntries: _e, ...rest } = c.packages[0]!.parts;
       return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
     }],
+    // and one built before D-9996 lacks the output styles' list: refused alike, so the console reads `box-unsupported`
+    ['a package from an older box, with no outputStyles', (c: KitCheck) => {
+      const { outputStyles: _s, ...rest } = c.packages[0]!.parts;
+      return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
+    }],
+    ['an output style whose name is not showable', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, outputStyles: ['a\u200bb'] } }] })],
     ['an unknown root entry that is not showable', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unknownEntries: ['a\u200bb'] } }] })],
     ['a package from an older box, with no manifestName', (c: KitCheck) => {
       const { manifestName: _n, ...rest } = c.packages[0]!;

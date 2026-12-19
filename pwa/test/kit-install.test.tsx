@@ -14,7 +14,7 @@ import type { KitRead } from '../src/kit/kitWords';
 
 const pkgOf = (name: string, parts: Partial<KitCheckedPackage['parts']> = {}, over: Partial<KitCheckedPackage> = {}): KitCheckedPackage => ({
   name: `${name}@market-a`, plugin: name, manifestName: null, version: '1.0.0', bytes: 2048, files: 3, wrapped: false, templates: [],
-  parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], ...parts }, ...over,
+  parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], unknownEntries: [], outputStyles: [], ...parts }, ...over,
 });
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 const installOf = (over: Partial<KitInstallView> = {}, packages: KitCheckedPackage[] = [pkgOf('pkg-a')]): KitInstallView => ({
@@ -106,6 +106,18 @@ describe('what a checked package brings', () => {
     expect(line.textContent).toContain(INSTALL_WORDS.settingsLine);
     expect(line.className).toBe(a.querySelector<HTMLElement>('[data-kit-install-hook]')!.className);
     expect(a.querySelector('[data-kit-install-unread]')).toBeNull();
+  });
+
+  it('D-9996: a package with an output style shows the output style warning, in the hook line\'s style', async () => {
+    await open([installOf({}, [
+      pkgOf('pkg-a', { hookEvents: ['PreToolUse'] }), pkgOf('pkg-b', { otherLocations: ['output-styles/'], outputStyles: ['output-styles/'] }),
+    ])]);
+    const a = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-a@market-a"]')!;
+    const b = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-b@market-a"]')!;
+    expect(b.querySelector('[data-kit-install-list="other"]')!.textContent).toBe('Other places Claude Code loads: output-styles/');
+    const line = b.querySelector<HTMLElement>('[data-kit-install-unread]')!;
+    expect(line.textContent).toBe(`This package holds output styles: output-styles/. ${INSTALL_WORDS.outputStylesLine}`);
+    expect(line.className).toBe(a.querySelector<HTMLElement>('[data-kit-install-hook]')!.className);
   });
 
   it('shows a language server, a monitor and the named places as rows, a starts warning, and both names of a renamed plugin', async () => {
