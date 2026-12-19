@@ -257,7 +257,12 @@ copy matches byte for byte. That stays open until a real lane is compared.
 
 ### What an unknown key does, file by file (D-9973)
 
-Each row is pinned by a case in `server/test/kit-check.test.ts` ("an unknown key, file by file").
+Each row's reading is pinned by a case in `server/test/kit-check.test.ts` ("an unknown key, file by file"). Row 1's two
+refusals are pinned elsewhere: an unshowable key name in that file's "names the screen can show (M10)" block, and the bound
+of 2,000 at the reader (`server/test/kit-install-vocab.test.ts`: 2,001 `unreadKeys` read as no check). The test box's own
+refusal of such a check (`agent/src/testbox/kitFetch.ts`, which answers `unholdable`) has no test of its own: without it,
+the package would reach the console as `box-unsupported` instead, and nothing would be stored either way (follow-up
+`kit-install-unread-bound-1`).
 
 | File | An unknown key |
 |---|---|
@@ -299,6 +304,7 @@ Each row is pinned by a case in `server/test/kit-check.test.ts` ("an unknown key
 | `kit-hooks-file-keys-1` | (D-9973) A hooks file's harmless keys other than `hooks` and `description`, such as `$schema`, are refused today (fails closed). Each needs its own reading before the hooks-file rule allows it |
 | `kit-check-case-1` | The check reads its default locations by exact case. On a fleet box whose filesystem ignores case, Claude Code could load a `Hooks/hooks.json` the check never read. Measure whether any fleet box is such a box, and if one is, refuse a package holding a case variant of a default location |
 | `kit-check-link-words-1` | A link whose target holds a backslash is refused with words that say its name holds one; the refusal is right, only its words are off |
+| `kit-install-unread-bound-1` | (Fix round 4 re-review, m1) The test box refuses a check its own reader would refuse, such as one with more than 2,000 unknown keys, as `unholdable` (`agent/src/testbox/kitFetch.ts`), and no test reaches that refusal. Deleted, the package would reach the console as `box-unsupported` instead; nothing is stored either way. Add a fetch-side case |
 | `kit-install-code-parts-1` (widened, D-9974) | Also: a `workflows/` script (or a file under a path the manifest's `workflows` names) is a code part like a script, an LSP server or a monitor, so a package that carries one is stored unmeasured and refused for the Overlord role. That over-refuses a package whose workflows are inert; a finer store summary would let the rule refuse only what runs unasked |
 | `kit-check-nested-names-1` | (F5) Direct children of `skills/`, `agents/` and `commands/` are listed by name. Nested agents, commands and skills (`agents/sub/x.md`, `commands/db/migrate.md`, `skills/s/deep/SKILL.md`) are read for frontmatter hooks, and an unreadable one is refused, but their names are not listed. Listing them would show every part the session loads |
 | `kit-store-copy-word-1` | (F15) Any `cp -a` failure in the store library sets the stop word `disk-full`, which the console says as "ran out of disk space"; a permission or I/O error gets the wrong sentence. It is still a refusal and places nothing. A word per cause needs a new admin code through both vocabularies |
