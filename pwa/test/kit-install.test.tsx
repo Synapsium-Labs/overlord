@@ -84,13 +84,15 @@ describe('what a checked package brings', () => {
   });
 
   it('the unread-parts line shows exactly for the packages with unread keys, named, in the hook line\'s style', async () => {
-    await open([installOf({}, [pkgOf('pkg-a'), pkgOf('pkg-b', { unreadKeys: ['lspServers'] })])]);
+    await open([installOf({}, [pkgOf('pkg-a', { hookEvents: ['PreToolUse'] }), pkgOf('pkg-b', { unreadKeys: ['lspServers'] })])]);
     const a = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-a@market-a"]')!;
     const b = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-b@market-a"]')!;
     expect(a.querySelector('[data-kit-install-unread]')).toBeNull();
     const line = b.querySelector<HTMLElement>('[data-kit-install-unread]')!;
     expect(line.textContent).toBe('This package declares parts the check does not read: lspServers. They may run code in every session that has the package.');
-    expect(line.className).toBe(b.querySelector('[data-kit-install-hook]')?.className ?? 'kit-warning');
+    const hookClass = a.querySelector<HTMLElement>('[data-kit-install-hook]')!.className;
+    expect(hookClass).not.toBe('');
+    expect(line.className).toBe(hookClass);
     expect(root().querySelectorAll('[data-kit-install-unread]')).toHaveLength(1);
   });
 
@@ -102,14 +104,24 @@ describe('what a checked package brings', () => {
 });
 
 describe('trust, the update line and the step-up', () => {
-  it('the trust checkbox and notice show only for an untrusted source', async () => {
+  it('the trust checkbox and notice show for any source not trusted: a stored untrusted one and a first-time one with no row', async () => {
     await open([installOf({ sourceTrusted: true })]);
     expect(root().querySelector('[data-kit-install-trust]')).toBeNull();
-    cleanup(); vi.restoreAllMocks(); listSpy = vi.spyOn(api, 'kitInstalls');
-    confirmSpy = vi.spyOn(api, 'confirmKitInstall').mockResolvedValue({ ok: true });
-    await open([installOf({ sourceTrusted: false })]);
-    expect(root().querySelector('[data-kit-install-trust]')!.textContent).toContain(INSTALL_WORDS.trustNotice);
-    expect(within(root()).getByLabelText('Trust market-a')).toBeInTheDocument();
+    for (const trusted of [false, null]) {
+      cleanup(); vi.restoreAllMocks(); listSpy = vi.spyOn(api, 'kitInstalls');
+      confirmSpy = vi.spyOn(api, 'confirmKitInstall').mockResolvedValue({ ok: true });
+      await open([installOf({ sourceTrusted: trusted })]);
+      expect(root().querySelector('[data-kit-install-trust]')!.textContent).toContain(INSTALL_WORDS.trustNotice);
+      expect(within(root()).getByLabelText('Trust market-a')).toBeInTheDocument();
+    }
+  });
+
+  it('a first-time source (no row) sends the ticked box as trustSource', async () => {
+    await open([installOf({ sourceTrusted: null })]);
+    fireEvent.click(within(root()).getByLabelText('Trust market-a'));
+    fireEvent.click(button('Install'));
+    await settle();
+    expect(confirmSpy).toHaveBeenCalledWith('a'.repeat(32), 3, true);
   });
 
   it('Install sends the box as trustSource and, when the door asks for the step-up, shows it and sends nothing more', async () => {
@@ -256,6 +268,36 @@ describe('polling', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(listSpy.mock.calls.length).toBe(last);
     expect(screen.getByText(INSTALL_WORDS.stored)).toBeInTheDocument();
+  });
+
+  it('one failed read keeps the install on screen with a note, and the next tick reads again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    otherReads();
+    listSpy.mockResolvedValue(states('fetching'));
+    render(<KitScreen stepUpDeps={{ client: client() }} />);
+    await settle();
+    listSpy.mockResolvedValueOnce({ kind: 'no-answer' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(root().querySelector('[data-kit-install-fetching]')).not.toBeNull();
+    expect(root().querySelector('[data-kit-unread="install"]')!.textContent).toBe(INSTALL_WORDS.noAnswer);
+    const after = listSpy.mock.calls.length;
+    listSpy.mockResolvedValue(states('stored'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(listSpy.mock.calls.length).toBeGreaterThan(after);
+    expect(root().querySelector('[data-kit-install-stored]')).not.toBeNull();
+    expect(root().querySelector('[data-kit-unread="install"]')).toBeNull();
+  });
+
+  it('after unmount no further read is made', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    otherReads();
+    listSpy.mockResolvedValue(states('fetching'));
+    const { unmount } = render(<KitScreen stepUpDeps={{ client: client() }} />);
+    await settle();
+    unmount();
+    const n = listSpy.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(listSpy.mock.calls.length).toBe(n);
   });
 
   it('a list that cannot be read says so in words, never its word', async () => {

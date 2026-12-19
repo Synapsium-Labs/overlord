@@ -51,11 +51,17 @@ export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode
   // The trust box is kept for one install (and one revision of it): a new install never inherits a tick.
   const [trust, setTrust] = useState<{ readonly key: string; readonly on: boolean }>({ key: '', on: false });
   const door = useCardDoor(ctx, CARD, installRefusalText);
-  const newest = read?.kind === 'view' ? newestInstallOf(read.view) : null;
+  // The last list that read, kept across a failed read: the install row stays and the cadence goes on; the failure is a note beside it.
+  const [kept, setKept] = useState<readonly KitInstallView[] | null>(null);
+  const newest = kept === null ? null : newestInstallOf(kept);
   const poll = usePoll({
     pollMs: pollMsOf(newest),
     request: (signal) => api.kitInstalls(signal),
-    onOutcome: (o) => { setRead(o.ok ? (o.raw as KitRead<KitInstallView[]>) : { kind: 'no-answer' }); },
+    onOutcome: (o) => {
+      const r: KitRead<KitInstallView[]> = o.ok ? (o.raw as KitRead<KitInstallView[]>) : { kind: 'no-answer' };
+      setRead(r);
+      if (r.kind === 'view') setKept(r.view);
+    },
   });
   const reload = useRef(poll.reload);
   reload.current = poll.reload;
@@ -115,7 +121,7 @@ export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode
         </div>
       </fieldset>
       {noSource && <p className="kit-warning" role="status" data-kit-install-nosource>{IW.noSource}</p>}
-      {read === null ? <p className="kit-note" role="status">{W.loading}</p> : readNote !== null && <p className="kit-note" role="status" data-kit-unread="install">{readNote}</p>}
+      {read === null && kept === null ? <p className="kit-note" role="status">{W.loading}</p> : readNote !== null && <p className="kit-note" role="status" data-kit-unread="install">{readNote}</p>}
       {newest !== null && (
         <div className="kit-item" data-kit-install-row={newest.id} data-kit-install-state={newest.state}>
           <p className="kit-name">{sourceLineOf(newest.source)}</p>

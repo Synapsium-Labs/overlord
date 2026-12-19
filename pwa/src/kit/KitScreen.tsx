@@ -541,9 +541,8 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
             )}
           </div>
         </Section>
-        {/* Kit W25: the fifth part, above Packages. Marked `data-kit-install-part`, not `data-kit-part`, so the four-part order the
-            census of that attribute pins is the four parts that read the kit's three reads; this one reads the install list. */}
-        <Section level={2} title={IW.title} purpose={IW.purpose} data-kit-install-part="install">
+        {/* Kit W25: the fifth part, above Packages; it reads the install list, not the kit's three reads. */}
+        <Section level={2} title={IW.title} purpose={IW.purpose} data-kit-part="install">
           <KitInstallPart ctx={ctx} />
         </Section>
         <Section level={2} title={W.packagesTitle} purpose={W.packagesPurpose} data-kit-part="packages">

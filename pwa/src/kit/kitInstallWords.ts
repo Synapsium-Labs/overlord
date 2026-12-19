@@ -219,7 +219,7 @@ export const trustLabelOf = (sourceName: string): string => `Trust ${sourceName}
 /** One update line per layered package: the sessions whose layers name it get this version at their next launch. */
 export const updateLineOf = (name: string): string => `This is an update. Sessions whose layers name ${name} get this version at their next launch.`;
 
-/** Whether the trust box shows: only for a source the server read as not trusted. */
-export const showsTrustBox = (view: KitInstallView): boolean => view.sourceTrusted === false;
+/** Whether the trust box shows: for any source not read as trusted. A first-time source has no row (`null`) and is not trusted. */
+export const showsTrustBox = (view: KitInstallView): boolean => view.check !== null && view.sourceTrusted !== true;
 /** Whether the install waits for the operator (Install and Not now show). A failed delivery may be tried again within its day. */
 export const awaitsOperator = (view: KitInstallView): boolean => view.state === 'checked' || view.state === 'delivery-failed';
