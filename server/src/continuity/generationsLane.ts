@@ -78,7 +78,7 @@ import type { IncarnationRead, RegistryUuidRead } from '../coord/incarnationRebi
 import type { TurnMarkRead } from '../coord/stall.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
 import { newestClaimedWorkRuns } from '../coord/bindingReads.js';
-import { designationFactFrom, identityOf, roleFactsOf, roleOf, type DesignationFact, type RoleReading } from '../roleOf.js';
+import { designationFactFrom, designationFactOf, identityOf, roleFactsOf, roleOf, type DesignationFact, type RoleReading } from '../roleOf.js';
 import { startedBeforeRelease } from '../coord/rollTarget.js';
 import type { ReleaseRead } from '../rollLane.js';
 import type { Clock, Entropy } from '../time/ports.js';
@@ -831,8 +831,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       handoverAt: handover !== null && handover.ok ? handoverSince(handover.handover?.at ?? null, g.enteredAt) : null, renudged: g.renudged,
       unansweredClaimAt: unanswered?.at ?? null, disarmed: !live && g.walk === 'live',
       // Wave 405: the designation waits on this session, so its `carded` clock counts from the go-live. A designation this pass
-      // could not read holds nothing.
-      pending: designation !== 'unmeasured' && designation.kind === 'row' && designation.pending === g.sessionId,
+      // could not read holds nothing. The one reader of "is this the pending attempt" is `designationFactOf`.
+      pending: designation !== 'unmeasured' && designationFactOf(g.sessionId, designation) === 'pending',
       // Wave 356: the clearing deadline re-measures the half against the process that runs now.
       processStartedAt: r?.processStartedAt, episodeFrom: g.enteredAt, hibernatedAt: r?.hibernatedAt,
     });

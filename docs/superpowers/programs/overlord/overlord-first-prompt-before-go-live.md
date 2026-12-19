@@ -124,6 +124,14 @@ was 17 of 17 green. Every mutant was killed, and every one of the 17 cases goes 
 | M14 | the hold covers every state | the hold covers `carded` only |
 | M15 | a port with no pause is tried again | no pause |
 
+## Fix round 1: the first fast run
+
+The PR's first fast run was red on one server shard: the run/session census (`server/test/run-session-census.test.ts`,
+ARCH-62) counted the lane's new hand-written comparison of the designation's pending session with a generation's session.
+The lane now asks the one reader of that fact, `server/src/roleOf.ts#designationFactOf`, which answers the same, so the census
+stays at zero and no census row is added. M2, M9 and M11, which mutate that line, were run again on the new text: each is
+still killed, by the same cases as above.
+
 ## Departures
 
 - **9994: the go-live re-arms an attempt's `carded` deadline, and the re-stamp writes it.** The coordinator's ruling
