@@ -9,11 +9,14 @@ Task 12, five findings carried from the review of PR A (F1, F2, F3, F4 and F6; t
 - Base: main `784ab9b961` (PR A merged as #5281). The relay Task 9 waited for, the kit run's merge, is on that base.
 - Plan edit first: `9465d863bd` adds Task 12, before any source edit. `92fa30d1aa` replaces a concrete deviation placeholder
   in Task 12's text with the meta form, so the placeholder guard stays green.
-- Code head measured below: `f2bb9852ae`. Every commit after it on this branch changes only this file.
+- First push: `f06792bad3` (code head `f2bb9852ae`). Review run 6408 read it, and the coordinator ruled fix round 1
+  (section 6).
+- Code head measured below: `b867f4c601`, fix round 1's last code commit. Every commit after it on this branch changes only
+  this file. Sections 3 and 5 are measured at that one head; the first push's figures they replace are named there.
 
 ## 1. What landed
 
-Each row was read in the diff `git diff 784ab9b961 f2bb9852ae`.
+Each row was read in the diff `git diff 784ab9b961 b867f4c601`.
 
 | Notice or finding | Where | What |
 |---|---|---|
@@ -22,9 +25,9 @@ Each row was read in the diff `git diff 784ab9b961 f2bb9852ae`.
 | `end-request-declined` (Task 9) | `ledgersRoutes.ts`, the end request arm of `POST /api/items/:id/decline` | The same, `fromId: 'operator'`. The switch item's decline is not touched. |
 | Census (Task 9) | `server/test/single-definition/admission-wake-mail.test.ts` | `ANCHOR_CALLERS` gains `server/src/coord/ledgersRoutes.ts` in code-unit order, with a CONTROL against PR A's list. |
 | F1 | `server/src/coord/rundefsTx.ts` (comments), the plan (Task 4 Step 3, Task 10's mutation paragraph, D-9969), the spec's section 4 | Each now names the one changed answer of the in-transaction dedupe (section 4 below). No code change. |
-| F2 | `server/src/coord/landingDoorsTx.ts`, `server/src/coord/store.ts` | `queueLandingDoorNoticesTx` hands each unbound answer out in a list. `writeLandingAuthority` logs them through `warnUnboundNotice` after its transaction returns. `LandingNoticeOutcome` has no new field. `store.ts` net +4 code lines. |
+| F2 | `server/src/coord/landingDoorsTx.ts`, `server/src/coord/store.ts` | `queueLandingDoorNoticesTx` hands each unbound answer out in a list. `writeLandingAuthority` logs them through `warnUnboundNotice` after its `try`/`catch`/`finally` (fix round 1, F3), so only a committed write logs and a log can never fence it. `LandingNoticeOutcome` has no new field. `store.ts` net +5 code lines. |
 | F3 | `server/src/coord/rundefs.ts` (comment), `server/test/run-notice-anchor.test.ts` | The `RUN_NOTICE_WORDS` comment says two notice words are the brief's and the dispatch abandon's mail subject constants. The vocabulary test pins `'wave-brief'` and `'dispatch-abandoned'` as literals. |
-| F4 | `server/test/run-notice-anchor-faults.test.ts` | Once the fault clears, the stale child fault case makes a second call through `reclaimChild` for the same, now-gone child. That call answers `gone`, makes no ccd call and writes no mail or evidence. |
+| F4 | `server/test/run-notice-anchor-faults.test.ts` | Once the fault clears, the stale child fault case makes a second call through `reclaimChild` for the same, now-gone child. That call answers `gone`, makes no ccd call and writes no mail or evidence. The stand-in's ccd verbs include `ws-attic` (fix round 1, F2), so a told step reached on `gone` would call ccd and the no-call assertion can go red. |
 | F6 | this file | Every figure below names its head and its files. |
 
 No migration, no `run_events` row, no route word, projection, UI, setting or access grant: the diff touches no schema file, and
@@ -51,6 +54,13 @@ every route answers the body it answered before (the 409, 200 and 500 cases asse
 - **F3:** a pin of today's literals is green at once. Its red is the mutant (section 3), as Task 12 Step 1 asks.
 - **F4:** the added assertions pin behaviour that already holds, so they were green at once. Their red is the mutant measured
   in section 3.
+- **Fix round 1, the run id that is not the item id (review F1):** the new cases pin code that is already right, so their red
+  is the four mutants that put the item's id where the run's belongs (O3, O9, O10, O11). In a clone, over
+  `run-notice-anchor-items`, `-faults` and `-producers`, each mutant passed 128 of 128 with the first push's test files
+  and failed 1 of 132 with the new cases (`38b00ce2f2`). Section 3 re-measures them at the round's head.
+- **Fix round 1, the stale child's no-call assertion (review F2):** with `ws-attic` added to the stand-in, the told step
+  placed in `reclaimChild`'s `answered` hook on `gone` fails 4 of 60 in `run-notice-anchor-faults` on the `calls` assertion
+  (`expected [ [ 'ws-attic', '--session', … ] ] to deeply equal []`). Before, the stand-in could not call ccd there at all.
 
 ## 3. The mutation table
 
@@ -58,40 +68,52 @@ The plan's named runner runs Python only (D-9965, PR A's note), so every mutant 
 the session temp root. The workspace was never mutated. Each mutant ran through the test wrapper with two workers, and each was
 restored with `git checkout --`, with `git diff --exit-code` proving it (exit 0 every time).
 
-**Task 9, clone at `3792de630a`.** Killer files: `run-notice-anchor-producers`, `-items`, `-faults` and
-`single-definition/admission-wake-mail`, with a baseline of 140 of 140. W5 and D5 were re-measured at `f2bb9852ae` over
-`run-notice-anchor-items` (30 cases).
+**Every row at one head, `b867f4c601`** (fix round 1, review F5), in one fresh clone. The killer set is the same six files for
+every row: `run-notice-anchor`, `-producers`, `-items`, `-faults`, `-landing` and `single-definition/admission-wake-mail`, with
+a baseline of 208 of 208. "Failing" is failing of those 208. Sources: `routes.ts` `advanceAct` (A), `ledgersRoutes.ts` the
+withdraw's `move` (W, O9, O10) and the decline's end request arm (D, O3, O11), `store.ts` and `landingDoorsTx.ts` (F2),
+`childReclaim.ts` (F4).
 
-| Mutant | Caught by | Failing |
+| Mutant | Failing | Caught by |
 |---|---|---|
-| A1 advance: binding dropped | faults: advance refusal route faults (anchor fault after/before) | 8 |
-| A2 advance: `want` column `sessionId` to `claimedBy` | faults, the bound cases, dedupe, the radar timing case | 6 |
-| A3 advance: mode to `hold` | producers: the advance's changed-recipient case | 1 |
-| A4 advance: warn removed | the same case | 1 |
-| A5 advance: warn before the commit | not applicable: the advance's send opens its own transaction | n/a |
-| W1 withdraw: anchor form replaced by the plain insert | faults: end request withdraw route faults | 7 |
-| W2 withdraw: `want` `{program}` to `{}` | items: the withdrawn answer's programme compare | 1 |
-| W3 withdraw: mode to `hold` | the same case | 1 |
-| W4 withdraw: warn removed | items: no witness, one warn line; programme compare | 2 |
-| W5 withdraw: warn moved into the move callback | SURVIVED at `3792de630a`; at `f2bb9852ae` caught by items: the withdrawn answer warns only after the item transaction commits (both failure values) | 2 of 30 |
-| D1 decline: anchor form replaced by the plain insert | faults: end request decline route faults | 7 |
-| D2 decline: `want` `{program}` to `{}` | items: the declined answer's programme compare | 1 |
-| D3 decline: mode to `hold` | the same case | 1 |
-| D4 decline: warn removed | items: no witness, one warn line; programme compare | 2 |
-| D5 decline: warn moved into the move callback | SURVIVED at `3792de630a`; at `f2bb9852ae` caught by the declined answer's commit case (both failure values) | 2 of 30 |
-| M6 `ledgersRoutes.ts` removed from `ANCHOR_CALLERS` | the census: names exactly the anchor caller files in code-unit order | 1 |
+| A1 advance: binding dropped | 8 | faults, advance refusal route faults: anchor fault after, before, read. producers: bound at awaiting-review, bound at working, the changed recipient, dedupe, the radar timing answer |
+| A2 advance: `want` column `sessionId` to `claimedBy` | 6 | faults: anchor fault after, before. producers: bound at awaiting-review, bound at working, dedupe, radar timing |
+| A3 advance: mode to `hold` | 1 | producers: the changed recipient |
+| A4 advance: warn removed | 1 | producers: the changed recipient |
+| A5 advance: warn before the commit | n/a | not applicable: the advance's send opens its own transaction |
+| W1 withdraw: anchor form replaced by the plain insert | 10 | faults, withdraw route faults: anchor fault after, before, read. items, withdrawn: bound at working, no witness, programme compare, recipient not compared, run id not the item id (bound and unbound), warns only after commit (failure=false) |
+| W2 withdraw: `want` `{program}` to `{}` | 3 | items, withdrawn: programme compare, run id not the item id (unbound), warns only after commit (failure=false) |
+| W3 withdraw: mode to `hold` | 3 | the same three |
+| W4 withdraw: warn removed | 4 | items, withdrawn: no witness, programme compare, run id not the item id (unbound), warns only after commit (failure=false) |
+| W5 withdraw: warn moved into the move callback | 2 | items, withdrawn: warns only after the item transaction commits (failure=false and true) |
+| D1 decline: anchor form replaced by the plain insert | 10 | faults, decline route faults: anchor fault after, before, read. items, declined: the same seven as W1 |
+| D2 decline: `want` `{program}` to `{}` | 3 | items, declined: the same three as W2 |
+| D3 decline: mode to `hold` | 3 | the same three |
+| D4 decline: warn removed | 4 | items, declined: the same four as W4 |
+| D5 decline: warn moved into the move callback | 2 | items, declined: warns only after the item transaction commits (failure=false and true) |
+| M6 `ledgersRoutes.ts` removed from `ANCHOR_CALLERS` | 1 | the census: names exactly the anchor caller files in code-unit order |
+| O3 decline warn names the item id (`id`) for `action.runId` | 1 | items, declined: run id not the item id, unbound (the warn line names the run) |
+| O9 withdraw warn names `item.id` for `ending.runId` | 1 | items, withdrawn: run id not the item id, unbound |
+| O10 withdraw binding `runId: item.id` | 1 | items, withdrawn: run id not the item id, bound (the evidence row names the run) |
+| O11 decline binding `runId: id` | 1 | items, declined: run id not the item id, bound |
+| F3a `WAVE_BRIEF_SUBJECT = 'wave-brief-x'` | 1 | anchor: the vocabulary's literal pin |
+| F3b `DISPATCH_ABANDON_SUBJECT = 'dispatch-abandoned-x'` | 1 | anchor: the same pin |
+| F2 M-A the landing log no longer calls `warnUnboundNotice` | 2 | landing: the changed recipient case, and "only after the authority write committed" |
+| F2 M-B the landing log moved inside the transaction (after the withdrawal's notices are queued), the call after the `finally` removed | 1 | landing: "only after the authority write committed" (`isTransaction` at the warn) |
+| F2 M-C the landing log call in `store.ts` removed | 2 | landing: the same two as M-A |
+| F4a the told step in `reclaimChild`'s `answered` hook, on `gone` | 4 | faults, the stale child notice faults: baseline mail, anchor fault read, before, after |
+| F4b the told step in the `notice` hook, on `gone` | 4 | the same four |
+| F4c the told step in `afterAct`, on `gone` | 0 | SURVIVES, equivalent: `retireLane.ts` calls `afterAct` only after the act, and `gone` is answered by the record read before any act, so `afterAct` never sees it |
 
-**Task 12.**
+28 mutants run (A5 not applicable): 27 killed, and F4c survives as an equivalent mutant. The W1 and D1 mutants restore the plain
+insert with a type cast, since the test run does not typecheck.
 
-| Mutant | Clone head | File run | Caught by | Failing |
-|---|---|---|---|---|
-| F3: `WAVE_BRIEF_SUBJECT = 'wave-brief-x'` | `cb5b094d16` | `run-notice-anchor` (40) | the vocabulary's literal pin | 1 |
-| F3: `DISPATCH_ABANDON_SUBJECT = 'dispatch-abandoned-x'` | `cb5b094d16` | the same | the same | 1 |
-| F2 M-A: the log no longer calls `warnUnboundNotice` | `e92dbfbee0` | `run-notice-anchor-landing` (20) | both landing door warn cases | 2 |
-| F2 M-B: the log moved inside the transaction | `e92dbfbee0` | the same | "only after the authority write committed" (`isTransaction` at the warn) | 1 |
-| F4: `reclaimChild` tells the coordinator again when it meets a `gone` child | `f2bb9852ae` | `run-notice-anchor-faults` (60) | the four stale child notice fault cases (baseline, read, before, after) | 4 |
-
-No mutant survives at `f2bb9852ae`.
+**What this table replaces.** The first push's table measured Task 9 at `3792de630a` (W5 and D5 at `f2bb9852ae`) over four
+files and Task 12 at three other heads, each over one file. Its counts differ from these only where a later case also
+catches the mutant (W1, W4, D1, D4 and the F2 rows), and its A1 row named only the fault cases. Its F4 row, "`reclaimChild`
+tells the coordinator again when it meets a `gone` child", named no location. It was placed in `childReclaim.ts` where
+`gone` is answered, and its 4 failing match F4a and F4b, the two hooks that answer it. Placed in `afterAct` it is F4c,
+which survives as above.
 
 ## 4. Departures
 
@@ -106,7 +128,9 @@ No mutant survives at `f2bb9852ae`.
   sent from inside an open transaction, which now throws".
 - **F4 needed no departure.** The second call was built through the executor (`reclaimChild`), so the plan's fallback
   placeholder was never used. The stand-in is a registry with no row for the child, which is how a finished reclaim leaves
-  it. `child-reclaim.test.ts` ("a registry row that is gone is `gone`") measures the same `gone` arm.
+  it. `child-reclaim.test.ts` ("a registry row that is gone is `gone`") measures the same `gone` arm. Since fix round 1 the
+  stand-in's ccd verbs include `ws-attic`, so the case's "no ccd call" half can go red too (section 2), and the mutant is
+  named by the hook it lives in (section 3, F4a to F4c).
 - **Process slips**, reported apart from behaviour:
   - The Task 9 implementer appended one describe to `run-notice-anchor-producers.test.ts` with a shell heredoc instead of the
     file tools. Its content is what an Edit would have made.
@@ -115,8 +139,13 @@ No mutant survives at `f2bb9852ae`.
     test-only diff, of 14 and 40 lines. Round 2 was re-measured by its two mutants.
   - The SDD's in-session whole-branch review was not run, because the coordinator's review run is this wave's
     whole-branch gate.
+  - Fix round 1's code and cases got one dispatched task review (spec compliance and quality, no findings); the
+    whole-table mutation run is section 3.
 - **Minor points the task reviews deferred to the review run.** None changes behaviour:
-  - `writeLandingAuthority` calls the log inside its `try`. A throwing `console.warn` would misclassify a committed write.
+  - Resolved in fix round 1 (the coordinator's ruling on the review's F3): `writeLandingAuthority` called the log inside its
+    `try`, so a throwing `console.warn` would have fenced a committed write as `landing-db-commit`. The log now runs after
+    the `try`/`catch`/`finally`. Disclosed, with no case: a log that threw there would now leave the call as a thrown error
+    after the commit, rather than fence the line. Node's `console.warn` does not throw by default.
   - No case rolls back a landing door write that had an unbound notice. The log runs only after the `tx` returns, and
     mutant M-B pins the commit side.
   - `landingDoorsTx.ts` declares `let q;` and relies on control-flow typing, a style point.
@@ -126,33 +155,53 @@ No mutant survives at `f2bb9852ae`.
 
 Every figure is a run through `ccrc test --` from `server/`, vitest with `--maxWorkers=2`, in the foreground, at the head named.
 
-All of the following were measured at `f2bb9852ae`:
+All of the following were measured at `b867f4c601`, fix round 1's code head:
 
-- **The touched and related files: 17 files, 1,280 passed, 0 failed.** The files: `test/run-notice-anchor.test.ts` (40),
-  `-producers` (38), `-items` (30), `-faults` (60), `-landing` (20), `test/single-definition/admission-wake-mail.test.ts`
+- **The touched and related files: 17 files, 1,284 passed, 0 failed** (load 8.3 to 10.4). The files:
+  `test/run-notice-anchor.test.ts` (40), `-producers` (38), `-items` (34), `-faults` (60), `-landing` (20), `test/single-definition/admission-wake-mail.test.ts`
   (16), `test/stall-store.test.ts` (70), `test/landing-writes.test.ts` (111), `test/landing-writes-act.test.ts` (6),
   `test/landing-writes-route.test.ts` (36), `test/advance-gate.test.ts` (53), `test/routes.test.ts` (129, run, not
   edited), `test/item-act.test.ts` (16), `test/ledgers-coordinator-routes.test.ts` (198), `test/coord-items.test.ts` (25),
-  `test/coord-store.test.ts` (271), `test/child-reclaim.test.ts` (161). Load (1-minute) went from 12.9 to 4.5.
+  `test/coord-store.test.ts` (271), `test/child-reclaim.test.ts` (161).
 - **Both server typechecks:** `tsc --noEmit -p tsconfig.json` and `-p test/tsconfig.tests.json`, both exit 0.
-- **The single-definition and rings guards** (`test/single-definition`, `test/rings`, `test/coord-policy-rings.test.ts`; 78
-  files, the list rebuilt by `ls test/single-definition/*.test.ts test/rings/*.test.ts test/coord-policy-rings.test.ts`).
-  The first run gave 69 files passed and 9 failed, with 2,185 tests passed, 10 skipped and 12 failed. Every failure was a
-  timeout: twelve `Test timed out in 20000ms` and one `Hook timed out in 60000ms`, at load 5.7 to 10. The 9 files run again
-  alone with `--testTimeout=120000 --hookTimeout=180000` passed 9 of 9, 240 tests. Those files were
-  `rings/pwa-one-owner`, `rings/watcher-store-port`, `single-definition/advance-switches`, `single-definition/docs-ring`,
-  `rings/outward-edges`, `rings/fastify-l4`, `single-definition/plan`, `rings/host-imports` and `rings/mjs-node`.
+- **The single-definition and rings guards, by vitest's filter form:** `vitest run test/single-definition test/rings
+  test/coord-policy-rings.test.ts`. As a substring filter, `test/single-definition` also selects
+  `test/single-definition-pin.test.ts`, so the run is 78 files: the 77 that `ls test/single-definition/*.test.ts
+  test/rings/*.test.ts test/coord-policy-rings.test.ts` lists (64, 12 and 1), plus that pin file (review F4). The first run, at
+  load 13.7 to 16.3, gave 74 files passed and 4 failed, with 2,192 passed, 10 skipped and 5 failed. Every failure was a
+  timeout: five `Test timed out in 20000ms` and one `Hook timed out in 60000ms`. The 4 files (`rings/watcher-store-port`,
+  `rings/pwa-one-owner`, `single-definition/advance-switches`, `single-definition/docs-ring`) run again together under the
+  default timeouts passed 206 of 207, the one failure another 20 s timeout in `advance-switches`. That file alone, at load 7.2,
+  passed 53 of 53.
 - **Growth, armed** (`ccrc test -- env GROWTH_CHECK=1 …`): `test/growth-check.test.ts` and `test/growth-caps.test.ts`
-  passed 2 files, 117 tests, with `GROWTH_OVER: (none)`. `server/src/coord/store.ts` is +4 (6,383 to 6,387 code lines) and
-  `server/src/coord/routes.ts` +3 (2,788 to 2,791). Every other listed file, `watch.ts` and `server.ts` among them, is +0.
-  No cap file changed.
+  passed 2 files, 117 of 117. In `git diff --numstat 784ab9b961 b867f4c601`, `server/src/coord/store.ts` is 8 added and 3
+  removed (net +5, the first push's +4 and fix round 1's `let`), and `server/src/coord/routes.ts` 6 and 3 (net +3). No cap
+  file changed.
 - **Merge probe:** after `git fetch origin`, `git merge-tree --write-tree --name-only --no-messages HEAD origin/HEAD`
-  (main at `055060f4a6`) exited 0, a clean merge, so nothing was absorbed.
+  (main at `1a9acf68ea`) exited 0, a clean merge, so nothing was absorbed.
 
-The document guards were measured at the pushed head, once this file was committed, after `git fetch origin`:
-`test/dtbd.test.ts`, `test/deviation-refs.test.ts`, `test/citations.test.ts`, `test/anchors.test.ts` and
-`test/ci-shards.test.ts`, 5 files. At `f2bb9852ae` they passed 94 tests. The figure at the pushed head is in the wave-done
-mail, with that head's sha.
+**The first push's figures these replace** (measured at `f2bb9852ae`): the 17 files' 1,280 (now 1,284: the four new
+cases); the guard run's "78 files" said to be rebuilt by that `ls`, which lists 77 (the 78 was the filter form above; that run
+gave 12 timeouts in 9 files, all 9 green alone, 240 tests, with longer timeouts); growth's store `+4` (now +5).
+
+The document guards (`test/dtbd.test.ts`, `test/deviation-refs.test.ts`, `test/citations.test.ts`, `test/anchors.test.ts`
+and `test/ci-shards.test.ts`) are measured at the pushed head, once this file is committed, after `git fetch origin`. Their
+figure at the first push was 94; the figure at this round's pushed head is in the wave-done mail, with that head's sha.
+
+### Two unbound system-mail closures, traced (review run 6408's tracing gap)
+
+The review read these two closures only to their one-line bodies. Each is traced here to every caller. Neither runs inside
+an open transaction, so neither can meet D-9969's changed answer, and no code changed.
+
+- **The replay quiz's mail closure** (`server/src/server.ts`, `registerQuizRoutes`' `mail`): its callers are in
+  `server/src/continuity/quizRoutes.ts`. The status route calls it directly in the handler (the stop mail and the waiting
+  streak's mail), after reading the stored row and before its own write. `wakeBaseline` calls it inside a `try`, after a read,
+  and `wakeBaseline` itself is called by the unattended confirm route and the status route, each after its store write has
+  returned. No `tx` encloses any of these.
+- **The renewal wiring's mail closure** (`server/src/continuity/renewalWiring.ts`, `run`'s `mail`): its one caller is
+  `mailOnce` in `server/src/continuity/renewalActs.ts`, reached from `act` (the handover ask, the spot probe and the start
+  probe) and from `noticeDegrade`, after `noteDegradeStay` has returned. `act` runs under `runRenewalActs`, which
+  `server/src/watch.ts` calls as `await acts.run(pass.planned)`, an async pass outside any transaction.
 
 ### PR A's note figures
 
@@ -169,7 +218,24 @@ The review of PR A (run 6394, at `cc9ced8d9b`) re-measured some of these. That r
 - **Replaced:** "211 passes across the ring, citation, anchor and deviation files". It is not reproducible at PR A's tip,
   and section 5's guard figures replace it.
 - **Replaced:** "112/112 across the five focused files". It predates the fix round (157 at PR A's tip, by the review). At
-  this head the five files hold 188: 40, 38, 30, 60 and 20.
+  this head (`b867f4c601`) the five files hold 192: 40, 38, 34, 60 and 20.
 - **Withdrawn:** the "67" and "54" fix-round figures, and the PR body's "1,138" and "211". Their file sets are not named, and no
   later figure stands in for them.
 - **Not re-measured:** the 45 PWA landing vocabulary tests. PR B changes no file under `shared/` or `pwa/`.
+
+## 6. Fix round 1
+
+Review run 6408 read the first push (`f06792bad3`) and found the code right and the gaps in the proofs and the words. The
+coordinator ruled every finding a fix. What changed, per finding:
+
+| Finding | Commit | What changed |
+|---|---|---|
+| F1 (important): the withdraw and decline's run binding could not be killed, because every fixture's item id equalled its run id | `38b00ce2f2` | `run-notice-anchor-items.test.ts` gains two cases per answer, on a run whose id differs from its item's (an earlier run of another programme takes run 1). The bound case asserts the evidence row's `runId`; the unbound one asserts the warn line's `run #<n>`. O3, O9, O10 and O11 survived without them and are killed with them (sections 2 and 3). |
+| F2: the stale child case's no-call assertion could not go red, and its mutant named no location | `b867f4c601` | The stand-in's ccd verbs include `ws-attic`, so a told step reached on `gone` calls ccd and the assertion reds (section 2). The mutant is named by its hook: F4a (`answered`) and F4b (`notice`) are killed, F4c (`afterAct`) is equivalent (section 3). |
+| F3 (the coordinator's ruling): the landing door's log ran inside `writeLandingAuthority`'s `try` | `91a1eedf1a` | The log runs after the `try`/`catch`/`finally`, so a throwing log can never fence a committed write. The "only after the authority write committed" case stands, and M-B still turns it red (section 3). `store.ts` +1 line. |
+| F4: the guard figure's 78 files came from vitest's filter, not the `ls` that names 77 | this file, the PR body | Section 5 names the filter form and the 77 files it adds the pin file to. |
+| F5: the mutation table mixed heads and mis-attributed A1 | this file | Every row re-run at `b867f4c601` over one six-file set, with each failing case named (section 3). |
+| F6: the plan's Task 4 Step 3 and Task 10 opened with the old claim | `d35ace5b57` | Both clauses state the one changed answer in place. The plan edit is carried by the `Ledger-Edit` trailer on this round's head commit. |
+| Tracing gap: two unbound mail closures read only to their bodies | this file | Both traced to every caller; neither runs inside an open transaction (section 5). |
+
+No new deviation number, no `D-TBD` placeholder, no migration, no `run_events` row and no route word.
