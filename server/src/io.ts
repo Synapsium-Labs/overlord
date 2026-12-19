@@ -312,8 +312,11 @@ export interface FleetIO {
    *  tar (answered by `kit.acted`). The adapter does not read the frame's meaning: `shared/kitInstall.ts` words it.
    *  Failure contract: never rejects. `no-op` is an agent too old to list the op (never sent it; a local fleet, which has no
    *  agent link, answers it too); `timeout` is no answer within the wait; `transport` is a box the agent could not reach, a
-   *  link that failed, or a reply `readTestboxKitReply` refuses for this request; `box-unsupported` is a box that closed on
-   *  the frame (it predates the kit frames). None is ever `ok`. */
+   *  link that failed, ANY close of the box's connection with no `kit.state` yet (a restart, a network fault or a proxy
+   *  timeout among them: the box may have acted), or a wire answer this side's `readTestboxKitReply` refuses for this request;
+   *  `box-unsupported` is only a box that closed on the frame with the policy code 1008 (it predates the kit frames), or one
+   *  whose answer the AGENT's own frame reader refuses (an older box's check, which lacks a field this side requires: the box
+   *  has already packed and kept its tar). None is ever `ok`. */
   testboxKit(req: TestboxKitReq): Promise<TestboxKitReply>;
   /** The `testbox-admin` op (test box connect spec §2.1, plan TC12, D-8166): runs `ccrc testbox-admin <sub>` on ITS box with
    *  the builder's argv and the agent's own `--from agent`. Failure contract: never rejects. The builder's refusal is

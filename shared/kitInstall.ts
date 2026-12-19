@@ -78,8 +78,9 @@ export function readKitInstallSource(v: unknown): KitInstallSource | null {
 export type KitFetchRefusal =
   | 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable'
   | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready'
-  | 'interrupted';
+  | 'interrupted' | 'check-mismatch' | 'store-unreadable';
 export const KIT_FETCH_REFUSAL_MAP: Record<KitFetchRefusal, true> = {
+  'check-mismatch': true, 'store-unreadable': true,
   'fetch-failed': true, 'not-found': true, 'no-manifest': true, 'manifest-unreadable': true, 'over-size': true, unholdable: true,
   'external-plugin-source': true, 'source-name-taken': true, 'box-busy': true, 'not-test-box': true, 'box-unsupported': true,
   'fleet-not-ready': true, interrupted: true,
@@ -102,16 +103,19 @@ export const KIT_FETCH_REFUSAL_SENTENCE: Readonly<Record<KitFetchRefusal, string
   'box-unsupported': 'The test box is too old to fetch packages.',
   'fleet-not-ready': 'The fleet box is not ready to take packages yet.',
   interrupted: 'The fetch was interrupted before it finished.',
+  'check-mismatch': 'The test box checked something other than what was asked for, so nothing was installed.',
+  'store-unreadable': 'The kit store could not be read to check the source name, so nothing was installed.',
 });
 
 /** Why a confirmed install did not reach the store. `pull-failed` is any other admin-lane code, which rides in `detail`. */
 export type KitDeliveryRefusal =
   | 'kit-not-released' | 'kit-tar-absent' | 'kit-hash-mismatch' | 'kit-listing-mismatch' | 'kit-member-refused'
-  | 'kit-store-differs' | 'kit-disk-low' | 'kit-disk-unmeasured' | 'kit-place-failed' | 'in-session' | 'box-unsupported'
-  | 'box-unreachable' | 'fleet-not-ready' | 'pull-failed' | 'interrupted';
+  | 'kit-store-differs' | 'kit-disk-low' | 'kit-disk-unmeasured' | 'kit-disk-full' | 'kit-place-failed' | 'in-session' | 'box-unsupported'
+  | 'box-unreachable' | 'fleet-not-ready' | 'pull-failed' | 'interrupted' | 'seed-first';
 export const KIT_DELIVERY_REFUSAL_MAP: Record<KitDeliveryRefusal, true> = {
+  'seed-first': true,
   'kit-not-released': true, 'kit-tar-absent': true, 'kit-hash-mismatch': true, 'kit-listing-mismatch': true,
-  'kit-member-refused': true, 'kit-store-differs': true, 'kit-disk-low': true, 'kit-disk-unmeasured': true,
+  'kit-member-refused': true, 'kit-store-differs': true, 'kit-disk-low': true, 'kit-disk-unmeasured': true, 'kit-disk-full': true,
   'kit-place-failed': true, 'in-session': true, 'box-unsupported': true, 'box-unreachable': true, 'fleet-not-ready': true,
   'pull-failed': true, interrupted: true,
 };
@@ -127,6 +131,7 @@ export const KIT_DELIVERY_REFUSAL_SENTENCE: Readonly<Record<KitDeliveryRefusal, 
   'kit-store-differs': 'The store already holds a different copy of that package version.',
   'kit-disk-low': 'The fleet box is short of disk space for the package.',
   'kit-disk-unmeasured': 'The free disk space on the fleet box could not be measured.',
+  'kit-disk-full': 'The fleet box ran out of disk space while copying the package.',
   'kit-place-failed': 'The package could not be placed in the store.',
   'in-session': 'A delivery is not run from inside a session.',
   // One word each for the two boxes a delivery crosses (the test box's release, the fleet box's pull); the install's detail says which.
@@ -135,6 +140,7 @@ export const KIT_DELIVERY_REFUSAL_SENTENCE: Readonly<Record<KitDeliveryRefusal, 
   'fleet-not-ready': 'The fleet box is not ready to take packages yet.',
   'pull-failed': 'The fleet box refused the delivery for another reason.',
   interrupted: 'The delivery was interrupted before it finished.',
+  'seed-first': 'The store has not been seeded yet. Apply the seed first, then confirm this install again.',
 });
 
 // ─── The install's state ─────────────────────────────────────────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import { KIT_INSTALL_TTL_MS } from '../../shared/kitInstall.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
-import { decideKit } from '../src/kit/decideKit.js';
+import { decideKit, mayCarryHook } from '../src/kit/decideKit.js';
 import {
   installViewOf, installsView, kitEvents, kitStoreView, markInstall, recordCheck, recordInstall, setLayer, setSourceTrust,
   settleInterruptedInstalls, startInstall,
@@ -92,6 +92,16 @@ describe('recordInstall', () => {
     db.close();
   });
 
+  it('D-9971: an unseeded store takes no install, and writes nothing, however the row got to placing', () => {
+    const db = openFresh({ seeded: false });
+    const v = placing(db, 1, checkOf());
+    expect(recordInstall(db, v, placed(['pkg-a@repo-a']), false, 'actor-a', 3_000)).toEqual({ ok: false, reason: 'seed-first' });
+    expect(rows(db, 'SELECT name FROM kit_packages')).toEqual([]);
+    expect(rows(db, 'SELECT name FROM kit_sources')).toEqual([]);
+    expect(view(db, 1)).toMatchObject({ state: 'placing' });
+    db.close();
+  });
+
   it('with trust on a source row that exists untrusted, sets it trusted with exactly one trust event', () => {
     const db = openFresh();
     const first = placing(db, 1);
@@ -160,6 +170,26 @@ describe('recordInstall', () => {
     const db = openFresh();
     recordInstall(db, placing(db, 1, checkOf({ unreadKeys: ['x-extra'] })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
     expect(rows(db, 'SELECT parts FROM kit_packages')).toEqual([{ parts: '"unmeasured"' }]);
+    db.close();
+  });
+});
+
+describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s carry, D-9970)', () => {
+  it.each([
+    ['a language server', { lspServers: ['server-a'] }], ['a monitor', { monitors: ['mon-a'] }], ['a script under bin/', { scripts: ['bin/run-a'] }],
+  ])('%s: the catalogue row is unmeasured, which mayCarryHook fails closed on', (_n, parts) => {
+    const db = openFresh();
+    recordInstall(db, placing(db, 1, checkOf({ parts })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
+    expect(rows(db, 'SELECT parts FROM kit_packages')).toEqual([{ parts: '"unmeasured"' }]);
+    const store = kitStoreView(db);
+    expect(store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!)).toBe(true);
+    db.close();
+  });
+  it('a package with none of them stays measured and carries no hook', () => {
+    const db = openFresh();
+    recordInstall(db, placing(db, 1, checkOf()), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
+    const store = kitStoreView(db);
+    expect(store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!)).toBe(false);
     db.close();
   });
 });

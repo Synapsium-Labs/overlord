@@ -64,37 +64,43 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
 
   // ── the fetch ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  const settleFetch = (r: TestboxKitReply): Parameters<typeof recordCheck>[3] => {
-    const refused = (refusal: KitFetchRefusal, detail: string | null = null) => ({ kind: 'refused' as const, refusal, detail });
+  /** The fetch's outcome, and whether the box has packed and KEPT the tar (a check came back, or an older box answered a check this
+   *  side's reader refused): a refusal on this side after that sends the drop, as Decline does (M8). A box's own refusal, a
+   *  transport fault and a timeout keep nothing this side knows of: the box's reaper removes what remains at its own age. */
+  const settleFetch = (r: TestboxKitReply): { outcome: Parameters<typeof recordCheck>[3]; kept: boolean } => {
+    const refused = (refusal: KitFetchRefusal, detail: string | null = null, kept = false) => ({ outcome: { kind: 'refused' as const, refusal, detail }, kept });
     if (!r.ok) {
       if (r.reason === 'no-op') return refused('fleet-not-ready');
-      if (r.reason === 'box-unsupported') return refused('box-unsupported');
+      // An older box's check the strict reader refuses reaches here as `box-unsupported`: it has already packed and kept the tar.
+      if (r.reason === 'box-unsupported') return refused('box-unsupported', null, true);
       return refused('fetch-failed', r.reason === 'timeout' ? 'the test box did not answer in time' : 'the test box could not be reached');
     }
     const f = r.reply as KitStateFrame;
     if (f.t !== 'kit.state') return refused('fetch-failed', 'the test box answered another frame');
     if (f.state === 'ended' && f.check !== null) {
       // The listing's hash is taken on the box; this side re-takes it, where `node:crypto` may be imported.
-      if (sha256Hex(f.check.listing) !== f.check.listingSha256) return refused('fetch-failed', 'the check\'s listing does not match its hash');
-      return { kind: 'checked', check: f.check, detail: f.detail };
+      if (sha256Hex(f.check.listing) !== f.check.listingSha256) return refused('fetch-failed', 'the check\'s listing does not match its hash', true);
+      return { outcome: { kind: 'checked', check: f.check, detail: f.detail }, kept: true };
     }
     return refused(f.refusal ?? 'fetch-failed', f.detail);
   };
 
   const runFetch = async (db: DatabaseSync, id: string, source: KitInstallSource): Promise<void> => {
     try {
-      let outcome = settleFetch(await ask({ act: 'fetch', installId: id, source }));
+      const settled = settleFetch(await ask({ act: 'fetch', installId: id, source }));
+      let outcome = settled.outcome;
       if (outcome.kind === 'checked') {
         // The source's name must not already stand as another repository (Decision 3): `sourceNameTakenOf`, the one predicate.
         const store = kitStoreView(db);
         const bound = checkMatchesSource(outcome.check, source);
-        if (!bound.ok) outcome = { kind: 'refused', refusal: 'fetch-failed', detail: bound.detail };
-        else if (store.kind === 'unreadable') outcome = { kind: 'refused', refusal: 'fetch-failed', detail: 'the kit store could not be read to check the source name' };
+        if (!bound.ok) outcome = { kind: 'refused', refusal: 'check-mismatch', detail: bound.detail };
+        else if (store.kind === 'unreadable') outcome = { kind: 'refused', refusal: 'store-unreadable', detail: 'the kit store could not be read to check the source name' };
         else if (sourceNameTakenOf(outcome.check.source, store.value.sources.get(outcome.check.source.name))) {
           outcome = { kind: 'refused', refusal: 'source-name-taken', detail: null };
         }
       }
       recordCheck(db, id, deps.now(), outcome);
+      if (outcome.kind === 'refused' && settled.kept) await drop(id);
     } catch (e) {
       warn(`the fetch ${id} failed`, e);
       try { recordCheck(db, id, deps.now(), { kind: 'refused', refusal: 'interrupted', detail: null }); } catch (e2) { warn('the fetch\'s end could not be written', e2); }
@@ -132,6 +138,7 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
       if (!wrote.ok) {
         // A source of this name stands as another repository: nothing was written, and no Confirm can change that (Decision 3).
         if (wrote.reason === 'source-name-taken') return failPlacing(db, view.id, 'source-name-taken', 'that source name already stands for a different repository');
+        if (wrote.reason === 'seed-first') return failPlacing(db, view.id, 'seed-first', null);
         return failPlacing(db, view.id, 'pull-failed', 'the delivered package could not be recorded; confirm again');
       }
       await drop(view.id);

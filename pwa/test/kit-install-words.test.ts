@@ -51,7 +51,7 @@ describe('a refusal word draws its sentence from the shared maps', () => {
   });
   it('every install door word has its sentence, and an unknown one the generic', () => {
     for (const w of Object.keys(KIT_INSTALL_REFUSALS)) expect(INSTALL_DOOR_SENTENCE).toHaveProperty(w);
-    for (const w of [...Object.keys(KIT_INSTALL_REFUSALS), 'busy', 'bad-source']) {
+    for (const w of [...Object.keys(KIT_INSTALL_REFUSALS), 'busy', 'bad-source', 'seed-first']) {
       expect(installRefusalText(new ApiError(409, { ok: false, error: w }))).toBe(INSTALL_DOOR_SENTENCE[w as keyof typeof INSTALL_DOOR_SENTENCE]);
     }
     expect(installRefusalText(new ApiError(500, { ok: false, error: 'brand-new-word' }))).toBe(INSTALL_WORDS.genericRefusal);

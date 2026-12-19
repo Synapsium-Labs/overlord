@@ -14,7 +14,7 @@ import { parseCookies, SESSION_COOKIE } from '../src/auth/cookie.js';
 import { KIT_INSTALL_CAP } from '../src/ccdargv.js';
 import { createInstallLane, type InstallLane } from '../src/kit/installLane.js';
 import { registerKitInstallRoutes } from '../src/kit/installRoutes.js';
-import { installViewOf, setLayer, startInstall } from '../src/kit/kitStore.js';
+import { applySeed, installViewOf, setLayer, startInstall } from '../src/kit/kitStore.js';
 import { MASKED_GET_ROUTES } from '../src/server.js';
 import { refuseRoute } from '../src/refuse.js';
 import { CoordStore } from '../src/coord/store.js';
@@ -112,6 +112,31 @@ const stateOf = (r: Rig, id: string): string => {
 const confirm = (r: Rig, id: string, body: Record<string, unknown> = { revision: 1, trustSource: false }) => r.post(`/api/kit/installs/${id}/confirm`, body);
 const callsAfterCheck = (r: Rig): string[] => r.calls.filter((c) => c !== 'fetch');
 
+describe('the seed comes first (D-9971)', () => {
+  it('a start before the seed is refused seed-first with no box act; after an empty seed it proceeds', async () => {
+    const db = openFresh({ seeded: false });
+    const r = rig({ db });
+    const refused = await r.post('/api/kit/installs', { source: SRC });
+    expect(refused.status).toBe(409);
+    expect(refused.json['error']).toBe('seed-first');
+    expect(r.calls).toEqual([]);
+    expect(db.prepare('SELECT count(*) AS n FROM kit_installs').get()).toEqual({ n: 0 });
+    // a seed of homes with no plugin: a 'seed' event, no package row
+    expect(applySeed(db, { homesRead: 1, homesUnread: [], packages: [], sources: [], roleLayers: [], majority: [], leftOut: [] }, 'actor-a', 5)).toBe('seeded');
+    const id = await checked(r);
+    expect(stateOf(r, id)).toBe('checked');
+  });
+  it('a Confirm on a store that lost its seed fails the delivery seed-first and records nothing', async () => {
+    const r = rig();
+    const id = await checked(r);
+    r.db.prepare("DELETE FROM kit_events WHERE act = 'seed'").run();
+    expect((await confirm(r, id)).status).toBe(200);
+    await r.lane.drain();
+    expect(stateOf(r, id)).toBe('delivery-failed:seed-first');
+    expect(r.db.prepare('SELECT count(*) AS n FROM kit_packages').get()).toEqual({ n: 0 });
+  });
+});
+
 describe('the gates', () => {
   it.each([
     ['POST', '/api/kit/installs', { source: SRC }], ['GET', '/api/kit/installs', undefined],
@@ -171,14 +196,17 @@ describe('start', () => {
     const bad = { ...checkOf(), listingSha256: 'e'.repeat(64) };
     r.kit.answer = (req) => ({ ok: true, reply: { t: 'kit.state', installId: req.installId, state: 'ended', refusal: null, detail: null, check: bad } });
     expect(stateOf(r, await checked(r))).toBe('refused:fetch-failed');
+    // M8: the box has packed and kept the tar, so the refusal on this side drops it
+    expect(r.calls).toEqual(['fetch', 'drop']);
   });
 
   // I3 (final review): the check is bound to what the operator typed, before anything is stored or trusted.
-  it('I3: a check whose repository is not the one typed is refused fetch-failed and stores nothing; another letter case is the same repository', async () => {
+  it('I3 and M7, M8: a check whose repository is not the one typed is refused check-mismatch (not fetch-failed), drops the tar and stores nothing; another letter case is the same repository', async () => {
     const other = checkOf(); other.source.location = 'owner-b/repo-b';
     const r = rig({ check: other });
     const id = await checked(r);
-    expect(stateOf(r, id)).toBe('refused:fetch-failed');
+    expect(stateOf(r, id)).toBe('refused:check-mismatch');
+    expect(r.calls).toEqual(['fetch', 'drop']);
     const v = installViewOf(r.db, id, r.clock.now);
     expect(v.kind === 'read' && v.value?.detail).toContain('another repository');
     expect(r.db.prepare('SELECT * FROM kit_sources').all()).toEqual([]);
@@ -195,9 +223,50 @@ describe('start', () => {
     expect(v.kind === 'read' && v.value).toMatchObject({ state: 'checked', detail: 'A submodule was left out.' });
   });
 
-  it('I3: two packages for a repository request are refused fetch-failed', async () => {
+  it('I3 and M7: two packages for a repository request are refused check-mismatch', async () => {
     const r = rig({ check: checkOf({ plugins: ['pkg-a', 'pkg-b'] }) });
-    expect(stateOf(r, await checked(r))).toBe('refused:fetch-failed');
+    expect(stateOf(r, await checked(r))).toBe('refused:check-mismatch');
+  });
+
+  it('M7, M8: a kit store that cannot be read at the source-name check is refused store-unreadable (not fetch-failed), and the tar is dropped', async () => {
+    const r = rig();
+    const fetchAnswer = r.kit.answer;
+    // a source row that no longer parses appears while the box fetches: the start door has read the store, the name check then cannot
+    r.kit.answer = (req) => {
+      if (req.act === 'fetch') r.db.prepare("INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES ('broken', 'no-such-kind', 'x/y', 1, 'seed', 1, 'a')").run();
+      return fetchAnswer(req);
+    };
+    const id = await checked(r);
+    // the install's own view reads the store too, so the row is read raw
+    expect(r.db.prepare('SELECT state, refusal FROM kit_installs WHERE id = ?').get(id)).toEqual({ state: 'refused', refusal: 'store-unreadable' });
+    expect(r.calls).toEqual(['fetch', 'drop']);
+  });
+
+  it('M8: a source name that stands as another repository drops the tar too', async () => {
+    const r = rig();
+    r.db.prepare("INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES ('repo-a', 'github', 'owner-b/repo-b', 0, 'seed', 1, 'a')").run();
+    expect(stateOf(r, await checked(r))).toBe('refused:source-name-taken');
+    expect(r.calls).toEqual(['fetch', 'drop']);
+  });
+
+  it('M8: an older box\'s check the strict reader refuses (box-unsupported on the fetch) has packed and kept the tar, so the drop is sent', async () => {
+    const r = rig();
+    r.kit.answer = (req) => (req.act === 'fetch' ? { ok: false, reason: 'box-unsupported' } : { ok: true, reply: { t: 'kit.acted', installId: req.installId, act: req.act, outcome: 'done' } });
+    expect(stateOf(r, await checked(r))).toBe('refused:box-unsupported');
+    expect(r.calls).toEqual(['fetch', 'drop']);
+  });
+
+  it('M8: the box\'s own refusal, a lost link and a fleet that is not ready keep no tar this side knows of, so no drop is sent', async () => {
+    for (const answer of [
+      (req: TestboxKitReq): TestboxKitReply => ({ ok: true, reply: { t: 'kit.state', installId: req.installId, state: 'refused', refusal: 'not-found', detail: null, check: null } }),
+      (): TestboxKitReply => ({ ok: false, reason: 'transport' }),
+      (): TestboxKitReply => ({ ok: false, reason: 'no-op' }),
+    ]) {
+      const r = rig();
+      r.kit.answer = answer;
+      await checked(r);
+      expect(r.calls).toEqual(['fetch']);
+    }
   });
 });
 

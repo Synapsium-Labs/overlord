@@ -50,7 +50,9 @@ function PackageItem({ pkg, commit }: { readonly pkg: KitCheckedPackage; readonl
   );
 }
 
-export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode {
+/** `seeded` is the Kit page's own reading (`GET /api/kit`'s `seeded`); `false` says to apply the seed first and holds the Check
+ *  button (the start door refuses `seed-first` too). Absent or null: not known yet, nothing is held here (D-9971). */
+export function KitInstallPart({ ctx, seeded }: { readonly ctx: SectionCtx; readonly seeded?: boolean | null }): ReactNode {
   const [read, setRead] = useState<KitRead<KitInstallView[]> | null>(null);
   const [form, setForm] = useState<InstallForm>(EMPTY_FORM);
   const [noSource, setNoSource] = useState(false);
@@ -124,9 +126,10 @@ export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode
         <label className="kit-note" htmlFor="kit-install-ref">{IW.refField}</label>
         <input id="kit-install-ref" className="kit-paste-field" type="text" value={form.ref} onChange={(e) => set({ ref: e.target.value })} />
         <div className="kit-actions">
-          <Button variant="primary" size="fit" disabled={off} onClick={start}>{door.busy ? IW.checking : IW.check}</Button>
+          <Button variant="primary" size="fit" disabled={off || seeded === false} onClick={start}>{door.busy ? IW.checking : IW.check}</Button>
         </div>
       </fieldset>
+      {seeded === false && <p className="kit-warning" role="status" data-kit-install-seedfirst>{IW.seedFirst}</p>}
       {noSource && <p className="kit-warning" role="status" data-kit-install-nosource>{IW.noSource}</p>}
       {read === null && kept === null ? <p className="kit-note" role="status">{W.loading}</p> : readNote !== null && <p className="kit-note" role="status" data-kit-unread="install">{readNote}</p>}
       {newest !== null && (

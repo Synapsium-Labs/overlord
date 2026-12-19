@@ -38,6 +38,7 @@ export const INSTALL_WORDS = {
   declined: 'Declined. Nothing was stored.',
   expired: 'This install waited too long and expired. Start it again.',
   noSource: 'That is not a source this page can read. Check the owner/repo, the path and the branch.',
+  seedFirst: 'Apply the seed first. Until the store is seeded from the account homes, a package cannot be installed.',
   unreadable: 'The list of installs could not be read.',
   unreadableDetail: 'The server sent a list of installs this console cannot read.',
   absent: 'This server does not install packages yet.',
@@ -139,7 +140,8 @@ export function installReadWords(read: KitRead<unknown>): string | null {
 // ─── Refusals ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Each install door's own refusal word in a sentence. `busy` and `bad-source` are the table's own words the doors reuse. */
-export const INSTALL_DOOR_SENTENCE: Readonly<Record<KitInstallRefusal | 'busy' | 'bad-source', string>> = {
+export const INSTALL_DOOR_SENTENCE: Readonly<Record<KitInstallRefusal | 'busy' | 'bad-source' | 'seed-first', string>> = {
+  'seed-first': INSTALL_WORDS.seedFirst,
   'not-checked': 'That install is not checked yet, so it cannot be confirmed.',
   expired: 'That install waited past its day. Start it again.',
   'stale-revision': 'That install changed while you looked at it. The page has read it again; look, then press again.',

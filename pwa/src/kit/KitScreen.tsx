@@ -543,7 +543,7 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
         </Section>
         {/* Kit W25: the fifth part, above Packages; it reads the install list, not the kit's three reads. */}
         <Section level={2} title={IW.title} purpose={IW.purpose} data-kit-part="install">
-          <KitInstallPart ctx={ctx} />
+          <KitInstallPart ctx={ctx} seeded={kit === null ? null : kit.seeded} />
         </Section>
         <Section level={2} title={W.packagesTitle} purpose={W.packagesPurpose} data-kit-part="packages">
           <div className="kit-part">

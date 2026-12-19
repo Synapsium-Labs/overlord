@@ -214,6 +214,19 @@ describe('Not now, and the doors\' refusals', () => {
     expect(startSpy).toHaveBeenCalledWith({ kind: 'repo', repo: 'owner-a/repo-a', path: null, ref: 'v1' });
   });
 
+  it('D-9971: an unseeded store says to apply the seed first and holds Check it; a seeded one says nothing of it', async () => {
+    await open([]);
+    expect(root().querySelector('[data-kit-install-seedfirst]')).toBeNull();
+    cleanup();
+    otherReads();
+    vi.spyOn(api, 'kitStore').mockResolvedValue(view({ ok: true, seeded: false, seededAt: null, packages: [], sources: [], layers: [] }));
+    listSpy.mockResolvedValue(view([]));
+    render(<KitScreen stepUpDeps={{ client: client() }} />);
+    await settle();
+    expect(root().querySelector('[data-kit-install-seedfirst]')!.textContent).toBe(INSTALL_WORDS.seedFirst);
+    expect((button('Check it') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('the form has three choices, and a plugin choice sends a marketplace-plugin source', async () => {
     await open([]);
     for (const label of ['A repository', 'A plugin in a marketplace', 'A whole marketplace']) expect(within(root()).getByLabelText(label)).toBeInTheDocument();

@@ -25,7 +25,7 @@
 // - Census rows hold names, versions and sanitized source locations, not credentials, and no local path (ccd keeps a location only as an https/http/ssh/git/git+https/git+ssh URL, an scp source written with a user, or an owner/repo from a bare string source or a repo field; a path field's value and every other form is blank).
 import type { DatabaseSync } from 'node:sqlite';
 import { tx } from '../coord/tx.js';
-import type { KitStoreView } from './decideKit.js';
+import { seededOf, type KitStoreView } from './decideKit.js';
 import { sourceNameTakenOf } from './installDecide.js';
 import type { SeedPlan } from './seedOf.js';
 import {
@@ -209,12 +209,16 @@ function trustIn(db: DatabaseSync, name: string, trusted: boolean, actor: string
 
 /** What an install write answers when it wrote nothing: the row is not in the state the write needs (`not-in-state`), is gone
  *  (`absent`), or moved since the caller read it (`stale`). */
-export type KitWrite = { ok: true } | { ok: false; reason: 'absent' | 'not-in-state' | 'stale' | 'source-name-taken' };
+export type KitWrite = { ok: true } | { ok: false; reason: 'absent' | 'not-in-state' | 'stale' | 'source-name-taken' | 'seed-first' };
 
 const CATALOGUE_PARTS = (c: KitCheckedParts): KitPackageParts | 'unmeasured' =>
   // A key the check did not read may declare anything, a hook included: such a package's parts are unmeasured, which the
-  // Overlord's no-hook rule fails closed on (`mayCarryHook`).
-  (c.unreadKeys.length > 0 ? 'unmeasured' : { skills: c.skills, agents: c.agents, mcpServers: c.mcpServers, hookEvents: c.hookEvents });
+  // Overlord's no-hook rule fails closed on (`mayCarryHook`). So is a package that brings code the four stored lists do not hold: a
+  // language server, a monitor (each runs a command in every session) or a script on the PATH (`bin/`). The catalogue row keeps
+  // only skills, agents, MCP servers and hook events, and the rule is about code that runs without being asked for, so these are
+  // counted where a hook is rather than dropped from the summary (Kit W25 fix round 1, A's carry; D-9970).
+  (c.unreadKeys.length > 0 || c.lspServers.length > 0 || c.monitors.length > 0 || c.scripts.length > 0
+    ? 'unmeasured' : { skills: c.skills, agents: c.agents, mcpServers: c.mcpServers, hookEvents: c.hookEvents });
 
 /** Starts one install, `fetching`, unless another is `fetching` or `placing` (`busy`: one at a time, as the box's desk is). */
 export function startInstall(db: DatabaseSync, row: { id: string; at: number; actor: string; source: KitInstallSource }): 'started' | 'busy' {
@@ -278,6 +282,12 @@ export function recordInstall(
     const row = db.prepare('SELECT state FROM kit_installs WHERE id = ?').get(install.id);
     if (row === undefined) return { ok: false, reason: 'absent' };
     if (row['state'] !== 'placing') return { ok: false, reason: 'not-in-state' };
+    // An install is the first writer of `kit_packages` on an unseeded store, which would shut the seed for good (`applySeed` refuses
+    // `already-seeded` on any package row): `seededOf`, the one reading of "seeded", is asked in this transaction (D-9971). A store
+    // that cannot be read throws, and the transaction rolls back.
+    const seeded = kitStoreView(db);
+    if (seeded.kind === 'unreadable') throw new Error(seeded.detail);
+    if (!seededOf(seeded.value)) return { ok: false, reason: 'seed-first' };
     // A source row of this name that stands as another repository (it may have appeared since the check) gets neither these
     // packages nor this trust: nothing is written (plan Decision 3; `installDecide.ts#sourceNameTakenOf`, the one predicate).
     const held = db.prepare('SELECT name, kind, location, trusted FROM kit_sources WHERE name = ?').get(check.source.name);

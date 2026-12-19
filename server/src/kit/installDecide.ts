@@ -30,9 +30,14 @@ export type InstallActVerdict =
  * otherwise, a stored install included), a screen that moved (`stale-revision`), and, for Confirm only, a fleet box that
  * cannot place a package (`fleet-not-ready`).
  *
- * The step-up (Decision 6): Confirm takes it when the body trusts the source, and when any layer already names one of the
- * install's packages, since the catalogue row moves to the new version for every session whose layer names it. A first install
- * that no layer names asks the account gate alone. A Decline never takes it: it narrows.
+ * The step-up (Decision 6) has THREE arms, any one of which asks it; Confirm takes it when:
+ *   1. the body trusts the source (a widening of what the store trusts);
+ *   2. any layer already names one of the install's packages, since the catalogue row moves to the new version for every session
+ *      whose layer names it (`facts.layered`);
+ *   3. any programme's flow already draws on one of the install's packages, since the move changes the version a running programme's
+ *      prompts come from (`facts.flowNamed`; D-9972, the third arm: it fails CLOSED, so a flow read that failed names every package
+ *      and the step-up asks).
+ * A first install that no layer and no flow names, and whose body does not trust its source, asks the account gate alone. A Decline never takes it: it narrows.
  */
 export function installActOf(
   view: KitInstallView, act: InstallAct, body: { revision: number; trustSource: boolean }, now: number, facts: InstallFacts,
