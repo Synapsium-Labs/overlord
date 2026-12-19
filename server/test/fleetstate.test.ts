@@ -878,7 +878,7 @@ describe('boardHome — the ONE reader of FleetSession.boardProject (board-place
 
 describe('repoLabel — the ONE renderer decision for ProjectRepoWire (Task 1)', () => {
   it('is the slug on `named`', () => {
-    expect(repoLabel({ state: 'named', slug: 'Synapsium-Labs/ccrc-pwa' })).toBe('Synapsium-Labs/ccrc-pwa');
+    expect(repoLabel({ state: 'named', slug: 'Synapsium-Labs/overlord' })).toBe('Synapsium-Labs/overlord');
   });
   it('is null on `absent`, on `unmeasured`, and on an absent key — three conditions, one render, stated', () => {
     expect(repoLabel({ state: 'absent' })).toBeNull();

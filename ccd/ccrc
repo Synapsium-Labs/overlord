@@ -2515,19 +2515,11 @@ BOX_MIGRATION_FILE="$HOME/.ccrc/migrating-to"
 # derived `…/releases` prefix — the same test seam and mirror escape hatch
 # install.sh documents. Stage 5 de-brands the pair in both files at once.
 #
-# THE REPOSITORY'S OTHER NAME (overlord wave 308, the rename made safe): the
-# repository is to be renamed within the same owner, and a rename changes the
-# identity a release workflow signs under, so `_upd_fetch` passes the
-# verifier this name as well (`--also-owner`/`--also-repo`) and a release
-# signed under either name verifies. The download keeps the current name
-# (GitHub redirects it after the rename). The post-rename flip swaps the two:
-# the release source becomes the new name and this line the old one, so an
-# older release still verifies. One variable, not a second owner: the owner is
-# spelled once (the single-definition pin on the org). install.sh spells the
-# same line, held equal by the same source pin.
+# Downloads use the current repository. Keep the former name as a second
+# signing identity for releases built before the rename. The owner stays fixed.
 CCRC_RELEASE_OWNER="Synapsium-Labs"
-CCRC_RELEASE_REPO="ccrc-pwa"
-CCRC_RELEASE_ALSO_REPO="overlord"
+CCRC_RELEASE_REPO="overlord"
+CCRC_RELEASE_ALSO_REPO="ccrc-pwa"
 
 # How long a call to this box's server (`GET /api/fleet/health`; the update gate's `GET /health`) may take.
 # Overridable for the reason `deploy/verify-service.sh:56-62` makes its
