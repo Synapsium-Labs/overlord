@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { packager } from '@electron/packager';
@@ -10,9 +11,11 @@ if (!['win32', 'linux', 'darwin'].includes(platform)) throw new Error('Unsupport
 await mkdir(out, { recursive: true });
 
 // ICO and ICNS both accept PNG entries. Keep the console artwork intact.
-// Original Phosphor & Ink caret icons from 926b3d2d1, independent of the chosen companion.
-const appIcon = path.join(dir, 'icons/caret-512.png');
-const png = await readFile(platform === 'win32' ? path.join(dir, 'icons/caret-192.png') : appIcon);
+// Prefer the launcher's own artwork. Keep builds without desktop assets on the PWA icon set.
+const desktopIcon = path.join(dir, 'icons/caret-512.png');
+const icon = existsSync(desktopIcon) ? 'icons/caret' : '../pwa/public/icons/icon';
+const appIcon = path.join(dir, icon + '-512.png');
+const png = await readFile(platform === 'win32' ? path.join(dir, icon + '-192.png') : appIcon);
 async function bundleIcon() {
   const file = path.join(out, platform === 'win32' ? 'Overlord.ico' : 'Overlord.icns');
   if (platform === 'linux') return undefined;
