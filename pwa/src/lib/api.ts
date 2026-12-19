@@ -778,6 +778,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     renameProduct: (id: number, name: string) => postJson<ProductAnswer>(`/api/products/${id}/name`, { name }),
     setProductRepository: (id: number, repository: string, member: boolean) =>
       postJson<ProductAnswer>(`/api/products/${id}/repositories`, { repository, member }),
+    deleteProduct: (id: number, name: string) => postJson<{ ok: true }>(`/api/products/${id}/delete`, { name }),
     mergeProduct: (id: number, body: ProductMergeBody) => postJson<ProductAnswer>(`/api/products/${id}/merge`, body),
     setProductSources: (id: number, body: ProductSourcesBody) => postJson<ProductAnswer>(`/api/products/${id}/sources`, body),
     /** Programme console C7: one Keryx ticket of a project, for the Keryx drawer; the answer always carries the link out it can. */
