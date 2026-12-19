@@ -476,6 +476,8 @@ describe('the page and the list judge a reference in the same context (D-10009, 
     ['waits on runs 5\n\nand 6', [runPath(5), runPath(6)]], ['run **7** passed', [runPath(7)]],
     ['item **5** and PR #6', ['/waiting/5', PULL(6)]], ['PRs 12\n\nand 13', [PULL(12), PULL(13)]],
     ['owner-b/repo-b and PR 12', [PULL(12)]], ['see #**12** landed', [PULL(12)]],
+    // White space between a name and a reference is read however long it runs: the list reads it collapsed, the page as written.
+    [`owner-b/repo-b${' '.repeat(65)}#12`, []],
   ] as const)('%s', (md, want) => {
     expect(listHrefs(md), 'list').toEqual(want);
     expect(pageHrefs(md), 'page').toEqual(want);

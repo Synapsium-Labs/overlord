@@ -281,10 +281,12 @@ function objectListSpansIn(text: string, head: RegExp, ref: (id: number) => Text
  *  names joined by `/` (`owner-b/repo-b`, so also an address or a path that ends in one: `github.com/owner-b/repo-b`,
  *  `shared/api.ts`), or in `PROSE_DROPPED`, an inline span the prose dropped (a code span, a writer's own link or image); then
  *  only spacing or punctuation, `#` aside (`: `, ` (`, `, `, a paragraph break, ` @`). Asked at one place in the whole text, so
- *  an address link just before still counts. Both parts are bounded (a name's last part at 100 characters, the gap at 64), so the
- *  look back is short wherever it is asked. */
-const NAMED_BEFORE = new RegExp(
-  String.raw`(?<=(?:[A-Za-z0-9_.-]/[A-Za-z0-9_.-]{1,100}|${PROSE_DROPPED})[\s!-"$-/:-@\[-\x60{-~]{1,64})`, 'y');
+ *  an address link just before still counts. White space is read however long it runs, as the list reads it collapsed; the
+ *  punctuation marks, which a name's characters share (`.`, `-`, `/`), are read up to 64 and a name's last part up to 100
+ *  characters, so the look back never tries more than a bounded number of splits wherever it is asked. */
+const NAME_GAP_MARK = String.raw`[!-"$-/:-@\[-\x60{-~]`;
+const NAME_GAP = String.raw`(?:\s+(?:${NAME_GAP_MARK}\s*){0,64}|(?:${NAME_GAP_MARK}\s*){1,64})`;
+const NAMED_BEFORE = new RegExp(String.raw`(?<=(?:[A-Za-z0-9_.-]/[A-Za-z0-9_.-]{1,100}|${PROSE_DROPPED})${NAME_GAP})`, 'y');
 const namedBefore = (whole: string, at: number): boolean => { NAMED_BEFORE.lastIndex = at; return NAMED_BEFORE.test(whole); };
 
 /** The pull request and commit references of a text that a name holds (D-10009): each one its owner's expression finds (a pull

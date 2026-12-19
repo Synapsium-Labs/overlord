@@ -493,6 +493,10 @@ describe('object references in item text (D-9977)', () => {
     expect(links(obj('it runs 10 and 12 tests')).map((r) => r.text)).toEqual(['runs 10', '12']);
     expect(links(obj('PRs: 12 and 13'))).toEqual([]);
     expect(links(obj('runs 9999999999999999 and 7'))).toEqual([]);
+    // D-10009's bounds: more than 64 punctuation marks, or a name's last part over 100 characters, ends the hold.
+    expect(links(obj(`owner-b/repo-b ${'-'.repeat(64)} #12`))).toEqual([]);
+    expect(links(obj(`owner-b/repo-b ${'-'.repeat(65)} #12`)).map((r) => r.text)).toEqual(['#12']);
+    expect(links(obj(`owner-b/${'r'.repeat(101)} #12`)).map((r) => r.text)).toEqual(['#12']);
   });
 
   it('a qualified reference is found whatever follows and ahead of the owner it could be mistaken for', () => {
