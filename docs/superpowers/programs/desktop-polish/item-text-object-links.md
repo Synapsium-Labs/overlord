@@ -110,6 +110,23 @@ Fix round 1's own red-first runs used the code at `dae9d4700d` (the round's star
 
 Browser, `item-object-links` at 390 and 1280: 4 of 4 fail against main's source and 4 of 4 pass at the tip. Fix round 1 did not change that file.
 
+**The whole pwa suite at `a172bcd566`** ran in six shards on a loaded box. Shards 1, 5 and 6 were green. Shards 2 to 4 had ten reds, one case each, in files this branch does not touch:
+
+| shard | file, case | how it failed | alone |
+|---|---|---|---|
+| 2 | `app`, every ROUTES row is reached by a probe | timed out, 5000 ms | green at load 5.4 |
+| 2 | `highlight-measure`, R19 reads the corpus through projects, tree and file only | timed out, 5000 ms | green at load 5.4; red at the same bound at `dae9d4700d` and at this head when run back to back at load 5.8 |
+| 2 | `ink-tiers`, a stale exception is itself a FAIL row | timed out, 30000 ms | green at load 5.4 |
+| 2 | `collect-lane-section`, each of the six states shows its one Now line | a `getByText` found the previous state's line | green alone at load 12 |
+| 3 (load 15.9) | `markup-census`, reads markup at all | timed out, 5000 ms | green, all 11, at load 16.1; `control-census` green, all 14 |
+| 3 | `chat-repo-refs`, review 1800 F5-gap stays linear | 1602 ms against a 1500 ms bound | red again alone, at load 6.7 |
+| 3 | `accounts-one-poll`, no module but the fleet store calls the accounts read | timed out, 5000 ms | red again alone, at load 6.7 |
+| 3 | `lane-order`, bindingWindow is defined once | timed out, 5000 ms | red again alone, at load 6.7 |
+| 3 | `build-and-spend`, the coordinator word has one home | timed out, 5000 ms | red again alone, at load 6.7 |
+| 4 (load 7.8) | `icon`, the colour-emoji census | timed out, 5000 ms | red again alone, at load 6.7 |
+
+Of the six that went red again alone, the four tree scanners were also run in a clone, one file at a time. `build-and-spend`, `lane-order` and `icon` timed out at both `dae9d4700d` (load 5.9) and this head (load 11.6), and `accounts-one-poll` and `chat-repo-refs` passed at both. So the repeat reds are this box's speed today, not the branch: the same files time out at the commit the review read. Call 6801 ruled that the census timeout is a load flake. CI's whole pwa run on the pull request is the arbiter.
+
 **Kept as on main.** "Item link kept (stub splitter)" and `[x](<run 7>)` are green on main and at the tip, because the encoded space keeps the latter words.
 
 **Mutants.** Each ran alone in a clone under the temp root, never in the work tree, at `3a304e16e6`. First, the clone's four guard files ran green there (392 tests: `ledger-links` 86, `item-markdown` 74, `item-view` 129, `waiting-screen` 103). Every mutant went red on the case it names:
