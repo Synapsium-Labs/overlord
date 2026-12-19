@@ -167,6 +167,8 @@ reported by the wrapper) and re-run, green; neither is a test result.
 - The sheet's exit motion is not read. The `open` guard keeps a closing sheet's scroller still, and the jsdom case
   `a closing timeline is not moved` pins it (M79), but in jsdom the closing content is detached in the commit where
   `open` turns false, so no case sees a scroller sliding away in a real browser.
+- By reading the code, not pinned: a reopen during the close motion, while the old scroller is still drawn, opens at
+  its end, because `open` turning true re-runs the effect on the scroller it holds.
 - By reading the code, not measured: a reread that lands with the same rows adds one more write to the same end (a new
   result object always re-runs the effect), which moves nothing where the timeline is already at its end.
 
