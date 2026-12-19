@@ -175,6 +175,12 @@ green: 112 passed (the role card, mail, lane and go-live files) and 240 passed, 
   (it has no mail verb), so it is replayed until the replay cap parks it, as before this wave. The line now tells it where
   its work is instead of naming commands it cannot run.
 - The task 3 and task 4 lines are the Overlord's only; no spec change was needed and none was made.
+- The run/session census (ARCH-62) pins the designated-recipient comparison by its text. The comparison moved into
+  `isDesignatedRecipient`, so its row's text and reason now name the moved site. Its count is unchanged (one), and no row
+  was added.
+- `shellcheck-ratchet` was killed by the test slice's memory cap twice (exit 143) and is unmeasured here; shellcheck on the
+  hook, this branch against main, reports the same four findings, shifted by the new hunk. The `ccd/ccd` change adds no
+  construct.
 
 ## For the ledger fold
 
