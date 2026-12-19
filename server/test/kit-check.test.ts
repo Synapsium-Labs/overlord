@@ -227,6 +227,16 @@ describe('checkKitTree: every refusal word', () => {
     files['l/2'] = { link: 'f/0' };
     expect(refused(checkKitTree(REPO, COMMIT, tree(files))).refusal).toBe('over-size');
   });
+  it('over-size: a wrapped skill counts the manifest the box generates, so a tree of exactly 2,000 files is refused and 1,999 pass', () => {
+    const skill = (n: number): KitTree => {
+      const files: Record<string, F> = { 'SKILL.md': '# skill a' };
+      for (let i = 0; i < n - 1; i++) files[`f/${i}`] = '';
+      return tree(files);
+    };
+    const wrap = { ...REPO, repo: 'Owner-A/Skill-A' };
+    expect(accepted(checkKitTree(wrap, COMMIT, skill(KIT_INSTALL_MAX_FILES - 1))).packages[0]!.wrapped).toBe(true);
+    expect(refused(checkKitTree(wrap, COMMIT, skill(KIT_INSTALL_MAX_FILES))).refusal).toBe('over-size');
+  });
   it('accepts exactly 64 MiB of files, and a link of a huge target adds no bytes', () => {
     const manifest = json({ name: 'pkg-a' });
     const t = tree({ '.claude-plugin/plugin.json': manifest, 'a.bin': { bytes: KIT_INSTALL_MAX_BYTES - manifest.length }, 'l': { link: 'a.bin', bytes: 99 } });

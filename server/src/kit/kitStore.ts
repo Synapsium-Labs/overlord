@@ -124,6 +124,13 @@ export function kitStoreView(db: DatabaseSync): KitRead<KitStoreView & { layers:
   }
 }
 
+/** The two facts `seededOf` reads, by count and time alone: no row is parsed, so an unrelated unreadable row never reaches it. */
+function seedFacts(db: DatabaseSync): { packages: { size: number }; seededAt: number | null } {
+  const n = db.prepare('SELECT count(*) AS n FROM kit_packages').get() as { n: number };
+  const seed = db.prepare("SELECT max(at) AS at FROM kit_events WHERE act = 'seed'").get() as { at: number | null } | undefined;
+  return { packages: { size: Number(n.n) }, seededAt: seed?.at ?? null };
+}
+
 export function kitEvents(db: DatabaseSync, limit: number): readonly KitEventRow[] {
   const n = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
   return db.prepare('SELECT at, actor, act, detail FROM kit_events ORDER BY id DESC LIMIT ?').all(n).map((r) => {
@@ -214,7 +221,9 @@ export type KitWrite = { ok: true } | { ok: false; reason: 'absent' | 'not-in-st
 const CATALOGUE_PARTS = (c: KitCheckedParts): KitPackageParts | 'unmeasured' =>
   // A key the check did not read may declare anything, a hook included: such a package's parts are unmeasured, which the
   // Overlord's no-hook rule fails closed on (`mayCarryHook`). So is a package that brings code the four stored lists do not hold: a
-  // language server, a monitor (each runs a command in every session) or a script on the PATH (`bin/`). The catalogue row keeps
+  // language server, a monitor (each runs a command in every session) or any script the check lists (an executable regular file
+  // anywhere in the package, or a file or link under `scripts/` or `bin/`: `scriptsOf`), so a skill with an executable script is
+  // unmeasured too and is refused for the Overlord's role. The catalogue row keeps
   // only skills, agents, MCP servers and hook events, and the rule is about code that runs without being asked for, so these are
   // counted where a hook is rather than dropped from the summary (Kit W25 fix round 1, A's carry; D-9970).
   (c.unreadKeys.length > 0 || c.lspServers.length > 0 || c.monitors.length > 0 || c.scripts.length > 0
@@ -283,11 +292,10 @@ export function recordInstall(
     if (row === undefined) return { ok: false, reason: 'absent' };
     if (row['state'] !== 'placing') return { ok: false, reason: 'not-in-state' };
     // An install is the first writer of `kit_packages` on an unseeded store, which would shut the seed for good (`applySeed` refuses
-    // `already-seeded` on any package row): `seededOf`, the one reading of "seeded", is asked in this transaction (D-9971). A store
-    // that cannot be read throws, and the transaction rolls back.
-    const seeded = kitStoreView(db);
-    if (seeded.kind === 'unreadable') throw new Error(seeded.detail);
-    if (!seededOf(seeded.value)) return { ok: false, reason: 'seed-first' };
+    // `already-seeded` on any package row): `seededOf`, the one reading of "seeded", is asked in this transaction (D-9971). It is
+    // fed the two facts it needs (a package row exists, a seed event was recorded) and no other row is parsed, so one unrelated
+    // stored row that no longer parses cannot fail a delivery that was placed.
+    if (!seededOf(seedFacts(db))) return { ok: false, reason: 'seed-first' };
     // A source row of this name that stands as another repository (it may have appeared since the check) gets neither these
     // packages nor this trust: nothing is written (plan Decision 3; `installDecide.ts#sourceNameTakenOf`, the one predicate).
     const held = db.prepare('SELECT name, kind, location, trusted FROM kit_sources WHERE name = ?').get(check.source.name);

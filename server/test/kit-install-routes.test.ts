@@ -449,6 +449,30 @@ describe('a source name that already stands as another repository (Decision 3, S
     expect(r.db.prepare('SELECT * FROM kit_packages').all()).toEqual([]);
     expect(r.db.prepare('SELECT location, trusted FROM kit_sources').all()).toEqual([{ location: 'owner-b/repo-b', trusted: 0 }]);
     expect(r.db.prepare("SELECT * FROM kit_events WHERE act = 'trust'").all()).toEqual([]);
+    // no Confirm can change that, so the box's kept tar is dropped; the delivered bytes already stand in the fleet box's store
+    expect(callsAfterCheck(r)).toEqual(['release', 'pull', 'drop']);
+  });
+});
+
+describe('the fetch\'s catch after a check came back (Minor c)', () => {
+  it('an error after the box answered a check still sends the drop, and the install ends interrupted when its row can be written', async () => {
+    const r = rig();
+    const fetchAnswer = r.kit.answer;
+    // the store goes away while the box fetches: recording the check throws, then the end cannot be written either
+    r.kit.answer = (req) => { const a = fetchAnswer(req); if (req.act === 'fetch') r.db.close(); return a; };
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await r.post('/api/kit/installs', { source: SRC });
+    expect(res.status).toBe(200);
+    await r.lane.drain();
+    expect(r.calls).toEqual(['fetch', 'drop']);
+  });
+  it('an error before any check came back sends no drop (nothing is known to be kept)', async () => {
+    const r = rig();
+    r.kit.answer = () => { throw new Error('link fault'); };
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await r.post('/api/kit/installs', { source: SRC });
+    await r.lane.drain();
+    expect(r.calls).toEqual(['fetch']);
   });
 });
 

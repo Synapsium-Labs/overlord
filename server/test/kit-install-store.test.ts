@@ -92,6 +92,16 @@ describe('recordInstall', () => {
     db.close();
   });
 
+  it('one unrelated stored row that no longer parses does not fail a placed delivery: the install records, reading only the facts "seeded" needs', () => {
+    const db = openFresh();
+    const v = placing(db, 1, checkOf());
+    db.prepare("INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES ('broken', 'no-such-kind', 'x/y', 1, 'seed', 1, 'a')").run();
+    expect(recordInstall(db, v, placed(['pkg-a@repo-a']), false, 'actor-a', 3_000)).toEqual({ ok: true });
+    expect(rows(db, 'SELECT name FROM kit_packages')).toEqual([{ name: 'pkg-a@repo-a' }]);
+    expect(rows(db, 'SELECT state FROM kit_installs')).toEqual([{ state: 'stored' }]);
+    db.close();
+  });
+
   it('D-9971: an unseeded store takes no install, and writes nothing, however the row got to placing', () => {
     const db = openFresh({ seeded: false });
     const v = placing(db, 1, checkOf());

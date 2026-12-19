@@ -105,7 +105,7 @@ export function layerWidens(before: KitLayer | null, after: KitLayer): boolean {
 
 /** True once the store was seeded: a recorded seed (a seed of homes with no plugin leaves no package row) or any package row.
  *  The one reading the doors and the drift read share, so "seeded" never means two things. */
-export function seededOf(view: { packages: ReadonlyMap<string, KitPackage>; seededAt: number | null }): boolean {
+export function seededOf(view: { packages: { readonly size: number }; seededAt: number | null }): boolean {
   return view.seededAt !== null || view.packages.size > 0;
 }
 

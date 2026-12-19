@@ -2,6 +2,7 @@
 // Decisions 6 and 12). Pure: the install as the console read it, the act, the body, the clock and the facts arrive as arguments.
 // The doors read, ask this, and act on the verdict; they decide nothing.
 import type { KitSource } from '../../../shared/kit.js';
+import { seededOf } from './decideKit.js';
 import { KIT_INSTALL_TTL_MS, type KitCheck, type KitInstallSource, type KitInstallView } from '../../../shared/kitInstall.js';
 
 export type InstallAct = 'confirm' | 'decline';
@@ -49,6 +50,18 @@ export function installActOf(
   if (act === 'decline') return { ok: true, pull: false, trust: false, stepUp: false };
   if (!facts.capKitInstall) return { ok: false, refusal: 'fleet-not-ready' };
   return { ok: true, pull: true, trust: body.trustSource, stepUp: body.trustSource || facts.layered.length > 0 || facts.flowNamed.length > 0 };
+}
+
+// ─── The start door's rule (D-9971) ───────────────────────────────────────────────────────────────────────────────────
+
+/** What the start door refuses before it records a row: a store that cannot be read (`store-unreadable`), or one that is not yet
+ *  seeded (`seed-first`: an install is the first writer of `kit_packages`, and the seed refuses once any row stands). `seededOf`
+ *  is the one reading of "seeded". Null lets the start proceed. The route reads the store and acts on this answer only. */
+export function installStartRefusalOf(
+  read: { kind: 'unreadable'; detail: string } | { kind: 'read'; value: { packages: { readonly size: number }; seededAt: number | null } },
+): { refusal: 'store-unreadable' | 'seed-first'; detail: string } | null {
+  if (read.kind === 'unreadable') return { refusal: 'store-unreadable', detail: read.detail };
+  return seededOf(read.value) ? null : { refusal: 'seed-first', detail: 'apply the seed before installing a package' };
 }
 
 // ─── The source's name (plan Decision 3), the delivery's rule and the box's answers ───────────────────────────────────

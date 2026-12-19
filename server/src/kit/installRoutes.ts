@@ -21,8 +21,7 @@ import { KIT_INSTALL_CAP, capSupported } from '../ccdargv.js';
 import type { FleetState } from '../fleetstate.js';
 import { refuseRoute } from '../refuse.js';
 import { pinnedFlowLayersOf, type FlowLayerReads } from './flowLayerRead.js';
-import { seededOf } from './decideKit.js';
-import { flowNamedOf, installActOf, type InstallAct } from './installDecide.js';
+import { flowNamedOf, installActOf, installStartRefusalOf, type InstallAct } from './installDecide.js';
 import type { InstallLane } from './installLane.js';
 import { installViewOf, installsView, kitStoreView, settleInterruptedInstalls } from './kitStore.js';
 
@@ -88,10 +87,9 @@ export function registerKitInstallRoutes(app: FastifyInstance, deps: KitInstallR
     const got = storeOf(reply);
     if (got === null) return reply;
     // The store is seeded first (D-9971): an install is the first writer of `kit_packages`, and the seed refuses once any row
-    // stands. `seededOf` is the one reading of "seeded"; the start asks it, and `recordInstall` asks it again in its transaction.
-    const store = kitStoreView(got.db);
-    if (store.kind === 'unreadable') return refuseRoute(reply, 'store-unreadable', { detail: store.detail });
-    if (!seededOf(store.value)) return refuseRoute(reply, 'seed-first', { detail: 'apply the seed before installing a package' });
+    // stands. `installStartRefusalOf` (L1) decides, through `seededOf`, the one reading of "seeded"; `recordInstall` asks it again.
+    const startRefusal = installStartRefusalOf(kitStoreView(got.db));
+    if (startRefusal !== null) return refuseRoute(reply, startRefusal.refusal, { detail: startRefusal.detail });
     const started = got.lane.start(String(gate.actor), source);
     if (started === 'busy') return refuseRoute(reply, 'busy', { detail: 'another install is being fetched or placed' });
     if (started === 'no-store') return refuseRoute(reply, 'store-unavailable');

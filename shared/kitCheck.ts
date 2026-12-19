@@ -691,7 +691,14 @@ function decide(source: KitInstallSource, commit: string, tree: KitTree): { buil
     }
     if (isFileIn(s, 'SKILL.md')) {
       const skill = source.path === null ? source.repo.slice(source.repo.indexOf('/') + 1).toLowerCase() : source.path.slice(source.path.lastIndexOf('/') + 1);
-      return { built: [buildWrapped(tree, s, skill, sourceName, version)], sourceName };
+      const wrapped = buildWrapped(tree, s, skill, sourceName, version);
+      // The box adds `.claude-plugin/plugin.json` to the tar it packs (one file and its bytes), and the pull holds that tar to the same
+      // bounds, so the check counts it here: a check never passes a tar the pull refuses.
+      const manifestBytes = `${JSON.stringify({ name: skill, version })}\n`.length;
+      if (wrapped.pkg.files + 1 > KIT_INSTALL_MAX_FILES || wrapped.pkg.bytes + manifestBytes > KIT_INSTALL_MAX_BYTES) {
+        throw new Refuse('over-size', `the skill holds ${wrapped.pkg.files} files and ${wrapped.pkg.bytes} bytes, and the generated plugin manifest adds one file past ${KIT_INSTALL_MAX_FILES} files or ${KIT_INSTALL_MAX_BYTES} bytes`);
+      }
+      return { built: [wrapped], sourceName };
     }
     throw new Refuse('no-manifest', 'neither a .claude-plugin/plugin.json nor a SKILL.md is where the source names');
   }

@@ -90,6 +90,13 @@ describe('the refusal vocabularies', () => {
     expect(KIT_FETCH_REFUSAL_SENTENCE.interrupted).not.toBe(KIT_DELIVERY_REFUSAL_SENTENCE.interrupted);
   });
 
+  it('the manifest-unreadable and unholdable sentences name the causes they cover (a link, a replaced folder; an unshowable part name, a refused link target)', () => {
+    expect(KIT_FETCH_REFUSAL_SENTENCE['manifest-unreadable']).toMatch(/link/);
+    expect(KIT_FETCH_REFUSAL_SENTENCE['manifest-unreadable']).toMatch(/replaced/);
+    expect(KIT_FETCH_REFUSAL_SENTENCE.unholdable).toMatch(/part name/);
+    expect(KIT_FETCH_REFUSAL_SENTENCE.unholdable).toMatch(/link/);
+  });
+
   it('keeps the words the plan names', () => {
     expect(KIT_FETCH_REFUSAL_SENTENCE['over-size']).toBe('The package is larger than the store takes (64 MiB or 2,000 files).');
     expect(KIT_FETCH_REFUSALS).toHaveLength(15);

@@ -2,7 +2,7 @@
 // has a case that goes red with that arm removed.
 import { describe, it, expect } from 'vitest';
 import { KIT_INSTALL_TTL_MS } from '../../shared/kitInstall.js';
-import { checkMatchesSource, flowNamedOf, installActOf, placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf, type InstallFacts } from '../src/kit/installDecide.js';
+import { checkMatchesSource, flowNamedOf, installActOf, installStartRefusalOf, placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf, type InstallFacts } from '../src/kit/installDecide.js';
 import { VERSION, checkOf, idOf, viewOf } from './kitInstallFixtures.js';
 
 const FACTS: InstallFacts = { capKitInstall: true, sourceTrusted: null, layered: [], flowNamed: [] };
@@ -64,6 +64,18 @@ describe('installActOf: accepted acts and the step-up', () => {
   it('a Decline pulls nothing, trusts nothing and takes no step-up, whatever the body and facts say', () => {
     expect(installActOf(viewOf(), 'decline', { revision: 1, trustSource: true }, NOW, { ...FACTS, layered: ['pkg-a@repo-a'] }))
       .toEqual({ ok: true, pull: false, trust: false, stepUp: false });
+  });
+});
+
+describe('installStartRefusalOf (D-9971): the start door\'s decision, in L1', () => {
+  const read = (packages: number, seededAt: number | null) => ({ kind: 'read' as const, value: { packages: { size: packages }, seededAt } });
+  it('an unreadable store is store-unreadable, with its detail, before anything else', () => {
+    expect(installStartRefusalOf({ kind: 'unreadable', detail: 'kit_sources row x' })).toEqual({ refusal: 'store-unreadable', detail: 'kit_sources row x' });
+  });
+  it('an unseeded store is seed-first; a recorded seed, or any package row, is seeded (the one reading, `seededOf`)', () => {
+    expect(installStartRefusalOf(read(0, null))).toEqual({ refusal: 'seed-first', detail: 'apply the seed before installing a package' });
+    expect(installStartRefusalOf(read(0, 5))).toBeNull();
+    expect(installStartRefusalOf(read(2, null))).toBeNull();
   });
 });
 

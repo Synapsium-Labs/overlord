@@ -86,8 +86,10 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
   };
 
   const runFetch = async (db: DatabaseSync, id: string, source: KitInstallSource): Promise<void> => {
+    let kept = false;
     try {
       const settled = settleFetch(await ask({ act: 'fetch', installId: id, source }));
+      kept = settled.kept;
       let outcome = settled.outcome;
       if (outcome.kind === 'checked') {
         // The source's name must not already stand as another repository (Decision 3): `sourceNameTakenOf`, the one predicate.
@@ -104,6 +106,8 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
     } catch (e) {
       warn(`the fetch ${id} failed`, e);
       try { recordCheck(db, id, deps.now(), { kind: 'refused', refusal: 'interrupted', detail: null }); } catch (e2) { warn('the fetch\'s end could not be written', e2); }
+      // A check that came back means the box has packed and kept its tar, whatever then failed on this side (the drop never throws).
+      if (kept) await drop(id);
     }
   };
 
@@ -137,7 +141,11 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
       const wrote = recordInstall(db, view, pulled.placed, trust, actor, deps.now());
       if (!wrote.ok) {
         // A source of this name stands as another repository: nothing was written, and no Confirm can change that (Decision 3).
-        if (wrote.reason === 'source-name-taken') return failPlacing(db, view.id, 'source-name-taken', 'that source name already stands for a different repository');
+        if (wrote.reason === 'source-name-taken') {
+          failPlacing(db, view.id, 'source-name-taken', 'that source name already stands for a different repository');
+          // The box's kept tar serves no further Confirm, so it is dropped; the bytes already placed in the fleet box's store stay there.
+          return await drop(view.id);
+        }
         if (wrote.reason === 'seed-first') return failPlacing(db, view.id, 'seed-first', null);
         return failPlacing(db, view.id, 'pull-failed', 'the delivered package could not be recorded; confirm again');
       }

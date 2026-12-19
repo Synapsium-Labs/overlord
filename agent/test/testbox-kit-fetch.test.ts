@@ -329,6 +329,18 @@ describe('nothing from the package runs on the box', () => {
     expect(tarNames(path.join(kitInstallDir(w.root, ID(1)), 'package.tar')).filter((n) => n.includes('vendor-sub'))).toEqual([]);
   });
 
+  it('a submodule path an operator could not read honestly (a bidi override) is not echoed into the detail', async () => {
+    const w = world(); const { dir } = repoWith(w, 'owner-a/repo-a', PLUGIN);
+    git(dir, w.home, 'update-index', '--add', '--cacheinfo', `160000,${'b'.repeat(40)},vendor-\u202Esub`);
+    git(dir, w.home, 'update-index', '--add', '--cacheinfo', `160000,${'c'.repeat(40)},vendor-ok`);
+    git(dir, w.home, 'commit', '-q', '-m', 'gitlinks');
+    const s = await runKitFetch(rig(w).deps, ID(1), SRC());
+    ended(s);
+    expect(s.detail).not.toMatch(/\u202E/);
+    expect(s.detail).toMatch(/vendor-ok/);
+    expect(s.detail).toMatch(/2 submodules/);
+  });
+
   it('the git wrapper starts git with an empty environment and one named cap (the script is pinned)', () => {
     expect(KIT_GIT_SCRIPT).toBe('ulimit -f "$1" && shift && exec /usr/bin/env -i "$@"');
   });

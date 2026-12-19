@@ -28,7 +28,7 @@ import path from 'node:path';
 import { TESTBOX_KIT_DEADLINE_MS } from '../../../shared/agent-protocol.js';
 import { checkKitTree, KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, type KitTree, type KitTreeEntry } from '../../../shared/kitCheck.js';
 import {
-  KIT_CHECK_LIMITS, kitListingText, readKitCheck, type KitCheck, type KitFetchRefusal, type KitInstallSource, type KitStateFrame,
+  isShowableName, KIT_CHECK_LIMITS, kitListingText, readKitCheck, type KitCheck, type KitFetchRefusal, type KitInstallSource, type KitStateFrame,
 } from '../../../shared/kitInstall.js';
 import { SERVICE_PATH, type Exec, type ExecResult } from './exec.js';
 import { realGit, type Git } from './mirror.js';
@@ -85,6 +85,9 @@ class Refuse extends Error {
 const CONTROL = /[\u0000-\u001f\u007f]/g;
 /** A detail the frame reader takes: one line of at most 1000 characters, no control character. */
 const sayable = (s: string): string => s.replace(CONTROL, ' ').trim().slice(0, 1000);
+/** A repository path the operator is shown in a detail: one that fails the shared showable rule (a bidi override, an invisible
+ *  filler, an unassigned code point) is named by that fact, never echoed. */
+const showablePath = (p: string): string => (isShowableName(p) ? p : '(a path with an unshowable character)');
 
 const HEX40 = /^[0-9a-f]{40}$/;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbb53904';
@@ -393,7 +396,7 @@ async function body(deps: KitFetchDeps, dir: string, installId: string, source: 
   writeFileSync(path.join(dir, 'checked-at'), `${deps.now()}\n`, { mode: 0o640 });
 
   const notes = [
-    ...(gitlinks.length === 0 ? [] : [`Left out: ${gitlinks.length} submodule${gitlinks.length === 1 ? '' : 's'} (${gitlinks.slice(0, 5).join(', ')}${gitlinks.length > 5 ? ', …' : ''}) are not fetched.`]),
+    ...(gitlinks.length === 0 ? [] : [`Left out: ${gitlinks.length} submodule${gitlinks.length === 1 ? '' : 's'} (${gitlinks.slice(0, 5).map(showablePath).join(', ')}${gitlinks.length > 5 ? ', …' : ''}) are not fetched.`]),
     ...(verdict.detail === null ? [] : [verdict.detail]),
   ];
   return { t: 'kit.state', installId, state: 'ended', refusal: null, detail: notes.length === 0 ? null : sayable(notes.join(' ')), check };
