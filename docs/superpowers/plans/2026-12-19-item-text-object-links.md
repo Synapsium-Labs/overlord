@@ -32,7 +32,7 @@
   - a qualified `owner/repo#N` opens that repository's pull request and `owner/repo@<sha>` that repository's commit, only when the slug is a measured linking slug in the project list (call 6719); otherwise the whole span stays text.
 
   Calls, waves and D-numbers stay text, and so does a bare `#N` after a deny cue word (call 6721). A writer's own Markdown link whose address is a pull, run or commit reference stays words (D-9978). `ledgerLinks.ts`'s header comment cites this number.
-- **D-9978** (allocated by the coordinator, call 6721). `hastLinkRuns`' `judgeAnchor` and `judgeImage` keep a writer's link only when the splitter reads its whole address as one link. Once `#N` and a hex word are references, `[x](#12)` would become a pull request link. The guard refuses a link run whose `ref` is a pull, run or commit reference. Item references keep today's behaviour: `[x](<item 12>)` stays a link, as on main. `hastLinkRuns.ts` names this number at the guard.
+- **D-9978** (allocated by the coordinator, call 6721). `hastLinkRuns`' `judgeAnchor` and `judgeImage` keep a writer's link only when the splitter reads its whole address as one link. Once `#N` and a hex word are references, `[x](#12)` would become a pull request link. The guard refuses a link run whose `ref` is a pull, run or commit reference. An item-reference run keeps today's judgement. Measured during the build: `[x](<item 12>)` was already words on main, because its address reaches the guard percent-encoded (`item%2012`), which is not an item reference; so the narrow guard is pinned with a stub splitter that hands it an item-reference run (kept) and a run-reference run (refused). `hastLinkRuns.ts` names this number at the guard.
 - **D-9979** (allocated by the coordinator, call 6721). The list's `Mentions` line (D-8194) listed item references only. It now lists every link the splitter finds in the row's title, why and sent-back note: items, pull requests, runs, commits, document paths, console paths and `https` addresses, each once. The row's text sits inside one button and cannot hold a link. That makes this line the only place a list row's links can be made clickable, which is the operator's request.
 
 ## Review Focus
@@ -134,7 +134,7 @@ The grammar is decided here; the implementer writes the regexes.
   - `'[see this](#12)'` draws no anchor; the words "see this" remain.
   - `'[x](b00b4ab4a0)'`, `'[x](<run 7>)'` and `'[x](<owner-a/repo-a#12>)'` draw no anchor.
   - `'![alt](#12)'` draws the text "alt" and no image or anchor.
-  - **Item link kept**: `'[x](<item 12>)'` draws one anchor named "x" with `href` `/waiting/12`, as on main (green on main and at the tip; it pins the narrow guard).
+  - **Item link kept (stub splitter)**: a stub splitter answers `x-item` with one link run carrying `ref: { kind: 'item', id: 12 }`, and `'[x](x-item)'` draws one anchor named "x" (green on main and at the tip; it pins the narrow guard). Its twin, **Run ref refused (stub splitter)**, carries `ref: { kind: 'run', id: 12 }` and draws no anchor (red on main). `'[x](<run 7>)'` draws no anchor on main and at the tip (the encoded space), kept as a regression case.
   - `` '`PR #12` and `b00b4ab4a0`' `` draws two code elements and no anchor.
   - A fenced block holding `PR #12 run 7` draws no anchor.
   - `'Read PR #12 now'` draws one external anchor, `href` `https://github.com/owner-a/repo-a/pull/12`, `target="_blank"`, `rel` containing `noopener`.
