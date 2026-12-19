@@ -215,7 +215,7 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
 }
 
 /** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
- *  every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
+ *  a root `SKILL.md`, every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
  *  first 4 KiB of the file; a file whose text is absent, whose frontmatter opens and does not close within it, whose YAML
  *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
@@ -335,7 +335,8 @@ export function linkTargetRefusal(depth: number, target: string): string | null 
  *  "Standard layout" and "How each key combines with its default location"). A directory here is read, in whole, from the plugin's
  *  root; a file is read at its name. A manifest key sets how it combines with its default:
  *  - merge: `hooks` (hooks/hooks.json), `mcpServers` (.mcp.json) and `lspServers` (.lsp.json) join their default file;
- *  - add: `skills` adds to skills/ (a root SKILL.md is a skill only when there is no skills/ and no `skills` key);
+ *  - add: `skills` adds to skills/ (a root SKILL.md is a skill only when there is no skills/ and no `skills` key, yet the check
+ *    always reads and lists one that is present: no key travels with a marketplace entry's placed files, D-9997);
  *  - replace: `commands`, `agents`, `outputStyles`, `workflows`, `experimental.themes` and `experimental.monitors` take the place of
  *    commands/, agents/, output-styles/, workflows/, themes/ and monitors/monitors.json (a top-level `themes` or `monitors` key
  *    still loads, and replaces alike). `bin/` is put on the Bash PATH while the plugin is enabled. */
@@ -587,9 +588,11 @@ function buildPlugin(
   // Fail closed: a key that replaces a default directory leaves it unread, so content left there that the key does not also name is refused.
   refuseReplacedDir(s, 'agents', 'agents', replaced('agents') ? custom.agents : null);
   refuseReplacedDir(s, 'commands', 'commands', replaced('commands') ? custom.commands : null);
-  const hasSkillsDir = [...s.files.keys()].some((k) => k.startsWith('skills/'));
-  // A root SKILL.md is a skill of the plugin only when there is no skills/ and no `skills` key.
-  const rootSkill = isFileIn(s, 'SKILL.md') && !hasSkillsDir && !replaced('skills');
+  // A root SKILL.md is a skill of the plugin only when there is no skills/ and no `skills` key, but the box places the files as they
+  // are and writes no manifest for a marketplace entry, so a key that stood for it does not travel with it: once placed it can be
+  // live. So a root SKILL.md that is present is always a hook carrier (unreadable: refused, as every carrier is), and is listed as
+  // another place unless a `skills` key names it, which lists it as a skill (D-9997).
+  const rootSkill = isFileIn(s, 'SKILL.md');
   const hookEvents = sortedUnique([
     ...declaredNames(tree, s, 'hooks', 'hooks/hooks.json', declared),
     ...frontmatterEvents(tree, s, (rel) =>
@@ -608,7 +611,7 @@ function buildPlugin(
   const monitors = monitorNames(tree, s, declared);
   // The locations that are named and not read: a replacing key gives its own paths (or says it is inline), else the default holds.
   // The output styles' own share is kept apart too (D-9996): a named path alone does not say which key named it.
-  const otherLocations: string[] = rootSkill ? ['SKILL.md'] : [];
+  const otherLocations: string[] = rootSkill && !under(custom.skills, 'SKILL.md') ? ['SKILL.md'] : [];
   const outputStyles: string[] = [];
   for (const { key, dir } of NAMED_LOCATIONS) {
     const locs: string[] = [];

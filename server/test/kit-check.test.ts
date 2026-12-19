@@ -1079,11 +1079,13 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
     expect(parts(plugin({ 'workflows/w.js': 'w', 'themes/t.json': '{}' })).outputStyles).toEqual([]);
     expect(parts(plugin({ 'th/z.json': '{}' }, manifest({ themes: './th' }))).outputStyles).toEqual([]);
   });
-  it('a root SKILL.md is a skill only without skills/ and a skills key, and its hooks are read', () => {
+  // D-9997: a root SKILL.md is a skill only without skills/ and a skills key, but the box places it either way, so it is always
+  // read and listed (the cases of the D-9997 block below probe every key)
+  it('a root SKILL.md is always listed and its hooks are always read, beside skills/ too', () => {
     const hooked = '---\nname: s\nhooks:\n  Stop: x\n---\nb\n';
     expect(parts(plugin({ 'SKILL.md': hooked })).hookEvents).toEqual(['Stop']);
-    expect(parts(plugin({ 'SKILL.md': hooked, 'skills/a/SKILL.md': '# a' })).otherLocations).toEqual([]);
-    expect(parts(plugin({ 'SKILL.md': hooked, 'skills/a/SKILL.md': '# a' })).hookEvents).toEqual([]);
+    expect(parts(plugin({ 'SKILL.md': hooked, 'skills/a/SKILL.md': '# a' })).otherLocations).toEqual(['SKILL.md']);
+    expect(parts(plugin({ 'SKILL.md': hooked, 'skills/a/SKILL.md': '# a' })).hookEvents).toEqual(['Stop']);
     unreadable(plugin({ 'SKILL.md': { link: 'x.md' }, 'x.md': 'x' }));
   });
   it('the replacing keys name what they read, and a default location left holding content is refused (fail closed)', () => {
@@ -1383,4 +1385,102 @@ describe('checkKitTree: the entries at a plugin root the check does not know (D-
     expect(r.packages[0]!.parts.unknownEntries).toEqual([]);
     expect(r.packages[0]!.files).toBe(1);
   });
+});
+
+// D-9997: the box places a package's files as they are and writes no manifest for a marketplace entry, so a key that stands for a
+// default location on the entry (or on the plugin.json) does not travel with the files: a default file that is present is live
+// once placed. Each key that can stand for a default is probed through a marketplace entry (with no plugin.json, and beside a
+// plugin.json that does not carry the key) and through a plugin.json; the default file is either read (its parts listed, its hooks
+// counted) or the package is refused, the default named (D-9970's replace rule).
+describe('checkKitTree: a default file that is present is read or refused, whatever a key declares (D-9997)', () => {
+  const hooked = (ev: string): string => `---\nname: x\nhooks:\n  ${ev}:\n    - x: 1\n---\n`;
+  const VIAS = ['a marketplace entry', 'a marketplace entry beside a plugin.json without the key', 'a plugin.json'] as const;
+  type Via = typeof VIAS[number];
+  /** The tree and source of a plugin `p` whose files are `files` and whose `key` is declared through `via`. */
+  const through = (via: Via, key: Record<string, unknown>, files: Record<string, F>): { t: KitTree; src: KitInstallSource } => {
+    if (via === 'a plugin.json') return { t: tree({ '.claude-plugin/plugin.json': json({ name: 'p', ...key }), ...files }), src: REPO };
+    const under = Object.fromEntries(Object.entries(files).map(([k, v]) => [`p/${k}`, v]));
+    const manifest: Record<string, F> = via === 'a marketplace entry' ? {} : { 'p/.claude-plugin/plugin.json': json({ name: 'p' }) };
+    return { t: marketTree([{ name: 'p', source: './p', ...key }], { ...under, ...manifest }), src: MARKET };
+  };
+  const partsVia = (via: Via, key: Record<string, unknown>, files: Record<string, F>) => {
+    const { t, src } = through(via, key, files);
+    return accepted(checkKitTree(src, COMMIT, t)).packages[0]!.parts;
+  };
+  const refusedVia = (via: Via, key: Record<string, unknown>, files: Record<string, F>): { refusal: string; detail: string } => {
+    const { t, src } = through(via, key, files);
+    return refused(checkKitTree(src, COMMIT, t));
+  };
+
+  // Rows that were holes at f707dbcc20: the root SKILL.md was no hook carrier once a skills key or a skills/ folder stood.
+  const ROOT_SKILL: [string, Record<string, unknown>, Record<string, F>, Record<string, string[]>][] = [
+    ['1a. skills naming another folder, beside a hooked root SKILL.md (the review\'s case)', { skills: './sk' },
+      { 'sk/a/SKILL.md': '# a', 'SKILL.md': hooked('Stop') }, { skills: ['a'], hookEvents: ['Stop'], otherLocations: ['SKILL.md'] }],
+    ['1b. skills as an empty list, beside a hooked root SKILL.md', { skills: [] },
+      { 'SKILL.md': hooked('Stop') }, { skills: [], hookEvents: ['Stop'], otherLocations: ['SKILL.md'] }],
+    ['1c. no skills key, a skills/ folder beside a hooked root SKILL.md', {},
+      { 'skills/b/SKILL.md': '# b', 'SKILL.md': hooked('Stop') }, { skills: ['b'], hookEvents: ['Stop'], otherLocations: ['SKILL.md'] }],
+  ];
+  for (const via of VIAS) {
+    it.each(ROOT_SKILL)(`%s, through ${via}: the root SKILL.md's hooks are counted and it is listed`, (_n, key, files, want) => {
+      expect(partsVia(via, key, files)).toMatchObject(want);
+    });
+    it(`manifest-unreadable: a root SKILL.md beside a skills key, through ${via}, whose frontmatter is not read or whose text is not carried`, () => {
+      for (const root of ['---\nname: x\nhooks: {Stop: []}\n---\n', '---\nname: x\nhooks:\n  Stop:\n', { bytes: 9 }] as F[]) {
+        const r = refusedVia(via, { skills: './sk' }, { 'sk/a/SKILL.md': '# a', 'SKILL.md': root });
+        expect(r.refusal, JSON.stringify(root)).toBe('manifest-unreadable');
+        expect(r.detail, JSON.stringify(root)).toContain('SKILL.md');
+      }
+    });
+  }
+  it('a root SKILL.md a skills key names is a skill, listed under skills and not again as another place', () => {
+    for (const via of VIAS) {
+      expect(partsVia(via, { skills: './SKILL.md' }, { 'SKILL.md': hooked('Stop') }), via).toMatchObject({ skills: ['p'], hookEvents: ['Stop'], otherLocations: [] });
+    }
+  });
+
+  // Rows that were already read at f707dbcc20: the key merges with or adds to its default, and the default file is read beside it.
+  const READ: [string, Record<string, unknown>, Record<string, F>, Record<string, string[]>][] = [
+    ['1d. skills naming another folder, beside skills/ holding a hooked skill', { skills: './sk' },
+      { 'sk/a/SKILL.md': '# a', 'skills/b/SKILL.md': hooked('Stop') }, { skills: ['a', 'b'], hookEvents: ['Stop'] }],
+    ['4a. hooks inline, beside hooks/hooks.json', { hooks: { SessionEnd: [] } },
+      { 'hooks/hooks.json': json({ hooks: { Stop: [] } }) }, { hookEvents: ['SessionEnd', 'Stop'] }],
+    ['4b. hooks naming another file, beside hooks/hooks.json', { hooks: './h.json' },
+      { 'h.json': json({ hooks: { SessionEnd: [] } }), 'hooks/hooks.json': json({ hooks: { Stop: [] } }) }, { hookEvents: ['SessionEnd', 'Stop'] }],
+    ['5. mcpServers inline, beside .mcp.json', { mcpServers: { 'srv-b': {} } },
+      { '.mcp.json': json({ mcpServers: { 'srv-a': {} } }) }, { mcpServers: ['srv-a', 'srv-b'] }],
+    ['8. lspServers naming another file, beside .lsp.json', { lspServers: './l.json' },
+      { 'l.json': json({ 'lang-b': {} }), '.lsp.json': json({ 'lang-a': {} }) }, { lspServers: ['lang-a', 'lang-b'] }],
+  ];
+  // Rows that were already refused at f707dbcc20 (D-9970's replace rule): content left in the replaced default is refused, named.
+  const REFUSED: [string, Record<string, unknown>, Record<string, F>, string][] = [
+    ['2. agents naming another folder, beside a hooked agents/x.md', { agents: './ag' },
+      { 'ag/e.md': 'e', 'agents/x.md': hooked('SubagentStop') }, 'agents/'],
+    ['3. commands naming another folder, beside a hooked commands/x.md', { commands: './cm' },
+      { 'cm/d.md': 'd', 'commands/x.md': hooked('Stop') }, 'commands/'],
+    ['6. outputStyles naming another folder, beside output-styles/', { outputStyles: './os' },
+      { 'os/x.md': 'x', 'output-styles/o.md': 'o' }, 'output-styles/'],
+    ['7a. monitors naming another file, beside monitors/monitors.json', { monitors: './m.json' },
+      { 'm.json': json([{ name: 'mon-y' }]), 'monitors/monitors.json': json([{ name: 'mon-a', command: 'x' }]) }, 'monitors/monitors.json'],
+    ['7b. monitors inline, beside monitors/monitors.json', { monitors: [{ name: 'mon-z' }] },
+      { 'monitors/monitors.json': json([{ name: 'mon-a', command: 'x' }]) }, 'monitors/monitors.json'],
+    ['7c. experimental.monitors naming another file, beside monitors/monitors.json', { experimental: { monitors: './m.json' } },
+      { 'm.json': json([{ name: 'mon-y' }]), 'monitors/monitors.json': json([{ name: 'mon-a', command: 'x' }]) }, 'monitors/monitors.json'],
+    ['9. workflows naming another folder, beside workflows/', { workflows: './wf' },
+      { 'wf/y.js': 'y', 'workflows/w.js': 'w' }, 'workflows/'],
+    ['10a. themes naming another folder, beside themes/', { themes: './th' },
+      { 'th/z.json': '{}', 'themes/t.json': '{}' }, 'themes/'],
+    ['10b. experimental.themes naming another folder, beside themes/', { experimental: { themes: './th' } },
+      { 'th/z.json': '{}', 'themes/t.json': '{}' }, 'themes/'],
+  ];
+  for (const via of VIAS) {
+    it.each(READ)(`%s, through ${via}: the default is read beside the key`, (_n, key, files, want) => {
+      expect(partsVia(via, key, files)).toMatchObject(want);
+    });
+    it.each(REFUSED)(`%s, through ${via}: manifest-unreadable, the default named`, (_n, key, files, at) => {
+      const r = refusedVia(via, key, files);
+      expect(r.refusal).toBe('manifest-unreadable');
+      expect(r.detail).toContain(at);
+    });
+  }
 });

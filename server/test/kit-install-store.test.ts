@@ -281,6 +281,47 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
         .toEqual({ outputStyles: [], stored: { skills: ['s'], agents: [], mcpServers: [], hookEvents: [] }, hookCapable: false });
     });
   });
+  // D-9997: the box places the files as they are and writes no manifest for a marketplace entry, so a root SKILL.md a skills key
+  // or a skills/ folder stands beside is live once placed: its hook reaches the stored row, through the real check.
+  describe('D-9997: a root SKILL.md beside a skills key or a skills/ folder, as the real check lists it', () => {
+    const HOOKED = '---\nname: x\nhooks:\n  Stop:\n    - x: 1\n---\n';
+    const VIAS = ['a marketplace entry', 'a marketplace entry beside a plugin.json without the key', 'a plugin.json'] as const;
+    /** The stored catalogue parts of a plugin `p` whose files are `files` and whose `key` is declared through `via`. */
+    const storedVia = (via: typeof VIAS[number], key: Record<string, unknown>, files: Record<string, string>) => {
+      const all: Record<string, string> = via === 'a plugin.json'
+        ? { '.claude-plugin/plugin.json': JSON.stringify({ name: 'p', ...key }), ...files }
+        : {
+          '.claude-plugin/marketplace.json': JSON.stringify({ name: 'market-a', plugins: [{ name: 'p', source: './p', ...key }] }),
+          ...Object.fromEntries(Object.entries(files).map(([k, v]) => [`p/${k}`, v])),
+          ...(via === 'a marketplace entry' ? {} : { 'p/.claude-plugin/plugin.json': '{"name":"p"}' }),
+        };
+      const source = via === 'a plugin.json' ? SOURCE : { kind: 'marketplace' as const, repo: 'owner-a/market-a', ref: null };
+      const r = checkKitTree(source, COMMIT, {
+        entries: Object.entries(all).map(([p, t]) => ({ path: p, kind: 'file' as const, bytes: t.length, exec: false, target: null })),
+        texts: new Map(Object.entries(all)),
+      });
+      if (!r.ok) throw new Error(`refused: ${r.detail}`);
+      const db = openFresh();
+      recordInstall(db, placing(db, 1, checkOf({ parts: { ...r.packages[0]!.parts } })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
+      const stored = JSON.parse(rows(db, 'SELECT parts FROM kit_packages')[0]!['parts'] as string) as unknown;
+      const store = kitStoreView(db);
+      const hookCapable = store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!);
+      db.close();
+      return { stored, hookCapable };
+    };
+    for (const via of VIAS) {
+      it.each([
+        ['1a. skills naming another folder (the review\'s case)', { skills: './sk' }, { 'sk/a/SKILL.md': '# a', 'SKILL.md': HOOKED }, ['a']],
+        ['1b. skills as an empty list', { skills: [] }, { 'SKILL.md': HOOKED }, []],
+        ['1c. no skills key, a skills/ folder', {}, { 'skills/b/SKILL.md': '# b', 'SKILL.md': HOOKED }, ['b']],
+      ] as [string, Record<string, unknown>, Record<string, string>, string[]][])(`%s, through ${via}: the hook is stored, which mayCarryHook reads`, (_n, key, files, skills) => {
+        expect(storedVia(via, key, files)).toEqual({ stored: { skills, agents: [], mcpServers: [], hookEvents: ['Stop'] }, hookCapable: true });
+      });
+    }
+    it('a root skill.md in another case, beside a skills key: an entry the check does not know, so stored unmeasured', () => {
+      for (const via of VIAS) expect(storedVia(via, { skills: './sk' }, { 'sk/a/SKILL.md': '# a', 'skill.md': HOOKED }), via).toEqual({ stored: 'unmeasured', hookCapable: true });
+    });
+  });
   it('a package with none of them stays measured and carries no hook', () => {
     const db = openFresh();
     recordInstall(db, placing(db, 1, checkOf()), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);

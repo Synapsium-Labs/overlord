@@ -167,7 +167,8 @@ export interface KitCheckedParts {
    *  `monitors`) the package starts a command for, by name (D-9970). */
   lspServers: string[]; monitors: string[];
   /** The places Claude Code loads from the package that the check names and does not read: `output-styles/`, `workflows/`,
-   *  `themes/` (or the path a replacing key gives) and a root `SKILL.md` (D-9970). */
+   *  `themes/` (or the path a replacing key gives) and a root `SKILL.md` whenever one is present and no `skills` key names it,
+   *  its hooks counted beside the others (D-9970, D-9997). */
   otherLocations: string[];
   /** The entries at the plugin's root the check does not know (sorted, de-duplicated; a folder by its name, no trailing slash):
    *  none of the default locations, `flows/`, a path a manifest names, or an inert name (`README*`, `LICENSE*`, `LICENCE*`,
