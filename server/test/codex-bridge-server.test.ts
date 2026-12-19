@@ -823,6 +823,35 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     });
   });
 
+  it('replays reasoning that crossed continuation boundaries before the first visible tool call', async () => {
+    const rs = (n: number) => ({ type: 'reasoning', id: 'rs_' + n, summary: [], encrypted_content: 'ENC-' + n });
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', arguments: '{"file_path":"a"}' };
+    const answers = [
+      created() + done(0, rs(1)) + done(1, msgItem('msg_a', 'checking')) + done(2, rs(2))
+        + completed({}, { end_turn: false }),
+      created() + done(0, rs(3)) + ev('response.incomplete', { response: { id: 'resp_b', status: 'incomplete',
+        incomplete_details: { reason: 'interrupted' }, output: [], usage: usage() } }),
+      created() + done(0, rs(4)) + done(1, tool) + completed(),
+      textReply('finished'),
+    ].map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, up }) => {
+      const headers = { 'x-claude-code-session-id': 'continuation-history' };
+      const body: Json = { ...messages({ stream: false }), tools: [READ_TOOL] };
+      const first = await call(bridge, '/v1/messages', { headers, body });
+      expect(first.json?.stop_reason).toBe('tool_use');
+      expect(first.text).not.toContain('ENC-');
+      const follow = { ...body, messages: [...body.messages,
+        { role: 'assistant', content: first.json?.content },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_a', content: 'ok' }] }] };
+      const second = await call(bridge, '/v1/messages', { headers, body: follow });
+      expect(second.json?.stop_reason).toBe('end_turn');
+      const sequence = (i: number) => (up.requests[i].body!.input as Json[]).map((item) => item.type === 'reasoning'
+        ? item.id : item.type === 'message' ? item.role : item.type);
+      expect(sequence(2).slice(-4)).toEqual(['rs_1', 'assistant', 'rs_2', 'rs_3']);
+      expect(sequence(3).slice(-7)).toEqual(['rs_1', 'assistant', 'rs_2', 'rs_3', 'rs_4', 'function_call', 'function_call_output']);
+    });
+  });
+
   it('a continued message pings while it waits for the next head', async () => {
     const first: ResponsesAnswer = { status: 200, sse: created(1) + done(0, msgItem('msg_fx1', 'part 1')) + completed({}, { end_turn: false }) };
     const second: ResponsesAnswer = { status: 200, sse: textReply('part 2'), holdHeadMs: 1000 };

@@ -12,6 +12,10 @@ This keeps identical replies from a parent and its subagents separate. Calls sti
 use their unique call IDs. Older shared text rows remain readable by the parent
 until replaced or expired. Subagents start with cold text lookups after upgrade
 because the old rows cannot be attributed to a specific agent.
+If a response ends with reasoning and asks to continue, the bridge waits
+for the next visible text or tool call in that client message before saving
+the pending items. An interrupted attempt with no subsequent visible block
+creates no replay entry for those items.
 An empty text row had no reasoning to replay. A miss can mean an expired entry,
 an unreadable entry or a tool call that had no attached reasoning. A local hit
 does not guarantee that the upstream retained the reasoning. The viewer counts

@@ -918,6 +918,7 @@ class _Request:
         self.cache_key = ""
         self._turn = None  # type: Optional[Tuple[Optional[str]]]
         self.probe_body = None  # type: Optional[dict]
+        self.pending_reasoning = ()  # type: Tuple[dict, ...]  (only within this client message)
         self.fell_back = False
         self.marks = frozenset()  # type: frozenset
         self.carried = ()  # type: Tuple[str, ...]
@@ -1100,6 +1101,7 @@ class _Request:
                 st.stats.outcome("continuations")
                 self.settle("continuations")
                 items = items + red.continuation_items
+                self.pending_reasoning = red.pending_reasoning
                 out.continuation()
                 continue
             break
@@ -1382,7 +1384,8 @@ class _Request:
         """One 2xx answer read to its end: (reducer, terminal, reading), or the upstream's failure for the caller to
         record. Raises `the bridge stopped` for a stream that is closed, which is not the upstream's."""
         st = self.state
-        red = reducer.Reducer(name_map=turn.name_map, names=st.stats, tools_required=turn.tools_required)
+        red = reducer.Reducer(name_map=turn.name_map, names=st.stats, tools_required=turn.tools_required,
+                              pending_reasoning=self.pending_reasoning)
         feed = _Feed(up)
         head_at = time.monotonic()
         last_event = head_at
