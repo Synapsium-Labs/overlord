@@ -44,11 +44,15 @@ COMPACTION_MARKER = "CRITICAL: Respond with TEXT ONLY"
 HANDOFF_TARGET = 28000
 HANDOFF_GUIDANCE = (
     f"\n\nFor this compaction, aim for at most {HANDOFF_TARGET:,} characters across the entire response. "
-    "Keep the requested format and honor specific handoff requirements. Consolidate earlier summaries "
-    "into one current account. Preserve user goals and constraints, decisions, exact identifiers, "
+    "Keep the requested format. Specific handoff requirements, including verbatim retention, take priority "
+    "over the size target. In All user messages, give each actual request and correction briefly. "
+    "A generated continuation summary is context. Carry its relevant facts and outstanding instructions "
+    "forward without listing the summary itself as a request. State each fact once across sections. "
+    "Preserve user goals and constraints, decisions, exact identifiers, "
     "changes, verification results, failed attempts, unresolved blockers and next steps. "
     "Distinguish verified facts from assumptions. Cite paths and symbols instead of copying large "
-    "snippets or logs unless exact text is needed. Omit repeated history and superseded status."
+    "snippets or logs unless exact text is needed. Group repeated checks by outcome and keep the latest "
+    "status of each pending task."
 )
 IMAGE_TOKENS = 1600
 

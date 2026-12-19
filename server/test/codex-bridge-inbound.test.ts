@@ -751,6 +751,25 @@ describe.skipIf(!PY)('inbound: the named cases (codex-bridge plan Task 2)', () =
     expect(older.request.items).toEqual([userText(prompt), asst('answer')]);
   });
 
+  it('keeps the old handoff available without asking for it again as a user message', async () => {
+    const prior = 'This session is being continued from a previous conversation that ran out of context.\n'
+      + 'History and constraints.\n'.repeat(10000);
+    const prompt = MARKER + '\nSummarize the conversation in <summary> tags.\n'
+      + '6. All user messages: List ALL user messages that are not tool results.\n'
+      + 'Compaction instructions (coordinator): keep, verbatim, every run id and its wave.';
+    const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
+    const [compact, resumed] = await run([prompt, 'Continue.'].map((last) => op(body({ messages: [
+      { role: 'user', content: prior }, { role: 'assistant', content: 'ready' },
+      { role: 'user', content: last },
+    ] }), cli)));
+    const note = compact.request.items.at(-1).content.at(-1).text;
+    expect(note).toContain('All user messages');
+    expect(note).toContain('generated continuation');
+    expect(note).toContain('verbatim');
+    expect(compact.request.items).toEqual([userText(prior), asst('ready'), user(inText(prompt), inText(note))]);
+    expect(resumed.request.items).toEqual([userText(prior), asst('ready'), userText('Continue.')]);
+  });
+
   it('the compaction request is recognised by its marker', async () => {
     const [last, earlier, plain] = await run([
       op(body({ messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }, { role: 'user', content: [{ type: 'text', text: `${MARKER}\n\nSummarise.` }] }] })),
