@@ -430,9 +430,10 @@ describe('W24: every ccrc setting is read through _ccrc_knob, and every environm
     // for a key it was already handed by its literal name and that is one of the sixteen in TB_OVERLAY_KEYS.
     // The fourth is the same read of the sized file (effortless install wave 2): `_ccrc_knob` calls itself with `sized.env` as the file, for a key
     // it was already handed by its literal name and that is one of the eleven in SIZED_KEYS.
-    // The fifth is the settings writer (settings S5, `ccrc settings set`): it measures the file's line for the one key it was
-    // handed, a key `_settings_settable` has admitted from BOX_SETTINGS_TABLE's value rows, before it rewrites that line.
-    expect(variable.sort()).toEqual(['_ccrc_knob $1 in _keep_knob', '_ccrc_knob $k in _check_box-settings', '_ccrc_knob $key in _ccrc_knob', '_ccrc_knob $key in _ccrc_knob', '_ccrc_knob $key in _settings_set']);
+    // The fifth is the settings writer's measure (settings S5, `ccrc settings set`, `_settings_measured`): it reads the file's line
+    // for the one key the writer was handed, a key `_settings_settable` has admitted from BOX_SETTINGS_TABLE's value rows, before
+    // it rewrites that line and again from the rewritten temp file before the rename (review 6418 F1, F4).
+    expect(variable.sort()).toEqual(['_ccrc_knob $1 in _keep_knob', '_ccrc_knob $2 in _settings_measured', '_ccrc_knob $k in _check_box-settings', '_ccrc_knob $key in _ccrc_knob', '_ccrc_knob $key in _ccrc_knob']);
   });
 
   it('C5: every name read from the environment outside the reader is a reasoned exception, and every exception is still read', () => {

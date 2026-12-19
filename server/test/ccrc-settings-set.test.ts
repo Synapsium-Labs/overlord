@@ -6,7 +6,7 @@
 // pipe. Neutral names only: this repository is public.
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, lstatSync, writeFileSync, chmodSync, symlinkSync } from 'node:fs';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as pty from 'node-pty';
@@ -154,6 +154,68 @@ describeLinux('ccrc settings set: what it writes (S5 Task 1)', () => {
     expect(readEnv(home)).toBe('# box settings\nOTHER=1\nCCRC_USAGE_SWEEP_DAYS=9\n');
   }, TIMEOUT);
 
+  it('a line the line above would swallow (a backslash at its end, an open quote) does not read back: unmeasured, the file unchanged', async () => {
+    // Review 6418 F1: systemd's EnvironmentFile= carries a line that ends in a backslash, or leaves a quote open, on into the
+    // next one, so a line appended after it joins that line's value. The verb reads the rewritten file with the same reader
+    // before the rename; a key that does not read back as the value written refuses, and the file is left as it was.
+    for (const before of ['CCRC_PROJECTS_ROOT=/x \\\n', 'OTHER="a\n', 'OTHER=1 \\']) {
+      const home = box('ccrc-settings-set-swallow-', before);
+      const ino = statSync(envFile(home)).ino;
+      const r = await tty(home, ['set', 'CCRC_VERSIONS_KEEP', '5']);
+      expect(r.code, `${JSON.stringify(before)}: ${r.out}`).toBe(1);
+      expect(r.out, JSON.stringify(before)).toMatch(/^unmeasured: CCRC_VERSIONS_KEEP would not read back from the rewritten ~\/\.ccrc\/ccrc\.env /m);
+      expect(readEnv(home), JSON.stringify(before)).toBe(before);
+      expect(statSync(envFile(home)).ino).toBe(ino);
+      expect(leftovers(home)).toEqual([]);
+    }
+  }, TIMEOUT);
+
+  it('keeps the mode of a file that is not 0600: a 0640 file stays 0640', async () => {
+    const home = box('ccrc-settings-set-mode-', 'CCRC_BACKUP_KEEP=3\n');
+    chmodSync(envFile(home), 0o640);
+    const r = await tty(home, ['set', 'CCRC_BACKUP_KEEP', '5']);
+    expect(r.code, r.out).toBe(0);
+    expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=5\n');
+    expect(statSync(envFile(home)).mode & 0o777).toBe(0o640);
+  }, TIMEOUT);
+
+  it('a ccrc.env that is a symlink is refused unmeasured: the link stays a link and its target is unchanged', async () => {
+    const before = 'CCRC_BACKUP_KEEP=3\n';
+    const home = box('ccrc-settings-set-link-');
+    const real = join(home, 'real.env');
+    writeFileSync(real, before);
+    chmodSync(real, 0o600);
+    symlinkSync(real, envFile(home));
+    const r = await tty(home, ['set', 'CCRC_BACKUP_KEEP', '5']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/^unmeasured: the settings file ~\/\.ccrc\/ccrc\.env is a symlink/m);
+    expect(lstatSync(envFile(home)).isSymbolicLink()).toBe(true);
+    expect(readFileSync(real, 'utf8')).toBe(before);
+    expect(leftovers(home)).toEqual([]);
+  }, TIMEOUT);
+
+  it('a sized.env line the reader cannot decide refuses no write to ccrc.env alone; an --expect compared over it is unmeasured', async () => {
+    // Review 6418 F4: the measure before the write, and the read-back after it, read ccrc.env alone, since the write touches
+    // nothing else. An --expect is compared with the file layer, which reads sized.env below ccrc.env, so there a line it
+    // cannot decide (an empty value, an open quote) answers unmeasured and writes nothing.
+    for (const sized of ['CCRC_SESSION_SLICE_MEMORY_MAX=\n', 'CCRC_SESSION_SLICE_MEMORY_MAX="20G\n']) {
+      const home = box('ccrc-settings-set-sized-', 'OTHER=1\n');
+      writeFileSync(join(home, '.ccrc', 'sized.env'), sized);
+      const e = piped(home, ['set', 'CCRC_SESSION_SLICE_MEMORY_MAX', '24G', '--expect', '20G', '--from', 'console']);
+      expect(e.code, `${JSON.stringify(sized)}: ${e.out}`).toBe(1);
+      expect(e.stdout).toMatch(/^unmeasured: CCRC_SESSION_SLICE_MEMORY_MAX: .*--expect cannot be compared/);
+      expect(readEnv(home)).toBe('OTHER=1\n');
+      const w = await tty(home, ['set', 'CCRC_SESSION_SLICE_MEMORY_MAX', '24G']);
+      expect(w.code, `${JSON.stringify(sized)}: ${w.out}`).toBe(0);
+      expect(w.out).toMatch(/^written: CCRC_SESSION_SLICE_MEMORY_MAX=24G /m);
+      expect(readEnv(home)).toBe('OTHER=1\nCCRC_SESSION_SLICE_MEMORY_MAX=24G\n');
+      const u = await tty(home, ['set', 'CCRC_SESSION_SLICE_MEMORY_MAX', '--unset']);
+      expect(u.code, u.out).toBe(0);
+      expect(u.out).toMatch(/^removed: /m);
+      expect(readEnv(home)).toBe('OTHER=1\n');
+    }
+  }, TIMEOUT);
+
   it('a box with no ccrc.env gets one holding the line, mode 0600', async () => {
     const home = box('ccrc-settings-set-fresh-');
     const r = await tty(home, ['set', 'CCRC_ADMIN_MERGE', 'off']);
@@ -290,6 +352,30 @@ describeLinux('ccrc settings set: the operator\'s, with one door for the console
     expect(piped(home, ['set', 'CCRC_BACKUP_KEEP', 'x', '--expect', '3', '--from', 'console']).stdout).toMatch(/^bad-value: /);
     expect(readEnv(home)).toBe(before);
   }, TIMEOUT);
+
+  it('--expect compares the file layer, never the process environment: a hand edit of ccrc.env answers moved for the updates keys too', () => {
+    // Review 6418 F2, the coordinator's call 6623 (D-9962): the bare view reads the six updates-family keys environment first, as
+    // a process the service started holds them, so a hand edit of ccrc.env since would not move it. The write rewrites the
+    // file, so the compare reads the same layer: ccrc.env, else the layers below it.
+    const vals: Record<string, readonly [string, string, string]> = {   // [ccrc.env, the environment, the value to write]
+      CCRC_BACKUP_KEEP: ['7', '5', '9'], CCRC_BACKUP_DATA_KEEP: ['7', '5', '9'], CCRC_VERSIONS_KEEP: ['7', '5', '9'],
+      CCRC_UPDATE_HEALTH_S: ['70', '50', '120'], CCRC_UPDATE_DEADLINE_MS: ['700000', '500000', '900000'],
+      CCRC_MODELS_ADVANCE_BUDGET_S: ['70', '50', '90'],
+    };
+    const keys = Object.entries(BOX_SETTING_SPECS).filter(([, s]) => s.family === 'updates' && s.cls === 'value').map(([k]) => k).sort();
+    expect(keys).toEqual(Object.keys(vals).sort());
+    for (const key of keys) {
+      const [file, env, next] = vals[key]!;
+      const before = `${key}=${file}\n`;
+      const home = box('ccrc-settings-set-layer-', before);
+      const m = piped(home, ['set', key, next, '--expect', env, '--from', 'console'], { [key]: env });
+      expect(m.stdout, `${key}: ${m.out}`).toMatch(new RegExp(`^moved: ${key}: `));
+      expect(readEnv(home), key).toBe(before);
+      const w = piped(home, ['set', key, next, '--expect', file, '--from', 'console'], { [key]: env });
+      expect(w.stdout, `${key}: ${w.out}`).toMatch(/^written: /);
+      expect(readEnv(home), key).toBe(`${key}=${next}\n`);
+    }
+  }, 2 * TIMEOUT);
 });
 
 describe('the bare form is unchanged, and --from console is accepted after set only', () => {

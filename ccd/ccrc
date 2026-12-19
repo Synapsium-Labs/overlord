@@ -18800,7 +18800,10 @@ _inst_env() {   # seed-once, exactly like the roster: the env file is the box's
   # never sourced and never overwritten by tooling.
   #
   # THROUGH `$BOX_ENV_FILE`, never the literal path (D-88): this verb is the
-  # file's only WRITER and `status`/`doctor` are its readers, which is exactly
+  # file's only WHOLE-FILE writer (it seeds the file once), `ccrc settings set`
+  # (one setting's line, settings plan S5) and `ccrc auth on|off` (its marked
+  # lines) the writers of their own lines (review 6418 F6), and `status`/`doctor`
+  # are its readers, which is exactly
   # the arrangement `BOX_ENV_FILE`'s own comment (:91-101) exists to protect —
   # "three copies of a path is how two of them end up reading a file the third
   # does not write". The live lines below are LITERALS; every other key follows
@@ -18813,7 +18816,7 @@ _inst_env() {   # seed-once, exactly like the roster: the env file is the box's
   fi
   local tmp="$dest.tmp.$$"
   {
-    printf '%s\n' "# ccrc box config - written once by ccrc install; edit freely, ccrc never rewrites it."
+    printf '%s\n' "# ccrc box config - written once by ccrc install; edit freely. Only 'ccrc settings set' and 'ccrc auth' rewrite lines of it, each its own."
     printf '%s\n' "# Keys and defaults: deploy/ccrc.env.example in the shipped tree."
     printf '%s\n' "CCRC_HOST=127.0.0.1"
     printf '%s\n' "CCRC_PORT=7788"
@@ -29940,17 +29943,24 @@ _set_reads() {
 # THE GUARDS run first. The plain form is `_ccrc_operator_only`'s; `--from console` (the console's `settings-write` agent op,
 # settings plan S6) keeps both session refusals (`_ccrc_session_refuse`), skips only the terminal test, and is refused without
 # `--expect` (D-9652). `--from` takes `console` alone, and only after `set`: the bare form's `--from timer` is cmd_settings' own.
-# SPEED BUMPS, NOT WALLS, as every operator-only check (`_ccrc_operator_only`'s header): the classifier, the hook and the child
-# deny file refuse `settings set` and `settings apply` to every session as well.
+# SPEED BUMPS, NOT WALLS, as every operator-only check (`_ccrc_operator_only`'s header). A dispatched child is also refused
+# `settings set` and `settings apply` by its deny file and the session hook's deny mode. A top-level session runs with
+# permissions bypassed, so the classifier's row never fires for it and the hook's verb row is a child's: it is held by these
+# checks and by convention (review 6418 F3; CLAUDE.md's bullet).
 # THE WRITE is one act under ~/.ccrc/update.lock (`_ver_lock_try`, held to the end: `busy` when another run holds it): the
-# file is read by `_ccrc_knob`'s own scan first (a ccrc.env that cannot be read, or a line naming the key that the reader does
-# not take, refuses `unmeasured`; a symlink refuses too, since a rename would replace the link), then `--expect`, when given,
-# is compared with the value the box's own view (`ccrc settings --json`, this same function's bare form) shows for the key now:
-# anything else refuses `moved` and writes nothing (D-9651: a compare-and-set, the value Check read). Then one awk pass in
-# bytes replaces the first `<KEY>=` line in place (after leading blanks, as the reader reads it) and drops any later one, so
-# one line answers, every other line copied as read, a comment always kept; with no such line it appends one. `--unset` drops
-# every `<KEY>=` line. A result equal to the file writes nothing (`unchanged`); else a temp file (`_tmp_guard`), the mode
-# kept (0600 for a new file) and a rename.
+# key is measured in ccrc.env alone first (`_settings_measured`: a ccrc.env that cannot be read, or a line naming the key that
+# the reader does not take, refuses `unmeasured`, while a line of sized.env below it, which the write never touches, refuses
+# nothing; a symlink refuses too, since a rename would replace the link), then `--expect`, when given, is compared with the
+# value the FILE LAYER gives the key now: the box's own view read with KNOB_FILE_ONLY=1 (`_settings_file_json`), so ccrc.env,
+# else sized.env, else the built-in default, never the process environment, since the write rewrites the file (D-9962, the
+# coordinator's call 6623); anything else refuses `moved`, and a layer that reads unmeasured `unmeasured`, writing nothing
+# (D-9651: a compare-and-set, the value Check read). Then one awk pass in bytes replaces the first `<KEY>=` line in place
+# (after leading blanks, as the reader reads it) and drops any later one, so one line answers, every other line copied as
+# read, a comment always kept; with no such line it appends one. `--unset` drops every `<KEY>=` line. The temp file
+# (`_tmp_guard`) is READ BACK by the same measure before the rename: a line above that carries on across lines (a backslash at
+# its end, an open quote) would swallow an appended line, so a key that does not read as the value written (or, unset, as no
+# line) refuses `unmeasured` and the file is left as it was (review 6418 F1). A result equal to the file writes nothing
+# (`unchanged`); else the mode is kept (0600 for a new file) and the temp file renamed over it.
 # THE ANSWER, for the op that drops stderr: one line on stdout, `<word>: <sentence>`. rc 0 with `written`, `removed` or
 # `unchanged`; rc 1 with `moved`, `not-settable`, `bad-value`, `unmeasured` or `busy`. A guard's or a usage refusal is a
 # sentence on stderr alone (rc 1 or 2), so the op reads an empty stdout as refused before the verb looked at anything.
@@ -29963,12 +29973,20 @@ _settings_answer() {   # <word> <sentence>: the one stdout line, then the verb's
   exit 1
 }
 _settings_usage() { echo "$PROG: settings set: $1. Usage: $NAME_CCRC settings set <KEY> <VALUE> [--expect <old>] [--from console], or $NAME_CCRC settings set <KEY> --unset [--expect <old>] [--from console]" >&2; exit 2; }
-# `_settings_now <KEY>` — the value the box's own view shows for the key now (SETTINGS_NOW), read through the bare form in a
-# subshell; rc 1 when the view did not answer, or shows the key refused or unmeasured (no value to compare).
+# `_settings_file_json` — the box's own view (`ccrc settings --json`, the bare form) read from the FILE LAYER alone: KNOB_FILE_ONLY=1
+# in a subshell, so every key reads ccrc.env, else sized.env, else its default, never the process environment (D-8390's reader, as
+# the detached update's child reads). `--expect` is compared with it, and S6's Check reads the same layer (D-9962, call 6623).
+_settings_file_json() { ( KNOB_FILE_ONLY=1; cmd_settings --json ); }
+# `_settings_measured <file> <KEY>` — rc 0 unless the one reader (`_ccrc_knob`, file mode) refuses the key in <file> itself; a
+# refusal that names the layer below it, sized.env, is not <file>'s (review 6418 F4: the write touches ccrc.env alone). KNOB and
+# KNOB_FROM are the reader's answer; after a refusal of the layer below they are empty, as when no line of <file> names the key.
+_settings_measured() { BOX_ENV_FILE="$1" _ccrc_knob "$2" '' file || { [ -n "$KNOB_REFUSER" ] && [ "$KNOB_REFUSER" != "$1" ]; }; }
+# `_settings_now <KEY>` — the value the file layer shows for the key now (SETTINGS_NOW); rc 1 when the view did not answer, or
+# shows the key refused or unmeasured (no value to compare).
 _settings_now() {
   local doc re
   SETTINGS_NOW=""
-  doc="$(cmd_settings --json 2>/dev/null)" || return 1
+  doc="$(_settings_file_json 2>/dev/null)" || return 1
   re="\\{\"key\":\"$1\",\"state\":\"ok\",\"value\":\"([^\"\\\\]*)\""
   [[ "$doc" =~ $re ]] || return 1
   SETTINGS_NOW="${BASH_REMATCH[1]}"
@@ -30026,10 +30044,10 @@ _settings_set() {
     *) _settings_answer unmeasured "the update lock ~/.ccrc/update.lock could not be taken or measured; nothing was written" ;;
   esac
   [ ! -L "$f" ] || _settings_answer unmeasured "the settings file $shown is a symlink, and a rename would replace the link with a file; set the key by hand; nothing was written"
-  _ccrc_knob "$key" '' file || _settings_answer unmeasured "${KNOB_WHY:-$key cannot be measured}; nothing was written"
+  _settings_measured "$f" "$key" || _settings_answer unmeasured "${KNOB_WHY:-$key cannot be measured}; nothing was written"
   if [ "$have_expect" = 1 ]; then
-    _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings view shows no value for it now (refused or unmeasured), so --expect cannot be compared; nothing was written"
-    [ "$SETTINGS_NOW" = "$expect" ] || _settings_answer moved "$key: the box's settings view no longer shows the value --expect names; nothing was written"
+    _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings files give it no value now (refused or unmeasured), so --expect cannot be compared; nothing was written"
+    [ "$SETTINGS_NOW" = "$expect" ] || _settings_answer moved "$key: the box's settings files no longer give the value --expect names; nothing was written"
   fi
   if [ ! -e "$f" ]; then
     [ "$unset" = 0 ] || _settings_answer unchanged "$key: $shown does not exist, so no line names it"
@@ -30037,7 +30055,7 @@ _settings_set() {
   { [ -d "${f%/*}" ] || mkdir -p "${f%/*}"; } 2>/dev/null || _settings_answer unmeasured "the folder ~/.ccrc could not be made; nothing was written"
   tmp="$f.tmp.$$"
   _tmp_guard "$tmp"
-  what='set'; [ "$unset" = 0 ] || what='unset'
+  what='set'; word=written; [ "$unset" = 0 ] || { what='unset'; word=removed; }
   if ! { ( umask 077
            if [ -e "$f" ]; then
              LC_ALL=C awk -v k="$key" -v v="$val" -v m="$what" '
@@ -30051,6 +30069,12 @@ _settings_set() {
     rm -f -- "$tmp" 2>/dev/null
     _settings_answer unmeasured "the settings file $shown could not be read and rewritten; nothing was written"
   fi
+  # The read-back (review 6418 F1): the key must read from the temp file as the value written, or, unset, as no line.
+  if ! _settings_measured "$tmp" "$key" || { [ "$unset" = 0 ] && [ "$KNOB_FROM:$KNOB" != "file:$val" ]; } \
+     || { [ "$unset" = 1 ] && { [ "$KNOB_FROM" = file ] || [ "$KNOB_FROM" = empty ]; }; }; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unmeasured "$key would not read back from the rewritten $shown as $word (a line before it may carry on across lines: a backslash at its end, or an open quote); fix that line by hand; nothing was written"
+  fi
   if [ -e "$f" ] && cmp -s -- "$f" "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null
     _settings_answer unchanged "$key: $shown already says so"
@@ -30061,7 +30085,6 @@ _settings_set() {
     rm -f -- "$tmp" 2>/dev/null
     _settings_answer unmeasured "the settings file $shown could not be replaced; the last good file is unchanged"
   fi
-  word=written; [ "$unset" = 0 ] || word=removed
   local when="read the next time its act runs"; [ "$SET_APPLIES" != update ] || when="takes effect at the next ccrc update"
   if [ "$unset" = 0 ]; then _settings_answer "$word" "$key=$val in $shown ($when)"
   else _settings_answer "$word" "$key from $shown: the layer below it answers again ($when)"; fi
