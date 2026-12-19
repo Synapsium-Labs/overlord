@@ -13,8 +13,8 @@ import { INSTALL_WORDS, INSTALL_DOOR_SENTENCE } from '../src/kit/kitInstallWords
 import type { KitRead } from '../src/kit/kitWords';
 
 const pkgOf = (name: string, parts: Partial<KitCheckedPackage['parts']> = {}, over: Partial<KitCheckedPackage> = {}): KitCheckedPackage => ({
-  name: `${name}@market-a`, plugin: name, version: '1.0.0', bytes: 2048, files: 3, wrapped: false, templates: [],
-  parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], ...parts }, ...over,
+  name: `${name}@market-a`, plugin: name, manifestName: null, version: '1.0.0', bytes: 2048, files: 3, wrapped: false, templates: [],
+  parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], ...parts }, ...over,
 });
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 const installOf = (over: Partial<KitInstallView> = {}, packages: KitCheckedPackage[] = [pkgOf('pkg-a')]): KitInstallView => ({
@@ -94,6 +94,21 @@ describe('what a checked package brings', () => {
     expect(hookClass).not.toBe('');
     expect(line.className).toBe(hookClass);
     expect(root().querySelectorAll('[data-kit-install-unread]')).toHaveLength(1);
+  });
+
+  it('shows a language server, a monitor and the named places as rows, a starts warning, and both names of a renamed plugin', async () => {
+    await open([installOf({}, [
+      pkgOf('pkg-a', { lspServers: ['lang-a'], monitors: ['mon-a'], otherLocations: ['themes/', 'SKILL.md'] }, { manifestName: 'pkg-other' }), pkgOf('pkg-b'),
+    ])]);
+    const a = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-a@market-a"]')!;
+    const b = root().querySelector<HTMLElement>('[data-kit-install-package="pkg-b@market-a"]')!;
+    expect(a.querySelector('[data-kit-install-list="lsp"]')!.textContent).toBe('Language servers: lang-a');
+    expect(a.querySelector('[data-kit-install-list="monitors"]')!.textContent).toBe('Monitors: mon-a');
+    expect(a.querySelector('[data-kit-install-list="other"]')!.textContent).toBe('Other places Claude Code loads: themes/, SKILL.md');
+    expect(a.querySelector('[data-kit-install-starts]')!.textContent).toBe(INSTALL_WORDS.startsLine);
+    expect(a.querySelector('[data-kit-install-renamed]')!.textContent).toContain('pkg-other');
+    expect(b.querySelector('[data-kit-install-starts]')).toBeNull();
+    expect(b.querySelector('[data-kit-install-renamed]')).toBeNull();
   });
 
   it('a wrapped skill says so', async () => {

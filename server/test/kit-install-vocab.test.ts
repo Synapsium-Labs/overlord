@@ -119,8 +119,8 @@ const checkOf = (): KitCheck => {
     commit: COMMIT,
     source: { name: 'market-a', location: 'owner-a/market-a' },
     packages: [{
-      name: 'pkg-a@market-a', plugin: 'pkg-a', version: '1.0.0', bytes: 13, files: 2, wrapped: false,
-      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [] },
+      name: 'pkg-a@market-a', plugin: 'pkg-a', manifestName: null, version: '1.0.0', bytes: 13, files: 2, wrapped: false,
+      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [] },
       templates: [{ path: 'flows/flow-a.json', text: 'hey' }],
     }],
     tarSha256: SHA, tarBytes: 2048,

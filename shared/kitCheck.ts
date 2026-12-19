@@ -6,7 +6,8 @@
 
 import { KIT_STORE_NAME_RE, isKitStoreHoldable } from './kit.js';
 import {
-  KIT_CHECK_LIMITS, KIT_PATH_RE, KIT_PLUGIN_NAME_RE, KIT_TEMPLATE_PATH_RE, type KitCheckedPackage, type KitFetchRefusal, type KitInstallSource,
+  KIT_CHECK_LIMITS, KIT_PATH_RE, KIT_PLUGIN_NAME_RE, KIT_TEMPLATE_PATH_RE, isShowableName,
+  type KitCheckedPackage, type KitCheckedParts, type KitFetchRefusal, type KitInstallSource,
 } from './kitInstall.js';
 import { utf8Bytes } from './utf8.js';
 
@@ -87,7 +88,7 @@ function readManifest(tree: KitTree, s: Scope, rel: string): unknown | undefined
   return v;
 }
 
-type PartKind = 'hooks' | 'mcpServers';
+type PartKind = 'hooks' | 'mcpServers' | 'lspServers';
 
 /** The names in a hooks or servers map: hooks map an event to a list, servers a name to an object; any other value is a form
  *  this check does not read, so it is refused rather than shown as fewer parts. */
@@ -110,8 +111,8 @@ function namesInFile(tree: KitTree, s: Scope, rel: string, kind: PartKind): stri
   if (text === undefined) throw unreadable(`${path} could not be read`);
   const v = parseJson(text);
   if (!isObj(v)) throw unreadable(`${path} is not a JSON object`);
-  // A servers file may be flat: server names at the top level, each an object, with no `mcpServers` wrapper.
-  if (kind === 'mcpServers' && !Object.prototype.hasOwnProperty.call(v, 'mcpServers')) return mapNames(v, kind, `${path} (flat)`);
+  // A servers file may be flat: server names at the top level, each an object, with no `mcpServers` or `lspServers` wrapper.
+  if (kind !== 'hooks' && !Object.prototype.hasOwnProperty.call(v, kind)) return mapNames(v, kind, `${path} (flat)`);
   return mapNames(v[kind], kind, `${path} ${kind}`);
 }
 
@@ -152,6 +153,48 @@ function declaredNames(tree: KitTree, s: Scope, kind: PartKind, defaultRel: stri
     const paths = typeof v === 'string' ? [v] : Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null;
     if (paths === null) throw unreadable(`the manifest's ${kind} is in a form this check does not read`);
     for (const p of paths) out.push(...namesInFile(tree, s, resolveRel(p, kind), kind));
+  }
+  return sortedUnique(out);
+}
+
+/** The names in a monitors list: a list of objects each with a `name`, or an object of names to objects, either of them also under a
+ *  `monitors` wrapper. Any other form is refused. */
+function monitorNamesIn(v: unknown, where: string, wrapped = false): string[] {
+  const bad = (why: string): Refuse => unreadable(`${where} ${why}`);
+  if (Array.isArray(v)) {
+    return v.map((m) => {
+      if (!isObj(m) || typeof m['name'] !== 'string' || m['name'] === '') throw bad('holds a monitor with no name');
+      return m['name'];
+    });
+  }
+  if (!isObj(v)) throw bad('is not a list of monitors');
+  if (!wrapped && Object.prototype.hasOwnProperty.call(v, 'monitors')) return monitorNamesIn(v['monitors'], where, true);
+  for (const [k, x] of Object.entries(v)) if (!isObj(x)) throw bad(`holds "${k}" in a form this check does not read`);
+  return Object.keys(v);
+}
+
+/** The monitors the package starts: `monitors/monitors.json`, unless a manifest's `monitors` key (or `experimental.monitors`)
+ *  replaces it, and then what the key gives, inline or by path. A monitors file that is there and cannot be read is refused. */
+function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string, unknown>[]): string[] {
+  const fromFile = (rel: string): string[] => {
+    const path = fullPath(s, rel);
+    refuseLinkOn(s, rel);
+    const e = s.files.get(rel);
+    if (e === undefined || e.kind !== 'file') throw unreadable(`${path} is named as the package's monitors but is not a file of it`);
+    const text = tree.texts.get(path);
+    if (text === undefined) throw unreadable(`${path} could not be read`);
+    const v = parseJson(text);
+    if (v === undefined) throw unreadable(`${path} is not JSON`);
+    return monitorNamesIn(v, path);
+  };
+  const keyed = declarers.filter((d) => d['monitors'] !== undefined);
+  if (keyed.length === 0) return s.files.has(DEFAULT_MONITORS) ? sortedUnique(fromFile(DEFAULT_MONITORS)) : [];
+  const out: string[] = [];
+  for (const d of keyed) {
+    const v = d['monitors'];
+    const paths = pathListOf(v);
+    if (paths === null) out.push(...monitorNamesIn(v, `the manifest's monitors`));
+    else for (const p of paths) out.push(...fromFile(resolveRel(p, 'monitors')));
   }
   return sortedUnique(out);
 }
@@ -285,6 +328,12 @@ const PLUGIN_DEFAULT_DIRS: readonly string[] = [
   '.claude-plugin', 'skills', 'commands', 'agents', 'hooks', 'output-styles', 'workflows', 'themes', 'monitors', 'bin',
 ];
 const PLUGIN_DEFAULT_FILES: readonly string[] = ['.mcp.json', '.lsp.json', 'SKILL.md'];
+const DEFAULT_MONITORS = 'monitors/monitors.json';
+/** The keys that REPLACE their default location (the rest of the table above merges or adds). `outputStyles`, `workflows` and
+ *  `themes` replace `output-styles/`, `workflows/` and `themes/`; they are named, never read. */
+const NAMED_LOCATIONS: readonly { key: 'outputStyles' | 'workflows' | 'themes'; dir: string }[] = [
+  { key: 'outputStyles', dir: 'output-styles' }, { key: 'workflows', dir: 'workflows' }, { key: 'themes', dir: 'themes' },
+];
 
 /** A link at `rel`, or at any directory on the way to it, is refused where the check reads `rel`: the tree reader records a link as
  *  one entry and never walks it, so what is behind it would be loaded by Claude Code and shown by no one. */
@@ -370,21 +419,44 @@ interface Built { pkg: KitCheckedPackage; root: string; truncated: boolean }
  *  refused (the confirm screen warns on a non-empty list). The result's `detail` no longer names them: one place holds the fact. */
 const MANIFEST_KEYS: readonly string[] = [
   'name', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'skills', 'agents', 'commands', 'hooks', 'mcpServers',
+  'lspServers', 'outputStyles', 'workflows', 'themes', 'monitors', 'experimental',
 ];
+/** The keys of `experimental` this check reads (`experimental.themes` and `experimental.monitors` replace like the top-level keys). */
+const EXPERIMENTAL_KEYS: readonly string[] = ['themes', 'monitors'];
+
+/** A declarer with `experimental.themes` and `experimental.monitors` read as the top-level keys they replace alike. */
+function liftExperimental(d: Record<string, unknown>): Record<string, unknown> {
+  const x = d['experimental'];
+  if (x === undefined) return d;
+  if (!isObj(x)) throw unreadable(`the manifest's experimental is not an object`);
+  const out = { ...d };
+  for (const k of EXPERIMENTAL_KEYS) {
+    if (x[k] === undefined) continue;
+    if (out[k] !== undefined) throw unreadable(`the manifest names ${k} both at the top level and in experimental`);
+    out[k] = x[k];
+  }
+  return out;
+}
 /** A carrier file by name, without regard to case: a `SKILL.md` (at any depth, or the whole path) and any `.md`. */
 const SKILL_FILE_RE = /(?:^|\/)SKILL\.md$/i;
 const MD_FILE_RE = /\.md$/i;
 /** What a marketplace entry that stands for a plugin carries beside the manifest keys. */
 const ENTRY_KEYS: readonly string[] = ['source', 'strict', 'category', 'tags'];
 
-/** The places a manifest's `skills`, `agents` or `commands` name, as paths in the package, beside the default directories: a path
- *  string or a list of them, each a file or directory the package holds. Any other form is refused. */
-function customPaths(s: Scope, declarers: readonly Record<string, unknown>[], key: 'skills' | 'agents' | 'commands'): string[] {
+/** The manifest keys that take a path or a list of paths: the first three are read for what they carry, the last three are named. */
+type PathKey = 'skills' | 'agents' | 'commands' | 'outputStyles' | 'workflows' | 'themes';
+/** A path string or a list of path strings, or null for any other form. */
+const pathListOf = (v: unknown): string[] | null =>
+  typeof v === 'string' ? [v] : Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null;
+
+/** The places a manifest's `skills`, `agents`, `commands`, `outputStyles`, `workflows` or `themes` name, as paths in the package: a
+ *  path string or a list of them, each a file or directory the package holds, with no link at or under it. Any other form is refused. */
+function customPaths(s: Scope, declarers: readonly Record<string, unknown>[], key: PathKey): string[] {
   const out: string[] = [];
   for (const d of declarers) {
     const v = d[key];
     if (v === undefined) continue;
-    const paths = typeof v === 'string' ? [v] : Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null;
+    const paths = pathListOf(v);
     if (paths === null) throw unreadable(`the manifest's ${key} is in a form this check does not read`);
     for (const p of paths) {
       const rel = resolveRel(p, key);
@@ -394,7 +466,7 @@ function customPaths(s: Scope, declarers: readonly Record<string, unknown>[], ke
       if (e === undefined && ![...s.files.keys()].some((k) => k.startsWith(`${rel}/`))) throw unreadable(`the manifest's ${key} names ${p}, which the package does not hold`);
       // A file named directly is read as a carrier: a SKILL.md for skills, a .md for agents and commands. Any other file would be
       // named as a part and never read for its hooks.
-      if (e !== undefined && !(key === 'skills' ? SKILL_FILE_RE : MD_FILE_RE).test(rel)) throw unreadable(`the manifest's ${key} names ${p}, a file this check does not read as ${key === 'skills' ? 'a SKILL.md' : 'a .md file'}`);
+      if (e !== undefined && (key === 'skills' || key === 'agents' || key === 'commands') && !(key === 'skills' ? SKILL_FILE_RE : MD_FILE_RE).test(rel)) throw unreadable(`the manifest's ${key} names ${p}, a file this check does not read as ${key === 'skills' ? 'a SKILL.md' : 'a .md file'}`);
       out.push(rel);
     }
   }
@@ -432,21 +504,39 @@ function buildPlugin(
   const name = holdableName(plugin, sourceName, version);
   checkLinks(s);
   refuseDefaultLinks(s);
-  // Where the manifest sends skills, agents and commands, besides `skills/`, `agents/` and `commands/`.
-  const custom = { skills: customPaths(s, declarers, 'skills'), agents: customPaths(s, declarers, 'agents'), commands: customPaths(s, declarers, 'commands') };
+  // What Claude Code loads, by the table above: `experimental.themes` and `.monitors` read as the keys they replace, and a key that
+  // replaces its default location leaves that location unread (and unshown), while one that merges or adds keeps both.
+  const declared = declarers.map(liftExperimental);
+  const replaced = (key: string): boolean => declared.some((d) => d[key] !== undefined);
+  // Where the manifest sends skills, agents and commands, besides `skills/`, `agents/` and `commands/` (which `agents` and `commands` replace).
+  const custom = { skills: customPaths(s, declared, 'skills'), agents: customPaths(s, declared, 'agents'), commands: customPaths(s, declared, 'commands') };
   const under = (roots: readonly string[], rel: string): boolean => roots.some((r) => rel === r || rel.startsWith(`${r}/`));
+  const hasSkillsDir = [...s.files.keys()].some((k) => k.startsWith('skills/'));
+  // A root SKILL.md is a skill of the plugin only when there is no skills/ and no `skills` key.
+  const rootSkill = isFileIn(s, 'SKILL.md') && !hasSkillsDir && !replaced('skills');
   const hookEvents = sortedUnique([
-    ...declaredNames(tree, s, 'hooks', 'hooks/hooks.json', declarers),
+    ...declaredNames(tree, s, 'hooks', 'hooks/hooks.json', declared),
     ...frontmatterEvents(tree, s, (rel) =>
-      /^skills\/(?:[^/]+\/)*SKILL\.md$/i.test(rel) || /^(?:agents|commands)\/(?:[^/]+\/)*[^/]+\.md$/i.test(rel)
+      /^skills\/(?:[^/]+\/)*SKILL\.md$/i.test(rel) || (rootSkill && rel === 'SKILL.md')
+      || (!replaced('agents') && /^agents\/(?:[^/]+\/)*[^/]+\.md$/i.test(rel)) || (!replaced('commands') && /^commands\/(?:[^/]+\/)*[^/]+\.md$/i.test(rel))
       || (under(custom.skills, rel) && SKILL_FILE_RE.test(rel)) || (under([...custom.agents, ...custom.commands], rel) && MD_FILE_RE.test(rel))),
   ]);
   // Every declarer is held to its own list of keys: the manifest to the manifest's, the marketplace entry to those and its own.
   const unreadKeys = sortedUnique(declarers.flatMap((d, i) => {
     const known = i === entryAt ? [...MANIFEST_KEYS, ...ENTRY_KEYS] : MANIFEST_KEYS;
-    return Object.keys(d).filter((k) => !known.includes(k));
+    const inner = isObj(d['experimental']) ? Object.keys(d['experimental']).filter((k) => !EXPERIMENTAL_KEYS.includes(k)).map((k) => `experimental.${k}`) : [];
+    return [...Object.keys(d).filter((k) => !known.includes(k)), ...inner];
   }));
-  const mcpServers = declaredNames(tree, s, 'mcpServers', '.mcp.json', declarers);
+  const mcpServers = declaredNames(tree, s, 'mcpServers', '.mcp.json', declared);
+  const lspServers = declaredNames(tree, s, 'lspServers', '.lsp.json', declared);
+  const monitors = monitorNames(tree, s, declared);
+  // The locations that are named and not read: a replacing key gives its own paths (or says it is inline), else the default holds.
+  const otherLocations: string[] = rootSkill ? ['SKILL.md'] : [];
+  for (const { key, dir } of NAMED_LOCATIONS) {
+    if (!replaced(key)) { if ([...s.files.keys()].some((k) => k.startsWith(`${dir}/`))) otherLocations.push(`${dir}/`); continue; }
+    otherLocations.push(...customPaths(s, declared.filter((d) => pathListOf(d[key]) !== null), key));
+    if (declared.some((d) => d[key] !== undefined && pathListOf(d[key]) === null)) otherLocations.push(`${key} (in the manifest)`);
+  }
   const templates: { path: string; text: string }[] = [];
   let truncated = false;
   const candidates = [...s.files.entries()]
@@ -463,23 +553,37 @@ function buildPlugin(
     templates.push({ path: rel, text });
   }
   const { bytes, files } = totals(s);
-  return {
-    truncated,
-    root: s.root,
-    pkg: {
-      name, plugin, version, bytes, files, wrapped: false,
-      parts: {
-        skills: sortedUnique([...childNames(s, 'skills', '', 'SKILL.md'), ...custom.skills.flatMap((r) => skillNamesAt(s, r, plugin))]),
-        agents: sortedUnique([...childNames(s, 'agents', '.md', null), ...custom.agents.flatMap((r) => mdNamesAt(s, r))]),
-        commands: sortedUnique([...childNames(s, 'commands', '.md', null), ...custom.commands.flatMap((r) => mdNamesAt(s, r))]),
-        hookEvents,
-        mcpServers,
-        scripts: scriptsOf(s),
-        unreadKeys,
-      },
-      templates,
-    },
+  // The marketplace entry's name is the one the store holds; a plugin.json of another name is what a session sees (its skills are
+  // namespaced by it), so the check carries both (D-9957, M9).
+  const own = entryAt === 1 ? declarers[0]!['name'] : undefined;
+  const manifestName = typeof own === 'string' && own !== plugin ? own : null;
+  const parts: KitCheckedParts = {
+    skills: sortedUnique([...childNames(s, 'skills', '', 'SKILL.md'), ...custom.skills.flatMap((r) => skillNamesAt(s, r, plugin))]),
+    agents: sortedUnique([...(replaced('agents') ? [] : childNames(s, 'agents', '.md', null)), ...custom.agents.flatMap((r) => mdNamesAt(s, r))]),
+    commands: sortedUnique([...(replaced('commands') ? [] : childNames(s, 'commands', '.md', null)), ...custom.commands.flatMap((r) => mdNamesAt(s, r))]),
+    hookEvents,
+    mcpServers,
+    scripts: scriptsOf(s),
+    unreadKeys,
+    lspServers,
+    monitors,
+    otherLocations: sortedUnique(otherLocations),
   };
+  refuseUnshowable(parts, manifestName);
+  return { truncated, root: s.root, pkg: { name, plugin, manifestName, version, bytes, files, wrapped: false, parts, templates } };
+}
+
+/** A name the confirm screen shows is one plain line within the reader's bound: no control character, no Unicode format character
+ *  (zero-width characters, bidi overrides and isolates). A package holding one is refused here, as the reader would refuse the check. */
+function refuseUnshowable(parts: KitCheckedParts, manifestName: string | null): void {
+  const lists: [string, readonly string[]][] = [...Object.entries(parts), ['manifest name', manifestName === null ? [] : [manifestName]]];
+  for (const [what, names] of lists) {
+    for (const n of names) {
+      if (n.length === 0 || n.length > KIT_CHECK_LIMITS.partNameChars || !isShowableName(n)) {
+        throw new Refuse('unholdable', `a name in the package's ${what} (${JSON.stringify(n.slice(0, 40))}) is empty, too long, or holds a control or invisible character, which the confirm screen cannot show`);
+      }
+    }
+  }
 }
 
 /** A plain skill folder, wrapped as a plugin: the box packs it under `skills/<skill>/`, so its scripts are named there. */
@@ -488,19 +592,13 @@ function buildWrapped(tree: KitTree, s: Scope, skill: string, sourceName: string
   checkLinks(s);
   const hookEvents = sortedUnique(frontmatterEvents(tree, s, (rel) => SKILL_FILE_RE.test(rel)));
   const { bytes, files } = totals(s);
-  return {
-    truncated: false,
-    root: s.root,
-    pkg: {
-      name, plugin: skill, version, bytes, files, wrapped: true,
-      parts: {
-        skills: [skill], agents: [], commands: [], hookEvents, mcpServers: [],
-        scripts: scriptsOf(s).map((p) => `skills/${skill}/${p}`),
-        unreadKeys: [],
-      },
-      templates: [],
-    },
+  const parts: KitCheckedParts = {
+    skills: [skill], agents: [], commands: [], hookEvents, mcpServers: [],
+    scripts: scriptsOf(s).map((p) => `skills/${skill}/${p}`),
+    unreadKeys: [], lspServers: [], monitors: [], otherLocations: [],
   };
+  refuseUnshowable(parts, null);
+  return { truncated: false, root: s.root, pkg: { name, plugin: skill, manifestName: null, version, bytes, files, wrapped: true, parts, templates: [] } };
 }
 
 /** A marketplace entry's `source` as a directory in this repository (`''` is the root), or a refusal word: only a string that

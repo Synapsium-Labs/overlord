@@ -157,6 +157,12 @@ export const KIT_INSTALL_TTL_MS = 24 * 3_600_000;
 export interface KitCheckedParts {
   skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[];
   unreadKeys: string[];
+  /** The language servers (`.lsp.json`, a manifest's `lspServers`) and the monitors (`monitors/monitors.json`, a manifest's
+   *  `monitors`) the package starts a command for, by name (D-9970). */
+  lspServers: string[]; monitors: string[];
+  /** The places Claude Code loads from the package that the check names and does not read: `output-styles/`, `workflows/`,
+   *  `themes/` (or the path a replacing key gives) and a root `SKILL.md` (D-9970). */
+  otherLocations: string[];
 }
 
 /** One package the box checked. `name` is the store name `<plugin>@<source>`, `plugin` the plugin's own name. `wrapped` is true
@@ -165,6 +171,9 @@ export interface KitCheckedParts {
 export interface KitCheckedPackage {
   name: string;
   plugin: string;
+  /** The plugin manifest's own `name` when a marketplace entry names the plugin otherwise (a session sees the manifest's), else
+   *  null. The store name is built from `plugin`, the entry's (D-9957, M9). */
+  manifestName: string | null;
   version: string;
   bytes: number;
   files: number;
@@ -215,9 +224,13 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
+/** A name shown on the screen is one plain line: no ASCII control character and no Unicode format character (general category Cf:
+ *  zero-width characters, bidi overrides and isolates), which show blank or reverse what is around them (D-9957, M10). */
+const UNSHOWABLE = /[\u0000-\u001f\u007f\p{Cf}]/u;
+export const isShowableName = (v: string): boolean => !UNSHOWABLE.test(v);
 
 const isNat = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
-const oneLine = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !CONTROL.test(v);
+const oneLine = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && isShowableName(v);
 
 function readNames(v: unknown): string[] | null {
   if (!Array.isArray(v) || v.length > KIT_CHECK_LIMITS.partNames) return null;
@@ -226,19 +239,23 @@ function readNames(v: unknown): string[] | null {
 }
 
 function readParts(v: unknown): KitCheckedParts | null {
-  if (!isObj(v) || !hasExactly(v, ['skills', 'agents', 'commands', 'hookEvents', 'mcpServers', 'scripts', 'unreadKeys'])) return null;
+  // Exactly these keys: a check from a box that does not read `.lsp.json`, monitors or the other locations is not one this side
+  // trusts (no install row is stored yet, so no older shape needs a migration; D-9970).
+  if (!isObj(v) || !hasExactly(v, ['skills', 'agents', 'commands', 'hookEvents', 'mcpServers', 'scripts', 'unreadKeys', 'lspServers', 'monitors', 'otherLocations'])) return null;
   const skills = readNames(v['skills']); const agents = readNames(v['agents']); const commands = readNames(v['commands']);
   const hookEvents = readNames(v['hookEvents']); const mcpServers = readNames(v['mcpServers']); const scripts = readNames(v['scripts']);
   const unreadKeys = readNames(v['unreadKeys']);
-  if (!skills || !agents || !commands || !hookEvents || !mcpServers || !scripts || !unreadKeys) return null;
-  return { skills, agents, commands, hookEvents, mcpServers, scripts, unreadKeys };
+  const lspServers = readNames(v['lspServers']); const monitors = readNames(v['monitors']); const otherLocations = readNames(v['otherLocations']);
+  if (!skills || !agents || !commands || !hookEvents || !mcpServers || !scripts || !unreadKeys || !lspServers || !monitors || !otherLocations) return null;
+  return { skills, agents, commands, hookEvents, mcpServers, scripts, unreadKeys, lspServers, monitors, otherLocations };
 }
 
 /** One package of a check whose source is `sourceName`: its name is exactly `<plugin>@<sourceName>`, so a package can never be
  *  stored under another source's name. */
 function readCheckedPackage(v: unknown, sourceName: string): KitCheckedPackage | null {
-  if (!isObj(v) || !hasExactly(v, ['name', 'plugin', 'version', 'bytes', 'files', 'wrapped', 'parts', 'templates'])) return null;
-  const { name, plugin, version, bytes, files, wrapped, templates } = v;
+  if (!isObj(v) || !hasExactly(v, ['name', 'plugin', 'manifestName', 'version', 'bytes', 'files', 'wrapped', 'parts', 'templates'])) return null;
+  const { name, plugin, manifestName, version, bytes, files, wrapped, templates } = v;
+  if (manifestName !== null && !oneLine(manifestName, KIT_CHECK_LIMITS.partNameChars)) return null;
   if (typeof name !== 'string' || typeof version !== 'string' || !isKitStoreHoldable(name, version)) return null;
   if (typeof plugin !== 'string' || !KIT_PLUGIN_NAME_RE.test(plugin) || name !== `${plugin}@${sourceName}`) return null;
   if (!isNat(bytes) || !isNat(files) || typeof wrapped !== 'boolean') return null;
@@ -252,7 +269,7 @@ function readCheckedPackage(v: unknown, sourceName: string): KitCheckedPackage |
     if (typeof t['text'] !== 'string' || utf8Bytes(t['text']) > KIT_CHECK_LIMITS.templateBytes) return null;
     tpl.push({ path: t['path'], text: t['text'] });
   }
-  return { name, plugin, version, bytes, files, wrapped, parts, templates: tpl };
+  return { name, plugin, manifestName, version, bytes, files, wrapped, parts, templates: tpl };
 }
 
 /** THE ONE READER of a check: a value read, or `null` for any shape it does not accept, an extra field included. The listing

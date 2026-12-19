@@ -8,8 +8,8 @@ import {
 import { KIT_INSTALL_REFUSALS } from '../../shared/refusal';
 import { ApiError } from '../src/lib/api';
 import {
-  EMPTY_FORM, INSTALL_DOOR_SENTENCE, detailLineOf, INSTALL_WORDS, hookLineOf, installRefusalText, newestInstallOf, pollMsOf, readKitInstalls, refusalSentenceOf,
-  sourceOfForm, unreadLineOf,
+  EMPTY_FORM, INSTALL_DOOR_SENTENCE, detailLineOf, INSTALL_WORDS, hookLineOf, installRefusalText, manifestNameLineOf, newestInstallOf, partRowsOf, pollMsOf,
+  readKitInstalls, refusalSentenceOf, sourceOfForm, startsLineOf, unreadLineOf,
 } from '../src/kit/kitInstallWords';
 
 const view = (over: Partial<KitInstallView> = {}): KitInstallView => ({
@@ -17,8 +17,8 @@ const view = (over: Partial<KitInstallView> = {}): KitInstallView => ({
   detail: null, check: null, sourceTrusted: null, layered: [], revision: 0, ...over,
 });
 const pkgOf = (over: Partial<KitCheckedPackage['parts']> = {}): KitCheckedPackage => ({
-  name: 'pkg-a@market-a', plugin: 'pkg-a', version: '1.0.0', bytes: 10, files: 1, wrapped: false, templates: [],
-  parts: { skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], ...over },
+  name: 'pkg-a@market-a', plugin: 'pkg-a', manifestName: null, version: '1.0.0', bytes: 10, files: 1, wrapped: false, templates: [],
+  parts: { skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [], ...over },
 });
 
 describe('M1: the shared delivery sentences name the test box and the fleet box, never one for the other\'s fault', () => {
@@ -68,6 +68,25 @@ describe('the lines of a checked package', () => {
     expect(unreadLineOf(pkgOf())).toBeNull();
     expect(unreadLineOf(pkgOf({ unreadKeys: ['lspServers', 'monitors'] }))).toBe(
       'This package declares parts the check does not read: lspServers, monitors. They may run code in every session that has the package.',
+    );
+  });
+});
+
+describe('the code-running and named locations (D-9970), and the manifest\'s own name (M9)', () => {
+  it('the starts line is for a package with a language server or a monitor only', () => {
+    expect(startsLineOf(pkgOf())).toBeNull();
+    expect(startsLineOf(pkgOf({ lspServers: ['lang-a'] }))).toBe(INSTALL_WORDS.startsLine);
+    expect(startsLineOf(pkgOf({ monitors: ['mon-a'] }))).toBe(INSTALL_WORDS.startsLine);
+  });
+  it('the part rows carry the language servers, monitors and the other places, in that order after scripts', () => {
+    const rows = partRowsOf(pkgOf({ lspServers: ['lang-a'], monitors: ['mon-a'], otherLocations: ['themes/'] }));
+    expect(rows.map((r) => r.key)).toEqual(['skills', 'agents', 'commands', 'hooks', 'mcp', 'scripts', 'lsp', 'monitors', 'other']);
+    expect(rows.slice(6).map((r) => r.names)).toEqual([['lang-a'], ['mon-a'], ['themes/']]);
+  });
+  it('the manifest-name line shows both names when they differ, and nothing when they do not', () => {
+    expect(manifestNameLineOf(pkgOf())).toBeNull();
+    expect(manifestNameLineOf({ ...pkgOf(), manifestName: 'pkg-other' })).toBe(
+      'The marketplace lists this plugin as pkg-a; its own manifest calls it pkg-other, the name a session shows for its skills.',
     );
   });
 });

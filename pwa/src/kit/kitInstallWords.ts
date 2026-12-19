@@ -31,6 +31,7 @@ export const INSTALL_WORDS = {
   fetching: 'The test box is fetching and checking the package.',
   placing: 'The package is being placed in the store.',
   hookLine: 'This package has a hook. A hook runs in every session that has the package.',
+  startsLine: 'This package starts a language server or a monitor. Each runs a command in every session that has the package.',
   wrappedLine: 'This skill folder was packed as a package with one skill.',
   trustNotice: 'This source is not trusted yet. You can trust it now; you will not be asked again for it.',
   stored: 'Stored. Add it to a role or project layer to give it to sessions.',
@@ -184,6 +185,12 @@ export function detailLineOf(view: KitInstallView): string | null {
 export const hasHook = (p: KitCheckedPackage): boolean => p.parts.hookEvents.length > 0;
 /** The hook line for a package, or null for one with no hook. */
 export const hookLineOf = (p: KitCheckedPackage): string | null => (hasHook(p) ? INSTALL_WORDS.hookLine : null);
+/** The line for a package that starts a language server or a monitor (each runs a command), or null (D-9970). */
+export const startsLineOf = (p: KitCheckedPackage): string | null =>
+  p.parts.lspServers.length > 0 || p.parts.monitors.length > 0 ? INSTALL_WORDS.startsLine : null;
+/** The line for a package whose own manifest names it otherwise than the marketplace does, or null (D-9957, M9). */
+export const manifestNameLineOf = (p: KitCheckedPackage): string | null =>
+  p.manifestName === null ? null : `The marketplace lists this plugin as ${p.plugin}; its own manifest calls it ${p.manifestName}, the name a session shows for its skills.`;
 /** The unread-parts line for a package whose check left manifest keys unread, or null. Styled as the hook line is. */
 export const unreadLineOf = (p: KitCheckedPackage): string | null =>
   p.parts.unreadKeys.length === 0 ? null
@@ -210,6 +217,9 @@ export function partRowsOf(p: KitCheckedPackage): readonly { readonly key: strin
     { key: 'hooks', label: 'Hooks', names: p.parts.hookEvents },
     { key: 'mcp', label: 'MCP servers', names: p.parts.mcpServers },
     { key: 'scripts', label: 'Scripts', names: p.parts.scripts },
+    { key: 'lsp', label: 'Language servers', names: p.parts.lspServers },
+    { key: 'monitors', label: 'Monitors', names: p.parts.monitors },
+    { key: 'other', label: 'Other places Claude Code loads', names: p.parts.otherLocations },
   ];
 }
 

@@ -24,8 +24,8 @@ export function checkOf(o: { plugins?: string[]; source?: string; commit?: strin
   const raw = {
     commit, source: { name: source, location: 'owner-a/repo-a' },
     packages: plugins.map((p) => ({
-      name: `${p}@${source}`, plugin: p, version: commit.slice(0, 12), bytes: 10, files: 1, wrapped: false,
-      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: o.unreadKeys ?? [] },
+      name: `${p}@${source}`, plugin: p, manifestName: null, version: commit.slice(0, 12), bytes: 10, files: 1, wrapped: false,
+      parts: { skills: ['skill-a'], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: o.unreadKeys ?? [], lspServers: [], monitors: [], otherLocations: [] },
       templates: o.template === true ? [{ path: 'flows/flow-a.json', text: '{"name":"flow-a"}' }] : [],
     })),
     tarSha256: TAR_SHA, tarBytes: 100, listing, listingSha256: createHash('sha256').update(listing).digest('hex'),

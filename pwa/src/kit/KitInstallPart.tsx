@@ -15,8 +15,8 @@ import { api } from '../lib/api';
 import { usePoll } from '../lib/usePoll';
 import { DoorLines, useCardDoor, type SectionCtx } from '../screens/settings/overlordCards';
 import {
-  EMPTY_FORM, INSTALL_WORDS as IW, SOURCE_CHOICES, awaitsOperator, commitOf, detailLineOf, hookLineOf, installReadWords, installRefusalText, newestInstallOf,
-  partRowsOf, pollMsOf, refusalSentenceOf, showsTrustBox, sizeOf, sourceLineOf, sourceOfForm, trustLabelOf, unreadLineOf, updateLineOf,
+  EMPTY_FORM, INSTALL_WORDS as IW, SOURCE_CHOICES, awaitsOperator, commitOf, detailLineOf, hookLineOf, installReadWords, installRefusalText, manifestNameLineOf, newestInstallOf,
+  partRowsOf, startsLineOf, pollMsOf, refusalSentenceOf, showsTrustBox, sizeOf, sourceLineOf, sourceOfForm, trustLabelOf, unreadLineOf, updateLineOf,
   wrappedLineOf, type InstallForm, type SourceChoice,
 } from './kitInstallWords';
 import { KIT_WORDS as W, type KitRead } from './kitWords';
@@ -27,6 +27,8 @@ const CHOICE_LABEL = 'kit-note kit-install-choice';
 
 function PackageItem({ pkg, commit }: { readonly pkg: KitCheckedPackage; readonly commit: string }): ReactNode {
   const hook = hookLineOf(pkg);
+  const starts = startsLineOf(pkg);
+  const renamed = manifestNameLineOf(pkg);
   const unread = unreadLineOf(pkg);
   const wrapped = wrappedLineOf(pkg);
   return (
@@ -40,6 +42,8 @@ function PackageItem({ pkg, commit }: { readonly pkg: KitCheckedPackage; readonl
         <p key={r.key} className="kit-note" data-kit-install-list={r.key}>{`${r.label}: ${r.names.length === 0 ? IW.none : r.names.join(', ')}`}</p>
       ))}
       {hook !== null && <p className="kit-warning" data-kit-install-hook>{hook}</p>}
+      {starts !== null && <p className="kit-warning" data-kit-install-starts>{starts}</p>}
+      {renamed !== null && <p className="kit-note" data-kit-install-renamed>{renamed}</p>}
       {unread !== null && <p className="kit-warning" data-kit-install-unread>{unread}</p>}
       {wrapped !== null && <p className="kit-note" data-kit-install-wrapped>{wrapped}</p>}
     </li>

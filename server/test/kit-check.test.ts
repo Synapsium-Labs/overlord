@@ -61,7 +61,7 @@ describe('checkKitTree: a plugin repository', () => {
     expect(r.packages[0]).toMatchObject({ name: 'pkg-a@owner-a-repo-a', plugin: 'pkg-a', version: VERSION, wrapped: false });
     expect(r.packages[0]!.files).toBe(2);
     expect(r.packages[0]!.bytes).toBe(json({ name: 'pkg-a' }).length + 'hello'.length);
-    expect(r.packages[0]!.parts).toEqual({ skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [] });
+    expect(r.packages[0]!.parts).toEqual({ skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], lspServers: [], monitors: [], otherLocations: [] });
   });
 
   it('reads the parts by name, sorted', () => {
@@ -654,13 +654,14 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
   // Round 3, 4: a manifest that sends skills, agents or commands to other paths
   describe('skills, agents and commands a manifest names by path', () => {
     const hooked = (ev: string): string => `---\nname: x\nhooks:\n  ${ev}:\n    - x: 1\n---\n`;
-    it('adds the directories and files it names to the default ones, in the parts lists', () => {
+    // D-9970: `skills` adds to skills/; `agents` and `commands` replace agents/ and commands/ (plugins reference, "How each key combines")
+    it('adds skills to the default, and takes agents and commands in place of theirs, in the parts lists', () => {
       const t = plugin({
         'skills/own/SKILL.md': '# own', 'extra/s1/SKILL.md': '# s1', 'extra/s2/SKILL.md': '# s2', 'one/SKILL.md': '# one',
         'agents/own.md': 'a', 'team/lead.md': 'l', 'team/deep/x.md': 'x', 'solo.md': 's',
         'commands/own.md': 'c', 'cmds/go.md': 'g',
       }, manifest({ skills: ['./extra', 'one'], agents: ['./team', './solo.md'], commands: './cmds' }));
-      expect(parts(t)).toMatchObject({ skills: ['one', 'own', 's1', 's2'], agents: ['lead', 'own', 'solo'], commands: ['go', 'own'] });
+      expect(parts(t)).toMatchObject({ skills: ['one', 'own', 's1', 's2'], agents: ['lead', 'solo'], commands: ['go'] });
     });
     it('names a skill from a path that is a SKILL.md file, a directory that holds one, or the package root file', () => {
       expect(parts(plugin({ 'a/b/SKILL.md': '# b' }, manifest({ skills: './a/b/SKILL.md' }))).skills).toEqual(['b']);
@@ -703,8 +704,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       const t = plugin({
         'skills/s1/skill.md': hooked('Stop'), 'skills/s2/SKILL.MD': hooked('SessionEnd'), 'skills/s3/deep/Skill.Md': hooked('PreCompact'),
         'agents/x.MD': hooked('SubagentStop'), 'commands/sub/y.Md': hooked('Notification'),
-        'extra/s4/skill.MD': hooked('SessionStart'), 'team/z.MD': hooked('UserPromptSubmit'),
-      }, manifest({ skills: './extra', agents: './team' }));
+        'extra/s4/skill.MD': hooked('SessionStart'), 'agents/z.MD': hooked('UserPromptSubmit'),
+      }, manifest({ skills: './extra' }));
       const p = parts(t);
       expect(p.hookEvents).toEqual(['Notification', 'PreCompact', 'SessionEnd', 'SessionStart', 'Stop', 'SubagentStop', 'UserPromptSubmit']);
       expect(p).toMatchObject({ skills: ['s1', 's2', 's4'], agents: ['x', 'z'], commands: [] });
@@ -735,33 +736,33 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     });
     const unreadKeys = (r: ReturnType<typeof checkKitTree>, i = 0): string[] => accepted(r).packages[i]!.parts.unreadKeys;
     it('lists the manifest keys it does not read in parts.unreadKeys (sorted), and refuses none of them', () => {
-      const t = plugin({ 'README.md': 'r' }, manifest({ outputStyles: './s', lspServers: {}, description: 'd', version: '1', author: { name: 'a' }, keywords: [] }));
+      const t = plugin({ 'README.md': 'r' }, manifest({ widgets: './s', gizmo: {}, description: 'd', version: '1', author: { name: 'a' }, keywords: [] }));
       const r = accepted(checkKitTree(REPO, COMMIT, t));
-      expect(r.packages[0]!.parts.unreadKeys).toEqual(['lspServers', 'outputStyles']);
+      expect(r.packages[0]!.parts.unreadKeys).toEqual(['gizmo', 'widgets']);
       expect(r.detail).toBeNull();
       expect(unreadKeys(checkKitTree(REPO, COMMIT, plugin({}, manifest({ homepage: 'h', repository: 'r', license: 'MIT', hooks: {}, mcpServers: {} }))))).toEqual([]);
     });
     it('keeps unreadKeys beside a template note, each in its own place', () => {
-      const both = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/x.json': { bytes: 70000 } }, manifest({ themes: [] }))));
+      const both = accepted(checkKitTree(REPO, COMMIT, plugin({ 'flows/x.json': { bytes: 70000 } }, manifest({ widgets: [] }))));
       expect(both.detail).toMatch(/templates of .* are not shown/);
-      expect(both.detail).not.toMatch(/themes/);
-      expect(both.packages[0]!.parts.unreadKeys).toEqual(['themes']);
+      expect(both.detail).not.toMatch(/widgets/);
+      expect(both.packages[0]!.parts.unreadKeys).toEqual(['widgets']);
     });
     it('reads a marketplace entry that stands for a plugin against the manifest list plus its own keys', () => {
       const own = marketTree([{ name: 'pkg-a', source: './p', strict: false, category: 'c', tags: [], description: 'd' }], { 'p/x': 'x' });
       expect(unreadKeys(checkKitTree(MARKET, COMMIT, own))).toEqual([]);
-      const odd = marketTree([{ name: 'pkg-a', source: './p', lspServers: {} }], { 'p/x': 'x' });
-      expect(unreadKeys(checkKitTree(MARKET, COMMIT, odd))).toEqual(['lspServers']);
+      const odd = marketTree([{ name: 'pkg-a', source: './p', gizmo: {} }], { 'p/x': 'x' });
+      expect(unreadKeys(checkKitTree(MARKET, COMMIT, odd))).toEqual(['gizmo']);
     });
     it('reads every declarer: an entry beside a plugin.json is held to its own list, the manifest to the manifest list alone', () => {
-      const entryOdd = marketTree([{ name: 'pkg-a', source: './p', category: 'c', lspServers: {} }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a' }) });
-      expect(unreadKeys(checkKitTree(MARKET, COMMIT, entryOdd))).toEqual(['lspServers']);
+      const entryOdd = marketTree([{ name: 'pkg-a', source: './p', category: 'c', gizmo: {} }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a' }) });
+      expect(unreadKeys(checkKitTree(MARKET, COMMIT, entryOdd))).toEqual(['gizmo']);
       // A marketplace-only key inside plugin.json is not a manifest key: the manifest is held to the manifest list.
-      const manifestOdd = marketTree([{ name: 'pkg-a', source: './p' }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a', strict: true, themes: [] }) });
-      expect(unreadKeys(checkKitTree(MARKET, COMMIT, manifestOdd))).toEqual(['strict', 'themes']);
+      const manifestOdd = marketTree([{ name: 'pkg-a', source: './p' }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a', strict: true, widgets: [] }) });
+      expect(unreadKeys(checkKitTree(MARKET, COMMIT, manifestOdd))).toEqual(['strict', 'widgets']);
       // Both name the same key: listed once.
-      const both = marketTree([{ name: 'pkg-a', source: './p', themes: [] }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a', themes: [] }) });
-      expect(unreadKeys(checkKitTree(MARKET, COMMIT, both))).toEqual(['themes']);
+      const both = marketTree([{ name: 'pkg-a', source: './p', widgets: [] }], { 'p/.claude-plugin/plugin.json': json({ name: 'pkg-a', widgets: [] }) });
+      expect(unreadKeys(checkKitTree(MARKET, COMMIT, both))).toEqual(['widgets']);
       // Each package of a marketplace has its own list.
       const two = marketTree([{ name: 'pkg-a', source: './a', x1: 1 }, { name: 'pkg-b', source: './b' }], { 'a/x': 'x', 'b/x': 'x' });
       const r = accepted(checkKitTree(MARKET, COMMIT, two));
@@ -967,5 +968,112 @@ describe('checkKitTree: the root each package was decided at', () => {
     const t = tree({ 'skills/skill-a/SKILL.md': '# s', 'skills/skill-a/x': 'x' });
     expect(roots(checkKitTree({ ...REPO, path: 'skills/skill-a' }, COMMIT, t))).toEqual([['skill-a@owner-a-repo-a', 'skills/skill-a']]);
     expect(roots(checkKitTree({ ...REPO, repo: 'owner-a/skill-z' }, COMMIT, tree({ 'SKILL.md': '# z' })))).toEqual([['skill-z@owner-a-skill-z', '']]);
+  });
+});
+
+// Kit W25 fix round 1 (D-9970, D-9957): every default location Claude Code loads from a plugin root, the replacing keys, names the
+// screen can show, and a marketplace name beside the manifest's.
+describe('checkKitTree: the plugin default locations (D-9970)', () => {
+  const manifest = (extra: Record<string, unknown> = {}): string => json({ name: 'pkg-a', ...extra });
+  const plugin = (extra: Record<string, F> = {}, m: string = manifest()): KitTree => tree({ '.claude-plugin/plugin.json': m, ...extra });
+  const parts = (t: KitTree) => accepted(checkKitTree(REPO, COMMIT, t)).packages[0]!.parts;
+  const unreadable = (t: KitTree): string => {
+    const r = refused(checkKitTree(REPO, COMMIT, t));
+    expect(r.refusal).toBe('manifest-unreadable');
+    return r.detail;
+  };
+
+  it('shows .lsp.json servers, flat or wrapped, and a manifest lspServers beside it, as parts', () => {
+    expect(parts(plugin({ '.lsp.json': json({ 'lang-a': { command: 'run-a' }, 'lang-b': { command: 'run-b' } }) })).lspServers).toEqual(['lang-a', 'lang-b']);
+    expect(parts(plugin({ '.lsp.json': json({ lspServers: { 'lang-a': {} } }) }, manifest({ lspServers: { 'lang-c': {} } }))).lspServers).toEqual(['lang-a', 'lang-c']);
+    expect(parts(plugin({ 'l.json': json({ 'lang-d': {} }) }, manifest({ lspServers: './l.json' }))).lspServers).toEqual(['lang-d']);
+  });
+  it('shows monitors/monitors.json as a list or a map, and a monitors key replaces the file', () => {
+    expect(parts(plugin({ 'monitors/monitors.json': json([{ name: 'mon-b', command: 'x' }, { name: 'mon-a', command: 'y' }]) })).monitors).toEqual(['mon-a', 'mon-b']);
+    expect(parts(plugin({ 'monitors/monitors.json': json({ 'mon-a': { command: 'x' } }) })).monitors).toEqual(['mon-a']);
+    const t = plugin({ 'monitors/monitors.json': json([{ name: 'mon-a' }]) }, manifest({ monitors: [{ name: 'mon-z', command: 'z' }] }));
+    expect(parts(t).monitors).toEqual(['mon-z']);
+    const x = plugin({ 'monitors/monitors.json': json([{ name: 'mon-a' }]), 'm.json': json([{ name: 'mon-y' }]) }, manifest({ experimental: { monitors: './m.json' } }));
+    expect(parts(x).monitors).toEqual(['mon-y']);
+    expect(parts(x).unreadKeys).toEqual([]);
+  });
+  it('shows every file under bin/ as a script', () => {
+    expect(parts(plugin({ 'bin/tool-a': 'x', 'bin/sub/tool-b': { text: 'y', exec: true } })).scripts).toEqual(['bin/sub/tool-b', 'bin/tool-a']);
+  });
+  it.each([
+    ['.lsp.json that is not JSON', { '.lsp.json': 'not json' }, manifest()],
+    ['.lsp.json that is not an object', { '.lsp.json': '[]' }, manifest()],
+    ['.lsp.json with a server that is not an object', { '.lsp.json': json({ 'lang-a': 'x' }) }, manifest()],
+    ['.lsp.json with no text carried', { '.lsp.json': { bytes: 70000 } }, manifest()],
+    ['lspServers naming a file the package lacks', {}, manifest({ lspServers: './none.json' })],
+    ['monitors.json that is not JSON', { 'monitors/monitors.json': '{' }, manifest()],
+    ['monitors.json holding a monitor with no name', { 'monitors/monitors.json': json([{ command: 'x' }]) }, manifest()],
+    ['monitors.json with no text carried', { 'monitors/monitors.json': { bytes: 70000 } }, manifest()],
+    ['a monitors key in a form not read', {}, manifest({ monitors: 5 })],
+    ['an experimental key that is not an object', {}, manifest({ experimental: 'x' })],
+  ] as [string, Record<string, F>, string][])('manifest-unreadable: %s', (_n, files, m) => {
+    unreadable(plugin(files, m));
+  });
+  it('names output-styles/, workflows/, themes/ and a root SKILL.md, and a replacing key names its own path instead', () => {
+    expect(parts(plugin({ 'output-styles/o.md': 'o', 'workflows/w.js': 'w', 'themes/t.json': '{}', 'SKILL.md': '# s' })).otherLocations)
+      .toEqual(['SKILL.md', 'output-styles/', 'themes/', 'workflows/']);
+    const t = plugin({ 'output-styles/o.md': 'o', 'os/x.md': 'x', 'workflows/w.js': 'w', 'wf/y.js': 'y', 'themes/t.json': '{}', 'th/z.json': '{}' },
+      manifest({ outputStyles: './os', workflows: ['./wf'], experimental: { themes: './th' } }));
+    expect(parts(t).otherLocations).toEqual(['os', 'th', 'wf']);
+    expect(parts(plugin({}, manifest({ themes: { dark: {} } }))).otherLocations).toEqual(['themes (in the manifest)']);
+  });
+  it('a root SKILL.md is a skill only without skills/ and a skills key, and its hooks are read', () => {
+    const hooked = '---\nname: s\nhooks:\n  Stop: x\n---\nb\n';
+    expect(parts(plugin({ 'SKILL.md': hooked })).hookEvents).toEqual(['Stop']);
+    expect(parts(plugin({ 'SKILL.md': hooked, 'skills/a/SKILL.md': '# a' })).otherLocations).toEqual([]);
+    expect(parts(plugin({ 'SKILL.md': hooked, 'skills/a/SKILL.md': '# a' })).hookEvents).toEqual([]);
+    unreadable(plugin({ 'SKILL.md': { link: 'x.md' }, 'x.md': 'x' }));
+  });
+  it('the replacing keys leave their default location unread: commands and agents', () => {
+    const hooked = '---\nname: c\nhooks:\n  Stop: x\n---\nb\n';
+    const t = plugin({ 'commands/c.md': hooked, 'agents/a.md': 'a', 'cmds/d.md': 'd', 'ags/e.md': 'e' }, manifest({ commands: './cmds', agents: './ags' }));
+    expect(parts(t)).toMatchObject({ commands: ['d'], agents: ['e'], hookEvents: [] });
+    // a key that merges or adds keeps its default
+    const k = plugin({ 'skills/a/SKILL.md': '# a', 'more/b/SKILL.md': '# b' }, manifest({ skills: './more' }));
+    expect(parts(k).skills).toEqual(['a', 'b']);
+  });
+  it('no longer lists lspServers, monitors, outputStyles, workflows or themes as unread keys', () => {
+    const m = manifest({ lspServers: {}, monitors: [], outputStyles: './o', workflows: './w', themes: './t' });
+    expect(parts(plugin({ 'o/x': 'x', 'w/x': 'x', 't/x': 'x' }, m)).unreadKeys).toEqual([]);
+    expect(parts(plugin({}, manifest({ experimental: { other: 1 } }))).unreadKeys).toEqual(['experimental.other']);
+  });
+
+  describe('names the screen can show (M10)', () => {
+    it.each([
+      ['a zero-width name', 'bin/a\u200Bb'],
+      ['a right-to-left override in a script path', 'scripts/run\u202Egnp.sh'],
+      ['a bidi isolate', 'scripts/a\u2066b.sh'],
+    ])('unholdable: %s', (_n, path) => {
+      const r = refused(checkKitTree(REPO, COMMIT, plugin({ [path]: 'x' })));
+      expect(r.refusal).toBe('unholdable');
+    });
+    it('unholdable: a hook event or server name that is invisible', () => {
+      expect(refused(checkKitTree(REPO, COMMIT, plugin({ '.mcp.json': json({ mcpServers: { 'a\u200Db': {} } }) }))).refusal).toBe('unholdable');
+    });
+    it('the reader refuses a check whose part name holds a format character, and keeps an ordinary one', () => {
+      const good = accepted(checkKitTree(REPO, COMMIT, plugin({ 'scripts/run.sh': 'x' })));
+      const mk = (name: string) => readKitCheck({
+        commit: COMMIT, source: { name: good.sourceName, location: 'owner-a/repo-a' },
+        packages: [{ ...good.packages[0]!, parts: { ...good.packages[0]!.parts, scripts: [name] } }],
+        tarSha256: 'b'.repeat(64), tarBytes: 1, listing: '', listingSha256: 'c'.repeat(64),
+      });
+      expect(mk('scripts/run.sh')).not.toBeNull();
+      for (const bad of ['a\u200Bb', 'run\u202Egnp.sh', 'a\u2066b', 'a\ufeffb', 'a\u0007b']) expect(mk(bad), JSON.stringify(bad)).toBeNull();
+    });
+  });
+
+  describe('a marketplace name beside the manifest\'s (M9)', () => {
+    const market = (entryName: string, manifestName: string): KitTree =>
+      marketTree([{ name: entryName, source: './p' }], { 'p/.claude-plugin/plugin.json': json({ name: manifestName }), 'p/README.md': 'r' });
+    it('carries the manifest name when it differs from the entry\'s, and null when it does not', () => {
+      expect(accepted(checkKitTree(MARKET, COMMIT, market('pkg-a', 'pkg-other'))).packages[0]).toMatchObject({ plugin: 'pkg-a', manifestName: 'pkg-other', name: 'pkg-a@market-a' });
+      expect(accepted(checkKitTree(MARKET, COMMIT, market('pkg-a', 'pkg-a'))).packages[0]!.manifestName).toBeNull();
+      expect(accepted(checkKitTree(REPO, COMMIT, plugin())).packages[0]!.manifestName).toBeNull();
+    });
   });
 });
