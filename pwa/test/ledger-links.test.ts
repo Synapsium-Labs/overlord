@@ -386,8 +386,10 @@ describe('object references in item text (D-9977)', () => {
   // I2: text that names another repository, in a form the qualified grammar does not take, never opens the home one.
   it.each([
     'see github.com/owner-b/repo-b@b00b4ab4a0', 'see x/owner-b/repo-b@b00b4ab4a0', 'see name@b00b4ab4a0',
-    'see owner-b/..#12', 'see owner-b/.@b00b4ab4a0',
-  ])('a name glued before the @ of a hash, or a refused name, is text, never the home repository: %s', (t) => {
+    // `owner-b/.#12` too: D-10009 holds `owner-b/..#12` as well, but in `owner-b/.#12` the one `.` cannot be both a name and its
+    // gap, so only the refused name's reservation keeps it words (review 6476's re-run of M13).
+    'see owner-b/..#12', 'see owner-b/.@b00b4ab4a0', 'see owner-b/.#12',
+  ])('a name glued before the @ of a hash, or a refused name, is text, not the home repository: %s', (t) => {
     const runs = obj(t);
     expect(links(runs), t).toEqual([]);
     expect(joined(runs)).toBe(t);
