@@ -26,7 +26,7 @@ import { HOLD_OFF_MS, RENEWAL_LANE_PERIOD_MS, type GenerationState, type Renewal
 import type { GenAction, GenEvent } from './generationMachine.js';
 import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js';
 import type { SoftAnswer, SoftWait } from './softRenewal.js';
-import type { RenewalPrompt, RenewResult } from './sessionHost.js';
+import type { DeliverResult, RenewalPrompt, RenewResult } from './sessionHost.js';
 import type { DrainRead } from './renewalDrain.js';
 import type { CompactionUserEntry } from '../idlenudge.js';
 import type { Reading } from './renewalDue.js';
@@ -48,6 +48,26 @@ export const FIRST_PROMPT_OF_ROLE: Readonly<Record<FleetRole, RenewalPrompt>> = 
 };
 /** `carded`'s re-nudge, by role (spec §10.3): only the card and the probes, which the Overlord reads through its doors. */
 export const RENUDGE_PROMPT_OF_ROLE = (role: FleetRole): RenewalPrompt => (role === 'overlord' ? 'overlord-first-prompt' : 'renewal-first-prompt');
+
+/** Overlord wave 405: the first prompt the settle types into a fresh Overlord body at its go-live (`routes.ts#settleLoads`). The
+ *  first prompt typed at the mint lands while the designation still waits on the body, whose card door refuses every recorded
+ *  read until the go-live (`renewing`, step 9 of `overlordGate.ts`), and the go-live comes only from that first turn's Stop. It is
+ *  owed when the go-live restarted a live walk's `carded` clock (`continuityStore.ts#restampOverlordGeneration`): the body has taken
+ *  no card. A shadow walk types nothing. */
+export function goLivePromptOwed(recarded: 'live' | 'shadow' | null | undefined): boolean {
+  return recarded === 'live';
+}
+
+/** How many times in all the go-live's first prompt is tried, and the wait between two tries (wave 405). The go-live comes from the
+ *  body's own Stop hook (its loads report), so the pane can still show that turn: a `turn-running` refusal is tried again until the
+ *  bound. Any other answer ends it, and the restarted clock's re-nudge is left to ask the card. */
+export const GO_LIVE_PROMPT_TRIES = 10;
+export const GO_LIVE_PROMPT_GAP_MS = 1_000;
+
+/** Is the go-live's first prompt tried again after `answer`, its `tries`-th try (wave 405)? */
+export function goLivePromptAgain(answer: DeliverResult, tries: number): boolean {
+  return answer.kind === 'refused' && answer.reason === 'turn-running' && tries < GO_LIVE_PROMPT_TRIES;
+}
 
 /** THE LINE A RENEWED GENERATION GETS ONCE ITS PROBES PASS, BY ROLE (D-9704), or null for none. The first prompt asks only for
  *  the card and the probes, and a session that did only that then sat idle until its next mail, for hours when its mail was
@@ -125,6 +145,9 @@ export interface FeedFacts {
   readonly unansweredClaimAt: number | null;
   /** The row was switched off while this generation's walk is a live one (review 2149 F13). */
   readonly disarmed: boolean;
+  /** The designation waits on this generation's session (Overlord wave 405): its card door refuses every recorded read until the
+   *  go-live, which restarts its `carded` clock (`continuityStore.ts#restampOverlordGeneration`). Absent: not pending. */
+  readonly pending?: boolean;
   /** In `clearing` (wave 356): when the session's running process started, read this pass (null: not measured), and when this
    *  `clearing` episode began. Absent: not read, which feeds nothing. */
   readonly processStartedAt?: number | null;
@@ -211,6 +234,9 @@ export function nudgeAtOf(deadlineAt: number): number {
 export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
   // A live walk whose row was switched off ends at once, whatever else this pass read (review 2149 F13).
   if (f.disarmed && RENEWING_STATES.has(f.state)) return [{ kind: 'disarmed' }];
+  // Wave 405: a pending body's `carded` clock counts from its go-live. Until then its card cannot be read, so neither the re-nudge
+  // nor the deadline is fed; the attempt's own deadline (`PENDING_DEADLINE_MS`) still ends a body that never goes live.
+  if (f.state === 'carded' && f.pending === true) return [];
   const stamped: Stamped[] = [];
   if (f.due !== null && (f.state === 'active' || (f.state === 'degraded' && f.due.cls === 'hard'))) {
     stamped.push({ at: f.now, event: { kind: 'due', cls: f.due.cls } });

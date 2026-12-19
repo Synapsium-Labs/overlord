@@ -830,6 +830,9 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       state: eff.state, deadlineAt: eff.deadlineAt, now, due, drained: r?.drain?.held === false,
       handoverAt: handover !== null && handover.ok ? handoverSince(handover.handover?.at ?? null, g.enteredAt) : null, renudged: g.renudged,
       unansweredClaimAt: unanswered?.at ?? null, disarmed: !live && g.walk === 'live',
+      // Wave 405: the designation waits on this session, so its `carded` clock counts from the go-live. A designation this pass
+      // could not read holds nothing.
+      pending: designation !== 'unmeasured' && designation.kind === 'row' && designation.pending === g.sessionId,
       // Wave 356: the clearing deadline re-measures the half against the process that runs now.
       processStartedAt: r?.processStartedAt, episodeFrom: g.enteredAt, hibernatedAt: r?.hibernatedAt,
     });
