@@ -65,19 +65,20 @@ answers. No gate refusal word changed.
 
 ## Red-first runs
 
-The new file is `server/test/overlord-first-prompt-go-live.test.ts`, with 16 cases. It runs over a real `CoordStore` on a
+The new file is `server/test/overlord-first-prompt-go-live.test.ts`, with 17 cases. It runs over a real `CoordStore` on a
 fixture coord db (`overlordStartPassRig.ts`), with the start lane's pass, stored start and loads reports, `settleLoads`, and
 the generations lane's pass and acts.
 
-- **On main's sources (HEAD 6ef9752e3a, with only the new file added): 8 failed, 8 passed.**
+- **On main's sources (HEAD 6ef9752e3a, with only the new file added): 9 failed, 8 passed.**
   - The reproduction failed with `expected { state: 'degraded', … } to match object { state: 'probing' }`.
   - The slow first turn and the unwired-port case failed with `expected { state: 'degraded', … } to match object { state: 'carded', renudged: 0 }`.
   - The re-nudge given back failed with `expected { state: 'carded', … } to match object { state: 'carded', renudged: 0 }`.
   - The refused-on-every-try case failed because the retry bound does not exist on main (`expected [] to have a length of NaN`).
+  - The no-pause case failed because main types no line at go-live (`expected [] to deeply equal [ 2000060500 ]`).
   - The feed's decider test failed with `expected [ { kind: 'nudge-due' } ] to deeply equal []`.
   - The two go-live deciders failed as `not a function`.
   - The eight cases that passed pin behaviour the fix must not change. They are listed below.
-- **With the fix: 16 passed.**
+- **With the fix: 17 passed.**
 
 The cases:
 
@@ -87,6 +88,7 @@ The cases:
 | a first turn that outlasts the window | Pending past the mint's deadline, nothing degrades. The clock counts from go-live. |
 | the go-live line refused on every try | 10 tries, then the clock: the moved re-nudge asks the card. |
 | a re-nudge spent before go-live | A pass that cannot read the designation holds nothing and spends the re-nudge; the go-live gives it back. |
+| a port with no pause | The go-live line is tried once. Refused while the turn runs, it leaves the card to the restarted clock's re-nudge. |
 | with no go-live line wired | The port as `server.ts` wires it today (no `recarded`, no `firstPrompt`): a pending body raises no degrade, its deadline runs from go-live, and the re-nudge asks the card. |
 | a go-live before the mint | No line at go-live. The mint types the one first prompt, and its clock counts from the mint. |
 | a go-live whose generation took its card | No line, and its state and deadline stay as they were. |
@@ -102,24 +104,25 @@ The suites run before the push are listed in the PR body.
 ## Mutant table
 
 The mutants ran in a scratch copy of `server/` and `shared/`, one at a time, each restoring its file afterwards. The baseline
-was 16 of 16 green. Every mutant was killed, and every one of the 16 cases goes red under at least one mutant.
+was 17 of 17 green. Every mutant was killed, and every one of the 17 cases goes red under at least one mutant.
 
 | id | mutant | killed by |
 |---|---|---|
 | M1 | the feed's hold removed | first turn outlasts the window; no go-live line wired; feed holds a pending carded clock |
 | M2 | the lane never reads the body as pending | first turn outlasts the window; no go-live line wired |
-| M3 | the go-live keeps the mint's clock | reproduction; first turn outlasts; refused on every try; re-nudge given back; no go-live line wired |
+| M3 | the go-live keeps the mint's clock | reproduction; first turn outlasts; refused on every try; re-nudge given back; no pause; no go-live line wired |
 | M4 | the go-live keeps a spent re-nudge spent | re-nudge given back |
-| M5 | no first prompt at go-live | reproduction; first turn outlasts; refused on every try |
+| M5 | no first prompt at go-live | reproduction; first turn outlasts; refused on every try; no pause |
 | M6 | the go-live prompt is tried once | reproduction; first turn outlasts; refused on every try; only `turn-running` is tried again |
 | M7 | a prompt is owed at every go-live | go-live before the mint; generation took its card; owed only for a live re-carded walk |
 | M8 | the restart applies whatever the state | generation took its card |
 | M9 | every carded generation is held while any attempt is pending | the coordinator's carded generation |
 | M10 | the prompt is sent at every settle | go-live before the mint; generation took its card; failed check; consent off; authority refused |
 | M11 | every Overlord generation is held, a bound one too | refused on every try; re-nudge given back; no go-live line wired; Restart of the bound body |
-| M12 | the settle drops the go-live's answer | reproduction; first turn outlasts; refused on every try |
+| M12 | the settle drops the go-live's answer | reproduction; first turn outlasts; refused on every try; no pause |
 | M13 | a shadow walk is owed a prompt | owed only for a live re-carded walk |
 | M14 | the hold covers every state | the hold covers `carded` only |
+| M15 | a port with no pause is tried again | no pause |
 
 ## Departures
 
@@ -147,6 +150,16 @@ was 16 of 16 green. Every mutant was killed, and every one of the 16 cases goes 
 
   So until the hunk lands, a go-live in the second half of a lane period can still degrade. This was mailed to the
   coordinator during the build (mail 68145). With the hunk, the line goes out about 1 s after the Stop hook ends.
+
+  The coordinator offered one option (call 6769): make the existing re-nudge due at the first lane pass after go-live, with
+  the same sender. I measured it and dropped it, for two reasons.
+  - **It is not a small change.** A generation's row cannot tell a `carded` the go-live restarted from one a mint entered.
+    Telling them apart would take a new stored fact: a migration, or the designation row's `updatedAt`, which every
+    designation write moves.
+  - **It does not hold in every phase.** In the scratch copy, with the nudge made due from the state's entry, every phase
+    from 0.1 s to 29.9 s before the next pass read the card in time. The worst case left 0.1 s. But go-live is triggered
+    from inside the body's Stop hook. A pass that falls within that hook would meet the turn, be refused `turn-running`,
+    and spend the re-nudge, which is the incident's own failure.
 - **"A go-live that lands before the deadline: no change in behaviour."** The incident's own go-live landed before the
   deadline, so that sentence cannot mean every go-live of a still-`carded` generation. I read it as the go-lives the
   clock restart does not touch:
@@ -217,15 +230,16 @@ once").
 
 - 9994: the go-live re-arms an attempt's `carded` deadline once, written by `restampOverlordGeneration`. It is an exception
   to `deadline-set-once-rounds-fit-inside` for a pending attempt only, and it spends no renewal budget (Departures above).
-- 9995: the first prompt at go-live is built but not wired; its `server.ts` hunk is held (call 6763). Until it lands, a
-  go-live in the second half of a lane period can still degrade (Departures above).
+- 9995: the first prompt at go-live is built but not wired; its `server.ts` hunk is held (calls 6763 and 6769), and the
+  coordinator carries it as a follow-up. Until it lands, a go-live in the second half of a lane period can still degrade.
+  The early re-nudge option was measured and dropped (Departures above).
 - The incident's cause, for the programme's story: the start sequence makes the first turn end before go-live. Since wave 392
   the mint's first prompt always lands while pending, and the `carded` clock ran through a window in which the card could
   not be read.
 
 ## Waves left
 
-- One follow-up: land the held `server.ts` hunk, once the claim on that file releases. If it releases before this wave's
-  wave-done, it goes in as this PR's last commit, and this count drops to 0.
+- 0 for this run. This wave lands without the go-live line (call 6769). The coordinator carries the held `server.ts` hunk as
+  a follow-up, once the claim on that file releases.
 - The fix reaches the live Overlord only once a build carrying it is on the server box, and the operator renews or
   restarts it.
