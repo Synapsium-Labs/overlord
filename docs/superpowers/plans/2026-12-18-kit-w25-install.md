@@ -277,7 +277,9 @@ manifest's `mcpServers`), the language servers in `.lsp.json` (or `lspServers`),
 (`output-styles/`, `workflows/`, `themes/`, a root `SKILL.md`), D-9970, with the output styles among them also listed apart as
 `outputStyles` (D-9996: a package with one is stored unmeasured). The manifest keys `commands`, `agents`,
 `outputStyles`, `workflows` and the themes and monitors keys REPLACE their default location (content left in a replaced
-default is `manifest-unreadable`); `hooks`, `mcpServers` and `lspServers` merge with theirs and `skills` adds. No link
+default is `manifest-unreadable`); `hooks`, `mcpServers` and `lspServers` merge with theirs and `skills` adds. A root
+`SKILL.md` that is present is always read for frontmatter hooks and listed, whatever a `skills` key or a `skills/` folder
+says (D-9997), so no default that is present goes unread. No link
 stands on any path the check reads or on the way to one (`manifest-unreadable`, naming the path), and a link target the pull
 refuses is `unholdable` (`linkTargetRefusal`, one rule with the pull; D-9960). A part name must pass `isShowableName`
 (`unholdable`, D-9957). A marketplace's bounds count the sum of the packed scopes, and a wrapped skill's count the one generated `.claude-plugin/plugin.json` too, so a check never passes a tar the pull refuses.
@@ -626,11 +628,14 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   `PLUGIN_DEFAULT_DIRS` in `shared/kitCheck.ts`: `.lsp.json` and `lspServers`, `monitors/monitors.json` and `monitors`, and
   every file under `bin/` are code-running parts shown with their names and, when present and unreadable, refused
   `manifest-unreadable`; `output-styles/`, `workflows/`, `themes/` and a root `SKILL.md` are named as `otherLocations` (an
-  output style is not only named: since D-9996 a package with one is stored `unmeasured`, and since D-9974 a workflow file is a
-  script). The
+  output style is not only named: since D-9996 a package with one is stored `unmeasured`, since D-9974 a workflow file is a
+  script, and a root `SKILL.md` that is present is read for frontmatter hooks whatever a `skills` key or a `skills/` folder
+  says, D-9997). The
   keys `hooks`, `mcpServers` and `lspServers` merge with their default file, `skills` adds, and `commands`, `agents`,
   `outputStyles`, `workflows`, `experimental.themes` and `experimental.monitors` replace, and content left in a replaced
-  default location the key does not name is refused. `KitCheckedParts` gained `lspServers`, `monitors` and `otherLocations`
+  default location the key does not name is refused. So a default that is present is never left unread: a merging or adding
+  key's default is read beside the key, and a replacing key's default, if it still holds content, is refused (D-9997 probed
+  every key through a marketplace entry and a plugin.json). `KitCheckedParts` gained `lspServers`, `monitors` and `otherLocations`
   and `KitCheckedPackage` gained `manifestName`; **no install row exists live yet, so no stored row needs a migration**, and
   `readKitCheck` stays strict: a check from an older test box lacks those fields, is refused by the one reader, and reaches the
   console as `box-unsupported` ("The test box is too old to fetch packages."), with nothing checked or stored (Mixed versions).
@@ -648,7 +653,8 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   holds any top-level key other than `hooks` and `description`, naming the key and the path. The manifest's inline hooks
   refuse a sibling key only beside a `hooks` wrapper: with no wrapper every key is an event, so an inline
   `{"modules":[...]}` reads as an event named `modules` and is shown as a hook (nothing is hidden; pinned by
-  `server/test/kit-check.test.ts`). The hooks-FILE rule is unchanged. A `modules` key makes the plugin a mod, which runs JavaScript in every session and which the
+  `server/test/kit-check.test.ts`, "the manifest's inline hooks with no wrapper: a modules list is read as a hook event named
+  modules", red with `modules` filtered out of the names: the note's section 2). The hooks-FILE rule is unchanged. A `modules` key makes the plugin a mod, which runs JavaScript in every session and which the
   confirm screen cannot show. Follow-up `kit-install-mods-1`: list and show mods instead of refusing them. The note's section 6
   has the table of what an unknown key does in every file the check parses.
 - **D-9974** — (Fix round 2, F7 second half.) A `workflows/` script, or a file under a path the manifest's `workflows` names, is
@@ -692,6 +698,25 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   reaches the console as `box-unsupported`, Mixed versions), and passed through `refuseUnshowable`. `CATALOGUE_PARTS` (`server/src/kit/kitStore.ts`) stores `unmeasured` when it is not empty. The
   confirm screen's warning line (`unreadLineOf`) names the output styles and says that one can apply itself to every session
   that has the package and replace its instructions. No install row exists live yet, so no stored row needs a migration.
+- **D-9997** — (Fix round 5, F2 of review 6469.) The box places a package's files as they are and writes no manifest for a
+  marketplace entry, so a key that stands for a default location on the entry does not travel with the files: a default file
+  that is present is live once placed. A root `SKILL.md` was read for frontmatter hooks only when no `skills/` folder and no
+  `skills` key stood beside it. Beside either (a `skills` path, an empty `skills` list, or a `skills/` folder with no key, on a
+  marketplace entry or a plugin.json) its hooks were shown nowhere and the row was stored measured. Now a root `SKILL.md` that
+  is present is always a frontmatter hook carrier (`shared/kitCheck.ts#buildPlugin`, its `rootSkill`): its hooks are counted,
+  and one whose frontmatter the check cannot read, or whose text is not carried, is refused `manifest-unreadable`, as every
+  carrier is. It is listed in `otherLocations` unless a `skills` key names it, which lists it under `skills` as the plugin's
+  name. This over-reads on purpose: where a plugin.json's `skills` key or a `skills/` folder travels with it, Claude Code does
+  not load it as a skill, yet a package whose root `SKILL.md` has a frontmatter the check cannot read is now refused where it
+  used to pass. A root `skill.md` in another case is no default file (those are matched by exact case), so it is an entry the
+  check does not know: listed in `unknownEntries`, its hooks not counted, and the row stored `unmeasured` (fails closed). Every
+  other key that can stand for a default was probed through a marketplace entry, an entry beside a plugin.json that lacks the
+  key, and a plugin.json: `hooks`, `mcpServers`, `lspServers` and a `skills` path already read their default beside the key,
+  and `agents`, `commands`, `outputStyles`, `monitors`, `experimental.monitors`, `workflows`, `themes` and
+  `experimental.themes` already refused content left in their default (D-9970's replace rule). The root `SKILL.md` was the only
+  hole in the class; the note's section 2 has the probe table. No wire change: `KitCheckedParts` keeps its shape, only what
+  `hookEvents` and `otherLocations` hold changed, and `CATALOGUE_PARTS` is unchanged (the hook now reaches `hookEvents`, so
+  the stored row carries it and `mayCarryHook` reads true).
 - **D-9970 (clarified, fix round 2, F5)** — Skills, agents and commands are listed by name for the direct children of
   `skills/`, `agents/` and `commands/` (and the manifest's paths) only. Nested agents, commands and skills are read for
   frontmatter hooks, and an unreadable one is refused, but they are not listed. Follow-up `kit-check-nested-names-1`.
