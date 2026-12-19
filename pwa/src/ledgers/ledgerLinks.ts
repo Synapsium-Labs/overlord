@@ -283,7 +283,8 @@ function objectListSpansIn(text: string, head: RegExp, ref: (id: number) => Text
  *  only spacing or punctuation, `#` aside (`: `, ` (`, `, `, a paragraph break, ` @`). Asked at one place in the whole text, so
  *  an address link just before still counts. White space is read however long it runs, as the list reads it collapsed; the
  *  punctuation marks, which a name's characters share (`.`, `-`, `/`), are read up to 64 and a name's last part up to 100
- *  characters, so the look back never tries more than a bounded number of splits wherever it is asked. */
+ *  characters, so the look back reads only the white space, marks and name right before the reference (measured on hostile
+ *  texts in the task note). */
 const NAME_GAP_MARK = String.raw`[!-"$-/:-@\[-\x60{-~]`;
 const NAME_GAP = String.raw`(?:\s+(?:${NAME_GAP_MARK}\s*){0,64}|(?:${NAME_GAP_MARK}\s*){1,64})`;
 const NAMED_BEFORE = new RegExp(String.raw`(?<=(?:[A-Za-z0-9_.-]/[A-Za-z0-9_.-]{1,100}|${PROSE_DROPPED})${NAME_GAP})`, 'y');
@@ -291,8 +292,7 @@ const namedBefore = (whole: string, at: number): boolean => { NAMED_BEFORE.lastI
 
 /** The pull request and commit references of a text that a name holds (D-10009): each one its owner's expression finds (a pull
  *  head, a bare `#N`, a commit) that stands right after `NAMED_BEFORE`, with the list after it, held as words, whether or not the
- *  name is a measured slug: never the home repository. A run or an item reference is no repository's object, so a name does not
- *  hold one. `whole` is the item's text and `from` where `text` starts in it. */
+ *  name is a measured slug. A run or an item reference is no repository's object, so a name does not hold one. `whole` is the item's text and `from` where `text` starts in it. */
 function namedSpansIn(text: string, whole: string, from: number): Span[] {
   const firsts = [
     ...[...text.matchAll(PULL_HEAD)].map((m) => [m.index, m[0]] as const),
