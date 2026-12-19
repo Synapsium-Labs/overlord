@@ -6,9 +6,11 @@
 does, and its scrolled mark agrees with where it sits.
 
 **Architecture:** `HistoryTab` holds the timeline's scroller element in state, set by the scroller's ref callback, and the
-one layout effect that takes the timeline to its end runs on `[open, result, scroller]`. The sheet's portal mounts its
-content one pass after the opening commit, so on a reopen the scroller arrives after `open` and the cached `result`; with
-the element in the effect's dependencies, its mount runs the opening scroll. The same effect re-reads the scrolled mark
+one layout effect that takes the timeline to its end runs on `[open, result, scroller]`. On a reopen the sheet's content
+mounts more than one pass after the opening commit (the sheet's presence mounts it a pass later, its portal a pass after
+that, and the scroller's ref then sets its state, one more render; measured in jsdom, fix round 1), so the scroller
+arrives after `open` and the cached `result`; with the element in the effect's dependencies, its mount runs the opening
+scroll. The same effect re-reads the scrolled mark
 after it writes. No CSS, words or other file of the app changes.
 
 **Tech Stack:** React 19, vitest (jsdom, and the browser config over playwright-core and Chromium).
@@ -20,16 +22,19 @@ call 6601) and its measurement, mailed as `measured` (figures restated below). P
 
 ## Global Constraints
 
-- Keep what waves 230, 262 and 269 settled: the one continuous line, the characters drawn at rest (402 on the browser
-  fixture), the dots' tones, the mark as a solid ringed disc, the fade only once scrolled from the top, the back-to-top
-  arm, the forced-colours arm, the scroll padding, the sheet body's zero overflow, and the contrast gate's pass with its
+- Keep what waves 230, 262 and 269 settled: the one continuous line, the characters drawn at rest (equal at the tip and
+  on main at the same clock reading: the browser fixture's event times and words follow the clock, so the count itself
+  moves with the time of day; D-9976), the dots' tones, the mark as a solid ringed disc, the fade only once scrolled
+  from the top, the back-to-top arm, the forced-colours arm, the scroll padding, the sheet body's zero overflow, and the contrast gate's pass with its
   uncovered count not rising above main's.
 - The scroll target stays the timeline's end, written at once (no animated scroll); no new words; the fade's rule is
   unchanged. No new route, server field, store, polling, colour token or package.
 - Wave 269's pin stays green: opening writes the timeline's own scroll position once, and nothing else's.
 - "Exactly one write per opening" means: each opening, a first open or a reopen, plain or under StrictMode, writes the
-  timeline's end once; a read that lands after the opening and changes the rows adds one write by design (kept from
-  main, where a new result has always re-run the scroll). A closing sheet writes nothing.
+  timeline's end once; a read that lands after the opening adds one write by design (kept from main, where a new result
+  has always re-run the scroll), whether it changes the rows or lands the same rows: a landed read is always a new
+  result object, so a reread with the same rows writes the end once more, which moves nothing where the timeline is at
+  its end. A closing sheet writes nothing.
 - Every test and typecheck runs through `~/.local/bin/ccrc test -- <command>` from inside `pwa/` (or `ui/`), vitest with
   `--maxWorkers=2`, in the foreground. Browser runs: `TMPDIR=$HOME/.cc-tmp/r274
   CCRC_CHROME=$HOME/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome` (Chrome's socket path is too long under
@@ -72,9 +77,11 @@ alike; the stand-in below):
 | Empty history, then a reopen that lands two events: writes, mark | 640, on | 640, on | **none, off** | 640, on | 640, **off** | 640, on |
 | Reopen pending, then lands the same object: writes, mark | none, off | 640 at the mount, no second write; on | none, off | 640; on | 640; **off** | 640; on |
 
-In jsdom the closing sheet's content is already detached in the commit where `open` turns false (no exit motion), and
-M79's write lands on that detached element; in Chromium the panel stays drawn through the exit motion, so the same write
-would move a list that is sliding away. A first open writes once in every build but M76 (none).
+In jsdom the closing sheet's content is still attached in the commit where `open` turns false, and the sheet's presence
+removes it from a layout effect after that commit, in the next one (there is no exit motion to wait for); M79's write
+lands on that still-attached element (corrected and measured in fix round 1). In Chromium the panel stays drawn through
+the exit motion, so the same write would move a list that is sliding away. A first open writes once in every build but
+M76 (none).
 
 **The same-object reopen is not reachable in the app.** Every read is a freshly parsed response, so a landed reread is
 always a new `result` object and re-runs the effect; the earlier probe's mock returned one shared object, which the app
@@ -85,8 +92,9 @@ The assertion holding the wrong state: `pwa/test/history-tab.test.tsx`, case "re
 its history is read again", its checks `at its top` (scrollTop 0) and `reopened at its top, it does not fade`. No browser
 case reopens the sheet.
 
-**Cause.** Radix's `Portal` (under vaul's `Drawer`) mounts its content one pass after the opening commit. The layout
-effect that scrolls runs on `[open, result]`; on a reopen both settle before the portal mounts, so it finds no scroller,
+**Cause.** Radix's `Presence` and `Portal` (under vaul's `Drawer`) mount the sheet's content after the opening commit:
+on a reopen, the presence a pass after it and the portal a pass after that (measured in fix round 1). The layout
+effect that scrolls runs on `[open, result]`; on a reopen both settle before the content mounts, so it finds no scroller,
 and nothing runs it again until a new `result` lands.
 
 **Cure shapes measured in a clone.** The review's suggestion (the ref callback scrolls when the sheet is open and a result
@@ -99,12 +107,17 @@ one write per opening, plain and StrictMode, and reds only the reopen case's old
 1. A reread that lands with more rows than the cached history: the timeline must end at the new end, not the cached one.
    Pinned in Task 1 (jsdom, a stand-in whose scroll height grows with the rows).
 2. A reopen after a failed reread: the cached rows draw again and open at their end. Pinned in Task 1.
-3. A session whose history fits: the cure adds no scroll, no mark and no fade on a reopen. Pinned in Task 2 (browser).
+3. A session whose history fits: the cure adds no scroll, no mark and no fade on a reopen. Pinned in Task 2 (browser)
+   against regression only: a fitting history reads the same on main, so this arm guards a fitting history from a cure
+   that would scroll or fade it, and does not tell the cure from main (review 6423, F3; fix round 1).
 4. A person who scrolled up while the reread was pending is taken to the end when it lands: unchanged from main (a new
    result has always re-run the scroll); recorded in the note as a kept behaviour, not pinned anew.
 5. The sheet's exit motion: the effect re-runs when `open` turns false while `scroller` still holds the old element (it
    clears only once the ref is called with null), and must not scroll then. The `open` guard keeps it still; Task 1's
-   case 1 asserts no write on the close, which kills M79 (measured above).
+   case 1 asserts no write on the close, which kills M79 (measured above). Fix round 1 adds a jsdom case whose sheet
+   stand-in keeps its content through the close, as the browser's sheet does through its exit motion: the closing
+   timeline keeps its place and its mark, and a reopen then, on the scroller still held, opens at the end. It pins the
+   effect's `open` dependency and the mark read whether open or not (review 6423, F1).
 
 ---
 
@@ -180,7 +193,8 @@ case 3 on the reopen's scroll position (0); case 4 on the reopen's writes (`[]`)
   `scroller.scrollTop = scroller.scrollHeight`; then, open or not, `setScrolled(scroller.scrollTop > 0)`. The scroller is
   drawn only with a result, so no `result !== null` test is needed; say so in the comment. The `open` guard keeps a
   closing sheet's scroller still during its exit motion.
-- Comments: the effect's comment says the portal mounts the scroller one pass after the opening commit, so the element
+- Comments: the effect's comment says the sheet mounts the scroller after the opening commit (more than one pass on a
+  reopen; corrected in fix round 1), so the element
   is a dependency and its mount runs the opening scroll on every opening (wave 274); the mark is read after the write,
   so it agrees with the position. Drop the ref comment that says a reopened sheet draws a fresh scroller at its top.
   The file header's sentence becomes "… and every opening, a reopen too, starts scrolled to the newest event."
@@ -219,7 +233,9 @@ all green, the opening case's `[['htl-scroll', 640]]` included. Then `~/.local/b
 - `expect(seen.newest, 'the newest event is in view').toBe(true)`; title in view; body overflow `0`
 - `expect(seen.mark, 'its mark agrees: scrolled').toBe('true')`; `expect(seen.mask, 'and its top edge fades').not.toBe('none')`
 - Answer the held read with the fixture's journal (`route.fulfill`, 200, `journal()`); after 400 ms the timeline is still
-  within 1 px of its end.
+  within 1 px of its end. (Fix round 1, review 6423 F3: the read now lands the journal with one newer event, and the
+  case waits for that twenty-first row before it reads the timeline at its new end, so a landing that is not written
+  reds it.)
 - The fitting journal: a second context with `openHistory(view, SHORT)`, `reopenHistory` with the read held:
   `{ scrollTop: 0, max: 0, mark: null, mask: 'none' }`, message `a reopened history that fits neither scrolls nor fades`.
 - `expect(errors).toEqual([])`; each context closed in a `finally`.
@@ -256,15 +272,15 @@ again against the committed cases.
 
 The brief's second mutant, "the scroll runs before a result is held", is an equivalent mutant in this shape: the scroller
 is drawn only where a result is held, and the result never returns to null, so a scroll without one cannot happen. M77 is
-its nearest killable form (the scroll not repeated once the new result is held). Recorded as **D-TBD** (slug
-`reopen-mutant-forms`) in the note; the coordinator accepted it.
+its nearest killable form (the scroll not repeated once the new result is held). Recorded as D-9976 in the note and
+under Deviations found below; the coordinator accepted it.
 
 Mutant numbers continue wave 269's M75; they are labels in this wave's note, not D-numbers.
 
 - [ ] **Step 2: Gates.** pwa `tsc --noEmit`; the whole pwa jsdom suite once (its first full run is the wave-done's
-`suite:` line); the whole browser file with `CCRC_SHOTS=<a directory in the temp root>` (characters at rest still 402;
-pictures kept in the temp root); the contrast gate in `pwa/` (`node design/contrast-check.mjs`: ALL PASS, uncovered not
-above main's, measured on main first). A known load flake is re-run alone before it is called a break.
+`suite:` line); the whole browser file with `CCRC_SHOTS=<a directory in the temp root>` (characters at rest equal at
+the tip and on main at the same clock reading, D-9976; pictures kept in the temp root); the contrast gate in `pwa/`
+(`node design/contrast-check.mjs`: ALL PASS, uncovered not above main's, measured on main first). A known load flake is re-run alone before it is called a break.
 
 - [ ] **Step 3: The after table.** In the clone at the tip, run Step 1's measurement script (the uncommitted
 `browser/zz-measure-reopen.browser.test.ts`, never committed) over every row of the before table, in all eight views
@@ -277,9 +293,16 @@ table, every row and view); the same-object note as not reachable, with its reas
 case and view; why the reopen case's expectation changed (wave 269's F1 pinned the stale top as expected); the cure
 shape measured against the review's suggestion; the mutant table with measured kills; the gates; limits (a person
 scrolled up during a pending reread is taken to the end when it lands, as on main; the exit motion is not read);
-departures as `D-TBD` placeholders with reasons; M78 not killable in the browser, and why. Commit: `docs(desktop-polish): wave 274's task note, the History sheet's reopen scroll`.
+departures with their reasons (numbered D-9976 in fix round 1); M78 not killable in the browser, and why. Commit: `docs(desktop-polish): wave 274's task note, the History sheet's reopen scroll`.
 
 ## Deviations found
 
-None yet. A departure found while building is written in the task note as a `D-TBD` placeholder and named in the
-wave-done; the coordinator allocates the numbers.
+Each number was issued by the coordinator for this wave's run. The task note holds the full account.
+
+- **D-9976** (reopen-mutant-forms; desktop polish wave 274, run 6414): the brief's scroll-before-a-result mutant is
+  equivalent in this shape and not run; M77, the scroll not repeated once the new result is held, is its nearest
+  killable form and is killed. Also under this number (fix round 1, F5): the Global Constraint's characters at rest,
+  "402 on the browser fixture", and Task 3's gate "still 402" are not met in that literal form, because the fixture's
+  event times and words follow the clock and the count moves with the time of day (402 at wave 269, 405 at this wave's
+  build, 404 at review). The constraint and the gate now read: the tip and main give equal counts at the same clock
+  reading.
