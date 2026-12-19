@@ -66,6 +66,11 @@ export const KIT_GATEWAY_LANE = 'kit-gateway';
  *  first) and calls no remote service; live, a call that passes every check is passed through to the remote service with the
  *  console's sign-in. One row for every OAuth service; `kit-gateway` stays Linear's. */
 export const KIT_GATEWAY_OAUTH_LANE = 'kit-gateway-oauth';
+/** The cli services' row (Kit wave 23, plan `2026-12-19-kit-w23-twg-arm.md` Decision 3): in shadow the gateway parses a session's
+ *  `twg` call against ccrc's manifest, runs every check and records the verdict, and runs nothing; live, a call that passes every
+ *  check runs the pinned `twg` on the server with the console's sign-in. Unseeded, so it reads shadow; its Live is refused by
+ *  its arm decider (`twgArmOf`) until the binary, the contract, the update policy and the staging acceptance all hold. */
+export const KIT_GATEWAY_CLI_LANE = 'kit-gateway-cli';
 /** The ask list's row (collaboration spec 2026-12-01 §4.5): in shadow an item raised or an ask released with no class is stored
  *  `unclassed` and still reaches the operator; live, the raise is refused `class-required`, and so is the release, which
  *  leaves the ask held until its window ends. A wrong class is refused in both. */
@@ -102,7 +107,7 @@ export const STALL_UNATTENDED_LANE = 'stall-unattended';
 export const LANE_ARM_LANES = [
   ROSTER_CARD_LANE, CONTINUITY_LANE, LAUNCH_PROFILE_LANE, ANCHOR_SLOT_LANE, APPROVAL_PARK_LANE, WORKING_IDLE_SLEEP_LANE, CAP_COUNTS_WORKING_LANE,
   INVARIANTS_LANE, KIT_LAUNCH_LANE, KIT_LAUNCH_WORKER_LANE, KIT_LAUNCH_PLAIN_LANE, KIT_LAUNCH_OVERLORD_LANE, KIT_GATEWAY_LANE,
-  KIT_GATEWAY_OAUTH_LANE, ASK_CLASS_LANE, CAP_ADAPTIVE_LANE, TURN_REPORT_LANE, OVERLORD_RESEARCH_LANE, WORK_STATE_LANE,
+  KIT_GATEWAY_OAUTH_LANE, KIT_GATEWAY_CLI_LANE, ASK_CLASS_LANE, CAP_ADAPTIVE_LANE, TURN_REPORT_LANE, OVERLORD_RESEARCH_LANE, WORK_STATE_LANE,
   FLOWS_ENGINE_LANE, STALL_PRODUCED_LANE, STALL_UNATTENDED_LANE,
 ] as const;
 /** The roles minted with a kit, each with its own row: the ONE table the mint (`kitRouteFor`) reads. */
@@ -148,7 +153,7 @@ export const LANE_ARM_SHADOW_LOGS: Readonly<Record<LaneArmLane, string | null>> 
   [APPROVAL_PARK_LANE]: null, [WORKING_IDLE_SLEEP_LANE]: null, [CAP_COUNTS_WORKING_LANE]: null, [INVARIANTS_LANE]: null,
   [KIT_LAUNCH_LANE]: KIT_LAUNCH_SHADOW_LOG, [KIT_LAUNCH_WORKER_LANE]: KIT_LAUNCH_SHADOW_LOG, [KIT_LAUNCH_PLAIN_LANE]: KIT_LAUNCH_SHADOW_LOG,
   [KIT_LAUNCH_OVERLORD_LANE]: KIT_LAUNCH_SHADOW_LOG, [KIT_GATEWAY_LANE]: null,
-  [KIT_GATEWAY_OAUTH_LANE]: null, [ASK_CLASS_LANE]: null, [CAP_ADAPTIVE_LANE]: null,
+  [KIT_GATEWAY_OAUTH_LANE]: null, [KIT_GATEWAY_CLI_LANE]: null, [ASK_CLASS_LANE]: null, [CAP_ADAPTIVE_LANE]: null,
   [TURN_REPORT_LANE]: null,
   [OVERLORD_RESEARCH_LANE]: null,
   [WORK_STATE_LANE]: null,
@@ -188,6 +193,9 @@ export const LANE_ARM_CONFIRM_EXTRA: Readonly<Partial<Record<LaneArmLane, string
     + 'session\'s call to the remote service with your sign-in to it, so the session acts as you there: what it reads and '
     + 'writes is yours. In Live, a session\'s tools request may fetch the service\'s tool list with your sign-in. Sign in on '
     + 'the Kit page first; a service you are not signed in to answers that it is signed out.',
+  [KIT_GATEWAY_CLI_LANE]: 'Its shadow record is the Kit page\'s gateway line for the Atlassian CLI; read it first if you have not. '
+    + 'Live runs a session\'s twg call on the server with your sign-in, so the session acts as you in Jira and Confluence, '
+    + 'within ccrc\'s list of allowed operations: what it reads and writes is yours.',
   [CAP_ADAPTIVE_LANE]: 'Live puts in force the effective cap the caps control shows now, including a cut made while in shadow; '
     + 'it never stops a running worker, it only holds back new starts.',
   [FLOWS_ENGINE_LANE]: 'Its shadow record is the Flows page; read each programme\'s last outcome first. A copy of the ccrc '
@@ -497,6 +505,15 @@ export const LANE_ARM_TEXT = {
       liveNote: 'A call that passes every check is passed through to the remote service with your sign-in, which the server '
         + 'holds and no session sees. In Live, a session\'s tools request may fetch the service\'s tool list with your sign-in. '
         + 'Setting this back to Shadow stops the next call.',
+      gate: null,
+    },
+    [KIT_GATEWAY_CLI_LANE]: {
+      legend: 'Kit gateway, Atlassian CLI',
+      shadowNote: 'A session\'s twg call is read against ccrc\'s list of allowed Jira and Confluence operations and checked as '
+        + 'the gateway checks every call, and the verdict is recorded on the Kit page; the server runs nothing and answers that '
+        + 'it is in shadow.',
+      liveNote: 'A call that passes every check runs the pinned twg on the server with your sign-in, which the server holds and '
+        + 'no session sees. Setting this back to Shadow stops the next call.',
       gate: null,
     },
     [ASK_CLASS_LANE]: {

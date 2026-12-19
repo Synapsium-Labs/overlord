@@ -629,7 +629,9 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   // The credential gateway's words (Kit W4): declared once, `KIT_GATEWAY_REFUSALS` below, each with its status.
   | KitGatewayRefusal
   // The console's OAuth sign-in words (Kit W5): declared once, `KIT_OAUTH_REFUSALS` below, each with its status.
-  | KitOauthRefusal;
+  | KitOauthRefusal
+  // The gateway's twg arm (Kit wave 23): declared once, `TWG_REFUSALS` below, each with its status.
+  | TwgRefusal;
 
 /** The kit doors' (`server/src/kit/routes.ts`, Kit W1 A8) own words, each with its one status, declared once here and spread
  *  into `REFUSAL_STATUS` (`DECISION_MODEL_REFUSALS`' idiom). CHOSEN, not measured, new words. 400 for a body or a path the
@@ -686,6 +688,24 @@ export const KIT_OAUTH_REFUSALS = {
   'kit-service-unknown': 404,
 } as const;
 export type KitOauthRefusal = keyof typeof KIT_OAUTH_REFUSALS;
+
+/** The gateway's twg arm's own words (Kit wave 23, plan `2026-12-19-kit-w23-twg-arm.md`), each with its one status, declared
+ *  once here and spread into `REFUSAL_STATUS` (`KIT_OAUTH_REFUSALS`' idiom); a gateway call's words and the twg doors' words
+ *  alike, so the one set is written once. CHOSEN, not measured, new words. 400 for an argv the caller can fix (an input outside
+ *  its grammar); 403 for an operation, a file or a role the manifest refuses; 409 for a state of the world the operator changes
+ *  (no binary placed, a release Atlassian refuses, a flow already running, a box where sessions run, a platform the pin is not
+ *  for, a staging acceptance not yet passed for this manifest); 502 for what `twg` answered that the server cannot use (its
+ *  usage error, a device prompt it could not read, an answer it could not classify); 503 for a binary whose bytes are no longer
+ *  the pin's. `twg-release-mismatch` is the test box's check's (PR B). */
+export const TWG_REFUSALS = {
+  'twg-input-refused': 400,
+  'twg-op-refused': 403, 'twg-file-refused': 403, 'twg-role-refused': 403,
+  'twg-upgrade-required': 409, 'twg-binary-unplaced': 409, 'twg-busy': 409, 'twg-sessions-here': 409,
+  'twg-platform-unsupported': 409, 'twg-release-mismatch': 409, 'twg-staging-unpassed': 409,
+  'twg-usage': 502, 'twg-sign-in-unreadable': 502, 'twg-unreadable': 502,
+  'twg-binary-mismatch': 503,
+} as const;
+export type TwgRefusal = keyof typeof TWG_REFUSALS;
 
 /** The landing family's statuses, declared once (wave 5f, shared contract §5): every infrastructure word is 503, a
  *  missing thing 404, a refused graph or identity 409, an unreadable dependency 503. Spread into `REFUSAL_STATUS` and
@@ -946,6 +966,8 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   ...KIT_GATEWAY_REFUSALS,
   // The console's OAuth sign-in (Kit W5): CHOSEN, not measured, each status declared once in `KIT_OAUTH_REFUSALS`.
   ...KIT_OAUTH_REFUSALS,
+  // The gateway's twg arm (Kit wave 23): CHOSEN, not measured, each status declared once in `TWG_REFUSALS`.
+  ...TWG_REFUSALS,
   // D-8126: CHOSEN, not measured. 400 for both: the coordinator sent a list of the wrong shape, or a change with nothing
   // to stand on; either is theirs to fix, as `bad-in-short`.
   [LEDGER_ROUTE_REFUSALS.badDoneWhen]: 400, [LEDGER_ROUTE_REFUSALS.doneWhenNeedsRuling]: 400,

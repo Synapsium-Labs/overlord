@@ -69,15 +69,18 @@ describe('the gateway tools (Kit W4 Task 1)', () => {
     for (const v of ['figma', 'ccrc-linear', '__proto__', 'constructor', 'toString', '', 1, null]) expect(isGatewayService(v), String(v)).toBe(false);
   });
 
-  it('the services table names the linear proxy and the atlassian passthrough, and the header is the one name', () => {
+  it('the services table names the linear proxy, the atlassian passthrough and the twg cli, and the header is the one name', () => {
     expect(GATEWAY_SERVICES).toEqual({
       linear: { kind: 'proxy', package: 'ccrc-linear' },
       atlassian: {
         kind: 'passthrough', package: 'ccrc-atlassian', mcpUrl: 'https://mcp.atlassian.com/v1/mcp',
         issuer: 'https://mcp.atlassian.com', lane: 'kit-gateway-oauth',
       },
+      // Kit wave 23: a store package, so it is not among the built-in service packages (D-9983)
+      twg: { kind: 'cli', package: 'ccrc-twg', tool: 'twg', lane: 'kit-gateway-cli' },
     });
     expect(GATEWAY_SERVICE_PACKAGES).toEqual(['ccrc-linear', 'ccrc-atlassian']);
+    expect(isGatewayServicePackage('ccrc-twg')).toBe(false);
     expect(isGatewayServicePackage('ccrc-atlassian')).toBe(true);
     expect(LAUNCH_CREDENTIAL_HEADER).toBe('x-ccrc-launch-credential');
   });
