@@ -1221,11 +1221,9 @@
    takes its middot with it (the marker's ::before is off on that line). The same dot as the rule above, but a rule of
    its OWN, not a second selector there: that rule's key is grandfathered in the contrast gate's uncovered census, and
    design/audit.mjs's INHERITED_GROUNDS entry for this one (the project card, the page under Instrument's rows and the
-   selected row's tint) makes the gate MEASURE it. The dot is drawn in the marker's mono font, as it was when it was the
-   marker's ::before, so it has the room the marker's own middots have (wave 276, D). */
+   selected row's tint) makes the gate MEASURE it. */
 .sess-body > .sess-meta:not(.sess-meta--context) > .sess-state:not(:last-child)::after {
   content: '·';
-  font-family: var(--family-mono);
   margin: 0 var(--sp-1);
   color: var(--ink-tertiary);
 }
