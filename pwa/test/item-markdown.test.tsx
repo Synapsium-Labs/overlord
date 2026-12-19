@@ -475,7 +475,7 @@ describe('the page and the list judge a reference in the same context (D-10009, 
     ['`owner-b/repo-b` #12', []], [`[owner-b/repo-b](${KEPT}) #12`, []], ['the fix:\n\n```\nlog\n```\n\nPR #12', [PULL(12)]],
     ['waits on runs 5\n\nand 6', [runPath(5), runPath(6)]], ['run **7** passed', [runPath(7)]],
     ['item **5** and PR #6', ['/waiting/5', PULL(6)]], ['PRs 12\n\nand 13', [PULL(12), PULL(13)]],
-    ['owner-b/repo-b and PR 12', [PULL(12)]],
+    ['owner-b/repo-b and PR 12', [PULL(12)]], ['see #**12** landed', [PULL(12)]],
   ] as const)('%s', (md, want) => {
     expect(listHrefs(md), 'list').toEqual(want);
     expect(pageHrefs(md), 'page').toEqual(want);
