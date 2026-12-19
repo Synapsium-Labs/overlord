@@ -31,6 +31,7 @@ const fakeApi = (list: unknown = LIST) => {
     createProduct: vi.fn(async () => answer),
     renameProduct: vi.fn(async () => answer),
     setProductRepository: vi.fn(async () => answer),
+    deleteProduct: vi.fn(async () => ({ ok: true })),
     mergeProduct: vi.fn(async () => answer),
     assignProgrammeProduct: vi.fn(async () => ({ ok: true, slug: 'programme-a', product: 1 })),
     setProductSources: vi.fn(async () => answer),
@@ -41,6 +42,17 @@ const mount = async (api = fakeApi(), box: string[] = ['repo-a', 'repo-b', 'repo
   await waitFor(() => expect(document.querySelector('[data-projects="loading"]')).toBeNull());
   return api;
 };
+it('confirms deletion with the current name and preserves projects on cancel', async () => {
+  const api = await mount();
+  const open = () => fireEvent.click(rowOf(1).querySelector('[data-settings-control="project-delete"]')!);
+  open();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(api.deleteProduct).not.toHaveBeenCalled();
+  open();
+  fireEvent.click(document.querySelector('[data-settings-control="project-delete-confirm"]')!);
+  await waitFor(() => expect(api.deleteProduct).toHaveBeenCalledWith(1, 'product-a'));
+});
+
 const rowOf = (id: number): HTMLElement => document.querySelector(`[data-product="${id}"]`) as HTMLElement;
 
 describe('projectsWords (L1)', () => {

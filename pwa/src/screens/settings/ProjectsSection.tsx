@@ -21,11 +21,12 @@ import {
   MERGE_KEEP_CHOICES, PROJECTS_TEXT as W, TRACKER_CHOICES, mergeTargets, nameToSend, productLine, productsOf, projectsRefusal,
   repositoriesInNoProject, repositoriesToAdd, sourceOptions, sourceToSend, trackerDraftOf, trackerLinkToSend, type TrackerDraft,
 } from './projectsWords';
+import { refreshProjectsIndex } from '../../stores/projects';
 import { useProjectList } from './useProjectList';
 
 /** The doors the section calls, which a test replaces. */
 export type ProjectsApi = Pick<typeof api,
-  'products' | 'createProduct' | 'renameProduct' | 'setProductRepository' | 'mergeProduct' | 'assignProgrammeProduct' | 'setProductSources'>;
+  'products' | 'createProduct' | 'renameProduct' | 'setProductRepository' | 'mergeProduct' | 'deleteProduct' | 'assignProgrammeProduct' | 'setProductSources'>;
 
 type Slot = { readonly s: 'loading' } | { readonly s: 'ok'; readonly answer: ProductsAnswer } | { readonly s: 'failed' };
 
@@ -61,7 +62,7 @@ export function ProjectsSection({ productsApi = api, boxRepositories }: {
     setBusy(true);
     result.clear();
     call().then((a) => result.say(said(a)), (err) => result.say(projectsRefusal(err), 'refusal'))
-      .finally(() => { setBusy(false); reread(); });
+      .finally(() => { setBusy(false); reread(); void refreshProjectsIndex(); });
   };
 
   let body: ReactNode;
@@ -79,6 +80,7 @@ export function ProjectsSection({ productsApi = api, boxRepositories }: {
     const name = nameToSend(newName);
     body = (
       <>
+        <p className="settings-note">Coordinators automatically track repositories when they dispatch work. You can also manage them here.</p>
         <div className="ovs-fields">
           <CardField label={W.newName}>
             <TextInput value={newName} disabled={busy} data-settings-input="project-new-name" onChange={(e) => setNewName(e.currentTarget.value)} />
@@ -144,6 +146,7 @@ function ProductRow({ product: p, products, box, busy, act, productsApi }: {
 }): ReactNode {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [adding, setAdding] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [merging, setMerging] = useState(false);
   const [into, setInto] = useState('');
   const [pool, setPool] = useState<ProductMergeKeep>('target');
@@ -216,6 +219,23 @@ function ProductRow({ product: p, products, box, busy, act, productsApi }: {
       )}
       {targets.length > 0 && (
         <Button variant="ghost" size="fit" disabled={busy} data-settings-control="project-merge" onClick={() => setMerging(true)}>{W.merge}</Button>
+      )}
+      <Button variant="ghost" size="fit" className="text-status-dead-text" disabled={busy}
+        data-settings-control="project-delete" onClick={() => setDeleting(true)}>Delete project</Button>
+      {deleting && (
+        <Sheet open title={`Delete ${p.name}?`} onClose={() => { if (!busy) setDeleting(false); }}
+          footer={<div className={QC_ACTIONS}>
+            <Button variant="ghost" disabled={busy} onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button variant="danger" disabled={busy || p.counts.openRuns > 0} data-settings-control="project-delete-confirm"
+              onClick={() => {
+                setDeleting(false);
+                act(() => productsApi.deleteProduct(p.id, p.name), () => `${p.name} deleted.`);
+              }}>Delete project</Button>
+          </div>}>
+          <p>This permanently removes the project and its settings. Programmes become unassigned. Repositories, files, sessions and run history are kept.</p>
+          <p className="settings-note">{productLine(p)}</p>
+          {p.counts.openRuns > 0 && <p role="alert">Close open runs before deleting this project.</p>}
+        </Sheet>
       )}
       {merging && (
         <Sheet

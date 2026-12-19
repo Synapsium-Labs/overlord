@@ -10,7 +10,9 @@
 //   * `renameProduct`    the only writer of `products.name` after the INSERT;
 //   * `setRepository`    adds or removes one `product_repositories` row;
 //   * `mergeProducts`    moves a project's repositories and programmes into another, writes the kept `poolOf`/`trackerOf`,
-//                        and is the only DELETE of a project;
+//                        then removes the source;
+//   * `deleteProduct`   detaches programmes and removes a project and its memberships;
+//   * `trackDispatchInTx` records the repository a coordinator dispatched work into;
 //   * `setSources`       the operator's choice of `poolOf`/`trackerOf` (Projects P2): one of the project's repositories, or none;
 //                        and its tracker link (programme console C7: `trackerKind`, `trackerBase`, `trackerProjectKey`);
 //   * `assignProgramme`  the operator's assignment of `programs.product`;
@@ -26,7 +28,7 @@ import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import { LINEAR_SYNC_PROGRAMME } from '../../../shared/plan.js';
 import { PROGRAMME_ENDED_STATES } from '../../../shared/programmeLifecycle.js';
 import {
-  DEFAULT_TRACKER_LINK, PRODUCT_TRACKERS, isKeyedTracker,
+  DEFAULT_TRACKER_LINK, PRODUCT_TRACKERS, isKeyedTracker, isRepositoryName,
   type ProductDoorRefusal, type ProductMergeKeep, type ProductProgrammeWire, type ProductTrackerLink, type ProductWire,
 } from '../../../shared/products.js';
 import { tx } from './tx.js';
@@ -118,6 +120,35 @@ export function createProduct(db: DatabaseSync, name: string, repositories: read
     return id;
   });
   return id === null ? { ok: false, refusal: 'product-name-taken' } : written(db, id);
+}
+
+/** Discover repositories from accepted coordinator dispatches, including
+ * in-place work. Both IDs come from the run and its owning programme. A
+ * rollback of the dispatch rolls back this membership as well. */
+export function trackDispatchInTx(db: DatabaseSync, runId: number): void {
+  const row = db.prepare(`SELECT p.id, r.project FROM runs r
+    JOIN programs g ON g.slug = r.program JOIN products p ON p.id = g.product
+    WHERE r.id = ? AND r.claimedBy IS NOT NULL
+      AND (g.coordinator IS NULL OR g.coordinator = r.claimedBy)`).get(runId);
+  if (row && isRepositoryName(row.project)) {
+    db.prepare('INSERT OR IGNORE INTO product_repositories (product, repository) VALUES (?, ?)').run(row.id!, row.project);
+  }
+}
+
+/** Delete only the grouping. Recheck the name and open runs under the same
+ * write lock so a stale confirmation cannot remove a renamed or busy project. */
+export function deleteProduct(db: DatabaseSync, id: number, name: string): 'missing' | 'renamed' | 'busy' | 'deleted' {
+  return tx(db, () => {
+    const row = db.prepare('SELECT name FROM products WHERE id = ?').get(id);
+    if (!row) return 'missing' as const;
+    if (row.name !== name) return 'renamed' as const;
+    if (db.prepare(`SELECT 1 FROM runs r JOIN programs g ON g.slug = r.program
+        WHERE g.product = ? AND r.state NOT IN ${TERMINAL_SQL} LIMIT 1`).get(id)) return 'busy' as const;
+    db.prepare('UPDATE programs SET product = NULL WHERE product = ?').run(id);
+    db.prepare('DELETE FROM product_repositories WHERE product = ?').run(id);
+    db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    return 'deleted' as const;
+  });
 }
 
 export function renameProduct(db: DatabaseSync, id: number, name: string): ProductWrite {
@@ -278,6 +309,7 @@ export function productsStoreOver(db: DatabaseSync) {
   return {
     list: () => listProducts(db),
     create: (name: string, repositories: readonly string[], now: number) => createProduct(db, name, repositories, now),
+    remove: (id: number, name: string) => deleteProduct(db, id, name),
     rename: (id: number, name: string) => renameProduct(db, id, name),
     setRepository: (id: number, repository: string, member: boolean) => setRepository(db, id, repository, member),
     merge: (source: number, target: number, keep: { readonly pool: ProductMergeKeep; readonly tracker: ProductMergeKeep }) =>

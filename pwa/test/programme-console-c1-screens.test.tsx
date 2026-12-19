@@ -91,17 +91,17 @@ describe('the side panel (D-9811)', () => {
     expect(within(unassigned).getByRole('combobox', { name: /Assign to a project: prog-c/ })).toBeTruthy();
     const a = document.querySelector('section[data-project="product:1"]') as HTMLElement;
     expect(within(a).getByRole('link', { name: 'Product A' }).getAttribute('href')).toBe('/projects/1');
-    expect(within(a).getByText('2 repositories')).toBeTruthy();
+    expect(within(a).queryByText('2 repositories')).toBeNull();
     const progA = a.querySelector('li[data-programme="prog-a"]') as HTMLElement;
     expect(progA.getAttribute('data-blocking')).toBe('true');
-    expect(within(progA).getByRole('link', { name: 'Programme prog-a' }).getAttribute('href')).toBe('/programmes/prog-a');
+    expect(within(progA).getByRole('link', { name: 'Programme prog-a overview' }).getAttribute('href')).toBe('/programmes/prog-a');
     // The coordinator heads it (the claimant of its runs), its worker folded beneath.
     expect(progA.querySelector('[data-session="lane-a-project-a"]')).not.toBeNull();
     expect(progA.querySelector('[data-session="lane-b-project-a-w1"]')).toBeNull();
-    fireEvent.click(within(progA).getByRole('button', { name: /1 worker/ }));
+    fireEvent.click(within(progA).getByRole('button', { name: /^Show 1 worker/ }));
     expect(progA.querySelector('[data-session="lane-b-project-a-w1"]')).not.toBeNull();
     // A programme with no session starts folded; the ad-hoc session is under "other sessions", folded.
-    expect(within(a).getByRole('button', { name: 'Open Programme prog-b' })).toBeTruthy();
+    expect(within(a).getByRole('link', { name: /Programme prog-b/ })).toBeTruthy();
     fireEvent.click(within(a).getByRole('button', { name: /other sessions \(1\)/ }));
     expect(a.querySelector('[data-session="lane-c-project-b"]')).not.toBeNull();
   });
@@ -117,14 +117,14 @@ describe('the side panel (D-9811)', () => {
     expect(api.products).toHaveBeenCalled();
   });
 
-  it('switches to the repository cards and keeps the choice on this device', () => {
+  it('ignores a legacy repository preference and exposes project management', () => {
+    window.localStorage.setItem(PANEL_VIEW_KEY, 'repositories');
     mount(<SidePanelList selectedId={null} onOpen={() => {}} fallback={<p>repository cards</p>} />);
     answerIndex(ANSWER);
-    fireEvent.click(screen.getByRole('button', { name: 'By repository' }));
-    expect(screen.getByText('repository cards')).toBeTruthy();
-    expect(window.localStorage.getItem(PANEL_VIEW_KEY)).toBe('repositories');
-    fireEvent.click(screen.getByRole('button', { name: 'By project' }));
     expect(screen.queryByText('repository cards')).toBeNull();
+    expect(screen.queryByText('By repository')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Manage projects' }).getAttribute('href')).toBe('/settings/projects');
+    expect(screen.getByRole('button', { name: 'New project' })).toBeTruthy();
   });
 });
 

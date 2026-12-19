@@ -1325,17 +1325,27 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
 });
 
 for (const skin of [REFINED, INSTRUMENT]) {
-  it(`opens the mobile coordinator directory and a blocking item at 320px in ${skin}`, async () => {
-    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, BUSY);
+  it(`opens the project coordinator directly at 320px in ${skin}`, async () => {
+    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, {
+      ...BUSY, api: { ...BUSY.api, '/api/products': {
+        ok: true, unassigned: [], products: [{
+          id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+          counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+          programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+        }],
+      } },
+    });
     try {
       await page.goto(server!.origin + '/fleet');
-      await page.getByRole('button', { name: 'Coordinators', exact: true }).click();
-      const directory = page.getByRole('region', { name: 'Coordinator directory' });
-      await directory.getByRole('searchbox').fill('prog-b');
-      expect(await directory.getByRole('button', { name: /^Open / }).count()).toBe(1);
+      const lead = page.getByRole('button', { name: /Open Programme B coordinator/ });
+      await lead.waitFor();
+      expect(await page.locator('.pt-tree').getByText('project-a').count()).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-      await directory.getByText('Blocking · Choose the order').click();
-      await page.waitForURL('**/waiting/1');
+      await page.getByRole('button', {name:'New project', exact:true}).click();
+      await page.getByRole('textbox', { name: 'Project name' }).fill('New release');
+      await page.getByRole('button', {name:'Cancel',exact:true}).click();
+      await lead.click();
+      await page.waitForURL('**/s/prog-b-coord');
       expect(errors).toEqual([]);
     } finally {
       await ctx.close();
