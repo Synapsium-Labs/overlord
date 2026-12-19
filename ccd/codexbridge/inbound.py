@@ -56,6 +56,7 @@ CLAUDE_CODE_BETA = "claude-code-20250219"
 DEFERRED_PLACEHOLDER = "DeferredToolPlaceholder"
 OUTPUT_SCHEMA_NAME = "ccrc_output_schema"
 TOOL_LOADED = "Tool loaded: "
+TOOL_ERROR = "[Tool error]"
 
 # The `requestField` name a by-reference `tool_addition` of a name that neither `tools` nor an earlier by-value
 # addition holds is counted under (D-7143): there is nothing to offer, so the request is unchanged. Unexplained on
@@ -382,16 +383,20 @@ def _input_part(block: object, names: NameSink, *, in_tool_result: bool) -> Opti
     raise _unsupported("content block", kind, names)
 
 
-def _tool_output(content: object, names: NameSink) -> object:
-    """A tool result's content: a string stays a string; a list of blocks is a list of input parts; nothing is ``.
-    No size cap: Claude Code already bounds what it sends."""
+def _tool_output(content: object, names: NameSink, *, failed: bool) -> object:
+    """Keep Claude Code's error signal inside the matching function output. Without a marker even an empty
+    failure looks like a successful command with no stdout. Keep successful results byte-for-byte unchanged."""
     if content is None:
-        return ""
+        content = ""
     if isinstance(content, str):
-        return content
+        if not failed:
+            return content
+        return TOOL_ERROR + "\n" + content if content else TOOL_ERROR
     if not isinstance(content, list):
         raise _malformed("a tool_result's content is neither text nor blocks")
     parts = [p for p in (_input_part(b, names, in_tool_result=True) for b in content) if p is not None]
+    if failed:
+        parts.insert(0, {"type": "input_text", "text": TOOL_ERROR})
     return parts if parts else ""
 
 
@@ -490,7 +495,8 @@ class _Translation:
                 if "is_error" in block:
                     self.names.name("requestField", "is_error")
                 self.items.append({"type": "function_call_output", "call_id": call_id,
-                                   "output": _tool_output(block.get("content"), self.names)})
+                                   "output": _tool_output(block.get("content"), self.names,
+                                                          failed=block.get("is_error") is True)})
                 continue
             part = _input_part(block, self.names, in_tool_result=False)
             if part is not None:
