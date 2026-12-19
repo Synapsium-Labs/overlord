@@ -1178,7 +1178,7 @@ describe('every stylesheet under src/ is audited', () => {
       'src/screens/programme-card.css', // the programme cards, quiet fold and Finished (D-8075): layout and ink only, every ink on its own --bg-surface
       'src/screens/run-close.css', // Advanced's lane rows (D-8077): grounded on --bg-surface by the row and the sheet's own rule, ink only
       'src/screens/stuck-band.css', // the Stuck band (D-8074): layout and ink only; the band is grounded on --bg-page, its heads and rows on --bg-surface
-      'src/screens/fleet-header.css', // responsive Fleet counts and project controls
+      'src/fleet/fleet-header.css', // responsive Fleet counts and project controls
       'src/screens/digest.css',   // the daily digest screen (D-5300)
       'src/screens/settings/settings.css', // Settings' frame (R2b1, D-5504); one ink since R2b2: `.settings-when`
       'src/review/review.css', // the draft review page, a separate document (SEPARATE_DOCUMENTS): walked and read by every structural check, left out of the console-palette measurement only
