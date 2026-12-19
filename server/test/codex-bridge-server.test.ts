@@ -760,6 +760,37 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     });
   });
 
+  it('continues from exactly the text released before interruption, even without a finished message', async () => {
+    const rs = { type: 'reasoning', id: 'rs_fx1', summary: [], encrypted_content: 'ENC-1' };
+    const unfinished = { ...msgItem('msg_fx1', 'visible-hidden'), status: 'incomplete', phase: 'commentary' };
+    const partial = created() + done(0, rs) + added(1, 'msg_fx1') + delta(1, 'msg_fx1', 'visible');
+    const interrupt = (output: Json[]) => ev('response.incomplete', { response: {
+      id: 'resp_fx1', status: 'incomplete', incomplete_details: { reason: 'interrupted' }, output, usage: usage(),
+    } });
+    const cases = [
+      partial + interrupt([]),
+      partial + interrupt([rs, unfinished]),
+      partial + done(1, msgItem('msg_fx1', 'different')) + interrupt([]),
+      created() + done(0, rs) + done(1, unfinished) + interrupt([]),
+      partial + done(2, { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read',
+        arguments: '{"file_path":', status: 'incomplete' }) + interrupt([]),
+    ];
+    const answers = cases.flatMap((sse) => [{ status: 200, sse }, { status: 200, sse: textReply('next') }]);
+    await withBridge(answers, async ({ bridge, up }) => {
+      for (const [i] of cases.entries()) {
+        const stream = i % 2 === 0;
+        const reply = await call(bridge, '/v1/messages', { body: messages({ stream }) });
+        expect(reply.status, reply.text).toBe(200);
+        const visible = i === 3 ? '' : 'visible';
+        expect(stream ? textOf(reply) : reply.json?.content.map((b: Json) => b.text).join('')).toBe(visible + 'next');
+        const input = up.requests[i * 2].body!.input;
+        const prefix = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: visible }],
+          ...(i === 1 ? { phase: 'commentary' } : {}) };
+        expect(up.requests[i * 2 + 1].body!.input).toEqual([...input, rs, ...(visible ? [prefix] : [])]);
+      }
+    });
+  });
+
   it('a continued message pings while it waits for the next head', async () => {
     const first: ResponsesAnswer = { status: 200, sse: created(1) + done(0, msgItem('msg_fx1', 'part 1')) + completed({}, { end_turn: false }) };
     const second: ResponsesAnswer = { status: 200, sse: textReply('part 2'), holdHeadMs: 1000 };

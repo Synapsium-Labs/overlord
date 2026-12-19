@@ -268,6 +268,32 @@ class Reducer:
     def output_items(self) -> List[dict]:
         return [self._finished[k] for k in sorted(self._finished)]
 
+    @property
+    def continuation_items(self) -> List[dict]:
+        """Continue the visible answer. A live delta can survive an interruption without a done item,
+        or its item can carry text the client never received. Keep complete matching items verbatim."""
+        items = []  # type: List[dict]
+        for oi in sorted(self._finished.keys() | self.emitted_text.keys()):
+            item = self._finished.get(oi)
+            sent = self.emitted_text.get(oi)
+            if item is not None and item.get("type") == "message":
+                if not sent:
+                    continue
+                parts = item.get("content")
+                text = "".join(p["text"] for p in parts if isinstance(p, dict) and p.get("type") == "output_text"
+                               and isinstance(p.get("text"), str)) if isinstance(parts, list) else ""
+                if item.get("status") in (None, "completed") and text == sent:
+                    items.append(item)
+                    continue
+            if sent:
+                msg = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": sent}]}
+                if item and item.get("type") == "message" and item.get("phase") in ("commentary", "final_answer"):
+                    msg["phase"] = item["phase"]
+                items.append(msg)
+            if item is not None and item.get("type") not in ("message", "function_call", "custom_tool_call"):
+                items.append(item)
+        return items
+
     def release(self) -> List[Tuple[str, dict]]:
         out, self._out = self._out, []
         return out

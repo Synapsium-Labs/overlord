@@ -1090,7 +1090,7 @@ class _Request:
                 continued += 1
                 st.stats.outcome("continuations")
                 self.settle("continuations")
-                items = items + red.output_items
+                items = items + red.continuation_items
                 out.continuation()
                 continue
             break
