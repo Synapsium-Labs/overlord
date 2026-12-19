@@ -46,4 +46,8 @@
    states its ground beside it. */
 .kit-subtitle { margin: 0; font-size: var(--fs-base); font-weight: var(--weight-medium); background: var(--bg-surface); color: var(--ink-primary); }
 .kit-paste { display: grid; gap: var(--sp-1); min-width: 0; }
+
+/* The install part (Kit W25): the source form. The unread-parts line is drawn as the hook line is (`.kit-warning`). */
+.kit-install-form { display: grid; gap: var(--sp-1); min-width: 0; margin: 0; padding: 0; border: 0; }
+.kit-install-choice { display: inline-flex; align-items: center; min-height: var(--tap-min); }
 .kit-paste-field { min-height: var(--tap-min); min-width: 0; max-width: 100%; box-sizing: border-box; border: 1px solid var(--edge-strong); border-radius: var(--r-md); padding: 0 var(--sp-1); font-size: var(--fs-input); background: var(--bg-surface); color: var(--ink-primary); }

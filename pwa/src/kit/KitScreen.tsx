@@ -33,6 +33,8 @@ import {
   SERVICE_WORDS as SW, authorizeUrlOf, checkWords, pasteFinishWords, serviceHomesLine, serviceStateLine, signInNoticeOf, signInRefusalOf, signOutWords, takeSignInParam,
 } from './kitWords';
 import { SECRET_INPUT } from '../lib/secretInput';
+import { KitInstallPart } from './KitInstallPart';
+import { INSTALL_WORDS as IW } from './kitInstallWords';
 import './kit.css';
 
 const NO_STEP_UP_DEPS: StepUpDeps = {};
@@ -538,6 +540,11 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
               <p className="kit-warning" data-kit-flow-layers-unreadable>{flowLayersUnreadableLine(kit.flowLayers.unreadable)}</p>
             )}
           </div>
+        </Section>
+        {/* Kit W25: the fifth part, above Packages. Marked `data-kit-install-part`, not `data-kit-part`, so the four-part order the
+            census of that attribute pins is the four parts that read the kit's three reads; this one reads the install list. */}
+        <Section level={2} title={IW.title} purpose={IW.purpose} data-kit-install-part="install">
+          <KitInstallPart ctx={ctx} />
         </Section>
         <Section level={2} title={W.packagesTitle} purpose={W.packagesPurpose} data-kit-part="packages">
           <div className="kit-part">
