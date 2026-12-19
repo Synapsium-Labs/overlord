@@ -16,7 +16,7 @@ import {
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
-import { ghContainedEnv, makeCcdHarness } from './ccdWsHelpers.js';
+import { CCD, ghContainedEnv, makeCcdHarness } from './ccdWsHelpers.js';
 import { listingLinesOf } from '../../agent/src/testbox/kitFetch.js';
 import { kitListingText } from '../../shared/kitInstall.js';
 import { KIT_INSTALL_CAP } from '../src/ccdargv.js';
@@ -815,7 +815,7 @@ describe('the sources', () => {
   // enabled with the cmd_caps line, after ccd/ccd's claim is released
   it.skip('`ccd caps` prints kit-install-v1 (the line goes in cmd_caps beside kit-roles-v1, and in ccdCapTokens.ts)', () => {
     const h = makeCcdHarness('kit-caps-');
-    const caps = h.sh(`bash ${JSON.stringify(join(REPO, 'ccd', 'ccd'))} caps`).split('\n');
+    const caps = h.sh(`bash ${JSON.stringify(CCD)} caps`).split('\n');
     expect(caps).toContain(KIT_INSTALL_CAP);
   });
 });
