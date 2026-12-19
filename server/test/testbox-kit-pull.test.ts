@@ -20,6 +20,7 @@ import { CCD, ghContainedEnv, makeCcdHarness } from './ccdWsHelpers.js';
 import { listingLinesOf } from '../../agent/src/testbox/kitFetch.js';
 import { kitListingText } from '../../shared/kitInstall.js';
 import { KIT_INSTALL_CAP } from '../src/ccdargv.js';
+import { LINK_TARGET_CASES } from './kitLinkTargets.js';
 
 removeTmpFixturesEachTest();
 
@@ -294,6 +295,30 @@ describe.skipIf(!LINUX)('ccrc testbox-admin kit-pull: the fleet side, against a 
     expect(hashTree(h.store)).toEqual(before);
     expect(workDirs(h)).toEqual([]);
     expect(readFileSync(h.lg, 'utf8')).toMatch(/kit-pull: refused kit-member-refused \(/);
+  });
+
+  // D-9960 (F3): the one table of link targets (`kitLinkTargets.ts`), also run by the check's suite: a target the pull refuses fails
+  // at the check, and one the check accepts is placed here. Refused rows ride a hand-written tar (`tar` will not write a hostile one).
+  describe.each(LINK_TARGET_CASES)('the link-target table: $label', (row) => {
+    it(row.ok ? 'is placed' : 'is kit-member-refused, with the store untouched', () => {
+      const h = fixture();
+      if (row.ok) {
+        const m = make({ 'pkg-a@market-a': { files: { '.claude-plugin/plugin.json': '{"name":"pkg-a"}\n' }, links: { [row.name]: row.target } } });
+        const r = pull(h, m, m.tar);
+        expect(json(r)['ok'], r.err).toBe(true);
+        expect(readlinkSync(join(h.store, 'pkg-a@market-a', VERSION, ...row.name.split('/')))).toBe(row.target);
+        return;
+      }
+      const segs = row.name.split('/');
+      const dirs = segs.slice(0, -1).map((_s, i) => D(`pkg-a@market-a/${segs.slice(0, i + 1).join('/')}/`));
+      const tar = join(mkTmp('kit-pull-table-'), 'package.tar');
+      writeFileSync(tar, ustar([D('./'), D('pkg-a@market-a/'), ...dirs, { name: `pkg-a@market-a/${row.name}`, type: '2', link: row.target }]));
+      const m = { sum: sha(readFileSync(tar)), lsum: sha('') };
+      const before = hashTree(h.store);
+      expect(json(pull(h, m, tar))).toEqual({ ok: false, code: 'kit-member-refused' });
+      expect(hashTree(h.store)).toEqual(before);
+      expect(workDirs(h)).toEqual([]);
+    });
   });
 
   it('a link inside its package, and one that climbs only to its package root, are unpacked and placed', () => {

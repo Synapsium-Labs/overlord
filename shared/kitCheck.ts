@@ -75,6 +75,7 @@ const fullPath = (s: Scope, rel: string): string => (s.root === '' ? rel : `${s.
 /** A manifest file the scope holds: `undefined` when the scope has none, the parsed value when it reads; a manifest present but
  *  not carried as text, or not JSON, is `manifest-unreadable`. */
 function readManifest(tree: KitTree, s: Scope, rel: string): unknown | undefined {
+  refuseLinkOn(s, rel);
   const e = s.files.get(rel);
   if (e === undefined) return undefined;
   const path = fullPath(s, rel);
@@ -102,6 +103,7 @@ function mapNames(v: unknown, kind: PartKind, where: string): string[] {
  *  whose text the tree does not carry, or that is not the JSON object it must be, is refused: a hook is never left unshown. */
 function namesInFile(tree: KitTree, s: Scope, rel: string, kind: PartKind): string[] {
   const path = fullPath(s, rel);
+  refuseLinkOn(s, rel);
   const e = s.files.get(rel);
   if (e === undefined || e.kind !== 'file') throw unreadable(`${path} is named as the package's ${kind} but is not a file of it`);
   const text = tree.texts.get(path);
@@ -248,29 +250,84 @@ function refuseUnreadYaml(fm: readonly string[], path: string): void {
   }
 }
 
-/** A link of the package must stay inside it: not absolute, and its target taken from the link's own directory never climbs out of
- *  the package. The store refuses such a link too; this refuses it at the check. */
+/** THE ONE DECIDER of a link's target, and the mirror of what the pull refuses (`ccd/testbox-kit-pull#_tba_kit_members_ok`, its
+ *  link arm, and `_tba_kit_tree_ok`): `depth` is how many directories the link sits below its package's root (`skills/x` is 1).
+ *  The reason a target is refused, or null when the pull would place it. A target is refused when it is empty, absolute, holds an
+ *  empty segment (`//`), a backslash, a control character or " -> " (the listing is one line per entry), climbs with a `..` after a
+ *  named segment (the walk cannot see what a link in between does), or climbs past its package's root. `server/test/kitLinkTargets.ts`
+ *  is the table both this check's suite and the pull's suite run (D-9960). */
+export function linkTargetRefusal(depth: number, target: string): string | null {
+  if (target === '') return 'has no target';
+  if (target.startsWith('/')) return 'points at an absolute path';
+  if (target.includes('//')) return 'has an empty segment in its target';
+  if (target.includes('\\')) return 'holds a backslash in its target, which the store cannot place';
+  if (CONTROL_CHARS.test(target)) return 'holds a control character in its target';
+  if (target.includes(' -> ')) return 'holds " -> " in its target, which the store cannot place';
+  let up = 0; let seen = false;
+  for (const seg of target.split('/')) {
+    if (seg === '..') {
+      if (seen) return 'climbs after descending';
+      up += 1;
+    } else if (seg !== '.' && seg !== '') seen = true;
+  }
+  return up > depth ? 'points outside the package' : null;
+}
+
+/** Claude Code's plugin default locations, pinned once (the plugins reference, https://code.claude.com/docs/en/plugins-reference.md:
+ *  "Standard layout" and "How each key combines with its default location"). A directory here is read, in whole, from the plugin's
+ *  root; a file is read at its name. A manifest key sets how it combines with its default:
+ *  - merge: `hooks` (hooks/hooks.json), `mcpServers` (.mcp.json) and `lspServers` (.lsp.json) join their default file;
+ *  - add: `skills` adds to skills/ (a root SKILL.md is a skill only when there is no skills/ and no `skills` key);
+ *  - replace: `commands`, `agents`, `outputStyles`, `workflows`, `experimental.themes` and `experimental.monitors` take the place of
+ *    commands/, agents/, output-styles/, workflows/, themes/ and monitors/monitors.json (a top-level `themes` or `monitors` key
+ *    still loads, and replaces alike). `bin/` is put on the Bash PATH while the plugin is enabled. */
+const PLUGIN_DEFAULT_DIRS: readonly string[] = [
+  '.claude-plugin', 'skills', 'commands', 'agents', 'hooks', 'output-styles', 'workflows', 'themes', 'monitors', 'bin',
+];
+const PLUGIN_DEFAULT_FILES: readonly string[] = ['.mcp.json', '.lsp.json', 'SKILL.md'];
+
+/** A link at `rel`, or at any directory on the way to it, is refused where the check reads `rel`: the tree reader records a link as
+ *  one entry and never walks it, so what is behind it would be loaded by Claude Code and shown by no one. */
+function refuseLinkOn(s: Scope, rel: string): void {
+  const segs = rel.split('/');
+  for (let i = 1; i <= segs.length; i++) {
+    const at = segs.slice(0, i).join('/');
+    if (s.files.get(at)?.kind === 'link') throw unreadable(`${fullPath(s, at)} is a link, at or on the way to ${fullPath(s, rel)}, which the check reads`);
+  }
+}
+
+/** A link at a default location of a plugin, or under a default directory, at any depth. */
+function refuseDefaultLinks(s: Scope): void {
+  for (const [rel, e] of s.files) {
+    if (e.kind !== 'link') continue;
+    if (PLUGIN_DEFAULT_FILES.includes(rel) || PLUGIN_DEFAULT_DIRS.includes(rel.split('/')[0]!)) {
+      throw unreadable(`${fullPath(s, rel)} is a link at a place Claude Code loads from a plugin, which the check does not follow`);
+    }
+  }
+}
+
+/** A link of the package must stay inside it, by the one decider above (`linkTargetRefusal`), and a name the pull refuses fails
+ *  here, never after Confirm. */
 function checkLinks(s: Scope): void {
   for (const [rel, e] of s.files) {
-    // The pull refuses a backslash in any name or link target and a link whose name or target holds " -> " (its listing is one
-    // line per entry, `ccd/testbox-kit-pull#_tba_kit_members_ok`), so a package holding one fails here, never after Confirm.
+    // The pull refuses a backslash or a control character in any name or link target and a link whose name or target holds " -> "
+    // (its listing is one line per entry, `ccd/testbox-kit-pull#_tba_kit_members_ok`).
     if (rel.includes('\\') || (e.target ?? '').includes('\\')) throw new Refuse('unholdable', `the name ${fullPath(s, rel)} holds a backslash, which the store cannot place`);
+    if (CONTROL_CHARS.test(rel)) throw new Refuse('unholdable', `the name ${fullPath(s, rel)} holds a control character, which the store cannot place`);
     if (e.kind === 'link' && (rel.includes(' -> ') || (e.target ?? '').includes(' -> '))) throw new Refuse('unholdable', `the link ${fullPath(s, rel)} holds " -> " in its name or its target, which the store cannot place`);
     if (e.kind !== 'link') continue;
     const path = fullPath(s, rel);
-    const t = e.target;
-    if (t === null || t === '') throw new Refuse('unholdable', `the link ${path} has no target`);
-    if (t.startsWith('/')) throw new Refuse('unholdable', `the link ${path} points at an absolute path`);
+    const t = e.target ?? '';
+    // A target may not pass through another link either (a chain of links could lead out of the package); named first, as it names the link.
     const stack = rel.split('/').slice(0, -1);
     for (const seg of t.split('/')) {
       if (seg === '' || seg === '.') continue;
-      // Containment is lexical, so a target may not pass through another link (a chain of links could lead out of the package).
       const here = stack.join('/');
       if (here !== '' && s.files.get(here)?.kind === 'link') throw new Refuse('unholdable', `the link ${path} passes through the link ${fullPath(s, here)}`);
-      if (seg !== '..') { stack.push(seg); continue; }
-      if (stack.length === 0) throw new Refuse('unholdable', `the link ${path} points outside the package`);
-      stack.pop();
+      if (seg !== '..') stack.push(seg); else if (stack.length > 0) stack.pop();
     }
+    const why = linkTargetRefusal(rel.split('/').length - 1, t);
+    if (why !== null) throw new Refuse('unholdable', `the link ${path} ${why}`);
   }
 }
 
@@ -331,8 +388,9 @@ function customPaths(s: Scope, declarers: readonly Record<string, unknown>[], ke
     if (paths === null) throw unreadable(`the manifest's ${key} is in a form this check does not read`);
     for (const p of paths) {
       const rel = resolveRel(p, key);
+      refuseLinkOn(s, rel);
+      for (const [k, x] of s.files) if (x.kind === 'link' && k.startsWith(`${rel}/`)) throw unreadable(`${fullPath(s, k)} is a link under ${fullPath(s, rel)}, which the manifest's ${key} names`);
       const e = s.files.get(rel);
-      if (e?.kind === 'link') throw unreadable(`the manifest's ${key} names ${p}, which is a link`);
       if (e === undefined && ![...s.files.keys()].some((k) => k.startsWith(`${rel}/`))) throw unreadable(`the manifest's ${key} names ${p}, which the package does not hold`);
       // A file named directly is read as a carrier: a SKILL.md for skills, a .md for agents and commands. Any other file would be
       // named as a part and never read for its hooks.
@@ -373,6 +431,7 @@ function buildPlugin(
 ): Built {
   const name = holdableName(plugin, sourceName, version);
   checkLinks(s);
+  refuseDefaultLinks(s);
   // Where the manifest sends skills, agents and commands, besides `skills/`, `agents/` and `commands/`.
   const custom = { skills: customPaths(s, declarers, 'skills'), agents: customPaths(s, declarers, 'agents'), commands: customPaths(s, declarers, 'commands') };
   const under = (roots: readonly string[], rel: string): boolean => roots.some((r) => rel === r || rel.startsWith(`${r}/`));

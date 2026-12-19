@@ -2,9 +2,10 @@
 // refusal word; every refusal asserts its word and that no `packages` field is answered.
 import { describe, it, expect } from 'vitest';
 import {
-  KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, KIT_TEMPLATE_MAX, KIT_TEMPLATE_MAX_BYTES, checkKitTree,
+  KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, KIT_TEMPLATE_MAX, KIT_TEMPLATE_MAX_BYTES, checkKitTree, linkTargetRefusal,
   type KitTree, type KitTreeEntry,
 } from '../../shared/kitCheck.js';
+import { LINK_TARGET_CASES } from './kitLinkTargets.js';
 import { KIT_CHECK_LIMITS, readKitCheck, type KitInstallSource } from '../../shared/kitInstall.js';
 
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -772,9 +773,87 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
   });
 
   describe('links', () => {
-    it('lists a link under scripts/ or bin/ as a script', () => {
-      const t = plugin({ 'scripts/real.sh': 'r', 'scripts/alias.sh': { link: 'real.sh' }, 'bin/tool': { link: '../scripts/real.sh' }, 'lib/other': { link: '../README' } });
-      expect(parts(t).scripts).toEqual(['bin/tool', 'scripts/alias.sh', 'scripts/real.sh']);
+    it('lists a link under scripts/ as a script, and ignores one that is no default location', () => {
+      const t = plugin({ 'scripts/real.sh': 'r', 'scripts/alias.sh': { link: 'real.sh' }, 'lib/other': { link: '../README' } });
+      expect(parts(t).scripts).toEqual(['scripts/alias.sh', 'scripts/real.sh']);
+    });
+    // D-9960 (F3): the pull's own refusals, one table both suites run (`kitLinkTargets.ts`)
+    describe.each(LINK_TARGET_CASES)('the link-target table: $label', (row) => {
+      it(row.ok ? 'is accepted' : 'is unholdable, naming the link', () => {
+        const t = tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }), [row.name]: { link: row.target } });
+        const r = checkKitTree(REPO, COMMIT, t);
+        if (row.ok) { expect(accepted(r).packages).toHaveLength(1); return; }
+        const x = refused(r);
+        expect(x.refusal).toBe('unholdable');
+        expect(x.detail).toContain(row.name);
+      });
+      it(`${row.ok ? 'is accepted' : 'is refused'} by the decider alone`, () => {
+        expect(linkTargetRefusal(row.name.split('/').length - 1, row.target) === null).toBe(row.ok);
+      });
+    });
+    it('a name holding a control character is unholdable, as the pull refuses it', () => {
+      expect(refused(checkKitTree(REPO, COMMIT, plugin({ 'docs/a\u0001b.txt': 'x' }))).refusal).toBe('unholdable');
+    });
+    // D-9960 (F1): a link at, or on the way to, a path the check reads is refused as unreadable, the path named; the tree reader
+    // records a link as one entry and never walks it, so what is behind it would be loaded and shown by no one
+    const HOOKED = json({ hooks: { SessionStart: [] } });
+    it.each([
+      ['hooks', { hooks: { link: 'h' }, 'h/hooks.json': HOOKED }],
+      ['skills', { skills: { link: 'h' }, 'h/s/SKILL.md': '# s' }],
+      ['agents', { agents: { link: 'h' }, 'h/a.md': 'a' }],
+      ['commands', { commands: { link: 'h' }, 'h/c.md': 'c' }],
+      ['output-styles', { 'output-styles': { link: 'h' }, 'h/o.md': 'o' }],
+      ['workflows', { workflows: { link: 'h' }, 'h/w.js': 'w' }],
+      ['themes', { themes: { link: 'h' }, 'h/t.json': '{}' }],
+      ['monitors', { monitors: { link: 'h' }, 'h/monitors.json': '[]' }],
+      ['bin', { bin: { link: 'h' }, 'h/tool': 't' }],
+      ['.mcp.json', { '.mcp.json': { link: 'h.json' }, 'h.json': json({ mcpServers: { x: {} } }) }],
+      ['.lsp.json', { '.lsp.json': { link: 'h.json' }, 'h.json': json({ x: {} }) }],
+      ['SKILL.md', { 'SKILL.md': { link: 'h.md' }, 'h.md': '# s' }],
+    ] as [string, Record<string, F>][])('manifest-unreadable: the default location %s is a link, and its path is named', (dir, files) => {
+      const r = refused(checkKitTree(REPO, COMMIT, plugin({ ...files, 'README.md': 'r' })));
+      expect(r.refusal).toBe('manifest-unreadable');
+      expect(r.detail).toContain(dir);
+    });
+    it.each([
+      ['a skill folder', { 'skills/x': { link: '../h' }, 'h/SKILL.md': '# s', 'skills/y/SKILL.md': '# y' }, 'skills/x'],
+      ['a skill file below a link', { 'skills/y/sub': { link: '../../h' }, 'skills/y/SKILL.md': '# y' }, 'skills/y/sub'],
+      ['an agent', { 'agents/a.md': { link: '../h.md' }, 'h.md': 'a' }, 'agents/a.md'],
+      ['a bin entry', { 'bin/tool': { link: '../scripts/real.sh' }, 'scripts/real.sh': 'r' }, 'bin/tool'],
+      ['a hooks directory entry', { 'hooks/more': { link: '../h' }, 'h/x': 'x' }, 'hooks/more'],
+    ] as [string, Record<string, F>, string][])('manifest-unreadable: a nested link (%s) under a default directory names it', (_n, files, at) => {
+      const r = refused(checkKitTree(REPO, COMMIT, plugin(files)));
+      expect(r.refusal).toBe('manifest-unreadable');
+      expect(r.detail).toContain(at);
+    });
+    it.each([
+      ['a hooks file named by path, whose directory is a link', manifest({ hooks: './d/hooks.json' }), { d: { link: 'h' }, 'h/hooks.json': HOOKED }, 'd'],
+      ['a servers file named by path, whose directory is a link', manifest({ mcpServers: './d/s.json' }), { d: { link: 'h' }, 'h/s.json': json({ mcpServers: { x: {} } }) }, 'd'],
+      ['a skills path that is a link', manifest({ skills: './d' }), { d: { link: 'h' }, 'h/s/SKILL.md': '# s' }, 'd'],
+      ['a skills path with a link inside', manifest({ skills: './d' }), { 'd/s/SKILL.md': '# s', 'd/t': { link: '../h' }, 'h/SKILL.md': '# t' }, 'd/t'],
+      ['a commands path, a link on the way', manifest({ commands: './d/c' }), { d: { link: 'h' }, 'h/c/x.md': 'c' }, 'd'],
+    ] as [string, string, Record<string, F>, string][])('manifest-unreadable: %s names the link', (_n, mf, files, at) => {
+      const r = refused(checkKitTree(REPO, COMMIT, tree({ '.claude-plugin/plugin.json': mf, ...files })));
+      expect(r.refusal).toBe('manifest-unreadable');
+      expect(r.detail).toContain(at);
+    });
+    it('manifest-unreadable: .claude-plugin is a link, whatever else the package holds', () => {
+      for (const t of [
+        tree({ '.claude-plugin': { link: 'h' }, 'h/plugin.json': json({ name: 'pkg-a', hooks: { SessionStart: [] } }), 'SKILL.md': '# s' }),
+        tree({ '.claude-plugin': { link: 'h' }, 'h/plugin.json': json({ name: 'pkg-a' }) }),
+      ]) {
+        const r = refused(checkKitTree(REPO, COMMIT, t));
+        expect(r.refusal).toBe('manifest-unreadable');
+        expect(r.detail).toContain('.claude-plugin');
+      }
+      const m = tree({ '.claude-plugin': { link: 'h' }, 'h/marketplace.json': json({ name: 'market-a', plugins: [] }) });
+      expect(refused(checkKitTree(MARKET, COMMIT, m)).refusal).toBe('manifest-unreadable');
+    });
+    it('manifest-unreadable: a link at a default location of a marketplace plugin, and of a plugin below a path', () => {
+      const m = marketTree([{ name: 'pkg-a', source: './p' }], { 'p/hooks': { link: 'h' }, 'p/h/hooks.json': HOOKED, 'p/README.md': 'r' });
+      const r = refused(checkKitTree(MARKET, COMMIT, m));
+      expect(r.refusal).toBe('manifest-unreadable');
+      expect(r.detail).toContain('p/hooks');
     });
     it.each([
       ['an absolute target', { link: '/etc/passwd' }, 'scripts/l'],
