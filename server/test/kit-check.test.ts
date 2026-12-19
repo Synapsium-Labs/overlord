@@ -1336,8 +1336,6 @@ describe('checkKitTree: the entries at a plugin root the check does not know (D-
     expect(themes.unknownEntries).toEqual(['CLAUDE.md']);
     // matched without regard to case, listed under its own name as written
     expect(parts(plugin({ 'Settings.json': json({ agent: 'x' }) }, { themes: './Settings.json' })).unknownEntries).toEqual(['Settings.json']);
-    // both named by a manifest key, so only the always-listed rule lists them (M7)
-    expect(parts(plugin({ 'claude.md': '# c', 'CLAUDE.MD': '# d' }, { themes: ['./claude.md', './CLAUDE.MD'] })).unknownEntries).toEqual(['CLAUDE.MD', 'claude.md']);
     // and through the Unicode fold a case-folding filesystem applies: U+017F long s is a showable letter, folded to s
     expect(isShowableName('\u017Fettings.json')).toBe(true);
     expect(parts(plugin({ '\u017Fettings.json': json({ agent: 'x' }) }, { themes: './\u017Fettings.json' })).unknownEntries).toEqual(['\u017Fettings.json']);
@@ -1347,6 +1345,9 @@ describe('checkKitTree: the entries at a plugin root the check does not know (D-
     expect(parts(plugin({ '\uFF53ettings.json': json({ agent: 'x' }) }, { themes: './\uFF53ettings.json' })).unknownEntries).toEqual(['\uFF53ettings.json']);
     // an ordinary name a named-only key names stays known, as the ruling's "a path the manifest names" says
     expect(parts(plugin({ 'look/t.json': '{}' }, { outputStyles: './look' })).unknownEntries).toEqual([]);
+  });
+  it('claude.md and CLAUDE.MD, both named by a manifest key, are both listed: only the always-listed rule, through its case fold, lists them (M7)', () => {
+    expect(parts(plugin({ 'claude.md': '# c', 'CLAUDE.MD': '# d' }, { themes: ['./claude.md', './CLAUDE.MD'] })).unknownEntries).toEqual(['CLAUDE.MD', 'claude.md']);
   });
   it('a root entry whose name the screen cannot show is refused unholdable, as any other part name is', () => {
     const r = refused(checkKitTree(REPO, COMMIT, plugin({ 'a\u200bb.txt': 'x' })));
