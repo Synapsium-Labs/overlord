@@ -181,6 +181,10 @@ export interface StatusLine {
   /** Where the leftmost drawn word of the line starts, from the row body's content-box left, in px (wave 276, B: the line
    *  packs from its start, so with nothing to fill the line's left it reads 0 wherever the line is not floated right). */
   lineStart: number;
+  /** The px from the right edge of the state word's text (a range over its text node, which leaves out the `::after`) to
+   *  the left edge of the attention words' text, or null unless `state` is `whole` (wave 276, D: the middot drawn in the
+   *  marker's mono font has the room the marker's own middots have). */
+  wordGap: number | null;
 }
 export interface SidebarFigures {
   /** The stalled row's status line. */
@@ -300,6 +304,20 @@ export async function measureStatus(page: Page, rowName: string): Promise<Status
           const b = body.getBoundingClientRect();
           const origin = b.left + Number.parseFloat(getComputedStyle(body).borderLeftWidth) + Number.parseFloat(getComputedStyle(body).paddingLeft);
           return Math.round((Math.min(...words.map((w) => w.r.left)) - origin) * 10) / 10;
+        })(),
+        // Wave 276 (D): the state word's text (its text nodes only, so the ::after is out) to the marker's text.
+        wordGap: (() => {
+          if (state !== 'whole' || stateEl === null || marker === null) return null;
+          const stateRange = document.createRange();
+          stateRange.selectNodeContents(stateEl);
+          const markerRange = document.createRange();
+          markerRange.selectNodeContents(marker);
+          const stateRects = [...stateRange.getClientRects()];
+          const markerRects = [...markerRange.getClientRects()];
+          if (stateRects.length === 0 || markerRects.length === 0) return null;
+          const stateRight = Math.max(...stateRects.map((r) => r.right));
+          const markerLeft = Math.min(...markerRects.map((r) => r.left));
+          return Math.round((markerLeft - stateRight) * 10) / 10;
         })(),
       };
     }
@@ -581,6 +599,39 @@ describe('every status row at Instrument\'s desk ends flush right', () => {
         await ctx.close();
       }
     });
+  }
+});
+
+// Wave 276 (D): the state word's middot is drawn in the marker's mono font, as it was when it was the marker's own
+// `::before`, so the state word and the attention words stand a mono dot's room apart (the UI font's dot left 10.0 px as
+// drawn and 11.5 under text spacing; the mono dot's room is about 15 and 17). Where the line has room, at 390 and 768.
+describe('the state word\'s middot has the marker\'s own room', () => {
+  for (const skin of SKINS) {
+    for (const theme of THEMES) {
+      for (const width of [390, 768]) {
+        it(`${skin}, ${theme}, ${width}px`, async () => {
+          const { ctx, page, errors } = await openSidebar({ skin, theme, width });
+          try {
+            const drawn = await measureStatus(page, 'a-long-session-title');
+            expect(drawn, 'as drawn: the stress row\'s status line is drawn').not.toBeNull();
+            expect(drawn!.state, `as drawn: the state word "${drawn!.stateWord}" with room to spare`).toBe('whole');
+            // Soft, so a red run reports both figures (as drawn and under text spacing).
+            expect.soft(drawn!.wordGap, `as drawn: the state word's text to the attention words' text (${drawn!.text})`)
+              .toBeGreaterThanOrEqual(14.5);
+            if (width === 768) {
+              await withTextSpacing(page);
+              const spaced = await measureStatus(page, 'a-long-session-title');
+              expect(spaced!.state, `under text spacing: the state word "${spaced!.stateWord}"`).toBe('whole');
+              expect.soft(spaced!.wordGap, `under text spacing: the state word's text to the attention words' text (${spaced!.text})`)
+                .toBeGreaterThanOrEqual(15.5);
+            }
+            expect(errors).toEqual([]);
+          } finally {
+            await ctx.close();
+          }
+        });
+      }
+    }
   }
 });
 
