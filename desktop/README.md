@@ -1,10 +1,10 @@
 # Overlord desktop companion
 
-The optional launcher opens the Overlord console in a separate desktop profile. Start an Overlord server serving the PWA from this revision first. The default address is http://127.0.0.1:7788/. The launcher does not bundle the server.
+The optional launcher opens the Overlord console in a separate desktop profile. Start an Overlord server serving the PWA from this revision first. On first launch, paste your usual console address. For a local installation this is typically http://127.0.0.1:7788/. The launcher does not bundle the server.
 
 ## Launch
 
-Extract the archive for your platform and processor. Keep the executable and its supporting files together.
+Download the archive for your platform and processor from a successful [Desktop launcher build](https://github.com/Synapsium-Labs/overlord/actions/workflows/desktop.yml) on main. GitHub requires sign-in and repository access for build artifacts. Extract the archive. Keep the executable and its supporting files together.
 
 | Platform | Archive | Open |
 | --- | --- | --- |
@@ -14,7 +14,9 @@ Extract the archive for your platform and processor. Keep the executable and its
 
 These development builds have no publisher signature or macOS notarization. If your system blocks a downloaded build, build locally from reviewed source. Linux needs a compositing window manager and X11 or XWayland for positioning. Transparency and always-on-top behavior depend on the window manager.
 
-For a different trusted server, set `OVERLORD_URL` to its HTTPS address in the launching shell. For example, use `$env:OVERLORD_URL = 'https://overlord.example.org'` in PowerShell or `export OVERLORD_URL=https://overlord.example.org` on Linux and macOS. On macOS launch `./Overlord.app/Contents/MacOS/Overlord` from that shell. Sign in inside the launcher. Its window stays on that origin and other popups and browser permission requests are disabled.
+Paste your trusted HTTPS console address and choose **Continue to sign in**. The launcher saves only the server origin in its own profile. Check the server name in the title bar before signing in. Press **Ctrl+Shift+O** (on macOS, **Cmd+Shift+O**) to change servers. The launcher has a separate sign-in session. Use an existing passkey offered by your system or the phone option if your passkey is only available through a browser or mobile provider.
+
+To override the saved server for a launch, set `OVERLORD_URL` to its HTTPS address in the launching shell. For example, use `$env:OVERLORD_URL = 'https://overlord.example.org'` in PowerShell or `export OVERLORD_URL=https://overlord.example.org` on Linux and macOS. On macOS launch `./Overlord.app/Contents/MacOS/Overlord` from that shell. Sign in inside the launcher. Its window stays on that origin and other popups and browser permission requests are disabled.
 
 ## Float the character
 

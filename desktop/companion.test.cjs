@@ -55,13 +55,19 @@ test('the companion is transparent, draggable and clickable', { timeout: 45000 }
   });
   const packaged = process.env.OVERLORD_TEST_PACKAGED === '1';
   const executable = { win32: 'Overlord.exe', darwin: 'Overlord.app/Contents/MacOS/Overlord', linux: 'Overlord' };
-  const bundle = path.join(__dirname, 'out', 'Overlord-' + process.platform + '-' + process.arch);
+  const bundle = path.join(__dirname, 'out', ...(process.env.OVERLORD_TEST_PORTABLE ? ['portable'] : []), 'Overlord-' + process.platform + '-' + process.arch);
   app = await _electron.launch({
     executablePath: packaged ? path.join(bundle, executable[process.platform]) : require('electron'),
     args: [...(packaged ? [] : [__dirname]), '--user-data-dir=' + profile],
-    env: { ...process.env, OVERLORD_URL: 'http://127.0.0.1:' + server.address().port + '/fleet' },
+    env: { ...process.env, OVERLORD_URL: '' },
   });
-  const page = await app.firstWindow();
+  const setup = await app.firstWindow();
+  const address = 'http://127.0.0.1:' + server.address().port;
+  const connected = app.waitForEvent('window');
+  await setup.getByLabel('Server address').fill(address + '/fleet?test=ignored');
+  await setup.getByRole('button', { name: 'Continue to sign in' }).click();
+  const page = await connected;
+  assert.equal(fs.readFileSync(path.join(profile, 'server.txt'), 'utf8'), address);
   await page.getByRole('button', { name: 'Ongoing tasks' }).click();
   const opened = app.waitForEvent('window');
   await page.getByText('Float on desktop').click();
@@ -73,15 +79,24 @@ test('the companion is transparent, draggable and clickable', { timeout: 45000 }
   if (process.platform === 'linux') {
     assert.equal(await page.evaluate(() => typeof window.overlordDesktop.shape), 'function');
   }
+  assert.deepEqual(await pip.evaluate(() => ['.companion-window', '.companion-content', '.companion-tasks', '.companion-controls']
+    .map(selector => getComputedStyle(document.querySelector(selector)).backgroundColor)), Array(4).fill('rgba(0, 0, 0, 0)'));
+  assert.equal(await pip.locator('.companion-progress').count(), 0);
   const position = () => app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().find(w => w.isAlwaysOnTop()).getPosition());
-  const before = await position();
-  const box = await avatar.boundingBox();
-  await pip.mouse.move(box.x + 30, box.y + 30);
-  await pip.mouse.down();
-  await pip.mouse.move(box.x - 60, box.y - 50);
-  await pip.mouse.up();
-  assert.notDeepEqual(await position(), before);
+  const widths = () => pip.evaluate(() => [innerWidth, innerHeight, document.querySelector('.companion-task').getBoundingClientRect().width]);
+  const initial = await widths();
+  for (let i = 0; i < 6; i++) {
+    const before = await position();
+    const box = await avatar.boundingBox();
+    const delta = i % 2 ? 48 : -48;
+    await pip.mouse.move(box.x + 30, box.y + 30);
+    await pip.mouse.down();
+    await pip.mouse.move(box.x + 30 + delta, box.y + 30 + delta, { steps: 4 });
+    await pip.mouse.up();
+    if (i === 0) assert.notDeepEqual(await position(), before);
+    assert.deepEqual(await widths(), initial, 'drag must not grow the overlay on scaled displays');
+  }
   assert.equal(await pip.locator('.companion-task').count(), 1);
   await avatar.click();
   await pip.locator('.companion-tasks').waitFor({ state: 'detached' });

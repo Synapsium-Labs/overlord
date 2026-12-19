@@ -29,4 +29,13 @@ function inputShape(rects) {
   return result;
 }
 
-module.exports = { size, positionFor, inputShape };
+function serverAddress(value) {
+  const url = new URL(value);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.username || url.password || !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
+    throw new Error('Use HTTPS or a local Overlord address, without credentials.');
+  }
+  return url;
+}
+
+module.exports = { size, positionFor, inputShape, serverAddress };

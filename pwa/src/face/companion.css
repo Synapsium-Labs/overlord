@@ -18,7 +18,7 @@
   gap: var(--sp-2);
   min-height: 0;
 }
-.companion-panel { width: 23rem; padding: var(--sp-3); border-radius: var(--r-xl); }
+.companion-panel { width: 23rem; max-height: 85dvh; overflow-y: auto; padding: var(--sp-3); border-radius: var(--r-xl); }
 .companion-panel h2 { font-weight: var(--weight-semibold); padding: var(--sp-1); }
 .companion-window { height: 100dvh; padding: var(--sp-3); justify-content: flex-end; }
 .companion-tasks { overflow-y: auto; padding: var(--sp-1); }
@@ -116,3 +116,24 @@ html.desktop-overlay,
   border-radius: var(--r-lg);
 }
 .companion-drag:active { background: transparent; cursor: grabbing; }
+
+/* Only task bubbles and the character paint on the desktop. Keep the scroll
+   container clear, including the space between tasks. */
+.desktop-overlay .companion-tasks {
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  scroll-snap-type: y proximity;
+}
+.desktop-overlay .companion-tasks:empty { display: none; }
+.desktop-overlay .companion-task {
+  border-radius: var(--r-full);
+  border-color: var(--edge-strong);
+  padding-inline: var(--sp-4);
+  scroll-snap-align: start;
+  box-shadow: var(--elev-card);
+}
+.desktop-overlay .companion-task[data-ask='true'] { border-inline-start-color: var(--status-attention); }
+.desktop-overlay .companion-task > svg { opacity: 0; }
+.desktop-overlay .companion-task:is(:hover, :focus-visible) > svg { opacity: 1; }
+.desktop-overlay .companion-copy strong { font-size: var(--fs-base); }
+.desktop-overlay .companion-copy { gap: 0; line-height: 1.35; }
