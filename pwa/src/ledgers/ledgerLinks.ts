@@ -36,8 +36,8 @@
 // then a bare "#N", then a commit. A qualified reference links only when its slug equals a MEASURED one, compared without
 // case, and its address is built from the measured spelling, never from the home repository. A span that is claimed but not
 // linked, an item no page knows, a repository unmeasured, no repository at all, stays its words. With no `ObjectLinks`
-// nothing but an item reference links. A bare "#N" after a word that names another kind of numbered thing ("call #5", "wave
-// 275", `BARE_NUMBER_DENY_WORDS`) stays text.
+// nothing but an item reference links. A word that names another kind of numbered thing (`BARE_NUMBER_DENY_WORDS`: "call",
+// "wave", "issue") heads a list like a pull or run head does, and the whole list, "calls #5 and #6", "wave: 275", stays text.
 import type { RunSummary } from '../../../shared/api';
 import { isSpecPath, linkCandidates, linksDocumentOutside, type GoalsView } from '../../../shared/ledgers';
 import { commitUrl, isReleaseSourceName, pullUrl, repoSourceOf } from '../../../shared/release-notes';
@@ -173,27 +173,20 @@ export function itemRefsIn(text: string): readonly ItemRef[] {
   return numberListsIn(text, REF_HEAD);
 }
 
-/** The words after which a bare "#N" is not a pull request (D-9977; calls 6719 and 6721): other things the fleet numbers, in
- *  lowercase, each singular and plural. "D-9977" never matches, for its hyphen and no "#". */
+/** The words that head a list of numbers that are not pull requests (D-9977; calls 6719 and 6721): other things the fleet numbers,
+ *  in lowercase, each singular and plural (`d` is the D-number prefix, singular only). "D-9977" never matches, for its hyphen. */
 export const BARE_NUMBER_DENY_WORDS: readonly string[] = [
   'call', 'wave', 'issue', 'd', 'note', 'mail', 'claim', 'entry', 'delivery', 'timer', 'ask', 'block', 'task', 'step', 'option',
   'phase', 'round', 'finding', 'modification', 'ticket', 'checkpoint', 'epic',
-].flatMap((w) => [w, w.endsWith('y') ? `${w.slice(0, -1)}ies` : `${w}s`]);
-const DENIED = new Set(BARE_NUMBER_DENY_WORDS);
+].flatMap((w) => (w === 'd' ? [w] : [w, w.endsWith('y') ? `${w.slice(0, -1)}ies` : `${w}s`]));
+/** A denied word, then white space or a `:` or `(`, then a number: the head of a list that stays text, "calls #6719 and #6721",
+ *  "call (#5)", "wave: 275". Its list is read by `REF_MORE` like any other. */
+const TEXT_HEAD = new RegExp(String.raw`\b(${BARE_NUMBER_DENY_WORDS.join('|')})(?:\s+|\s*[:(]\s*)(#?[1-9]\d{0,15})(?!\w)`, 'gi');
 
-/** The word that stands right before `at`, separated from it by white space, lowercase; '' when no white space stands there. */
-function wordBefore(text: string, at: number): string {
-  let end = at;
-  while (end > 0 && /\s/.test(text[end - 1]!)) end--;
-  if (end === at) return '';
-  let start = end;
-  while (start > 0 && /\w/.test(text[start - 1]!)) start--;
-  return text.slice(start, end).toLowerCase();
-}
-
-/** One reference found in a text: its words as written, where they start and end, and what they name. */
-interface Span { readonly start: number; readonly end: number; readonly text: string; readonly ref: TextRef }
-const spanOf = (start: number, text: string, ref: TextRef): Span => ({ start, end: start + text.length, text, ref });
+/** One reference found in a text: its words as written, where they start and end, and what they name. A null `ref` is words
+ *  that are claimed and stay text (a denied word's list). */
+interface Span { readonly start: number; readonly end: number; readonly text: string; readonly ref: TextRef | null }
+const spanOf = (start: number, text: string, ref: TextRef | null): Span => ({ start, end: start + text.length, text, ref });
 
 /** A commit hash: 7 to 40 lowercase hex digits, not glued to what makes it a word, a path, a file name or a longer number. */
 const COMMIT_HASH = '[0-9a-f]{7,40}';
@@ -221,20 +214,22 @@ function qualifiedSpansIn(text: string): Span[] {
   return out;
 }
 
-/** The pull request and run references of a text, with their lists. */
+/** The lists of a text that claim their numbers and stay text (a denied word's), then its pull request and run references, with
+ *  their lists. All are heads, so a bare number and a commit never take words from them. */
 function headSpansIn(text: string): Span[] {
   return [
+    ...numberListsIn(text, TEXT_HEAD).map((r) => spanOf(r.start, r.text, null)),
     ...numberListsIn(text, PULL_HEAD).map((r) => spanOf(r.start, r.text, { kind: 'pull', id: r.id })),
     ...numberListsIn(text, RUN_HEAD).map((r) => spanOf(r.start, r.text, { kind: 'run', id: r.id })),
   ];
 }
 
-/** The bare "#N" of a text that no denied word stands before. */
+/** The bare "#N" of a text. */
 function bareSpansIn(text: string): Span[] {
   const out: Span[] = [];
   for (const m of text.matchAll(BARE_NUMBER)) {
     const id = refId(m[1]!);
-    if (id !== null && !DENIED.has(wordBefore(text, m.index))) out.push(spanOf(m.index, m[0], { kind: 'pull', id }));
+    if (id !== null) out.push(spanOf(m.index, m[0], { kind: 'pull', id }));
   }
   return out;
 }
@@ -267,9 +262,10 @@ const objectGroupsIn = (text: string): readonly (readonly Span[])[] =>
 /** Every qualified, pull request, run and commit reference of a text, in order (D-9977): where it starts, its words as written
  *  and what it names. The first number of a list carries its head ("PR #12"), a later one is its own ("#13"); a commit's words are
  *  its hash alone. Found in the words between address candidates, which `linkRuns` asks; asked of a whole text it also reads the
- *  numbers inside an address. */
+ *  numbers inside an address, and it does not know item references: "items #12 and #13" gives pull requests. `linkRuns` reserves
+ *  the item references first. A denied word's list ("call #5") claims its numbers and is not returned. */
 export function objectRefsIn(text: string): readonly { start: number; text: string; ref: TextRef }[] {
-  return claim(text.length, objectGroupsIn(text)).map(({ start, text: words, ref }) => ({ start, text: words, ref }));
+  return claim(text.length, objectGroupsIn(text)).flatMap(({ start, text: words, ref }) => (ref === null ? [] : [{ start, text: words, ref }]));
 }
 
 /** The slug of `objects.measured` that equals `slug` without regard to case, or null. */
@@ -280,6 +276,7 @@ const measuredSlug = (objects: ObjectLinks, slug: string): string | null =>
  *  or one not measured. The address is built from `itemHref`, `runPath` or the measured repository's source, never from words. */
 function refLink(span: Span, itemHref: ((id: number) => string | null) | undefined, objects: ObjectLinks | undefined): LinkRun | null {
   const { ref, text } = span;
+  if (ref === null) return null;
   if (ref.kind === 'item') {
     const href = itemHref?.(ref.id) ?? null;
     return href === null ? null : { kind: 'link', text, href, external: false, ref };

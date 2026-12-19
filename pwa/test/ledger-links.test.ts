@@ -426,7 +426,7 @@ describe('object references in item text (D-9977)', () => {
   it('text that looks like a commit but is not one stays text', () => {
     for (const t of [
       'deadbeef', '1797679200', 'abc12', 'ABCDEF1', 'a1'.repeat(21), '469c7f13-2b72-4e1a', 'abc1234.md', 'ws/polish-item-links-275', 'x_abc1234',
-      'abc1234/x', 'a#b00b4ab4a0',
+      'abc1234/x', 'a#b00b4ab4a0', 'ws/abc1234', 'fix-abc1234',
     ]) {
       expect(obj(`see ${t} now`), t).toEqual([{ kind: 'text', text: `see ${t} now` }]);
     }
@@ -436,6 +436,8 @@ describe('object references in item text (D-9977)', () => {
     for (const t of [
       'D-9977', 'call 6653', 'call #6653', 'wave 275', 'wave #275', 'issue #5', 'task #3', 'step #2', 'claim #11', 'note #5', 'Deliveries #4',
       '&#123;', 'a#12', 'x/#12', '#012', '#0', 'PR 012', 'PR #99999999999999999999', 'run 7a',
+      // A denied word keeps its whole list: a later number, a colon and a bracket do not free one.
+      'calls #6719 and #6721', 'waves #275, #276', 'issues #5 and #6', 'call (#5)', 'call: #5', 'tasks #3 & #4', 'Calls: #1, #2 or #3',
     ]) {
       expect(obj(`see ${t} now`), t).toEqual([{ kind: 'text', text: `see ${t} now` }]);
     }
@@ -451,6 +453,11 @@ describe('object references in item text (D-9977)', () => {
     // The word must stand right before the number, and be a whole word.
     expect(links(obj('call me #5')).length).toBe(1);
     expect(links(obj('recall #5')).length).toBe(1);
+    // A denied word owns its list and nothing past it: a pull request head after the list still links.
+    for (const w of BARE_NUMBER_DENY_WORDS) expect(links(obj(`${w} #5 and #6`)), w).toEqual([]);
+    expect(links(obj('call #5 and PR #7, #8')).map((r) => r.text)).toEqual(['PR #7', '#8']);
+    expect(links(obj('call #5, then #6')).map((r) => r.text)).toEqual(['#6']);
+    expect(BARE_NUMBER_DENY_WORDS).not.toContain('ds');
   });
 
   it('an address keeps its own text: no reference is found inside one', () => {
