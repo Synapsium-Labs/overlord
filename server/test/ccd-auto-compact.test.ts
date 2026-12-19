@@ -702,14 +702,14 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
 
   const retryRows = (at: number) => [
     { type: 'user', uuid: 'cmd', timestamp: ISO(at + 1), message: { content: '<command-name>/compact</command-name>' } },
-    { type: 'system', subtype: 'local_command', parentUuid: 'cmd', timestamp: ISO(at + 901),
+    { type: 'system', subtype: 'local_command', uuid: 'failed', parentUuid: 'cmd', timestamp: ISO(at + 901),
       commandRun: { command: 'compact' }, commandOutcome: { kind: 'failed' } },
-    { type: 'user', timestamp: ISO(at + 970), message: { content: renderProviderRetryLine() } },
+    { type: 'user', parentUuid: 'failed', timestamp: ISO(at + 970), message: { content: renderProviderRetryLine() } },
     { type: 'assistant', timestamp: ISO(at + 1000), message: { model: 'gpt-fixture', stop_reason: 'tool_use',
       content: [{ type: 'tool_use', name: 'Bash', input: { command: 'overlord mail inbox' } }] } },
     { type: 'user', timestamp: ISO(at + 1001), message: { content: [{ type: 'tool_result', content: 'ok' }] } },
     { type: 'assistant', timestamp: ISO(at + 1220), message: { model: 'gpt-fixture', stop_reason: 'end_turn' } },
-  ].map((row) => JSON.stringify(row));
+  ].map((row) => JSON.stringify({ ...row, sessionId: 'fixture' }));
 
   it('an idle GPT recovery alone does not trigger another proactive compaction', () => {
     const at = NOW() - COOLDOWN_PAST;
@@ -727,7 +727,7 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
     expect(reason()).toBeNull();
   });
 
-  it.each(['Edit', 'Write', 'Agent', 'unknown', 'missing', 'Bash', 'text'])(
+  it.each(['Edit', 'Write', 'Agent', 'unknown', 'missing', 'Bash', 'text', 'mail ack', 'git push'])(
     'a GPT retry that may have resumed project work still permits proactive compaction (%s)', (name) => {
       const at = NOW() - COOLDOWN_PAST;
       seed(); sessionJson('idle', 600);
@@ -736,6 +736,7 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
       const tool = JSON.parse(rows[3]!);
       if (name === 'missing') delete tool.message.content;
       else if (name === 'Bash') tool.message.content[0].input.command = 'npm test';
+      else if (name === 'mail ack' || name === 'git push') tool.message.content[0].input.command += ' && ' + name + ' example';
       else if (name === 'text') tool.message.content.push({ type: 'text', text: 'Resuming the task' });
       else tool.message.content.push({ type: 'tool_use', name, input: {} });
       rows[3] = JSON.stringify(tool);
@@ -749,8 +750,7 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
       const at = NOW() - COOLDOWN_PAST;
       seed(); sessionJson('idle', 600);
       h.sh(`_reg_set ${ID} lastcompact ${at}`);
-      const rows = retryRows(at).map((line) => ({ ...JSON.parse(line), sessionId: 'fixture' }));
-      rows[1].uuid = 'failed';
+      const rows = retryRows(at).map((line) => JSON.parse(line));
       rows[2].parentUuid = variant === 'unlinked' ? 'other' : 'failed';
       const boundary = { type: 'system', subtype: 'compact_boundary', sessionId: 'fixture',
         compactMetadata: { trigger: variant === 'manual' ? 'manual' : 'auto' } };
@@ -767,17 +767,19 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
     });
 
   it.each(['wrong-parent', 'new-prompt', 'other-command', 'native', 'not-done', 'old', 'damaged', 'mixed-result',
-    'different-mail', 'already-compacted', 'success', 'meta', 'late-command', 'other-reply'])(
+    'different-mail', 'already-compacted', 'success', 'meta', 'late-command', 'other-reply', 'unlinked', 'cross-session'])(
     'an idle GPT recovery requires positive evidence (%s)', (variant) => {
       const at = NOW() - COOLDOWN_PAST;
       seed(); sessionJson('idle', 600);
       h.sh(`_reg_set ${ID} lastcompact ${at}`);
       const rows = retryRows(variant === 'old' ? at - 300 : at);
       if (variant === 'wrong-parent') rows[1] = rows[1]!.replace('cmd', 'other');
+      if (variant === 'unlinked') rows[2] = rows[2]!.replace('failed', 'other');
+      if (variant === 'cross-session') rows[5] = rows[5]!.replace('"fixture"', '"other"');
       if (variant === 'other-command') rows[1] = rows[1]!.replace('compact', 'other');
       if (variant === 'different-mail') rows[2] = rows[2]!.replace('stopped.', 'stopped. More work.');
       if (variant === 'already-compacted') rows.splice(4, 0, JSON.stringify({ type: 'system', subtype: 'compact_boundary' }));
-      if (variant === 'success') rows[1] = rows[1]!.replace('failed', 'completed');
+      if (variant === 'success') rows[1] = rows[1]!.replace('"kind":"failed"', '"kind":"completed"');
       if (variant === 'meta') rows[2] = JSON.stringify({ ...JSON.parse(rows[2]!), isMeta: true });
       if (variant === 'late-command') rows[0] = rows[0]!.replace(ISO(at + 1), ISO(at + 16));
       if (variant === 'other-reply') rows[3] = rows[3]!.replace('tool_use', 'end_turn');

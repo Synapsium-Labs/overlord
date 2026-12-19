@@ -177,9 +177,6 @@ def compact_retry_body:
      and .[3].compactMetadata.trigger == "auto"
      and .[4].type == "user" and .[4].isCompactSummary == true
      and .[4].isVisibleInTranscriptOnly == true
-     and (.[1].uuid | type == "string" and length > 0) and .[2].parentUuid == .[1].uuid
-     and (.[0].sessionId | type == "string" and length > 0)
-     and (.[0].sessionId as $sid | [.[] | select(.sessionId != $sid)] | length == 0)
   then .[5:-1] else .[3:-1] end;
 
 # A retry can resume real work. Keep edits, delegation, unknown tools and
@@ -191,7 +188,8 @@ def compact_retry_check:
       .type == "tool_use" and (
         .name == "Read" or .name == "Glob" or .name == "Grep"
         or (.name == "Bash" and (.input.command | type == "string"
-            and test("\\b(mail inbox|status|list)\\b")))
+            and test("\\b(mail inbox|status|list)\\b")
+            and (test("\\b(mail\\s+(ack|send|reply)|git\\s+(push|commit|merge|apply)|gh\\s+pr\\s+(create|merge|close|edit))\\b") | not)))
       )
     ) | not)] | length == 0);
 
@@ -221,6 +219,9 @@ def compact_retry_only($last):
             and $failure.type == "system" and $failure.subtype == "local_command"
             and $failure.parentUuid == $cmd.uuid and $failure.commandRun.command == "compact"
             and $failure.commandOutcome.kind == "failed"
+            and ($failure.uuid | type == "string" and length > 0) and $tail[2].parentUuid == $failure.uuid
+            and ($cmd.sessionId | type == "string" and length > 0)
+            and ([$tail[] | select(.sessionId != $cmd.sessionId)] | length == 0)
             and $tail[2].type == "user" and $tail[2].isMeta != true and $tail[2].message.content == $retry
             and ($tail[-1] | .type == "assistant" and .message.stop_reason == "end_turn"
                  and .isApiErrorMessage != true and (.message.model | startswith("gpt-")))
