@@ -255,7 +255,7 @@ Each row is pinned by a case in `server/test/kit-check.test.ts` ("an unknown key
 
 | File | An unknown key |
 |---|---|
-| `plugin.json` (the manifest) | listed in `parts.unreadKeys`: the package is stored unmeasured and the screen says it "may run code". Refused `unholdable` only when the key's name is empty, longer than 256 characters or holds an invisible or bidi character (`refuseUnshowable` walks `unreadKeys` like every part list); no key is otherwise refused |
+| `plugin.json` (the manifest) | listed in `parts.unreadKeys`: the package is stored unmeasured and the screen says it "may run code". Refused `unholdable` only when the key's name is not a showable name (`isShowableName`, which `refuseUnshowable` applies to `unreadKeys` like every part list): empty, longer than 256 characters, only spaces, or holding an invisible, bidi, control or private-use character, or a combining mark with no base |
 | the manifest's inline `hooks` | beside a `hooks` wrapper: refused (only `description` is allowed); with no wrapper every key is an event and must be a list, else refused |
 | `hooks/hooks.json`, or a hooks file the manifest names | refused: only `hooks` and `description` are allowed; the detail names the key and the path |
 | `.mcp.json`, `.lsp.json`, or a servers file the manifest's `mcpServers` or `lspServers` names | beside a wrapper: refused; flat, every key is a server and must be an object, else refused |

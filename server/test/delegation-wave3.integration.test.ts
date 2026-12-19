@@ -1733,7 +1733,7 @@ describe('8. the closed scope census', () => {
     // (which an interface-shaped parse cannot see), but NOT one declared as `op: typeof SOME_CONST` (`TestboxKitOpReq`): that one is
     // caught by the closed-union check below, which holds exactly twenty-six members
     const ops = [...proto.matchAll(/\bop:\s*'([\w-]+)'/g)].map((m) => m[1]!);
-    expect(ops, 'every request op the protocol declares').toEqual(['exec', 'read', 'readFrom', 'readB64', 'readdir', 'stat', 'lstat', 'caps', 'writeB64', 'tailOpen',
+    expect(ops, 'every request op the protocol declares with a quoted word (a typeof-declared op is the union check\'s)').toEqual(['exec', 'read', 'readFrom', 'readB64', 'readdir', 'stat', 'lstat', 'caps', 'writeB64', 'tailOpen',
       'tailClose', 'ptyOpen', 'update', 'token-sync', 'account', 'disk', 'testbox-admin', 'pressure', 'testbox', 'testbox-tools-sync', 'backup',
       'overlord-history', 'models', 'models', 'testbox-capture', 'witness']);
     expect(/export type AgentReq = ([^;]+);/.exec(proto)![1]!.split('|').map((m) => m.trim()), 'the union of requests').toEqual(['ExecReq', 'ReadReq', 'ReadFromReq',
