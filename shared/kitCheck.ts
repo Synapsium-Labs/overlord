@@ -499,8 +499,10 @@ function totals(s: Scope): { bytes: number; files: number } {
 interface Built { pkg: KitCheckedPackage; root: string; truncated: boolean }
 
 /** The manifest keys this check reads or ignores by design; any other key is listed in the package's `parts.unreadKeys` (the
- *  confirm screen warns on a non-empty list), and refused `unholdable` only when the screen cannot show its name
- *  (`refuseUnshowable`). The result's `detail` no longer names them: one place holds the fact. */
+ *  confirm screen warns on a non-empty list), and refused `unholdable` on two grounds: here, when the screen cannot show a
+ *  key's name (`refuseUnshowable`), and on the box, when the list holds more than `KIT_CHECK_LIMITS.partNames` names, which
+ *  the check reader (`readKitCheck`, `shared/kitInstall.ts`) refuses. The result's `detail` no longer names them: one place
+ *  holds the fact. */
 const MANIFEST_KEYS: readonly string[] = [
   'name', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'skills', 'agents', 'commands', 'hooks', 'mcpServers',
   'lspServers', 'outputStyles', 'workflows', 'themes', 'monitors', 'experimental',
