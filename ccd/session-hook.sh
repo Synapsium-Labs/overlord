@@ -5999,13 +5999,17 @@ fi
 # `.claude…`, so every child call naming `install` or `update` already forked one jq. A deny already set is
 # never replaced. FAIL-OPEN as every gate here: a jq that cannot run (no Oniguruma, say) denies nothing, and
 # `ccrc doctor`'s `jq_regex` check names that box.
-# THE SETUP AND SIZING ROWS (guards-fix-1) of `fmatch`, `SETUPV`, `SETUPRUN`, `SIZEV` and `SIZERUN` (and `xmatch`'s `$VAR` twins), read
+# THE SETUP, SIZING AND SETTINGS ROWS (guards-fix-1; the settings row, settings S5) of `fmatch`, `SETUPV`, `SETUPRUN`, `SIZEV`, `SIZERUN` and `SETV` (and `xmatch`'s `$VAR` twins), read
 # by `atcmd`, read the COMMAND POSITION: the text as bash would run it (`norm`), cut at a newline, `;`, `&`, `|`, `(` and a
 # backtick, and a piece must BEGIN with the program, after assignments and wrappers (`RWRAP`: up to four of `sudo`, `env`,
 # `timeout`, `bash` and kin, each with flags, assignments or a duration, no operand). So prose naming a verb (a commit
 # message, a grep pattern, a PR or heredoc body) is no run, while a quoted verb word or program, and the verb inside `$(…)`,
 # still are. Sizing is a `verb` row (a child's deny mode refuses it, the account mode does not, as for the update verbs)
 # and also refuses an expansion where the verb word would stand (`sizing $X`); setup is an `account` row (every session).
+# The settings row, `ccrc settings set or apply` (`SETV`, `SETANY`, the operator's writes of the box's ccrc.env), is a `verb` row
+# as sizing's, with the same expansion arm (`settings $X`, `settings --from $R`: a safe-direction over-refusal of a read with
+# a variable operand); bare `settings` and its flags (`--json`, `--from timer`, and `--write`, which records
+# ~/.ccrc/box-settings.json and never ccrc.env) stay open, and so does `settings export` (S6's read; this build answers not yet).
 # The cut is at a newline, `;`, `|`, `(`, `)`, a backtick, an `&` outside a redirection and a `find` action word (` -exec `,
 # ` -execdir `, ` -ok `, ` -okdir `); the lead takes up to four redirection words (`RREDIR`: `>/tmp/log`, `> out`, `2>&1`),
 # `elif` and `until` as keywords, and `eval`, `coproc` and `doas` are wrappers (`RWRAP`; the setup script's row, `SETUPRUN`,
@@ -6015,7 +6019,7 @@ fi
 # `fedpipe`: `echo '…' | bash 2>/dev/null`, `| bash > /dev/null`), or a piece cut without `(` and `)` holds a shell word, `source`
 # or `.`, its flags, and then, as the next word, a `<<<`, a `<(` or a `< <(` (`SHIN`, `feedsin`: `bash <<< '…'`, `bash<<<'…'`,
 # `bash < <(printf '…')`, `source <(echo '…')`), the whole normed text is also tested with the row's match-anywhere regex
-# (`SETUPANY`, `SIZEANY`, `SIZERUNANY`, `SETUPRUNANY`, whose edge `WBA` also takes a `<`, so the program right after a glued
+# (`SETUPANY`, `SIZEANY`, `SIZERUNANY`, `SETUPRUNANY`, `SETANY`, whose edge `WBA` also takes a `<`, so the program right after a glued
 # here-string reads): prose never pipes into a shell. A pipe feeds only a shell that has text before the pipe on its line
 # (`fedpipe`: the segment before it ends with a non-blank on its last line), so a Markdown fence tagged bash, a table row
 # `| bash | yes |` (first cell), a backtick or a newline before the shell word feed nothing; and a plain `< file`, `bash < 5.1` and
@@ -6111,8 +6115,40 @@ fi
 # safe direction that refuses prose; (M5) deny and account modes run `fmatch` over the text and over `norm` of it, so a text
 # with a doubled backslash before the program (`x;\\<prog> setup`) is normalised twice and refused where bash would run
 # `\<prog>`, also the safe direction. The classifier's `FORBIDDEN_PATTERNS` hold the same rows, in `class` mode too.
-# `fmatch` computes `lnorm` once, behind a quote-tolerant scan (`qi`) for `setup` or `sizing` (the four literals all hold one),
-# so a text that names neither costs one linear scan. `lnorm` is `norm` in four linear passes (backslash-newline out, a `$`
+# THE SETTINGS ROW (settings S5) CARRIES THESE RESIDUALS, MEASURED ON IT (the classifier and this hook's deny mode, run on concrete
+# commands), not copied from sizing's. Each class is allowed in BOTH copies unless said. (a) `ssh host 'ccrc settings set K V'`,
+# `ssh -t`, `runuser -u x`, `chroot`, `nsenter`, `setpriv`, `unbuffer`, `taskset`, `busybox sh -c "…"`, `parallel ::: "…"`, `builtin`,
+# `flock`, `strace`, `script -c`, `su -c`, `sudo -u x`, `env -u X`, `chrt`, `bwrap`, `unshare` and `at now <<< '…'` run the verb
+# and are allowed (over `ssh` the verb's own in-session refusal finds neither `CLAUDECODE` nor the `cc-*` pane, which a remote
+# side does not carry; `runuser -u x` without `--login` resets only HOME, SHELL, USER and LOGNAME, so `CLAUDECODE` still reaches
+# the verb, which refuses there by itself, review 6418 F7); `systemd-run --user …` under either name (the session-unit row's
+# tail, in the classifier and this hook's class mode, names `overlord` since review 6428 F6) and
+# `tmux send-keys "…" Enter` are refused by the classifier's session-unit and tmux rows, which this arm does not read, so here they are
+# allowed. (b) Nine assignments (eight are refused), 33 flags before or after `settings` (32 are read), five wrappers (four are
+# refused), a fed shell given an operand (`| bash /dev/stdin`), an ANSI-C escape in the program's or verb's word
+# (`ccrc $'\x73ettings' set K V`), `trap` and `alias`. (c) A redirection between a wrapper and the program (`sudo >/dev/null ccrc
+# settings set K V`) or before an assignment, a here-string, `>|` or `{fd}>` before the program, a here-string inside the flag run
+# (`ccrc settings <<< x set K V`, `ccrc <<<x settings set K V`; sizing's too), a redirection glued to the program
+# name (`ccrc>/dev/null settings set K V`), `timeout inf`, `timeout 1e3` and `timeout $T` (`5`, `1.5`, `5s`, `1m` and `1d` are
+# refused), a glob in the program name (`ccr? settings set K V`), a backtick expansion in the verb's slot (`ccrc settings `echo set`
+# K V`; `$(echo set)` is refused, through the `$` arm), an assembled string, a script file or another interpreter (`perl -e
+# 'exec "ccrc settings set K V"'`; `python3 -c 'os.system("ccrc settings set K V")'` is refused only because the cut at `(` and `)`
+# leaves the words as one piece), `NAME='a b' ccrc settings set K V`, five nested `{` groups, brace expansion that bash turns into
+# the verb (`{ccrc,} settings set K V`, `ccrc settings {set,} K V`), a verb word that `xargs` supplies (`echo set K V | xargs ccrc
+# settings`; `xargs ccrc settings set` is refused; review 6428 F6), and `printf 'ccrc settings apply\n' |
+# bash` (the verb is the last word, so `norm` leaves `applyn`; with operands after it, `printf 'ccrc settings set K V\n' | bash` is
+# refused). In the other direction (M1) a quoted mention whose own line or piece begins with `ccrc settings set` is read as a
+# command, the safe direction. Differences between the copies: `xmatch`'s `$VAR` twin (`X=ccrc; $X settings set K V`, `bash -c
+# "c=ccrc; \$c settings set K V"`) is this hook's and the classifier allows both; the doubled backslash (M5) before the program is
+# refused here only. The sizing-script-only items (sourcing `ccrc-sizing`, `set -- apply; source <script>`, bash 5.3's `source -p`)
+# have no settings counterpart: the verb lives in `ccd/ccrc` itself, so there is no settings script and no row for one (`bash
+# ccd/ccrc settings set …` is this row); a verb from positional parameters (`set -- set K V; ccrc settings "$@"`) is refused by
+# the `$` arm instead. `ccrc settings --from console set K V` is allowed and no bypass: `--from`'s operand is no flag, and
+# `cmd_settings` takes `set` only as its first word, so it is a usage refusal that runs nothing; `ccrc settings --json set K V`
+# is refused all the same (a harmless over-refusal, as `sizing --json apply`), and so is `ccrc settings set.x` (`NW` lets a `.`
+# through, as sizing's `apply.x`).
+# `fmatch` computes `lnorm` once, behind a quote-tolerant scan (`qi`) for `setup`, `sizing` or `settings` (the five literals all hold one),
+# so a text that names none costs one linear scan. `lnorm` is `norm` in four linear passes (backslash-newline out, a `$`
 # before a quote out, each `\x` read as `x` left to right, every quote out; two `split`/`join` passes for the literals, then
 # for the escapes a `split` at `\\` (a left-to-right pairing of a run of backslashes, so no segment holds a backslash that is
 # not alone) with every remaining backslash removed per segment and the pairs joined back as one backslash, a lone trailing
@@ -6315,12 +6351,14 @@ def RPROG: "(?:" + NS + "*/)?(?:ccrc|overlord)" + SP + "+" + RFLAGS;
 def SETUPV: RLEAD + RWRAP + RPROG + "setup" + NW;
 def SIZEV: RLEAD + RWRAP + RPROG + "sizing" + SP + "+" + RFLAGS + "(?:apply" + NW + "|\\$)";
 def SIZERUN: RLEAD + RWRAP + "(?:(?:source|\\.)" + SP + "+(?:--" + SP + "+)?)?(?:" + NS + "*/)?ccrc-sizing" + SP + "+" + RFLAGS + "(?:apply" + NW + "|\\$)";
+def SETV: RLEAD + RWRAP + RPROG + "settings" + SP + "+" + RFLAGS + "(?:(?:set|apply)" + NW + "|\\$)";
 def SETUPRUN: RLEAD + RWRAP + "(?:" + NS + "*/)?ccrc-setup" + BT;
 def WBA: "(?:^|" + SP + "|[;&|()`" + $q + "\"=/<])";
 def SETUPANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGS + "setup" + NW;
 def FLAGSB: "(?:-" + NS + "+" + SP + "+){0,32}";
 def SIZEANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGSB + "sizing" + SP + "+" + FLAGSB + "(?:apply" + NW + "|\\$)";
 def SIZERUNANY: WBA + "ccrc-sizing" + SP + "+" + FLAGSB + "(?:apply" + NW + "|\\$)";
+def SETANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGSB + "settings" + SP + "+" + FLAGSB + "(?:(?:set|apply)" + NW + "|\\$)";
 def SETUPRUNANY: WBA + "ccrc-setup" + BT;
 def SHFED: "\\A(?:" + SP + "*#[^\n]*\n){0,8}" + RLEAD0 + RWRAP + "(?:" + NS + "*/)?(?:bash|sh|dash|zsh|ksh)(?:" + SP + "+(?:-" + NS + "*|" + RDW + ")){0,8}" + SP + "*(?=\\z|[\n;(`)]|(?<![<>])&(?!>)|" + SP + "-(?:exec|execdir|ok|okdir)" + SP + ")";
 def SHIN: "(?:^|" + SP + ")(?:(?:" + NS + "*/)?(?:bash|sh|dash|zsh|ksh)|source|\\.)(?:" + SP + "+(?:-[^" + WS + "<]*|[0-9]*(?:&>>?|>{1,2}&?)(?:[^" + WS + "&<>]" + NS + "*|" + SP + "+[^" + WS + "&<>]" + NS + "*)|[0-9]*<&(?:[0-9]+|-))){0,8}(?:" + SP + "*(?:<<<|<\\(|<" + SP + "*<\\()|" + SP + "+[0-9]+(?:<<<|<" + SP + "*<\\())";
@@ -6374,7 +6412,7 @@ def cutinfo($raw): . as $t
      f: (($raw | fedpipe) or any($m | split("\u0001")[]; feedsin))};
 def atcmd($n; $c; $w; $re; $any): $n != null and ($n | test($w)) and (any($c.p[]; contains($w) and test($re)) or ($c.f and ($n | test($any))));
 def fmatch($raw):
-  (if test(qi("setup")) or test(qi("sizing")) then lnorm else null end) as $ln | ($ln | if . == null then null else cutinfo($raw) end) as $c | (
+  (if test(qi("setup")) or test(qi("sizing")) or test(qi("settings")) then lnorm else null end) as $ln | ($ln | if . == null then null else cutinfo($raw) end) as $c | (
   (("ws-rm","ws-reap", "ws-archive", "ws-restore", "ws-reclaim", "ws-expire", "ws-collect", "ws-orphan", "scratch-rescue", "ws-shed-deps", "keep-awake", "ws-lease-mark", "delegation-adopt", "docs-folder", "roll", "claude") as $v
      | select(test(CCD + $v + NW)) | "verb\tccd \($v)"),
   (select(hbt("[;&|]"; CCD + "ws-gc(?=" + SP + "|$)"; SP + "--prune" + NW)) | "verb\tccd ws-gc --prune"),
@@ -6387,10 +6425,11 @@ def fmatch($raw):
   (select(atcmd($ln; $c; "ccrc-setup"; SETUPRUN; SETUPRUNANY)) | "account\ta direct run of the setup script"),
   (select(atcmd($ln; $c; "sizing"; SIZEV; SIZEANY)) | "verb\tccrc sizing apply"),
   (select(atcmd($ln; $c; "ccrc-sizing"; SIZERUN; SIZERUNANY)) | "verb\ta direct run of the sizing script"),
+  (select(atcmd($ln; $c; "settings"; SETV; SETANY)) | "verb\tccrc settings set or apply"),
   (select(test(CCD + "account-pane" + NW)) | "account\tccd account-pane"),
   (select(test(AAUTH)) | "account\tccd-account-auth"),
   (select(test("(?:ccrc-api|overlord-api|\\$\\{?API\\}?)[" + $q + "\"]?" + SP + "+" + FLAGS + "approvals" + NW + "|/api/approvals" + NW + "|/api/questions/approval-|approval-signing|approval-verify\\.mjs")) | "surface\tthe approval surface"),
-  (select(hbt("\n"; WB + "(?:systemctl|systemd-run|kill|pkill|killall)" + NW; "claude-session@|ccrc|tmux")) | "other\ta session unit or the tmux scope"),
+  (select(hbt("\n"; WB + "(?:systemctl|systemd-run|kill|pkill|killall)" + NW; "claude-session@|ccrc|overlord|tmux")) | "other\ta session unit or the tmux scope"),
   (select(hbt("[\n;&|]"; WR; SENS)) | "other\tan edit to a settings file, a hook or a CLAUDE.md"),
   (select(hbt("[\n;&|]"; WR; BUILD)) | "other\ta write to a Claude Code build or its launcher"),
   (select(hbt("[\n;&|]"; WB + "(?:cat|head|tail|less|more|base64|xxd|strings|od|nl|bat)" + NW; CRED)) | "other\tprinting a secret"));
@@ -6492,6 +6531,7 @@ def xmatch:
   (ACCTV as $v | select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "account" + SP + "+" + FLAGS + $v + NW)) | "account\tccrc account \($v)"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "setup" + NW)) | "account\tccrc setup"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "sizing" + SP + "+" + FLAGS + "(?:apply" + NW + "|\\$)")) | "verb\tccrc sizing apply"),
+  (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "settings" + SP + "+" + FLAGSB + "(?:(?:set|apply)" + NW + "|\\$)")) | "verb\tccrc settings set or apply"),
   (select(test(WB + "(?:ccd|ovd)" + NW) and test(EXPV + "account-pane" + NW)) | "account\tccd account-pane");
 def QZV: "record", "confirm", "status";
 def QZP: "(?:" + WB + "(?:ccrc|overlord)-api[" + $q + "\"]?" + SP + "+" + FLAGS + "|" + EXPV + ")quiz" + SP + "+" + FLAGS;

@@ -82,6 +82,8 @@ describe('CHILD_DENY_RULES (spec §6.6)', () => {
       'Bash(ccrc rollout:*)', 'Bash(overlord rollout:*)',
       'Bash(ccrc setup:*)', 'Bash(overlord setup:*)',   // the operator's terminal finish (effortless install wave 9)
       'Bash(ccrc sizing apply:*)', 'Bash(overlord sizing apply:*)',   // the operator's sizing adopt (effortless install wave 3)
+      'Bash(ccrc settings set:*)', 'Bash(overlord settings set:*)',   // the operator's settings write (settings S5)
+      'Bash(ccrc settings apply:*)', 'Bash(overlord settings apply:*)',   // the operator's settings-file apply (settings S5)
       // Kit wave 25: the operator's `kit-pull`, before the claude rows (those vary with the upstream id, so they stay last).
       'Bash(ccrc testbox-admin kit-pull:*)', 'Bash(overlord testbox-admin kit-pull:*)', 'Bash(ccrc-testbox-admin kit-pull:*)',
       'Bash(claude install:*)', 'Bash(claude update:*)',
