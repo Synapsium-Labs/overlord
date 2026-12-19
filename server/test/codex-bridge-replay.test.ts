@@ -361,6 +361,30 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
     }
   });
 
+  it('repairs missing custom input only from the same finished call, preserving its literal text', async () => {
+    const item = { type: 'custom_tool_call', id: 'ct_a', call_id: 'call_a', name: 'Custom', input: null };
+    const final = { ...item, input: 'literal "text"\n{non-json}' };
+    const replacements = [final, { ...final, input: '' }, { ...final, input: {} },
+      { ...final, call_id: 'other' }, { ...final, status: 'incomplete' }, { ...final, type: 'function_call', arguments: '{}' }];
+    const replies = await run(replacements.map((replacement) => inline([
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response: { id: 'resp_fx1', output: [replacement] } },
+    ])));
+    for (const [i, reply] of replies.entries()) {
+      if (i < 2) {
+        const input = { input: replacements[i]!.input };
+        expect(reply.counted.counts).toEqual({ recoveredArguments: 1 });
+        expect(fold(reply.events as Ev[])).toEqual([
+          { type: 'tool_use', id: 'call_a', name: 'Custom', input, json: JSON.stringify(input) },
+        ]);
+      } else {
+        expect(reply.counted.counts).toEqual({ invalidArguments: 1 });
+        expect(reply.events).toEqual([]);
+        expect(reply.terminal.error).toMatchObject({ status: 502 });
+      }
+    }
+  });
+
   it('keeps an explicit empty object and never assigns a dropped custom call’s reasoning to it', async () => {
     const at = (index: number, item: object) => ({ type: 'response.output_item.done', output_index: index, item });
     const [reply] = await run([{ ...inline([

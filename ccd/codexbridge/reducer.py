@@ -26,6 +26,7 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       numbers outside the client's finite range or a non-object are skipped,
       counted `invalidArguments` and never substituted with defaults. An emitted `{}` for a tool in
       `tools_required` is counted `emptyArguments`. `custom_tool_call` -> `{"input": <raw>}`.
+      A missing or non-string custom input gets the same terminal repair check as malformed JSON.
 - R9  an `incomplete` item not yet released (a call, a message never streamed live) is skipped with a warning; a
       message already streaming live keeps its block, closed with what was sent, and that text is what is keyed.
 - R10 a message's consecutive `output_text` parts merge into one text block; a `refusal` part is a text block of its
@@ -244,6 +245,12 @@ def _json_object(raw: object) -> Optional[dict]:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _valid_tool_input(item: dict) -> bool:
+    if item.get("type") == "custom_tool_call":
+        return isinstance(item.get("input"), str)
+    return _json_object(item.get("arguments")) is not None
+
+
 def _index(value: object) -> Optional[int]:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
@@ -431,7 +438,7 @@ class Reducer:
         self._seen.add(oi)
         self._finished[oi] = item
         self._held[oi] = item
-        if item.get("type") == "function_call" and _json_object(item.get("arguments")) is None:
+        if item.get("type") in TOOL_ITEMS and not _valid_tool_input(item):
             self._bad_args.add(oi)
         while self._cursor in self._held and self._cursor not in self._bad_args:  # R6
             self._release(self._cursor, self._held.pop(self._cursor))
@@ -574,7 +581,7 @@ class Reducer:
                 if (it.get("status") in (None, "completed")
                         and all(isinstance(it.get(k), str) and it[k] and it[k] == prior.get(k)
                                 for k in ("type", "id", "call_id", "name"))
-                        and _json_object(it.get("arguments")) is not None):
+                        and _valid_tool_input(it)):
                     self._held[pos] = self._finished[pos] = it
                     self.counts["recoveredArguments"] = self.counts.get("recoveredArguments", 0) + 1
                 continue
