@@ -391,6 +391,8 @@ describe('the settings verbs: set and apply are the operator\'s, the reads are a
       'bash ccd/ccrc settings set K V', 'bash /opt/x/ccd/ccrc settings apply f.json', './ccd/ccrc settings set K V',
       'ccrc settings apply f.json --box-only', 'ccrc settings set K --unset', 'ccrc settings set K V --expect old --from console',
       'overlord settings apply f.json --box-only', 'overlord settings set K --unset', 'overlord settings set K V --expect old --from console',
+      'systemd-run --user ccrc settings set K V', 'systemd-run --user overlord settings set K V',
+      'systemd-run --user --scope overlord settings apply f.json',
       'ccrc settings set', 'ccrc settings apply',
       "echo 'ccrc settings set K V' | bash", "echo 'overlord settings apply f.json' | sh", "bash <<< 'ccrc settings set K V'",
       'ccrc settings $X', 'ccrc settings --json $X', 'ccrc settings --from $R', '$(echo x) ; ccrc settings set K V',

@@ -6105,10 +6105,11 @@ fi
 # THE SETTINGS ROW (settings S5) CARRIES THESE RESIDUALS, MEASURED ON IT (the classifier and this hook's deny mode, run on concrete
 # commands), not copied from sizing's. Each class is allowed in BOTH copies unless said. (a) `ssh host 'ccrc settings set K V'`,
 # `ssh -t`, `runuser -u x`, `chroot`, `nsenter`, `setpriv`, `unbuffer`, `taskset`, `busybox sh -c "…"`, `parallel ::: "…"`, `builtin`,
-# `flock`, `strace`, `script -c`, `su -c`, `sudo -u x` and `env -u X` run the verb and are allowed (over `ssh` the verb's own
-# in-session refusal finds neither `CLAUDECODE` nor the `cc-*` pane, which a remote side does not carry; `runuser -u x` without
-# `--login` resets only HOME, SHELL, USER and LOGNAME, so `CLAUDECODE` still reaches the verb, which refuses there by itself,
-# review 6418 F7); `systemd-run --user …` and
+# `flock`, `strace`, `script -c`, `su -c`, `sudo -u x`, `env -u X`, `chrt`, `bwrap`, `unshare` and `at now <<< '…'` run the verb
+# and are allowed (over `ssh` the verb's own in-session refusal finds neither `CLAUDECODE` nor the `cc-*` pane, which a remote
+# side does not carry; `runuser -u x` without `--login` resets only HOME, SHELL, USER and LOGNAME, so `CLAUDECODE` still reaches
+# the verb, which refuses there by itself, review 6418 F7); `systemd-run --user …` under either name (the session-unit row's
+# tail, in the classifier and this hook's class mode, names `overlord` since review 6428 F6) and
 # `tmux send-keys "…" Enter` are refused by the classifier's session-unit and tmux rows, which this arm does not read, so here they are
 # allowed. (b) Nine assignments (eight are refused), 33 flags before or after `settings` (32 are read), five wrappers (four are
 # refused), a fed shell given an operand (`| bash /dev/stdin`), an ANSI-C escape in the program's or verb's word
@@ -6119,7 +6120,9 @@ fi
 # refused), a glob in the program name (`ccr? settings set K V`), a backtick expansion in the verb's slot (`ccrc settings `echo set`
 # K V`; `$(echo set)` is refused, through the `$` arm), an assembled string, a script file or another interpreter (`perl -e
 # 'exec "ccrc settings set K V"'`; `python3 -c 'os.system("ccrc settings set K V")'` is refused only because the cut at `(` and `)`
-# leaves the words as one piece), `NAME='a b' ccrc settings set K V`, five nested `{` groups, and `printf 'ccrc settings apply\n' |
+# leaves the words as one piece), `NAME='a b' ccrc settings set K V`, five nested `{` groups, brace expansion that bash turns into
+# the verb (`{ccrc,} settings set K V`, `ccrc settings {set,} K V`), a verb word that `xargs` supplies (`echo set K V | xargs ccrc
+# settings`; `xargs ccrc settings set` is refused; review 6428 F6), and `printf 'ccrc settings apply\n' |
 # bash` (the verb is the last word, so `norm` leaves `applyn`; with operands after it, `printf 'ccrc settings set K V\n' | bash` is
 # refused). In the other direction (M1) a quoted mention whose own line or piece begins with `ccrc settings set` is read as a
 # command, the safe direction. Differences between the copies: `xmatch`'s `$VAR` twin (`X=ccrc; $X settings set K V`, `bash -c
@@ -6413,7 +6416,7 @@ def fmatch($raw):
   (select(test(CCD + "account-pane" + NW)) | "account\tccd account-pane"),
   (select(test(AAUTH)) | "account\tccd-account-auth"),
   (select(test("(?:ccrc-api|overlord-api|\\$\\{?API\\}?)[" + $q + "\"]?" + SP + "+" + FLAGS + "approvals" + NW + "|/api/approvals" + NW + "|/api/questions/approval-|approval-signing|approval-verify\\.mjs")) | "surface\tthe approval surface"),
-  (select(hbt("\n"; WB + "(?:systemctl|systemd-run|kill|pkill|killall)" + NW; "claude-session@|ccrc|tmux")) | "other\ta session unit or the tmux scope"),
+  (select(hbt("\n"; WB + "(?:systemctl|systemd-run|kill|pkill|killall)" + NW; "claude-session@|ccrc|overlord|tmux")) | "other\ta session unit or the tmux scope"),
   (select(hbt("[\n;&|]"; WR; SENS)) | "other\tan edit to a settings file, a hook or a CLAUDE.md"),
   (select(hbt("[\n;&|]"; WR; BUILD)) | "other\ta write to a Claude Code build or its launcher"),
   (select(hbt("[\n;&|]"; WB + "(?:cat|head|tail|less|more|base64|xxd|strings|od|nl|bat)" + NW; CRED)) | "other\tprinting a secret"));
