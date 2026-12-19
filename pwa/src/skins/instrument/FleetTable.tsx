@@ -369,7 +369,7 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
           ref={(el) => labelRef(g.id)(el?.querySelector<HTMLElement>('.ins-group-head') ?? null)}
         >
           <BareRow
-            className="ins-group-head flex min-w-0 flex-wrap items-center"
+            className="ins-group-head min-w-0"
             aria-expanded={open}
             aria-disabled={hold ? true : undefined}
             onClick={() => { if (!hold) toggleFold(foldKey(g.id)); }}

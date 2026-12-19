@@ -1,10 +1,9 @@
-// Refined's `+ New` on a phone (W2 Task S5, D-5471; spec §5.3, Fleet, phone row): an extended primary button at the
-// bottom right, above the safe-area inset and the phone's bottom bar (`--safe-bottom`, which the shell lifts above the bar:
-// desktop-polish PL10, D-7952), built with `commandDoor('new-session')` (the plan's door table).
+// Refined's New session button sits in the phone bar's final slot, or floats
+// above the safe area when the shell has no bottom bar.
 //
 // MOUNTED, NEVER CSS-HIDDEN (the plan's "one instance per width", `skin-boundary.test.ts` (j)): not at ≥900, where the
 // app bar's `+ New session` is the door, and not off the fleet route, where the fleet column is still mounted but
-// hidden by the phone swap (`shell.css`). While mounted it publishes its measured height plus its margin as
+// hidden by the phone swap (`shell.css`). While mounted it publishes its height outside the bar plus any margin as
 // `--phone-nav-h`, the variable for the floating chrome over a phone's list (the bottom bar's own height is
 // `--phone-bar-h`, `shell.css`), and removes it on unmount;
 // `ToastHost` adds it to `--composer-h`, so a toast clears it, and the fleet list's bottom reservation follows it (the
@@ -27,11 +26,17 @@ function MountedFab(): ReactNode {
     if (el === null) return undefined;
     const root = document.documentElement;
     // Only reserve extra toast space when the standalone button sits above the phone bar.
-    const publish = (): void => root.style.setProperty(PHONE_NAV_H,
-      el.closest('.app-shell')?.querySelector('.shell-phone-nav') ? '0px' : `calc(${el.getBoundingClientRect().height}px + var(--sp-4))`);
+    const bar = el.closest('.app-shell')?.querySelector('.shell-phone-nav');
+    const publish = (): void => {
+      const button = el.getBoundingClientRect();
+      const nav = bar?.getBoundingClientRect();
+      const docked = nav && nav.height > 0 && button.top >= nav.top && button.bottom <= nav.bottom;
+      root.style.setProperty(PHONE_NAV_H, docked ? '0px' : `calc(${button.height}px + var(--sp-4))`);
+    };
     publish();
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish);
     ro?.observe(el);
+    if (bar) ro?.observe(bar);
     return () => {
       ro?.disconnect();
       root.style.removeProperty(PHONE_NAV_H);
@@ -40,6 +45,7 @@ function MountedFab(): ReactNode {
   return (
     <Button ref={ref} {...commandDoor('new-session')} variant="primary" size="fit" aria-label="New session" className="ref-fab">
       <Icon name="plus" />
+      <span className="sr-only">New</span>
     </Button>
   );
 }

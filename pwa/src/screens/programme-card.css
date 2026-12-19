@@ -24,11 +24,11 @@
   display: inline-flex; align-items: center; min-height: var(--tap-min); color: var(--ink-primary);
   text-decoration: underline; text-underline-offset: 2px;
 }
-.programme-card .programme-card-name { font-size: var(--fs-lg); }
 .programme-card .programme-card-name, .programme-finished-row .programme-card-name {
   display: inline-flex; align-items: center; min-height: var(--tap-min); min-width: 0; color: inherit;
   font-weight: var(--weight-semibold); overflow-wrap: anywhere;
 }
+.programme-card .programme-card-name { font-size: var(--fs-lg); }
 .programme-card a.programme-card-name, .programme-finished-row a.programme-card-name {
   text-decoration: underline;
   text-decoration-color: var(--edge-strong);
