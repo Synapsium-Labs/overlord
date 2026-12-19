@@ -128,6 +128,23 @@ describe('recordInstall', () => {
     db.close();
   });
 
+  it.each([
+    ['another location', 'github', 'owner-b/repo-b'],
+    ['another kind', 'git', 'owner-a/repo-a'],
+  ])('a source row of the same name at %s gets no packages and no trust: nothing is written (Decision 3, S4)', (_name, kind, location) => {
+    const db = openFresh();
+    const v = placing(db, 1);
+    db.prepare("INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES ('repo-a', ?, ?, 1, 'seed', 1, 'a')").run(kind, location);
+    const events = kitEvents(db, 10).length;
+    expect(recordInstall(db, v, placed(['pkg-a@repo-a']), true, 'actor-a', 3_000)).toEqual({ ok: false, reason: 'source-name-taken' });
+    expect(rows(db, 'SELECT * FROM kit_packages')).toEqual([]);
+    expect(rows(db, 'SELECT * FROM kit_package_templates')).toEqual([]);
+    expect(rows(db, 'SELECT kind, location, trusted, origin FROM kit_sources')).toEqual([{ kind, location, trusted: 1, origin: 'seed' }]);
+    expect(kitEvents(db, 10)).toHaveLength(events);
+    expect(view(db, 1).state).toBe('placing');
+    db.close();
+  });
+
   it('a package whose manifest keys the check did not read is stored with unmeasured parts', () => {
     const db = openFresh();
     recordInstall(db, placing(db, 1, checkOf({ unreadKeys: ['x-extra'] })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);

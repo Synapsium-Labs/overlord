@@ -3453,6 +3453,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const installLane = createInstallLane({ db: () => deps.coord?.db, io: () => deps.io, admin: () => deps.testboxAdmin, now: () => deps.time.clock.wall() });
   registerKitInstallRoutes(app, {
     gate: accountGate, db: () => deps.coord?.db, lane: () => installLane, fleetState: () => deps.fleetState, now: () => deps.time.clock.wall(),
+    flowReads: () => deps.coord,
   });
   registerDecisionModelRoutes(app, {
     store: () => deps.decisions?.store, ccrcDir: deps.cfg.ccrcDir, gate: accountGate, time: deps.time, notice,

@@ -31,9 +31,10 @@ function placedOf(v: unknown): KitPlaced[] | null {
   return out;
 }
 
-/** Runs the delivery of `installId`'s tar (`check.tarSha256`, `check.listingSha256`, `check.commit`). The answer names exactly the
- *  packages the check listed, each at the commit's first twelve hex, or it is refused: a box that placed other names or other
- *  versions than were checked is not a delivery this side records. */
+/** Runs the delivery of `installId`'s tar (`check.tarSha256`, `check.listingSha256`, `check.commit`) and returns what the fleet
+ *  box answered, parsed and with every distinction kept. Whether that list is the delivery that was checked is the decider's
+ *  (`installDecide.ts#placedMatchesCheck`), asked by the lane. `read` is the one reader of what the verb printed
+ *  (`testboxAdmin.ts#decisionOf`), handed in because an adapter imports no delivery code. */
 export async function kitPull(ops: Pick<TestboxAdminOps, 'run'>, read: KitPullReader, installId: string, check: KitCheck): Promise<KitPullAnswer> {
   const ran = await ops.run('kit-pull', { install: installId, sha256: check.tarSha256, listingSha256: check.listingSha256, commit: check.commit });
   switch (ran.kind) {
@@ -49,11 +50,5 @@ export async function kitPull(ops: Pick<TestboxAdminOps, 'run'>, read: KitPullRe
     return isKitDeliveryRefusal(d.code) ? fail(d.code) : fail('pull-failed', `the fleet box answered ${d.code}`);
   }
   const placed = placedOf(d.json['placed']);
-  const version = check.commit.slice(0, 12);
-  const want = check.packages.map((p) => p.name).sort();
-  const got = placed === null ? null : placed.map((p) => p.name).sort();
-  if (placed === null || got === null || got.length !== want.length || got.some((n, i) => n !== want[i]) || placed.some((p) => p.version !== version)) {
-    return fail('pull-failed', 'the fleet box placed other packages than were checked');
-  }
-  return { ok: true, placed };
+  return placed === null ? fail('pull-failed', 'the fleet box\'s answer lists its placed packages in no shape this side reads') : { ok: true, placed };
 }

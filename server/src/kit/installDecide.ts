@@ -1,7 +1,8 @@
 // L1 policy, context C12 (Kit): `installActOf`, what the operator's Confirm or Decline of one install may do (Kit W25, plan
 // Decisions 6 and 12). Pure: the install as the console read it, the act, the body, the clock and the facts arrive as arguments.
 // The doors read, ask this, and act on the verdict; they decide nothing.
-import { KIT_INSTALL_TTL_MS, type KitInstallView } from '../../../shared/kitInstall.js';
+import type { KitSource } from '../../../shared/kit.js';
+import { KIT_INSTALL_TTL_MS, type KitCheck, type KitInstallView } from '../../../shared/kitInstall.js';
 
 export type InstallAct = 'confirm' | 'decline';
 export type InstallActRefusal = 'not-checked' | 'expired' | 'stale-revision' | 'fleet-not-ready' | 'busy';
@@ -11,7 +12,11 @@ export type InstallActRefusal = 'not-checked' | 'expired' | 'stale-revision' | '
 export interface InstallFacts {
   readonly capKitInstall: boolean;
   readonly sourceTrusted: boolean | null;
+  /** The install's package names some layer already names. */
   readonly layered: readonly string[];
+  /** The install's package names some programme's flow draws on (`flowNamedOf`); a flow read that failed names them all
+   *  (fail closed: an unread flow is never "names nothing"). */
+  readonly flowNamed: readonly string[];
 }
 
 export type InstallActVerdict =
@@ -38,5 +43,46 @@ export function installActOf(
   if (body.revision !== view.revision) return { ok: false, refusal: 'stale-revision' };
   if (act === 'decline') return { ok: true, pull: false, trust: false, stepUp: false };
   if (!facts.capKitInstall) return { ok: false, refusal: 'fleet-not-ready' };
-  return { ok: true, pull: true, trust: body.trustSource, stepUp: body.trustSource || facts.layered.length > 0 };
+  return { ok: true, pull: true, trust: body.trustSource, stepUp: body.trustSource || facts.layered.length > 0 || facts.flowNamed.length > 0 };
+}
+
+// ─── The source's name (plan Decision 3), the delivery's rule and the box's answers ───────────────────────────────────
+
+/** True when a source row of the check's name already stands as another repository: another kind, or another location. Its
+ *  packages and its trust must never go to that row, so the check refuses `source-name-taken` when it is recorded, and
+ *  `recordInstall` asks it again inside its transaction (a row may appear between the two). The ONE predicate of both. */
+export function sourceNameTakenOf(source: { name: string; location: string }, held: Pick<KitSource, 'kind' | 'location'> | undefined): boolean {
+  return held !== undefined && (held.kind !== 'github' || held.location !== source.location);
+}
+
+/** The install's package names a flow draws on, from the flow layers the Kit page reads (`pinnedFlowLayersOf`): a met name in a
+ *  layer's `packages`, or a need that names it (`<package>@<source>` exactly, or a skill's plugin with no source, matched by the
+ *  plugin part of the name). An update of any of them moves the version for every programme on that flow. */
+export function flowNamedOf(
+  layers: readonly { packages: readonly string[]; needs: readonly { package: string; source: string | null }[] }[], names: readonly string[],
+): string[] {
+  const pluginOf = (n: string): string => { const at = n.lastIndexOf('@'); return at < 0 ? n : n.slice(0, at); };
+  return names.filter((n) => layers.some((l) => l.packages.includes(n)
+    || l.needs.some((d) => (d.source === null ? d.package === pluginOf(n) : `${d.package}@${d.source}` === n)))).sort();
+}
+
+/** The delivery's rule: the box placed exactly the packages the check listed, each at the commit's first twelve hex. A box that
+ *  placed other names or other versions is not a delivery the server records. */
+export function placedMatchesCheck(placed: readonly { name: string; version: string }[], check: KitCheck): boolean {
+  const version = check.commit.slice(0, 12);
+  const want = check.packages.map((p) => p.name).sort();
+  const got = placed.map((p) => p.name).sort();
+  return got.length === want.length && got.every((n, i) => n === want[i]) && placed.every((p) => p.version === version);
+}
+
+/** What a `release` answer means for the request that was sent: `done`, `absent` and `mismatch` are the box's own outcomes; a
+ *  frame that is not a `kit.acted`, or is for another install or another act, is no answer to this request and is never read
+ *  as a hash mismatch. */
+export function releaseAnswerOf(
+  reply: { t: string; installId?: string; act?: string; outcome?: string }, installId: string,
+): 'done' | 'absent' | 'mismatch' | 'wrong-frame' | 'wrong-install' | 'wrong-act' {
+  if (reply.t !== 'kit.acted') return 'wrong-frame';
+  if (reply.installId !== installId) return 'wrong-install';
+  if (reply.act !== 'release') return 'wrong-act';
+  return reply.outcome === 'done' || reply.outcome === 'absent' || reply.outcome === 'mismatch' ? reply.outcome : 'wrong-frame';
 }

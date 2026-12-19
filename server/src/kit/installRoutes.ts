@@ -20,9 +20,10 @@ import type { AccountGate } from '../accounts/gate.js';
 import { KIT_INSTALL_CAP, capSupported } from '../ccdargv.js';
 import type { FleetState } from '../fleetstate.js';
 import { refuseRoute } from '../refuse.js';
-import { installActOf, type InstallAct } from './installDecide.js';
+import { pinnedFlowLayersOf, type FlowLayerReads } from './flowLayerRead.js';
+import { flowNamedOf, installActOf, type InstallAct } from './installDecide.js';
 import type { InstallLane } from './installLane.js';
-import { installViewOf, installsView, settleInterruptedInstalls } from './kitStore.js';
+import { installViewOf, installsView, kitStoreView, settleInterruptedInstalls } from './kitStore.js';
 
 export interface KitInstallRouteDeps {
   readonly gate: AccountGate;
@@ -31,6 +32,9 @@ export interface KitInstallRouteDeps {
   readonly lane: () => InstallLane | undefined;
   readonly fleetState: () => Pick<FleetState, 'ccdVerbs'> | undefined;
   readonly now: () => number;
+  /** The Flows store's readers, as `kit/routes.ts` takes them: a Confirm takes the step-up when a programme's flow already draws on one
+   *  of the install's packages (an update moves its version for every such programme). Absent: no flow arm, as in that file. */
+  readonly flowReads?: () => FlowLayerReads | undefined;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -51,6 +55,18 @@ export function registerKitInstallRoutes(app: FastifyInstance, deps: KitInstallR
     const lane = deps.lane();
     if (db === undefined || lane === undefined) { refuseRoute(reply, 'store-unavailable', { detail: 'the coordination store is not wired on this server' }); return null; }
     return { db, lane };
+  };
+
+  /** The install's package names that a programme's flow draws on, read through the reader `GET /api/kit` uses for the flow layer. A
+   *  flow read that fails names them ALL: an unread flow is never "names nothing" (the step-up then asks). No reader wired: none. */
+  const flowNamedFact = (db: DatabaseSync, view: KitInstallView): readonly string[] => {
+    const reads = deps.flowReads?.();
+    if (reads === undefined || view.check === null) return [];
+    const names = view.check.packages.map((p) => p.name);
+    const store = kitStoreView(db);
+    if (store.kind === 'unreadable') return names;
+    const layers = pinnedFlowLayersOf(reads, store.value);
+    return 'unreadable' in layers ? names : flowNamedOf(layers, names);
   };
 
   /** The install the path names, or the refusal that has already answered. */
@@ -102,7 +118,8 @@ export function registerKitInstallRoutes(app: FastifyInstance, deps: KitInstallR
     const view = installOf(reply, got.db, req.params);
     if (view === null) return reply;
     const verdict = installActOf(view, which, { revision, trustSource: trust === true }, deps.now(),
-      { capKitInstall: capSupported(deps.fleetState(), KIT_INSTALL_CAP), sourceTrusted: view.sourceTrusted, layered: view.layered });
+      { capKitInstall: capSupported(deps.fleetState(), KIT_INSTALL_CAP), sourceTrusted: view.sourceTrusted, layered: view.layered,
+        flowNamed: which === 'confirm' ? flowNamedFact(got.db, view) : [] });
     if (!verdict.ok) return refuseRoute(reply, verdict.refusal);
     const gate = verdict.stepUp ? deps.gate(req, reply, { cap: null, stepUp: true }) : first;
     if (!gate.pass) return reply;

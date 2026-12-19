@@ -17,6 +17,9 @@ import { registerKitInstallRoutes } from '../src/kit/installRoutes.js';
 import { installViewOf, setLayer, startInstall } from '../src/kit/kitStore.js';
 import { MASKED_GET_ROUTES } from '../src/server.js';
 import { refuseRoute } from '../src/refuse.js';
+import { CoordStore } from '../src/coord/store.js';
+import type { FlowLayerReads } from '../src/kit/flowLayerRead.js';
+import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows.js';
 import { VERSION, checkOf, idOf, openFresh, SOURCE } from './kitInstallFixtures.js';
 
 const CONSOLE = 'http://127.0.0.1:7788';
@@ -45,7 +48,7 @@ interface Rig {
 const apps: FastifyInstance[] = [];
 afterEach(async () => { for (const a of apps.splice(0)) await a.close(); vi.restoreAllMocks(); });
 
-function rig(o: { enabled?: boolean; db?: DatabaseSync; check?: KitCheck } = {}): Rig {
+function rig(o: { enabled?: boolean; db?: DatabaseSync; check?: KitCheck; flowReads?: FlowLayerReads } = {}): Rig {
   const db = o.db ?? openFresh();
   const calls: string[] = [];
   const clock = { now: 10_000 };
@@ -79,7 +82,8 @@ function rig(o: { enabled?: boolean; db?: DatabaseSync; check?: KitCheck } = {})
     },
   });
   const app = Fastify({ logger: false });
-  registerKitInstallRoutes(app, { gate, db: () => db, lane: () => lane, fleetState: () => ({ ccdVerbs: caps.verbs }), now: () => clock.now });
+  registerKitInstallRoutes(app, { gate, db: () => db, lane: () => lane, fleetState: () => ({ ccdVerbs: caps.verbs }), now: () => clock.now,
+    ...(o.flowReads === undefined ? {} : { flowReads: () => o.flowReads }) });
   apps.push(app);
   return {
     app, db, lane, calls, clock, steppedUp, caps, kit, pull,
@@ -109,16 +113,15 @@ const confirm = (r: Rig, id: string, body: Record<string, unknown> = { revision:
 const callsAfterCheck = (r: Rig): string[] => r.calls.filter((c) => c !== 'fetch');
 
 describe('the gates', () => {
-  it('dark: all four doors refuse auth-off, and nothing starts', async () => {
+  it.each([
+    ['POST', '/api/kit/installs', { source: SRC }], ['GET', '/api/kit/installs', undefined],
+    ['POST', `/api/kit/installs/${idOf(1)}/confirm`, { revision: 1, trustSource: false }], ['POST', `/api/kit/installs/${idOf(1)}/decline`, { revision: 1 }],
+  ] as const)('dark: %s %s refuses auth-off and nothing starts', async (method, url, body) => {
     const r = rig({ enabled: false });
-    for (const [method, url, body] of [
-      ['POST', '/api/kit/installs', { source: SRC }], ['GET', '/api/kit/installs', undefined],
-      ['POST', `/api/kit/installs/${idOf(1)}/confirm`, { revision: 1, trustSource: false }], ['POST', `/api/kit/installs/${idOf(1)}/decline`, { revision: 1 }],
-    ] as const) {
-      const res = method === 'GET' ? await r.get(url) : await r.post(url, body);
-      expect([res.status, res.json['error']], `${method} ${url}`).toEqual([501, 'auth-off']);
-    }
+    const res = method === 'GET' ? await r.get(url) : await r.post(url, body);
+    expect([res.status, res.json['error']]).toEqual([501, 'auth-off']);
     expect(r.calls).toEqual([]);
+    expect(r.db.prepare('SELECT * FROM kit_installs').all()).toEqual([]);
   });
 
   it('GET /api/kit/installs goes through the answer hook\'s mask', () => {
@@ -310,6 +313,140 @@ describe('Decline', () => {
     expect((await r.post(`/api/kit/installs/${id}/decline`, { revision: 1 })).json['error']).toBe('expired');
     await r.lane.drain();
     expect(callsAfterCheck(r)).toEqual([]);
+  });
+});
+
+const addSource = (db: DatabaseSync, kind: string, location: string, trusted = 1): void => {
+  db.prepare("INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES ('repo-a', ?, ?, ?, 'seed', 1, 'a')").run(kind, location, trusted);
+};
+
+describe('a source name that already stands as another repository (Decision 3, S4)', () => {
+  it('a check naming it is refused source-name-taken when it is recorded, and stores nothing', async () => {
+    const r = rig();
+    addSource(r.db, 'github', 'owner-b/repo-b');
+    const id = await checked(r);
+    expect(stateOf(r, id)).toBe('refused:source-name-taken');
+    expect(r.db.prepare('SELECT * FROM kit_packages').all()).toEqual([]);
+    expect(r.db.prepare('SELECT location, trusted FROM kit_sources').all()).toEqual([{ location: 'owner-b/repo-b', trusted: 1 }]);
+  });
+
+  it('the same source at the same location is no conflict', async () => {
+    const r = rig();
+    addSource(r.db, 'github', 'owner-a/repo-a');
+    expect(stateOf(r, await checked(r))).toBe('checked');
+  });
+
+  it('a row that appears between the check and Confirm aborts the delivery record: delivery-failed source-name-taken, nothing written, no trust', async () => {
+    const r = rig();
+    const id = await checked(r);
+    addSource(r.db, 'github', 'owner-b/repo-b', 0);
+    r.steppedUp.add('session-token-a');
+    expect((await confirm(r, id, { revision: 1, trustSource: true })).status).toBe(200);
+    await r.lane.drain();
+    expect(stateOf(r, id)).toBe('delivery-failed:source-name-taken');
+    expect(r.db.prepare('SELECT * FROM kit_packages').all()).toEqual([]);
+    expect(r.db.prepare('SELECT location, trusted FROM kit_sources').all()).toEqual([{ location: 'owner-b/repo-b', trusted: 0 }]);
+    expect(r.db.prepare("SELECT * FROM kit_events WHERE act = 'trust'").all()).toEqual([]);
+  });
+});
+
+describe('a release answer that is not for this request (M2)', () => {
+  it.each([
+    ['another frame', (req: TestboxKitReq) => ({ ok: true, reply: { t: 'kit.state', installId: req.installId, state: 'ended', refusal: null, detail: null, check: checkOf() } }) as TestboxKitReply],
+    ['another install', (_req: TestboxKitReq) => ({ ok: true, reply: { t: 'kit.acted', installId: idOf(99), act: 'release', outcome: 'mismatch' } }) as TestboxKitReply],
+    ['another act', (req: TestboxKitReq) => ({ ok: true, reply: { t: 'kit.acted', installId: req.installId, act: 'drop', outcome: 'mismatch' } }) as TestboxKitReply],
+  ])('%s is delivery-failed pull-failed, never a hash mismatch, and no pull runs', async (_name, answer) => {
+    const r = rig();
+    const id = await checked(r);
+    const fetchAnswer = r.kit.answer;
+    r.kit.answer = (req) => (req.act === 'release' ? answer(req) : fetchAnswer(req));
+    await confirm(r, id);
+    await r.lane.drain();
+    expect(stateOf(r, id)).toBe('delivery-failed:pull-failed');
+    expect(callsAfterCheck(r)).toEqual(['release']);
+  });
+});
+
+describe('a flow that already names the package (M3)', () => {
+  /** A real store with a default flow whose skill block names `pkg-a:x`, and one programme pinned to it. */
+  function flowWorld(): { db: DatabaseSync; coord: CoordStore } {
+    const db = openFresh();
+    const coord = new CoordStore(db);
+    const base = skeletonFlowDoc('Flow A');
+    const doc: FlowDoc = { ...base, blocks: [...base.blocks, { id: 'skill-1', kind: 'skill', title: 'skill-1', role: 'worker', skill: 'pkg-a:x', outcomes: ['done'], at: { x: 0, y: 0 } }] };
+    const flow = coord.createFlow(doc, null, 1);
+    expect(coord.publishFlow(flow, doc, 2)).toMatchObject({ ok: true });
+    expect(coord.setDefaultFlow(flow)).toEqual({ ok: true });
+    const run = coord.openRun({ program: 'programme-a', title: 'wave 1', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a-programme-a' });
+    expect('id' in run).toBe(true);
+    return { db, coord };
+  }
+
+  it('asks the step-up with no layer and no trust asked, and sends nothing without it', async () => {
+    const w = flowWorld();
+    const r = rig({ db: w.db, flowReads: w.coord });
+    const id = await checked(r);
+    const refused = await confirm(r, id);
+    expect([refused.status, refused.json['error']]).toEqual([403, 'step-up-required']);
+    await r.lane.drain();
+    expect(callsAfterCheck(r)).toEqual([]);
+    r.steppedUp.add('session-token-a');
+    expect((await confirm(r, id)).status).toBe(200);
+    await r.lane.drain();
+    expect(callsAfterCheck(r)).toEqual(['release', 'pull', 'drop']);
+  });
+
+  it('a flow read that fails names every package (fail closed), so the step-up asks', async () => {
+    const w = flowWorld();
+    const broken = { ...w.coord, listFlows: () => { throw new Error('boom'); } } as unknown as FlowLayerReads;
+    const r = rig({ db: w.db, flowReads: broken });
+    const id = await checked(r);
+    expect((await confirm(r, id)).json['error']).toBe('step-up-required');
+  });
+
+  it('with no flow naming it, no step-up is asked', async () => {
+    const db = openFresh();
+    const r = rig({ db, flowReads: new CoordStore(db) });
+    const id = await checked(r);
+    expect((await confirm(r, id)).status).toBe(200);
+    await r.lane.drain();
+  });
+});
+
+describe('racing doors (M6)', () => {
+  it('two Confirms of the same screen: exactly one wins, the other is refused and makes no box act', async () => {
+    const r = rig();
+    const id = await checked(r);
+    const [a, b] = await Promise.all([confirm(r, id), confirm(r, id)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(['busy', 'stale-revision', 'not-checked']).toContain((a.status === 200 ? b : a).json['error']);
+    await r.lane.drain();
+    expect(callsAfterCheck(r)).toEqual(['release', 'pull', 'drop']);
+    expect(stateOf(r, id)).toBe('stored');
+  });
+
+  it('a Confirm racing a Decline: exactly one wins, and the loser sends nothing', async () => {
+    const r = rig();
+    const id = await checked(r);
+    const [c, d] = await Promise.all([confirm(r, id), r.post(`/api/kit/installs/${id}/decline`, { revision: 1 })]);
+    expect([c.status, d.status].sort()).toEqual([200, 409]);
+    await r.lane.drain();
+    if (c.status === 200) {
+      expect(callsAfterCheck(r)).toEqual(['release', 'pull', 'drop']);
+      expect(stateOf(r, id)).toBe('stored');
+    } else {
+      expect(callsAfterCheck(r)).toEqual(['drop']);
+      expect(stateOf(r, id)).toBe('declined');
+    }
+  });
+
+  it('a Decline racing a Confirm in the other order is the same: one winner', async () => {
+    const r = rig();
+    const id = await checked(r);
+    const [d, c] = await Promise.all([r.post(`/api/kit/installs/${id}/decline`, { revision: 1 }), confirm(r, id)]);
+    expect([c.status, d.status].sort()).toEqual([200, 409]);
+    await r.lane.drain();
+    expect(callsAfterCheck(r)).toEqual(d.status === 200 ? ['drop'] : ['release', 'pull', 'drop']);
   });
 });
 

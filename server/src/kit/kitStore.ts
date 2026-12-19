@@ -26,6 +26,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { tx } from '../coord/tx.js';
 import type { KitStoreView } from './decideKit.js';
+import { sourceNameTakenOf } from './installDecide.js';
 import type { SeedPlan } from './seedOf.js';
 import {
   KIT_INSTALL_STATES, KIT_INSTALL_TTL_MS, isKitDeliveryRefusal, isKitFetchRefusal, readKitCheck, readKitInstallSource,
@@ -208,7 +209,7 @@ function trustIn(db: DatabaseSync, name: string, trusted: boolean, actor: string
 
 /** What an install write answers when it wrote nothing: the row is not in the state the write needs (`not-in-state`), is gone
  *  (`absent`), or moved since the caller read it (`stale`). */
-export type KitWrite = { ok: true } | { ok: false; reason: 'absent' | 'not-in-state' | 'stale' };
+export type KitWrite = { ok: true } | { ok: false; reason: 'absent' | 'not-in-state' | 'stale' | 'source-name-taken' };
 
 const CATALOGUE_PARTS = (c: KitCheckedParts): KitPackageParts | 'unmeasured' =>
   // A key the check did not read may declare anything, a hook included: such a package's parts are unmeasured, which the
@@ -276,6 +277,10 @@ export function recordInstall(
     const row = db.prepare('SELECT state FROM kit_installs WHERE id = ?').get(install.id);
     if (row === undefined) return { ok: false, reason: 'absent' };
     if (row['state'] !== 'placing') return { ok: false, reason: 'not-in-state' };
+    // A source row of this name that stands as another repository (it may have appeared since the check) gets neither these
+    // packages nor this trust: nothing is written (plan Decision 3; `installDecide.ts#sourceNameTakenOf`, the one predicate).
+    const held = db.prepare('SELECT name, kind, location, trusted FROM kit_sources WHERE name = ?').get(check.source.name);
+    if (sourceNameTakenOf(check.source, held === undefined ? undefined : sourceOf(held))) return { ok: false, reason: 'source-name-taken' };
     db.prepare(
       "INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES (?, 'github', ?, 0, 'install', ?, ?) ON CONFLICT(name) DO NOTHING",
     ).run(check.source.name, check.source.location, at, actor);

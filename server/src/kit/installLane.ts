@@ -9,12 +9,13 @@
 // `delivery-failed`, and a second Confirm re-runs the release, which is idempotent on the box.
 import { createHash, randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { KitActedFrame, KitDeliveryRefusal, KitFetchRefusal, KitInstallSource, KitInstallView, KitStateFrame } from '../../../shared/kitInstall.js';
+import type { KitDeliveryRefusal, KitFetchRefusal, KitInstallSource, KitInstallView, KitStateFrame } from '../../../shared/kitInstall.js';
 import type { TestboxKitReply } from '../../../shared/agent-protocol.js';
 import type { FleetIO } from '../io.js';
 import { decisionOf, type TestboxAdminOps } from '../testboxAdmin.js';
 import { kitPull } from './kitPull.js';
-import { markInstall, recordCheck, recordInstall, startInstall, type KitWrite } from './kitStore.js';
+import { placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf } from './installDecide.js';
+import { kitStoreView, markInstall, recordCheck, recordInstall, startInstall, type KitWrite } from './kitStore.js';
 
 export interface InstallLaneDeps {
   readonly db: () => DatabaseSync | undefined;
@@ -82,7 +83,15 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
 
   const runFetch = async (db: DatabaseSync, id: string, source: KitInstallSource): Promise<void> => {
     try {
-      const outcome = settleFetch(await ask({ act: 'fetch', installId: id, source }));
+      let outcome = settleFetch(await ask({ act: 'fetch', installId: id, source }));
+      if (outcome.kind === 'checked') {
+        // The source's name must not already stand as another repository (Decision 3): `sourceNameTakenOf`, the one predicate.
+        const store = kitStoreView(db);
+        if (store.kind === 'unreadable') outcome = { kind: 'refused', refusal: 'fetch-failed', detail: 'the kit store could not be read to check the source name' };
+        else if (sourceNameTakenOf(outcome.check.source, store.value.sources.get(outcome.check.source.name))) {
+          outcome = { kind: 'refused', refusal: 'source-name-taken', detail: null };
+        }
+      }
       recordCheck(db, id, deps.now(), outcome);
     } catch (e) {
       warn(`the fetch ${id} failed`, e);
@@ -92,7 +101,7 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
 
   // ── the confirmed delivery ─────────────────────────────────────────────────────────────────────────────────────────
 
-  const failPlacing = (db: DatabaseSync, id: string, refusal: KitDeliveryRefusal, detail: string | null): void => {
+  const failPlacing = (db: DatabaseSync, id: string, refusal: KitDeliveryRefusal | 'source-name-taken', detail: string | null): void => {
     try { markInstall(db, id, ['placing'], 'delivery-failed', { refusal, detail }); } catch (e) { warn(`the delivery ${id} could not be marked failed`, e); }
   };
 
@@ -107,15 +116,22 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
         // UNKNOWN: the box may have written its marker. No retry here; a second Confirm re-runs the idempotent release.
         return failPlacing(db, view.id, 'box-unreachable', `the release got no answer (${rel.reason}); confirm again to re-run it`);
       }
-      const acted = rel.reply as KitActedFrame;
-      if (acted.t !== 'kit.acted' || acted.outcome === 'mismatch') return failPlacing(db, view.id, 'kit-hash-mismatch', null);
-      if (acted.outcome === 'absent') return failPlacing(db, view.id, 'kit-tar-absent', null);
+      const acted = releaseAnswerOf(rel.reply, view.id);
+      if (acted === 'wrong-frame') return failPlacing(db, view.id, 'pull-failed', 'the test box answered a release with another frame');
+      if (acted === 'wrong-install' || acted === 'wrong-act') return failPlacing(db, view.id, 'pull-failed', 'the test box answered another install\'s or another act\'s release');
+      if (acted === 'mismatch') return failPlacing(db, view.id, 'kit-hash-mismatch', null);
+      if (acted === 'absent') return failPlacing(db, view.id, 'kit-tar-absent', null);
       const admin = deps.admin();
       if (admin === undefined) return failPlacing(db, view.id, 'fleet-not-ready', 'this server has no delivery lane to the fleet box');
       const pulled = await kitPull(admin, decisionOf, view.id, check);
       if (!pulled.ok) return failPlacing(db, view.id, pulled.refusal, pulled.detail);
+      if (!placedMatchesCheck(pulled.placed, check)) return failPlacing(db, view.id, 'pull-failed', 'the fleet box placed other packages than were checked');
       const wrote = recordInstall(db, view, pulled.placed, trust, actor, deps.now());
-      if (!wrote.ok) return failPlacing(db, view.id, 'pull-failed', 'the delivered package could not be recorded; confirm again');
+      if (!wrote.ok) {
+        // A source of this name stands as another repository: nothing was written, and no Confirm can change that (Decision 3).
+        if (wrote.reason === 'source-name-taken') return failPlacing(db, view.id, 'source-name-taken', 'that source name already stands for a different repository');
+        return failPlacing(db, view.id, 'pull-failed', 'the delivered package could not be recorded; confirm again');
+      }
       await drop(view.id);
     } catch (e) {
       warn(`the delivery ${view.id} failed`, e);
