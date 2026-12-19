@@ -84,8 +84,8 @@ export function equalitySites(root: string = REPO): EqualitySite[] {
 export interface NotBindingSite { readonly file: string; readonly text: string; readonly count?: number; readonly why: string }
 
 export const NOT_BINDING_SITES: readonly NotBindingSite[] = [
-  { file: 'server/src/coord/envelope.ts', text: 'designated.sessionId === m.toId',
-    why: 'a mail\'s recipient against the designated Overlord\'s session, read once a mail sweep (the fixed-line table, Overlord W1 inbox): no run is read' },
+  { file: 'server/src/coord/envelope.ts', text: 'designated.sessionId === toId',
+    why: 'a mail\'s recipient against the designated Overlord\'s session, read once a mail sweep (`isDesignatedRecipient`: the fixed-line table, Overlord W1 inbox, and the Overlord\'s nudge, wave 406): no run is read' },
   { file: 'server/src/continuity/placeMark.ts', text: 'i.bound.sessionId !== i.frameSessionId',
     why: 'a session socket frame\'s session against the designation row\'s bound session, for the place mark (`placeMarkDue`, Overlord W1 home B): the row\'s own column, no run is read' },
   { file: 'server/src/continuity/routes.ts', text: 'd.sessionId === id',
