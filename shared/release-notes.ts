@@ -147,12 +147,17 @@ export function repoSourceOf(slug: string | null): { owner: string; repo: string
   return { owner, repo };
 }
 
+/** The one rule of a commit hash (D-9977): 7 to 40 lowercase hex digits, as a regular expression source. `commitUrl` checks by
+ *  it and the item-text splitter (`ledgers/ledgerLinks.ts`) finds hashes by it, so the two cannot drift. */
+export const COMMIT_SHA_SOURCE = '[0-9a-f]{7,40}';
+const COMMIT_SHA = new RegExp(`^${COMMIT_SHA_SOURCE}$`);
+
 /** The commit page for `sha` in the same source `pullUrl` reads, or `null`
  *  when the source is unusable or `sha` is not 7 to 40 lowercase hex. Built
  *  from the matched hash alone. */
 export function commitUrl(source: { owner?: unknown; repo?: unknown } | null | undefined, sha: string): string | null {
   const base = codeHostBase(source);
   if (base === null) return null;
-  if (!/^[0-9a-f]{7,40}$/.test(sha)) return null;
+  if (!COMMIT_SHA.test(sha)) return null;
   return `${base}/commit/${sha}`;
 }

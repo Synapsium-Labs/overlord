@@ -383,6 +383,21 @@ describe('object references in item text (D-9977)', () => {
     expect(links(linkRuns('see owner-c/repo-c#12', HOME, undefined, NONE))).toEqual([]);
   });
 
+  // I2: text that names another repository, in a form the qualified grammar does not take, never opens the home one.
+  it.each([
+    'see github.com/owner-b/repo-b@b00b4ab4a0', 'see x/owner-b/repo-b@b00b4ab4a0', 'see name@b00b4ab4a0',
+    'see owner-b/..#12', 'see owner-b/.@b00b4ab4a0',
+  ])('a name glued before the @ of a hash, or a refused name, is text, never the home repository: %s', (t) => {
+    const runs = obj(t);
+    expect(links(runs), t).toEqual([]);
+    expect(joined(runs)).toBe(t);
+    expect(JSON.stringify(runs)).not.toContain('owner-a/repo-a');
+  });
+
+  it('a commit after a space and an @ links: "tip @f83da62754"', () => {
+    expect(links(obj('tip @f83da62754')).map((r) => r.text)).toEqual(['f83da62754']);
+  });
+
   it('a qualified reference is found whatever follows and ahead of the owner it could be mistaken for', () => {
     expect(objectRefsIn('x owner-b/repo-b#12, owner-c/repo-c@b00b4ab4a0.').map((r) => [r.text, r.ref])).toEqual([
       ['owner-b/repo-b#12', { kind: 'pull', id: 12, repo: 'owner-b/repo-b' }],
@@ -390,6 +405,15 @@ describe('object references in item text (D-9977)', () => {
     ]);
     // A third path segment, a slash before the owner, and owner and repo names the address builders refuse are no reference.
     expect(objectRefsIn('a/owner-c/repo-c#12 /owner-c/repo-c#12 ../x#12 owner-c/repo-c/x#12 owner-c/repo-c#012')).toEqual([]);
+  });
+
+  // M1: a refused address candidate is searched for item references only, as on main, never for object references.
+  it('a refused address candidate holds no object reference: only the words around it do', () => {
+    const t = 'see http://example.com/x?sha=b00b4ab4a0 and PR #12';
+    const runs = obj(t);
+    expect(links(runs).map((r) => r.text)).toEqual(['PR #12']);
+    expect(joined(runs)).toBe(t);
+    expect(links(linkRuns('see /nowhere/at/all?sha=b00b4ab4a0 and run 7', HOME, undefined, OBJ)).map((r) => r.text)).toEqual(['run 7']);
   });
 
   it('no repository: unqualified pull and commit references stay text, a run still links', () => {
@@ -556,6 +580,20 @@ describe('mentionLinks: every link the texts name, once, in the order first name
 
   it('the row\'s own item reference is left out, another item\'s is kept', () => {
     expect(mentionLinks(['item 9 and item 4'], HOME, item, OBJ, 9).map((l) => l.text)).toEqual(['item 4']);
+  });
+
+  // M5: a console path back to the row's own item is the item linking itself, as its reference is.
+  it('a console path to the row\'s own item is left out, a path to another item is kept', () => {
+    expect(mentionLinks(['back to /waiting/9 and /waiting/4'], HOME, item, OBJ, 9).map((l) => l.href)).toEqual(['/waiting/4']);
+  });
+
+  // I1: what the list links is what the item page links: the prose of the text, no code and no writer's link address.
+  it('code, a fenced block and a writer\'s link address name nothing; the same words in prose do', () => {
+    for (const t of ['Pinned `b00b4ab4a0`.', 'Log:\n```\nPR #12\nrun 7\n```', '[x](#12)', 'see `run 7` and `item 4`']) {
+      expect(mentionLinks([t], HOME, item, OBJ, 9), t).toEqual([]);
+    }
+    expect(mentionLinks(['Log `b00b4ab4a0` then PR #12'], HOME, item, OBJ, 9).map((l) => l.text)).toEqual(['PR #12']);
+    expect(mentionLinks(['[PR #12](#99) landed'], HOME, item, OBJ, 9).map((l) => l.text)).toEqual(['PR #12']);
   });
 
   it('a text with no link gives none: wave, call and decision numbers stay words', () => {

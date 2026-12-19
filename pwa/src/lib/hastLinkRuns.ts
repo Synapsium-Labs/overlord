@@ -13,15 +13,16 @@ export type TextLinkRun =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'link'; readonly text: string; readonly href: string; readonly external: boolean; readonly ref?: { readonly kind: string } };
 
-/** The reference kinds a writer's own link or image address never keeps (D-9978): `[x](#12)` is its words, not a pull request
- *  link. A run with no `ref`, or an `item` one, is judged as before. Kinds are named here, not imported (L1 reads no ledgers). */
-const REF_KINDS_REFUSED_AS_ADDRESS: ReadonlySet<string> = new Set(['pull', 'run', 'commit']);
+/** The one reference kind a writer's own link or image address keeps (D-9978): `[x](#12)` is its words, not a pull request
+ *  link, so any other kind, one named today or added later, is refused as an address (fails closed). A run with no `ref` (an
+ *  address) or an `item` one is judged as before. The kind is named here, not imported (L1 reads no ledgers). */
+const REF_KIND_KEPT_AS_ADDRESS = 'item';
 
 /** The one link a splitter reads a whole address as, or null: not a link, not the whole address, or a refused reference. */
 function wholeLink(runs: readonly TextLinkRun[], address: unknown): Extract<TextLinkRun, { kind: 'link' }> | null {
   const only = runs.length === 1 ? runs[0]! : null;
   if (only === null || only.kind !== 'link' || only.text !== address) return null;
-  return only.ref !== undefined && REF_KINDS_REFUSED_AS_ADDRESS.has(only.ref.kind) ? null : only;
+  return only.ref === undefined || only.ref.kind === REF_KIND_KEPT_AS_ADDRESS ? only : null;
 }
 
 /** What splits one prose text into runs. */

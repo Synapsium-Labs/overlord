@@ -38,9 +38,13 @@
 // linked, an item no page knows, a repository unmeasured, no repository at all, stays its words. With no `ObjectLinks`
 // nothing but an item reference links. A word that names another kind of numbered thing (`BARE_NUMBER_DENY_WORDS`: "call",
 // "wave", "issue") heads a list like a pull or run head does, and the whole list, "calls #5 and #6", "wave: 275", stays text.
+// Text that names another repository in a form this grammar does not take is words, never the home repository: a qualified
+// span whose owner or repo the address builders refuse (`owner-b/..#12`) is reserved, an `@<hash>` glued to a word, `/`, `.` or
+// `-` is no commit, and an address candidate `linkOf` refused is searched for item references only.
 import type { ProjectRow, RunSummary } from '../../../shared/api';
 import { isSpecPath, linkCandidates, linksDocumentOutside, type GoalsView } from '../../../shared/ledgers';
-import { commitUrl, isReleaseSourceName, pullUrl, repoSourceOf } from '../../../shared/release-notes';
+import { itemProseText } from '../../../shared/itemText';
+import { COMMIT_SHA_SOURCE, commitUrl, isReleaseSourceName, pullUrl, repoSourceOf } from '../../../shared/release-notes';
 import { docHref, sessionBranchRef } from '../docs/docsLinks';
 import { runHomeProject } from '../fleet/runWords';
 import { routedHref, runPath } from '../lib/routes';
@@ -208,23 +212,26 @@ const TEXT_HEAD = new RegExp(String.raw`\b(${BARE_NUMBER_DENY_WORDS.join('|')})(
 interface Span { readonly start: number; readonly end: number; readonly text: string; readonly ref: TextRef | null }
 const spanOf = (start: number, text: string, ref: TextRef | null): Span => ({ start, end: start + text.length, text, ref });
 
-/** A commit hash: 7 to 40 lowercase hex digits, not glued to what makes it a word, a path, a file name or a longer number. */
-const COMMIT_HASH = '[0-9a-f]{7,40}';
+/** A commit hash: 7 to 40 lowercase hex digits (`COMMIT_SHA_SOURCE`, the one rule), not glued to what makes it a word, a path, a
+ *  file name or a longer number. After an `@` it is a commit only when the `@` stands after a space or at the start: `name@<hash>`
+ *  and `host/owner/repo@<hash>` name no repository this grammar knows, so they stay text (an `@` after a word character, `/`,
+ *  `.` or `-` is no tag of the home repository). */
 const COMMIT_TAIL = String.raw`(?![A-Za-z0-9_/-])(?!\.[A-Za-z0-9])`;
-const COMMIT = new RegExp(String.raw`(?<![A-Za-z0-9_./#-])(${COMMIT_HASH})${COMMIT_TAIL}`, 'g');
+const COMMIT = new RegExp(String.raw`(?<![A-Za-z0-9_./#-])(?<![\w/.-]@)(${COMMIT_SHA_SOURCE})${COMMIT_TAIL}`, 'g');
 /** A hash holds a digit and a letter: `deadbeef` and `1797679200` are words and numbers. */
 const isCommitShape = (hash: string): boolean => /\d/.test(hash) && /[a-f]/.test(hash);
 /** "owner/repo#12" or "owner/repo@<hash>" (call 6719): not preceded by a word character, a slash, a dot or a hyphen. */
 const QUALIFIED = new RegExp(
-  String.raw`(?<![\w/.-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:#([1-9]\d{0,15})(?!\w)|@(${COMMIT_HASH})${COMMIT_TAIL})`, 'g');
+  String.raw`(?<![\w/.-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:#([1-9]\d{0,15})(?!\w)|@(${COMMIT_SHA_SOURCE})${COMMIT_TAIL})`, 'g');
 /** A bare "#N": not preceded by a word character, `&` (an entity), `/` or `-`. */
 const BARE_NUMBER = /(?<![\w&/-])#([1-9]\d{0,15})(?!\w)/g;
 
-/** The qualified references of a text, whose owner and repo are names the address builders accept. */
+/** The qualified references of a text. One whose owner or repo the address builders refuse (`owner-b/..#12`) is reserved as
+ *  words, a span with no ref, so the number or hash in it never falls to the home repository. */
 function qualifiedSpansIn(text: string): Span[] {
   const out: Span[] = [];
   for (const m of text.matchAll(QUALIFIED)) {
-    if (!isReleaseSourceName(m[1]) || !isReleaseSourceName(m[2])) continue;
+    if (!isReleaseSourceName(m[1]) || !isReleaseSourceName(m[2])) { out.push(spanOf(m.index, m[0], null)); continue; }
     const repo = `${m[1]}/${m[2]}`;
     if (m[3] !== undefined) {
       const id = refId(m[3]);
@@ -314,20 +321,23 @@ export function itemRefIds(texts: readonly string[]): number[] {
   return [...new Set(texts.flatMap((t) => itemRefsIn(t).map((r) => r.id)))];
 }
 
-/** The links of a list row's texts, for its Mentions line (D-9979): every link `linkRuns` finds over the texts in the order given
- *  (the title, the why, the sent-back note), the words dropped, each address once at the place it is first named, and the row's
- *  own item reference left out (an item linking itself). `itemHref` and `objects` are `linkRuns`'s, so what links there links
- *  here and what stays words stays words. */
+/** The links of a list row's texts, for its Mentions line (D-9979): every link `linkRuns` finds over the PROSE of the texts in the
+ *  order given (the title, the why, the sent-back note: `itemProseText`, so code, a fenced block and a writer's link address name
+ *  nothing, as on the item page), the words dropped, each address once at the place it is first named, and the row's own item
+ *  left out (its reference, or a console path to it: an item linking itself). `itemHref` and `objects` are `linkRuns`'s, so what
+ *  links there links here and what stays words stays words. */
 export function mentionLinks(
   texts: readonly string[], homeProject: string | null, itemHref: ((id: number) => string | null) | undefined,
   objects: ObjectLinks | undefined, ownItemId: number,
 ): readonly Extract<LinkRun, { kind: 'link' }>[] {
   const seen = new Set<string>();
   const out: Extract<LinkRun, { kind: 'link' }>[] = [];
+  const ownHref = itemHref?.(ownItemId) ?? null;
   for (const text of texts) {
-    for (const run of linkRuns(text, homeProject, itemHref, objects)) {
+    for (const run of linkRuns(itemProseText(text), homeProject, itemHref, objects)) {
       if (run.kind !== 'link' || seen.has(run.href)) continue;
       if (run.ref?.kind === 'item' && run.ref.id === ownItemId) continue;
+      if (run.href === ownHref) continue;
       seen.add(run.href);
       out.push(run);
     }
@@ -351,11 +361,12 @@ export function linkRuns(
     else out.push({ kind: 'text', text: t });
   };
   // The words between two links, with the references in them drawn as links where an address is known. Item references claim
-  // their words first, linked or not, then the object references do, when `objects` is given.
-  const pushWords = (t: string): void => {
+  // their words first, linked or not, then the address candidates `linkOf` refused (`refused`, placed in `t`: words, but the
+  // object references never look inside one, as an item reference cannot), then the object references, when `objects` is given.
+  const pushWords = (t: string, refused: readonly Span[]): void => {
     const items = itemRefsIn(t).map((r) => spanOf(r.start, r.text, { kind: 'item', id: r.id }));
     let from = 0;
-    for (const span of claim(t.length, objects === undefined ? [items] : [items, ...objectGroupsIn(t)])) {
+    for (const span of claim(t.length, objects === undefined ? [items] : [items, refused, ...objectGroupsIn(t)])) {
       const link = refLink(span, itemHref, objects);
       if (link === null) continue;
       pushText(t.slice(from, span.start));
@@ -365,13 +376,15 @@ export function linkRuns(
     pushText(t.slice(from));
   };
   let at = 0;
+  let refused: Span[] = [];
   for (const { start, text: candidate } of linkCandidates(text)) {
     const link = linkOf(candidate, homeProject);
-    if (link === null) continue;
-    pushWords(text.slice(at, start));
+    if (link === null) { refused.push(spanOf(start - at, candidate, null)); continue; }
+    pushWords(text.slice(at, start), refused);
+    refused = [];
     out.push(link);
     at = start + candidate.length;
   }
-  pushWords(text.slice(at));
+  pushWords(text.slice(at), refused);
   return out;
 }

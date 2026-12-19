@@ -399,6 +399,13 @@ describe('a writer\'s link whose address is a reference stays words (D-9978)', (
     expect(box.textContent).toContain('x');
   });
 
+  // M2: the guard fails closed, so a reference kind this file has never heard of is refused as an address too.
+  it('A kind the guard does not know is refused (stub splitter): only no ref or an item ref is kept', () => {
+    const box = draw('[x](x-item)', { links: stub({ kind: 'issue', id: 12 }) });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
   it('an image whose address is #12 draws its alt text, no image and no anchor', () => {
     const box = draw('![alt](#12)', { links });
     expect(box.querySelector('img, a')).toBeNull();

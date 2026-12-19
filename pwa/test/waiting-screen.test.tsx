@@ -942,6 +942,16 @@ describe('the grouped Recently cleared list and item references on a card (D-819
       ]);
     });
 
+    it('code, a fenced block and a writer\'s link address draw no Mentions link; the same words in prose draw one (I1)', () => {
+      const why = 'Pinned `b00b4ab4a0`.\n\n```\nPR #12\n```\n\n[x](#12)';
+      open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'Check', why }),
+        itemView({ id: 6, program: 'prog-a', title: 'Check', why: `${why}\n\nSee PR #12` }),
+      ] }) });
+      expect(within(rowOf(5)).queryByRole('link')).toBeNull();
+      expect(within(rowOf(6)).getAllByRole('link').map((a) => a.textContent)).toEqual(['PR #12']);
+    });
+
     it('a pull request named in the title and again in the why is one link', () => {
       open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Land PR #12', why: 'PR #12 is green' })] }) });
       expect(within(rowOf(5)).getAllByRole('link').map((a) => a.textContent)).toEqual(['PR #12']);
