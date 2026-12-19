@@ -154,7 +154,7 @@ describe('hostile text is drawn inert', () => {
     expect(box.textContent).toBe('the guide and https://example.com/x and https://example.com/y');
   });
 
-  it('a refused link\'s words are walked by the same splitter: an autolink inside them is judged too (F1)', () => {
+  it('a refused link\'s words are walked: an autolink inside them is judged as a writer\'s link too (F1)', () => {
     const box = draw('[a <http://evil.example/x> b](http://y.example) [c <mailto:x@example.com> d](javascript:alert(1)) [e <https://ok.example/z> f](http://y.example)', { links: httpsOnly });
     expect([...box.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://ok.example/z']);
     expect(box.textContent).toBe('a http://evil.example/x b c mailto:x@example.com d e https://ok.example/z f');
@@ -404,6 +404,24 @@ describe('a writer\'s link whose address is a reference stays words (D-9978)', (
     const box = draw('[x](x-item)', { links: stub({ kind: 'issue', id: 12 }) });
     expect(box.querySelector('a')).toBeNull();
     expect(box.textContent).toContain('x');
+  });
+
+  // F1 of review 6470: a refused writer's link is its words, drawn as words. A reference in them is never split out, so they
+  // never open the home repository's object, as the list (which drops the link whole) never does either.
+  it.each([
+    '[PR #12](#99)', '[PR #12](http://ghe.example/owner-b/repo-b/pull/12)', '[PR #12](javascript:alert(1))',
+    '[b00b4ab4a0](http://ghe.example/x)', '[review run 31](http://ghe.example/x)', '[item 12](javascript:alert(1))',
+  ])('a refused link\'s words stay words, a reference in them included: %s', (md) => {
+    const box = draw(md, { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toBe(md.slice(1, md.indexOf('](')));
+  });
+
+  it('a refused link\'s words keep their emphasis and stay unsplit', () => {
+    const box = draw('[**PR #12** in run 7](http://ghe.example/x)', { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.querySelector('strong')?.textContent).toBe('PR #12');
+    expect(box.textContent).toBe('PR #12 in run 7');
   });
 
   it('an image whose address is #12 draws its alt text, no image and no anchor', () => {

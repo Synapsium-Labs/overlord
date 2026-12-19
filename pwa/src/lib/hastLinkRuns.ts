@@ -2,8 +2,9 @@
 // run to its caller's splitter (an item's `linkRuns`, `ledgers/ledgerLinks.ts`: item references, console paths, repository
 // document paths) and draws each link run as an anchor that says where it goes. Text inside code, a fenced block or a link
 // is never split, so a path or a number in code stays code and a link never holds a link; a link the writer made is judged by
-// the same splitter (`judgeAnchor`), so the text links nothing its prose would not, and a refused link's words are walked as
-// prose (fix round 1, F1). The item's anchor draws only what this step marked (`TEXT_LINK_ATTR`): any other anchor is words. Pure and copy-on-write: the tree a
+// the same splitter (`judgeAnchor`), so the text links nothing its prose would not, and a refused link's words are walked for
+// addresses only (fix round 1, F1; call 6791). The item's anchor draws only what this step marked (`TEXT_LINK_ATTR`): any
+// other anchor is words. Pure and copy-on-write: the tree a
 // parse returned (the worker's, or one react-markdown made) is never written, so the same outcome can be drawn twice.
 import type { Element, ElementContent, Root, RootContent } from 'hast';
 
@@ -54,10 +55,16 @@ function judgeAnchor<T extends RootContent | ElementContent>(el: Element, split:
     const judged: Element = { ...el, children, properties: { ...el.properties, href: only.href, [TEXT_LINK_PROP]: only.external ? 'external' : 'internal' } };
     return [judged as T];
   }
-  // A refused link is its words, and those words are prose like any other: an autolink inside them is judged by the same
-  // splitter, never handed on as it came (fix round 1 of wave 186, F1).
-  return splitChildren(el.children as T[], split);
+  // A refused link is its words. They are split into address links only, each drawn as where it opens, and every reference in
+  // them ("[PR #12](#99)") is drawn as its words, so it never opens an object the writer did not point at (call 6791). An anchor
+  // or image inside them is a writer's own and is judged as one, never handed on as it came (fix round 1 of wave 186, F1).
+  return splitChildren(el.children as T[], addressesOnly(split));
 }
+
+/** `split`, with every reference link drawn as its words: what a refused link's words may still link is an address they
+ *  spell, never an object they name. */
+const addressesOnly = (split: TextLinkSplitter): TextLinkSplitter => (text) =>
+  split(text).map((r) => (r.kind === 'link' && r.ref !== undefined ? { kind: 'text', text: r.text } : r));
 
 /** Words that read as an address or a path: one token holding a scheme's colon or a slash, or starting `www.`. */
 const LOOKS_LIKE_ADDRESS = /^(?=\S+$)(?:[A-Za-z][A-Za-z0-9+.-]*:|www\.|.*\/)/;

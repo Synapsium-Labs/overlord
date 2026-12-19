@@ -721,6 +721,23 @@ describe('the item view: pull request, run and commit references open their obje
     show(itemView({ why: 'Per call 6653 in wave 275, see D-9977.' }), { programme: { ...PROG, repo: 'owner-a/repo-a', measuredRepos: ['owner-a/repo-a'] } });
     expect(document.querySelector('.wi-text')!.querySelectorAll('a')).toHaveLength(0);
   });
+
+  // Call 6791 (review 6470 F1): a refused writer's link draws a reference in its words as words, never the home repository's
+  // object; an address in its words still links, drawn as where it opens.
+  it('a refused link whose words hold a reference and addresses: the reference stays words, each address links with its host', () => {
+    const why = '[PR #12 per https://example.com/x and https://Example.com/y](http://ghe.example/z)';
+    show(itemView({ why }), { programme: { ...PROG, repo: 'owner-a/repo-a', measuredRepos: ['owner-a/repo-a'] } });
+    const box = document.querySelector('.wi-text')!;
+    expect(screen.queryByRole('link', { name: /PR #12/ })).toBeNull();
+    expect(box.innerHTML).not.toContain('owner-a/repo-a');
+    const outside = [...box.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target'),
+      a.nextElementSibling?.classList.contains('wi-link-host') ? a.nextElementSibling.textContent : null]);
+    expect(outside).toEqual([
+      ['https://example.com/x', 'https://example.com/x', '_blank', null],
+      ['https://Example.com/y', 'https://example.com/y', '_blank', ' (example.com)'],
+    ]);
+    expect(box.textContent?.startsWith('PR #12 per https://example.com/x and https://Example.com/y')).toBe(true);
+  });
 });
 
 describe('an end-request item in the item view (Task 24, spec 2026-11-04 §10; D-8076)', () => {
