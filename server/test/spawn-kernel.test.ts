@@ -212,6 +212,35 @@ describe('shared/spawn.mjs#boundedStdinSpawn against a stub host (D-7057)', () =
     expect(Object.keys(answer).sort()).toEqual(['code', 'kind', 'stdout']);
   });
 
+  // Decision 6: with `maxStderrBytes` the answer keeps stderr up to the cap, marks a cut, and changes nothing else.
+  it('with maxStderrBytes, stderr is kept up to the cap and a longer one is cut and marked', async () => {
+    const p = run(null, { ...OPTS, maxStderrBytes: 8 } as never);
+    child.stderr.write('0123');
+    child.stderr.write('456789');
+    child.stdout.write('{}');
+    child.emit('close', 1, null);
+    expect(await p).toEqual({ kind: 'exited', code: 1, stdout: '{}', stderr: '01234567', stderrCut: true });
+  });
+
+  it('with maxStderrBytes, a stderr within the cap is kept whole and unmarked', async () => {
+    const p = run(null, { ...OPTS, maxStderrBytes: 8 } as never);
+    child.stderr.write('usage');
+    child.emit('close', 1, null);
+    expect(await p).toEqual({ kind: 'exited', code: 1, stdout: '', stderr: 'usage', stderrCut: false });
+  });
+
+  it('with maxStderrBytes, a timeout and a too-large stdout answer as without it', async () => {
+    const big = run(null, { ...OPTS, maxStderrBytes: 8 } as never);
+    child.stderr.write('x');
+    child.stdout.write('0123456789abcdefX');
+    await vi.advanceTimersByTimeAsync(200 + 50);
+    expect(await big).toEqual({ kind: 'too-large' });
+    child = new FakeStdinChild();
+    const slow = run(null, { ...OPTS, maxStderrBytes: 8 } as never);
+    await vi.advanceTimersByTimeAsync(1000 + 200 + 50);
+    expect(await slow).toEqual({ kind: 'timeout' });
+  });
+
   it('no stdin is an empty stdin, then EOF', async () => {
     const got = stdinBytes();
     const p = run(null);
