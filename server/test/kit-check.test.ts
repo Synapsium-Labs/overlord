@@ -658,8 +658,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     it('adds skills to the default, and takes agents and commands in place of theirs, in the parts lists', () => {
       const t = plugin({
         'skills/own/SKILL.md': '# own', 'extra/s1/SKILL.md': '# s1', 'extra/s2/SKILL.md': '# s2', 'one/SKILL.md': '# one',
-        'agents/own.md': 'a', 'team/lead.md': 'l', 'team/deep/x.md': 'x', 'solo.md': 's',
-        'commands/own.md': 'c', 'cmds/go.md': 'g',
+        'team/lead.md': 'l', 'team/deep/x.md': 'x', 'solo.md': 's',
+        'cmds/go.md': 'g',
       }, manifest({ skills: ['./extra', 'one'], agents: ['./team', './solo.md'], commands: './cmds' }));
       expect(parts(t)).toMatchObject({ skills: ['one', 'own', 's1', 's2'], agents: ['lead', 'solo'], commands: ['go'] });
     });
@@ -991,9 +991,9 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
   it('shows monitors/monitors.json as a list or a map, and a monitors key replaces the file', () => {
     expect(parts(plugin({ 'monitors/monitors.json': json([{ name: 'mon-b', command: 'x' }, { name: 'mon-a', command: 'y' }]) })).monitors).toEqual(['mon-a', 'mon-b']);
     expect(parts(plugin({ 'monitors/monitors.json': json({ 'mon-a': { command: 'x' } }) })).monitors).toEqual(['mon-a']);
-    const t = plugin({ 'monitors/monitors.json': json([{ name: 'mon-a' }]) }, manifest({ monitors: [{ name: 'mon-z', command: 'z' }] }));
+    const t = plugin({}, manifest({ monitors: [{ name: 'mon-z', command: 'z' }] }));
     expect(parts(t).monitors).toEqual(['mon-z']);
-    const x = plugin({ 'monitors/monitors.json': json([{ name: 'mon-a' }]), 'm.json': json([{ name: 'mon-y' }]) }, manifest({ experimental: { monitors: './m.json' } }));
+    const x = plugin({ 'm.json': json([{ name: 'mon-y' }]) }, manifest({ experimental: { monitors: './m.json' } }));
     expect(parts(x).monitors).toEqual(['mon-y']);
     expect(parts(x).unreadKeys).toEqual([]);
   });
@@ -1011,13 +1011,19 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
     ['monitors.json with no text carried', { 'monitors/monitors.json': { bytes: 70000 } }, manifest()],
     ['a monitors key in a form not read', {}, manifest({ monitors: 5 })],
     ['an experimental key that is not an object', {}, manifest({ experimental: 'x' })],
+    // security review: a wrapper with a sibling entry (a flat reader would read the sibling as a server or a monitor)
+    ['.lsp.json holding a wrapper and a sibling server', { '.lsp.json': json({ lspServers: { 'lang-a': {} }, 'lang-b': { command: 'x' } }) }, manifest()],
+    ['a servers file naming a wrapper and a sibling', { 'l.json': json({ lspServers: {}, 'lang-b': {} }) }, manifest({ lspServers: './l.json' })],
+    ['.mcp.json holding a wrapper and a sibling server', { '.mcp.json': json({ mcpServers: {}, 'srv-b': {} }) }, manifest()],
+    ['monitors.json holding a wrapper and a sibling', { 'monitors/monitors.json': json({ monitors: [{ name: 'mon-a' }], 'mon-b': { command: 'x' } }) }, manifest()],
+    ['a manifest monitors object holding a wrapper and a sibling', {}, manifest({ monitors: { monitors: [{ name: 'mon-a' }], 'mon-b': {} } })],
   ] as [string, Record<string, F>, string][])('manifest-unreadable: %s', (_n, files, m) => {
     unreadable(plugin(files, m));
   });
   it('names output-styles/, workflows/, themes/ and a root SKILL.md, and a replacing key names its own path instead', () => {
     expect(parts(plugin({ 'output-styles/o.md': 'o', 'workflows/w.js': 'w', 'themes/t.json': '{}', 'SKILL.md': '# s' })).otherLocations)
       .toEqual(['SKILL.md', 'output-styles/', 'themes/', 'workflows/']);
-    const t = plugin({ 'output-styles/o.md': 'o', 'os/x.md': 'x', 'workflows/w.js': 'w', 'wf/y.js': 'y', 'themes/t.json': '{}', 'th/z.json': '{}' },
+    const t = plugin({ 'os/x.md': 'x', 'wf/y.js': 'y', 'th/z.json': '{}' },
       manifest({ outputStyles: './os', workflows: ['./wf'], experimental: { themes: './th' } }));
     expect(parts(t).otherLocations).toEqual(['os', 'th', 'wf']);
     expect(parts(plugin({}, manifest({ themes: { dark: {} } }))).otherLocations).toEqual(['themes (in the manifest)']);
@@ -1029,10 +1035,23 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
     expect(parts(plugin({ 'SKILL.md': hooked, 'skills/a/SKILL.md': '# a' })).hookEvents).toEqual([]);
     unreadable(plugin({ 'SKILL.md': { link: 'x.md' }, 'x.md': 'x' }));
   });
-  it('the replacing keys leave their default location unread: commands and agents', () => {
+  it('the replacing keys name what they read, and a default location left holding content is refused (fail closed)', () => {
     const hooked = '---\nname: c\nhooks:\n  Stop: x\n---\nb\n';
-    const t = plugin({ 'commands/c.md': hooked, 'agents/a.md': 'a', 'cmds/d.md': 'd', 'ags/e.md': 'e' }, manifest({ commands: './cmds', agents: './ags' }));
+    const t = plugin({ 'cmds/d.md': 'd', 'ags/e.md': 'e' }, manifest({ commands: './cmds', agents: './ags' }));
     expect(parts(t)).toMatchObject({ commands: ['d'], agents: ['e'], hookEvents: [] });
+    // a key that names the default directory itself reads it
+    expect(parts(plugin({ 'commands/d.md': 'd' }, manifest({ commands: './commands' }))).commands).toEqual(['d']);
+    // content left in the replaced default is refused, the location named
+    for (const [files, m, at] of [
+      [{ 'commands/c.md': hooked, 'cmds/d.md': 'd' }, manifest({ commands: './cmds' }), 'commands/'],
+      [{ 'agents/a.md': 'a', 'ags/e.md': 'e' }, manifest({ agents: './ags' }), 'agents/'],
+      [{ 'output-styles/o.md': 'o', 'os/x.md': 'x' }, manifest({ outputStyles: './os' }), 'output-styles/'],
+      [{ 'workflows/w.js': 'w', 'wf/y.js': 'y' }, manifest({ workflows: './wf' }), 'workflows/'],
+      [{ 'themes/t.json': '{}', 'th/z.json': '{}' }, manifest({ experimental: { themes: './th' } }), 'themes/'],
+      [{ 'themes/t.json': '{}' }, manifest({ themes: { dark: {} } }), 'themes/'],
+      [{ 'monitors/monitors.json': json([{ name: 'mon-a' }]) }, manifest({ monitors: [{ name: 'mon-z' }] }), 'monitors/monitors.json'],
+      [{ 'monitors/monitors.json': json([{ name: 'mon-a' }]), 'm.json': json([{ name: 'mon-y' }]) }, manifest({ experimental: { monitors: './m.json' } }), 'monitors/monitors.json'],
+    ] as [Record<string, F>, string, string][]) expect(unreadable(plugin(files, m)), at).toContain(at);
     // a key that merges or adds keeps its default
     const k = plugin({ 'skills/a/SKILL.md': '# a', 'more/b/SKILL.md': '# b' }, manifest({ skills: './more' }));
     expect(parts(k).skills).toEqual(['a', 'b']);
@@ -1048,6 +1067,14 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
       ['a zero-width name', 'bin/a\u200Bb'],
       ['a right-to-left override in a script path', 'scripts/run\u202Egnp.sh'],
       ['a bidi isolate', 'scripts/a\u2066b.sh'],
+      ['a C1 control', 'scripts/a\u0085b.sh'],
+      ['a line separator', 'scripts/a\u2028b.sh'],
+      ['a paragraph separator', 'scripts/a\u2029b.sh'],
+      ['a Hangul choseong filler', 'scripts/a\u115Fb.sh'],
+      ['a Hangul jungseong filler', 'scripts/a\u1160b.sh'],
+      ['a Hangul filler', 'scripts/a\u3164b.sh'],
+      ['a halfwidth Hangul filler', 'scripts/a\uFFA0b.sh'],
+      ['a braille blank', 'scripts/a\u2800b.sh'],
     ])('unholdable: %s', (_n, path) => {
       const r = refused(checkKitTree(REPO, COMMIT, plugin({ [path]: 'x' })));
       expect(r.refusal).toBe('unholdable');
@@ -1062,8 +1089,13 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
         packages: [{ ...good.packages[0]!, parts: { ...good.packages[0]!.parts, scripts: [name] } }],
         tarSha256: 'b'.repeat(64), tarBytes: 1, listing: '', listingSha256: 'c'.repeat(64),
       });
-      expect(mk('scripts/run.sh')).not.toBeNull();
-      for (const bad of ['a\u200Bb', 'run\u202Egnp.sh', 'a\u2066b', 'a\ufeffb', 'a\u0007b']) expect(mk(bad), JSON.stringify(bad)).toBeNull();
+      // ordinary non-ASCII names stay: accented letters, CJK, Hangul syllables, emoji, a combining mark, a no-break space
+      for (const ok of ['scripts/run.sh', 'scripts/caf\u00E9.sh', 'scripts/\u65E5\u672C.sh', 'scripts/\uD55C\uAE00.sh', 'scripts/\uD83D\uDE00.sh', 'scripts/e\u0301.sh', 'scripts/a\u00A0b.sh']) {
+        expect(mk(ok), JSON.stringify(ok)).not.toBeNull();
+      }
+      for (const bad of ['a\u200Bb', 'run\u202Egnp.sh', 'a\u2066b', 'a\ufeffb', 'a\u0007b', 'a\u0085b', 'a\u2028b', 'a\u2029b', 'a\u115Fb', 'a\u1160b', 'a\u3164b', 'a\uFFA0b', 'a\u2800b']) {
+        expect(mk(bad), JSON.stringify(bad)).toBeNull();
+      }
     });
   });
 

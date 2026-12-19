@@ -113,6 +113,9 @@ function namesInFile(tree: KitTree, s: Scope, rel: string, kind: PartKind): stri
   if (!isObj(v)) throw unreadable(`${path} is not a JSON object`);
   // A servers file may be flat: server names at the top level, each an object, with no `mcpServers` or `lspServers` wrapper.
   if (kind !== 'hooks' && !Object.prototype.hasOwnProperty.call(v, kind)) return mapNames(v, kind, `${path} (flat)`);
+  // With the wrapper present nothing else may stand beside it: a sibling entry would be read by a flat reader and skipped here.
+  const stray = kind === 'hooks' ? [] : Object.keys(v).filter((k) => k !== kind);
+  if (stray.length > 0) throw unreadable(`${path} holds "${stray[0]!}" beside a ${kind} wrapper`);
   return mapNames(v[kind], kind, `${path} ${kind}`);
 }
 
@@ -168,7 +171,11 @@ function monitorNamesIn(v: unknown, where: string, wrapped = false): string[] {
     });
   }
   if (!isObj(v)) throw bad('is not a list of monitors');
-  if (!wrapped && Object.prototype.hasOwnProperty.call(v, 'monitors')) return monitorNamesIn(v['monitors'], where, true);
+  if (!wrapped && Object.prototype.hasOwnProperty.call(v, 'monitors')) {
+    const stray = Object.keys(v).filter((k) => k !== 'monitors');
+    if (stray.length > 0) throw bad(`holds "${stray[0]!}" beside a monitors wrapper`);
+    return monitorNamesIn(v['monitors'], where, true);
+  }
   for (const [k, x] of Object.entries(v)) if (!isObj(x)) throw bad(`holds "${k}" in a form this check does not read`);
   return Object.keys(v);
 }
@@ -190,12 +197,15 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
   const keyed = declarers.filter((d) => d['monitors'] !== undefined);
   if (keyed.length === 0) return s.files.has(DEFAULT_MONITORS) ? sortedUnique(fromFile(DEFAULT_MONITORS)) : [];
   const out: string[] = [];
+  const read: string[] = [];
   for (const d of keyed) {
     const v = d['monitors'];
     const paths = pathListOf(v);
     if (paths === null) out.push(...monitorNamesIn(v, `the manifest's monitors`));
-    else for (const p of paths) out.push(...fromFile(resolveRel(p, 'monitors')));
+    else for (const p of paths) { const rel = resolveRel(p, 'monitors'); read.push(rel); out.push(...fromFile(rel)); }
   }
+  // The key replaces the default file; one left there that the key does not also name would be shown by no one.
+  if (s.files.has(DEFAULT_MONITORS) && !read.includes(DEFAULT_MONITORS)) throw unreadable(`the manifest's monitors replaces ${fullPath(s, DEFAULT_MONITORS)}, which is still there`);
   return sortedUnique(out);
 }
 
@@ -443,6 +453,17 @@ const MD_FILE_RE = /\.md$/i;
 /** What a marketplace entry that stands for a plugin carries beside the manifest keys. */
 const ENTRY_KEYS: readonly string[] = ['source', 'strict', 'category', 'tags'];
 
+/** A replacing key (`roots` is what it names; null when the key is absent) leaves its default directory unread. Anything in the
+ *  directory that the key does not also name would be shown by no one, so it is refused, the directory named. */
+function refuseReplacedDir(s: Scope, key: string, dir: string, roots: readonly string[] | null): void {
+  if (roots === null) return;
+  for (const k of s.files.keys()) {
+    if (k.startsWith(`${dir}/`) && !roots.some((r) => k === r || k.startsWith(`${r}/`))) {
+      throw unreadable(`the manifest's ${key} replaces ${fullPath(s, dir)}/, which still holds ${fullPath(s, k)}`);
+    }
+  }
+}
+
 /** The manifest keys that take a path or a list of paths: the first three are read for what they carry, the last three are named. */
 type PathKey = 'skills' | 'agents' | 'commands' | 'outputStyles' | 'workflows' | 'themes';
 /** A path string or a list of path strings, or null for any other form. */
@@ -511,6 +532,9 @@ function buildPlugin(
   // Where the manifest sends skills, agents and commands, besides `skills/`, `agents/` and `commands/` (which `agents` and `commands` replace).
   const custom = { skills: customPaths(s, declared, 'skills'), agents: customPaths(s, declared, 'agents'), commands: customPaths(s, declared, 'commands') };
   const under = (roots: readonly string[], rel: string): boolean => roots.some((r) => rel === r || rel.startsWith(`${r}/`));
+  // Fail closed: a key that replaces a default directory leaves it unread, so content left there that the key does not also name is refused.
+  refuseReplacedDir(s, 'agents', 'agents', replaced('agents') ? custom.agents : null);
+  refuseReplacedDir(s, 'commands', 'commands', replaced('commands') ? custom.commands : null);
   const hasSkillsDir = [...s.files.keys()].some((k) => k.startsWith('skills/'));
   // A root SKILL.md is a skill of the plugin only when there is no skills/ and no `skills` key.
   const rootSkill = isFileIn(s, 'SKILL.md') && !hasSkillsDir && !replaced('skills');
@@ -534,7 +558,9 @@ function buildPlugin(
   const otherLocations: string[] = rootSkill ? ['SKILL.md'] : [];
   for (const { key, dir } of NAMED_LOCATIONS) {
     if (!replaced(key)) { if ([...s.files.keys()].some((k) => k.startsWith(`${dir}/`))) otherLocations.push(`${dir}/`); continue; }
-    otherLocations.push(...customPaths(s, declared.filter((d) => pathListOf(d[key]) !== null), key));
+    const named = customPaths(s, declared.filter((d) => pathListOf(d[key]) !== null), key);
+    refuseReplacedDir(s, key, dir, named);
+    otherLocations.push(...named);
     if (declared.some((d) => d[key] !== undefined && pathListOf(d[key]) === null)) otherLocations.push(`${key} (in the manifest)`);
   }
   const templates: { path: string; text: string }[] = [];

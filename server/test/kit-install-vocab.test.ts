@@ -176,7 +176,25 @@ describe('readKitCheck', () => {
       const { unreadKeys: _u, ...rest } = c.packages[0]!.parts;
       return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
     }],
-    ['unreadKeys that is not a list', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: 'x' } }] })],
+    // a check from a test box built before D-9970/D-9957 lacks these fields: the reader refuses it, so the agent's frame reader
+    // answers `box-unsupported` to the server (fail closed, never a check with fewer parts shown)
+    ['a package from an older box, with no lspServers', (c: KitCheck) => {
+      const { lspServers: _l, ...rest } = c.packages[0]!.parts;
+      return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
+    }],
+    ['a package from an older box, with no monitors', (c: KitCheck) => {
+      const { monitors: _m, ...rest } = c.packages[0]!.parts;
+      return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
+    }],
+    ['a package from an older box, with no otherLocations', (c: KitCheck) => {
+      const { otherLocations: _o, ...rest } = c.packages[0]!.parts;
+      return { ...c, packages: [{ ...c.packages[0]!, parts: rest }] };
+    }],
+    ['a package from an older box, with no manifestName', (c: KitCheck) => {
+      const { manifestName: _n, ...rest } = c.packages[0]!;
+      return { ...c, packages: [rest] };
+    }],
+    ['unreadKeys that is not a list',(c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: 'x' } }] })],
     ['an unread key with a control character', (c: KitCheck) => ({ ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: ['a\nb'] } }] })],
     ['more unread keys than a part list may hold', (c: KitCheck) => ({
       ...c, packages: [{ ...c.packages[0]!, parts: { ...c.packages[0]!.parts, unreadKeys: Array.from({ length: 2001 }, (_x, i) => `k${i}`) } }],

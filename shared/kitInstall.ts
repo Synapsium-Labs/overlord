@@ -224,9 +224,11 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
-/** A name shown on the screen is one plain line: no ASCII control character and no Unicode format character (general category Cf:
- *  zero-width characters, bidi overrides and isolates), which show blank or reverse what is around them (D-9957, M10). */
-const UNSHOWABLE = /[\u0000-\u001f\u007f\p{Cf}]/u;
+/** A name shown on the screen is one plain line: no control character (Cc, the C1 controls included), no Unicode format character
+ *  (Cf: zero-width characters, bidi overrides and isolates), no line or paragraph separator (Zl, Zp) and none of the invisible
+ *  fillers (U+115F, U+1160, U+3164, U+FFA0, U+2800), which show blank or reverse what is around them (D-9957, M10). Ordinary
+ *  non-ASCII letters, digits, marks and emoji stay. */
+const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\u2800]/u;
 export const isShowableName = (v: string): boolean => !UNSHOWABLE.test(v);
 
 const isNat = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
