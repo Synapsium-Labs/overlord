@@ -74,7 +74,7 @@ get wrong when editing `src/whitelist.ts`.
 - `ptyOpen` only ever spawns `tmux attach -t =cc-<sessionId>:` (exact — `tmuxTarget`, D-3525) with `sessionId` sanitized to `[A-Za-z0-9_-]+` —
   never an arbitrary command.
 - The **`update` op** (design 2026-09-20 §10) is one of the SIX wire-triggered spawn classes outside the exec whitelist
-  (the others are `token-sync`, `account`, `testbox`, `testbox-admin` and `models`, below). It spawns
+  (the others are `token-sync`, `account`, `testbox`, `testbox-kit`, `testbox-admin` and `models`, below). It spawns
   exactly one of two argv templates — `$HOME/.local/bin/ccrc update|rollback --to <tag> --detach --from pwa`, built by
   `updateLauncherPath` + `updateSpawnArgv` (`shared/agent-protocol.ts`), `tag` the only variable token — validated by
   `isReleaseTag` in `validateReq` BEFORE any case body runs (`bad-tag`/`bad-kind`, never `bad-request`, which from this
@@ -122,7 +122,15 @@ get wrong when editing `src/whitelist.ts`.
   adds one field, `role`, a closed vocabulary `validateReq` checks with `ownListsResult.ts#isOwnListsRole` (the fleet
   roles with a launch surface); like the build, it is used only inside that one `capture.submit` frame and reaches no
   spawn, no path, no argv and no environment. `server/test/whitelist-subset.test.ts`'s
-  layer 4c reds the day any of the three cases reaches an exec path.
+  layer 4c reds the day any of the three cases reaches an exec path. The class's fourth op, **`testbox-kit`** (Kit W25,
+  D-9954, `src/testboxKitOp.ts`), takes a typed request, a fetch (a closed-vocabulary source), a release or a drop (an
+  install id and a tar hash), which `validateReq` reads through `readTestboxKitReq` before any case body
+  (`bad-request` otherwise). It reuses this class's settings read and connection helpers, sends one `kit.submit` or
+  `kit.act` frame and waits for that install's `refused`/`ended` state (`TESTBOX_KIT_DEADLINE_MS`) or its `kit.acted`
+  (`TESTBOX_KIT_ACT_DEADLINE_MS`). The source, id and hash are used only inside that one frame and reach no spawn, path,
+  argv or environment; the only spawn is the same fixed settings printer. It never throws: its answer is the box's frame
+  or a `reason` (`timeout`, `transport`, `box-unsupported`). `agent/test/testbox-kit-op.test.ts`'s source scan holds the
+  no-exec rule (it has no `whitelist-subset` 4c row, which would count the body as a second caller).
 - The **`testbox-admin` op** (test box connect spec §2.1, §2.11, plan TC11, D-8166) is the fifth. It spawns the absolute
   launcher (`updateLauncherPath`) with `testbox-admin <sub> [--name=value…] --from agent`, the words built ONLY by
   `buildTestboxAdminArgv` (`shared/testbox-admin.ts`, the one builder the server's local arm calls too) from typed

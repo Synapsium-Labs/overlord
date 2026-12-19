@@ -349,7 +349,8 @@ a frame-reader refusal with no answer is `box-unsupported`. The request is valid
 - Test: `server/test/testbox-kit-pull.test.ts`, `server/test/kit-store-place.test.ts`, `server/test/testbox-admin-routes.test.ts` (one case)
 
 **Interfaces:**
-- Produces: `ccrc testbox-admin kit-pull --install=<32 hex> --sha256=<64 hex> --listing-sha256=<64 hex>`. Its last line
+- Produces: `ccrc testbox-admin kit-pull --install=<32 hex> --sha256=<64 hex> --listing-sha256=<64 hex> --commit=<40 hex>`
+  (`--commit` is required: the tar carries no version, and a version is the first 12 hex of the pinned commit). Its last line
   is `{"ok":true,"install":"<id>","placed":[{"name":…,"version":…,"outcome":"staged"|"kept"}]}`, or `{"ok":false,"code":<word>}`
   with the codes `kit-tar-absent`, `kit-hash-mismatch`, `kit-listing-mismatch`, `kit-member-refused`,
   `kit-store-differs`, `kit-disk-low`, `kit-disk-unmeasured`, `kit-place-failed`, `kit-not-released` and `in-session`. The admin lane's
@@ -413,7 +414,7 @@ per package. `.work.<pid>` is removed on every exit and swept by `_kit_store_swe
 - The doors (all session-gated, behind the account gate, refusing `auth-off` while sign-in is dark, none EXEMPT, none consulting the box token):
   - `POST /api/kit/installs` `{ source }`: starts one install. It refuses `busy` while one is `fetching` or `placing`, and `bad-source` for a source the reader refuses. It answers `{ id }` and runs the op off the request.
   - `GET /api/kit/installs`: the newest 20 installs as `KitInstallView[]`, an install past its TTL read as `expired`.
-  - `POST /api/kit/installs/:id/confirm` `{ revision, trustSource }`: the step-up when `installActOf` says. It moves to `placing`, then, in this order: `kit.act release` (an answer other than `done` is `delivery-failed` with `kit-tar-absent`, `kit-hash-mismatch` or `box-unsupported`), `kit-pull`, `recordInstall`, then `kit.act drop` (a failed drop is logged; the box's backstop removes it). A failed pull is `delivery-failed` with the pull's word.
+  - `POST /api/kit/installs/:id/confirm` `{ revision, trustSource }`: the step-up when `installActOf` says. It moves to `placing`, then, in this order: `kit.act release` (an answer other than `done` is `delivery-failed` with `kit-tar-absent`, `kit-hash-mismatch` or `box-unsupported`), `kit-pull` (the lane passes `check.commit` as its `--commit`), `recordInstall`, then `kit.act drop` (a failed drop is logged; the box's backstop removes it). A failed pull is `delivery-failed` with the pull's word.
   - `POST /api/kit/installs/:id/decline` `{ revision }`: `declined`, then `kit.act drop` (Decision 8). It sends no release and runs no pull.
 
 - [ ] **Step 1: Failing tests.** The decider's table: every refusal; `stepUp` true when `trustSource` is (red with that
