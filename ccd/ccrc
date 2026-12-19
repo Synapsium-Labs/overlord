@@ -3129,7 +3129,7 @@ already running).
             written, each judged by its own check. [--expect <old>] refuses
             'moved' unless the box's view shows <old> now; [--from console] is
             the console's own form, which needs --expect
-  logs     this box's service journal: journalctl --user -u ccrc.service
+  logs      this box's service journal: journalctl --user -u ccrc.service
             (or ccrc-agent.service when ccrc.env records CCRC_ROLE=fleet).
             Exit 3: the install completed but the trailing doctor failed
             (the box IS on the new build; read its FAIL lines)

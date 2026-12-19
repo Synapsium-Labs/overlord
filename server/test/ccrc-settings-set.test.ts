@@ -90,12 +90,18 @@ describeLinux('ccrc settings set: what it writes (S5 Task 1)', () => {
   it('a key outside the closed list is refused by name, and the file is unchanged', async () => {
     const before = '# a comment\nOTHER=1\n';
     const home = box('ccrc-settings-set-closed-', before);
+    // The two test box keys come from the table, not as literals: testbox-pins.test.ts counts every file that names one, and
+    // this file only shows the verb refusing them.
+    const testbox = Object.entries(BOX_SETTING_SPECS).filter(([, s]) => s.family === 'testbox');
+    const tbOmit = testbox.find(([, s]) => s.cls === 'omit')?.[0] ?? '';
+    const tbValue = testbox.find(([, s]) => s.cls === 'value')?.[0] ?? '';
+    expect([tbOmit, tbValue], 'the table holds an omit row and a value row of family testbox').not.toContain('');
     for (const [key, word] of [
       ['CCRC_AUTH', /CCRC_AUTH is not one of ccrc's settings/],           // not in the table at all
       ['CCRC_GRAPH_STORE', /CCRC_GRAPH_STORE is an is-set setting/],      // class is-set
       ['CCRC_RELEASE_BASE_URL', /CCRC_RELEASE_BASE_URL is an origin setting/],   // class origin
-      ['CCRC_TESTBOX_RUNS', /test box/],                                  // class omit, family testbox
-      ['CCRC_TESTBOX_QUEUE_LIMIT', /test box/],                           // a value row of family testbox (D-9654)
+      [tbOmit, /test box/],                                               // class omit, family testbox
+      [tbValue, /test box/],                                              // a value row of family testbox (D-9654)
     ] as const) {
       const r = await tty(home, ['set', key, '5']);
       expect(r.code, r.out).toBe(1);

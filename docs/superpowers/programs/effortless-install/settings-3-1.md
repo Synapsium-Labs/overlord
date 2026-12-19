@@ -168,3 +168,16 @@ the ledger). The suite's payloads now name `settings` as well, so the new row ru
 - The test's `childCpu` stops a jq run at 120 s of wall time. Under load, `main`'s own file, run unmodified against
   `main`'s hook, fails that case the same way (`ETIMEDOUT`, 258 s, load 13); a whole-file run of it earlier passed. The
   S5 tree fails it the same way (`ETIMEDOUT`, 120 s, load 5 to 12).
+
+## The first fast run
+
+The pull request's first fast run (on `1409c77d05`) was red on three guards this wave had not run locally, each a real
+miss of this wave's, fixed in the next commits:
+
+- `spawn-group-pin.test.ts`: `ccrc-settings-set.test.ts`' piped runner was a timed `spawnSync` of bash. It now goes
+  through `spawnSyncGroup`, so a timeout takes the verb's whole process group with it.
+- `testbox-pins.test.ts`: the same test named two test box keys as literals to show the verb refusing them, which made it
+  a reader in that census. It now takes both from `BOX_SETTING_SPECS` (the omit row and the value row of family `testbox`),
+  so the census is unchanged.
+- `ccrc-cli.test.ts`: Task 3's usage edit took one space from the `logs` line after the `settings` paragraph. The space is
+  back.
