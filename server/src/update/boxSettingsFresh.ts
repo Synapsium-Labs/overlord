@@ -14,7 +14,8 @@
 // `latest()` IS THE WRITER'S READ. Apply takes its fresh read BEFORE the coordination serialiser and re-plans inside the hold
 // from it, so no box round trip ever runs inside a hold (plan section 3's serialiser contract). The box writer's `check` runs
 // inside that re-plan and so reads `latest()`: the newest read taken, which is that Apply's own read or a newer one. It never
-// asks the box itself. State lives on the instance, never at module scope.
+// asks the box itself (settings S6, D-9993: the plan's Task 3 says the check asks `show` fresh, which would put a round trip
+// inside the hold). State lives on the instance, never at module scope.
 import type { BoxSettingsDoc, BoxSettingsFailure } from '../../../shared/api.js';
 import type { SettingsWriteAsked } from '../../../shared/settings-write.js';
 import { boxKeyOfDoc, type BoxSettingsSource } from '../settings/readings.js';

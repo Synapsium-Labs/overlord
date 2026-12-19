@@ -1528,15 +1528,26 @@ default, never the process environment, since the write rewrites the file (D-996
 value its own check does not take) or cannot be read for it, it answers `unmeasured`: a refused value's text may be a
 secret pasted into the wrong key, so it is never compared, and the plain form on the box's own terminal repairs it. It is
 the operator's, typed in their own terminal: it refuses inside a Claude Code session, without a terminal
-and inside a fleet session's pane, as `overlord settings apply` will (`_ccrc_operator_only`): speed bumps, not walls. The
+and inside a fleet session's pane, as `overlord settings apply` does (`_ccrc_operator_only`): speed bumps, not walls. The
 approval classifier's forbidden row, the session hook's verb row and a dispatched child's deny file name both verbs under
 both names, so a child is refused them by its deny file and the hook; a top-level session runs with permissions bypassed,
 so neither fires for it, and it is held by the verb's own checks and by convention. The console reaches it through its own
 form, `--from console`, which keeps the two session refusals, needs no terminal and is refused without `--expect` (D-9651,
 D-9652). Its answer is one line on standard output, `<word>: <sentence>`: `written`, `removed` or `unchanged` (exit 0), or
 `moved`, `not-settable`, `bad-value`, `unmeasured` or `busy` (exit 1). Bare `overlord settings` and its `--from timer` read
-and stay open everywhere; `overlord settings export` will read and stay open once settings plan S6 lands, and this build
-answers that it is not here yet.
+and stay open everywhere, and so does `overlord settings export`.
+
+`overlord settings export` prints the console's settings document as JSON, read through `ccrc-api` with the box token, so
+a server-role box, which has no `ccrc-api`, says so and prints nothing. It only reads, and anyone may run it.
+`overlord settings apply <file> --box-only` is the operator's, with the same guards as `settings set`. It takes an export
+and applies this box's own keys only: the entry under `boxes` whose key is this box's node id, else the one entry of this
+box's role (two of one role are refused by name, and `--box <key>` picks one). Each key is written by the same writer as
+`settings set`, with `--expect` the value this box holds now, so a key that moved is `moved` and left alone, and a key the
+box's own check refuses is left for its owner to repair by hand. The rest of the file, other boxes' keys and the accounts
+and projects, is left in `~/.ccrc/settings-console.json` to apply in the console. A file with no revision is refused, and so
+is one holding a name or a value that looks like a secret outside this box's own keys: this box holds no console document to
+tell them apart, so check that file in the console's Edit as JSON. Without `--box-only` the verb refuses, since a whole
+file is applied in the console.
 
 ## The session gate: `CCRC_AUTH` (off by default)
 

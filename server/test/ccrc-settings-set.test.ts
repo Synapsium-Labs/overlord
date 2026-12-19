@@ -460,14 +460,16 @@ describe('the bare form is unchanged, and --from console is accepted after set o
     expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
   }, TIMEOUT);
 
-  it('the sub-words export and apply are not in this build: refused, nothing written', () => {
+  it('the sub-words export and apply are in this build (settings plan S6): a bare `export` with no ccrc-api and a bare `apply` are refused, nothing written', () => {
     const before = 'CCRC_BACKUP_KEEP=3\n';
     const home = box('ccrc-settings-set-later-', before);
     for (const w of ['export', 'apply']) {
       const r = piped(home, [w]);
       expect(r.code, r.out).not.toBe(0);
-      expect(r.out).toMatch(new RegExp(`settings ${w}' is not in this build`));
+      expect(r.out, w).not.toMatch(/is not in this build/);
     }
+    expect(piped(home, ['export', 'extra']).code).toBe(2);
+    expect(piped(home, ['apply']).code).toBe(2);
     expect(readEnv(home)).toBe(before);
   }, TIMEOUT);
 

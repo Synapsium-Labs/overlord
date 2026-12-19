@@ -904,7 +904,7 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   `restartOf`: `update` reads "takes effect at the next update". It registers every `boxes.<node>.*` and
   `retiring.<node>.*` writable key, which arm (f) keeps free of the test box's keys. Test: `moved` becomes a plan line
   the browser shows (Review Focus 5).
-- [ ] **Task 4: the command line.**
+- [x] **Task 4: the command line.**
   - `ccrc settings export` prints `GET /api/settings` through a new `ccrc-api` row (`settings show`), and only reads.
   - `ccrc settings apply <file> --box-only` is operator only: it calls `_ccrc_operator_only` (S5's guards), then the one
     box-settings write function, `_settings_box_apply <file> [<box>]`, which S9's install step calls too (the
@@ -927,7 +927,10 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   **Open for this wave (review 5989's F8, D-9690).** The box-only path runs `checkDocumentText` with no `live`: it reads
   only this box's settings, not the console's document. So a project or account key that looks like a secret (`npm_…`,
   `sk-…`) still fails `secret-shape` there. This wave decides: pass the box's own keys as a partial `live`, or refuse
-  those sections in a box-only file with a sentence that points to the console.
+  those sections in a box-only file with a sentence that points to the console. **Decided** (the coordinator's call
+  6733): refuse. A box-only file whose sections outside this box's own keys hold a name or value that looks like a secret
+  is refused whole, with a sentence that points to the console's Check. No partial `live` is passed, the check is not
+  skipped, and the same file without that value is applied.
 
 ### S7. The Overlord's authority writers (`settings-4a`)
 
@@ -1571,6 +1574,42 @@ writes its file, and the pinned list moves with it.
   6428): the awk's backslash rule (F1), the line that keeps the layer below's refusal and the unset sentence's own arm
   (F4), and the read-only refusal (F5). The waiver was 117 at the wave's hand-off, 123 after fix round 1, and is raised
   to 127 for fix round 2's four lines. The waiver is `server/test/growth-waivers/D-9963-ccd-ccrc.json`.
+- **D-9990** (S6, the planner reads a box key's writer first). S6 adds a field to the planner's `OwnerCheck` and changes
+  `server/src/settings/planner.ts`, which S6's claim list leaves out:
+  - `OwnerCheck` gains an optional `place`. A writer that cannot write the key from the console names where a person sets
+    it, and the line plans "Do it there" there. The box writer answers it for a box whose agent predates the
+    `settings-write` op, at the box's own terminal. Task 1's "the planner reads `unsupported` as `do-it-there`" needs this
+    field.
+  - A key whose live value the export could not read (`{"unreadable":true}`) now asks its writer's check before it is
+    refused `unmeasured`. The check's `place` plans "Do it there". Its refusal is the line, in the writer's words. The box
+    writer refuses a key the box's own check calls `refused` with the hand-repair sentence (the coordinator's call
+    6658). With neither, the line is `unmeasured` as before. An unread section above the key still wins.
+- **D-9991** (S6, the op's words in a file of their own, and the claims beyond the list). The op's request, its argv
+  builder, its bounds, the reader of its answer and the reader of the verb's one-line `set` answer live in
+  `shared/settings-write.ts` (the `shared/account-argv.ts` shape), not in `shared/agent-protocol.ts`. This let the op be
+  built before another wave's change to that file landed. `agent-protocol.ts` only adds the request to its union, its
+  check and the ready ops. S6 also changes:
+  - `server/src/settings/planner.ts` (D-9990);
+  - `server/src/settings/applyRoutes.ts`, for Check's and Apply's fresh read;
+  - the settings test fixtures (`settingsFixture.ts`, `settingsApplyFixture.ts`, the new `settingsFakeBox.ts`) and the
+    route and writer tests built on them;
+  - `deploy/settings-op.mjs`, new: the Node helper `ccrc settings export` and `_settings_box_apply` run on the placed
+    tree's built modules.
+- **D-9992** (S6 Task 4, the growth waiver). `ccd/ccrc` grows +65 net code lines, measured armed against the
+  merge-base:
+  - `_settings_export`;
+  - `_settings_apply` and its usage line;
+  - `_settings_box_apply`, the one box-settings write function S9's install step calls with no terminal, so it holds no
+    guard of its own.
+
+  `_settings_set` is split, with no change of behaviour, into its guards and `_settings_set_core`, so the box write never
+  reaches `_ccrc_operator_only`. The decisions (G18's pick, the checker, F8's refusal, the resolver) live in
+  `deploy/settings-op.mjs`, on the built shared modules. The waiver is `server/test/growth-waivers/D-9992-ccd-ccrc.json`.
+- **D-9993** (S6 Task 3, the check reads the newest fresh read). Task 3 says the box writer's `check` asks `show` fresh.
+  Apply runs every check inside its re-plan, under the coordination serialiser, and plan section 3 keeps every box round
+  trip out of a hold. So Apply (and Check) take one fresh read of every box before the hold
+  (`FreshBoxSettings.read()`). The check reads the newest read taken (`latest()`): that Apply's own read or a newer one.
+  It is never the five-minute file. A write's answer is a new fresh read, after the write and outside the hold.
 
 ## Where things stand
 
