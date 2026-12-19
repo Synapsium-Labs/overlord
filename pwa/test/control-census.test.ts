@@ -218,7 +218,7 @@ function controls(): Map<string, number[]> {
           || (onClick && lower && tag !== 'button' && tag !== 'a');
         if (interactive) {
           const line = src.getLineAndCharacterOfPosition(n.getStart()).line + 1;
-          const key = `${path.relative(APP_SRC, file)} <${tag}> ${cls}`;
+          const key = `${path.relative(APP_SRC, file).split(path.sep).join('/')} <${tag}> ${cls}`;
           const prev = found.get(key);
           if (prev === undefined) found.set(key, [line]); else prev.push(line);
         }

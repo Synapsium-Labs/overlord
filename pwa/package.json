@@ -18,7 +18,7 @@
     "@ccrc/ui": "file:../ui",
     "@overlord/ui": "file:../ui",
     "@radix-ui/react-popover": "~1.3.1",
-    "@synapsium-labs/pinax-lib": "1.2.0",
+    "@synapsium-labs/pinax-lib": "1.3.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "chart.js": "4.6.1",

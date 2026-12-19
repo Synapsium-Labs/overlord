@@ -240,7 +240,7 @@ describe('C. a profile that keeps its own setting sources and hooks (open choice
     r.set('profiledigest', committedDigest('overlord'));
   };
 
-  it('a live Overlord first launch: --setting-sources project once (no project,local), the profile\'s tools, strict MCP and agents unchanged, each package by --plugin-dir', () => {
+  it('a live Overlord first launch: --setting-sources project once (no project,local), the profile\'s tools, strict MCP and agents unchanged, each package but ccrc by --plugin-dir', () => {
     surfaced(k);
     const before = k.tree();
     const [line] = k.spawn();
@@ -252,9 +252,29 @@ describe('C. a profile that keeps its own setting sources and hooks (open choice
     expect(flags).toContain('--strict-mcp-config');
     expect(flags[flags.indexOf('--tools') + 1]).toBe('Agent,Skill');
     expect(line).toContain(`--agents '${OVERLORD_ROW.flags[OVERLORD_ROW.flags.indexOf('--agents') + 1]}'`);
-    expect(flags.filter((f) => f === '--plugin-dir')).toHaveLength(2);
-    expect(line).toContain(`--plugin-dir '<HOME>/.cc-sessions/kit/ccrc/${CCRC_V}' --plugin-dir '<HOME>/.ccrc/kit/pkg-a/1.0.0'`);
+    // Overlord wave 402: a row that keeps its own setting sources declares its skills itself, so the ccrc package's directory (a
+    // worker's, a coordinator's and a reviewer's skills, and the ccrc tool server, which the row's `--strict-mcp-config` already drops)
+    // is not mounted; the route still holds `ccrc=builtin` and other packages ride.
+    expect(flags.filter((f) => f === '--plugin-dir')).toHaveLength(1);
+    expect(line).toContain(`--plugin-dir '<HOME>/.ccrc/kit/pkg-a/1.0.0'`);
+    expect(line).not.toContain('/kit/ccrc/');
+    expect(k.pin()!.trim(), 'the pin still records the staged ccrc package').toMatch(new RegExp(`entries=ccrc=builtin,pkg-a=1\\.0\\.0 ccrc=${CCRC_V} .* record=ok$`));
+    expect(k.swapLog()).toMatch(new RegExp(`kit-live ${ID}: 1 packages `));
     expect(k.tree(), 'the lanes are read, never written').toStrictEqual(before);
+  });
+
+  it('wave 402: a live Overlord launch still refuses ccrc-package-absent, since its launch settings are still read', () => {
+    surfaced(k);
+    fs.rmSync(k.dir('.cc-sessions', 'kit', 'ccrc', CCRC_V, 'ccrc-launch-settings.json'));
+    expect(k.spawn()).toEqual([]);
+    expect(refusals(k)).toEqual([`kit-live-refused ${ID}: ccrc-package-absent`]);
+  });
+
+  it('wave 402: a row that does not keep its own setting sources still mounts the ccrc package first (a live plain launch)', () => {
+    stage(k, { role: 'plain', mode: 'live' });
+    const [line] = k.spawn();
+    expect(line, k.swapLog()).toBeDefined();
+    expect(line).toContain(`--plugin-dir '<HOME>/.cc-sessions/kit/ccrc/${CCRC_V}' --plugin-dir '<HOME>/.ccrc/kit/pkg-a/1.0.0'`);
   });
 
   // F1 (review 4574): a profile that keeps its own sources never loaded a lane's CLAUDE.md, so the kit launch carries none.
@@ -304,6 +324,10 @@ describe('C. a profile that keeps its own setting sources and hooks (open choice
     expect(l).not.toContain('project,local');
     expect(l).not.toMatch(/hooks \d+ events/);
     expect(l).not.toContain('--append-system-prompt-file');
+    // Overlord wave 402: the record names the one package directory the live arm would mount, never the ccrc package's.
+    expect(l.match(/--plugin-dir /g)).toHaveLength(1);
+    expect(l).toContain(`--plugin-dir ${k.dir('.ccrc', 'kit', 'pkg-a', '1.0.0')} `);
+    expect(l).not.toContain('/kit/ccrc/');
   });
 
   it('F3: a plain SHADOW launch on a lane holding its own CLAUDE.md records the instructions carrier after the plugin dirs', () => {

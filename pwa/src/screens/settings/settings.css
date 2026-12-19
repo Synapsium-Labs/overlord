@@ -27,7 +27,14 @@
   padding-block: calc(var(--pad-card) / 2);
   border-top: 1px solid var(--edge-subtle);
 }
-.settings-index-text { display: grid; min-width: 0; }
+.settings-index-text { display: grid; min-width: 0; gap: calc(var(--pad-card) / 4); }
+.settings-index-row .settings-index-name { font-weight: var(--weight-semibold); }
+.settings-index-row .settings-index-purpose { font-size: var(--fs-sm); }
+.settings-index-row .settings-index-icon { margin-inline-start: calc(var(--pad-card) / 2); }
+.settings-index-row { padding-inline-end: calc(var(--pad-card) / 2); }
+@media (hover: hover) {
+  .settings-index-row:hover .settings-index-name { text-decoration: underline; text-underline-offset: .2em; }
+}
 .settings-index-status { overflow-wrap: anywhere; }
 
 /* A section page's Back returns to the index at every width until R2c's nav sits beside the body: the desktop

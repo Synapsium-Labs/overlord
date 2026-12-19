@@ -112,6 +112,13 @@ export type StallReadFailure = (typeof STALL_READ_FAILURES)[number];
  *  `recipient-changed` (the recipient or programme changed since the caller read it, never `run-gone`). `store.ts` answers with these words. */
 export const STALL_WRITE_MISSES = ['duplicate', 'run-gone', 'recipient-changed'] as const;
 export type StallWriteMiss = (typeof STALL_WRITE_MISSES)[number];
+/** A run notice with no transition witness to bind to: the one spelling of the word. */
+export const NO_WITNESS = 'no-witness';
+export type UnboundReason = Exclude<StallWriteMiss, 'duplicate'> | typeof NO_WITNESS;
+export type HeldReason = Exclude<UnboundReason, typeof NO_WITNESS>;
+export const UNBOUND_REASONS = [...STALL_WRITE_MISSES.filter((w): w is Exclude<StallWriteMiss, 'duplicate'> => w !== 'duplicate'), NO_WITNESS] as const satisfies readonly UnboundReason[];
+/** The one typed error of a notice held for a changed run. */
+export class RunNoticeHeld extends Error { constructor(readonly held: HeldReason) { super(`run notice held: ${held}`); } }
 
 // ── arming and delivery ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -294,6 +301,7 @@ const STALL_KEBABS: ReadonlySet<string> = new Set<string>([
   ...STALL_MARKERS,
   ...STALL_READ_FAILURES,
   ...STALL_WRITE_MISSES,
+  NO_WITNESS,
   STALL_DETAIL_SHADOW,
   ...Object.keys(STALL_MAIL_CLASS_MAP),
   ...Object.keys(STALL_GATE_WORD_MAP),

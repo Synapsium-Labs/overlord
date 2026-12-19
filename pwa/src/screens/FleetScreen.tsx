@@ -50,6 +50,7 @@ import { FLEET_ID, useFrameSet } from '../skins/frame';
 import { useDesk } from '../lib/useMediaQuery';
 import { ReadinessLine } from '../overlord/ReadinessLine';
 import '../fleet/fleet.css';
+import '../fleet/fleet-header.css';
 
 export function FleetScreen({
   store: storeProp,

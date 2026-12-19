@@ -5,6 +5,12 @@ of exit 6, and the ruling on its last review round (call 5256) said making it ta
 wave, built under the coordinator's call on this run: the deciders and their cases land here; the lane's wiring is owed
 (departure `tail-lane-wiring-after-a1`), because wave 395 holds `generationsLane.ts`.
 
+**Since wave 399** (#5242, run 6337, [`renewal-tail-lane-wiring.md`](renewal-tail-lane-wiring.md); folded on the ledger
+pull request): the wiring below has landed, re-cut against wave 395's edits, so arms 1 and 2 are closed in production for
+both roles. The tail read answers three words (`tailed`, `untailed`, `unread`), and on `unread` or a failed streak read
+the lane waits the standing re-plan for that pass. Arm 3's log line is keyed by generation and item head. Where this note
+says the wiring is owed, or "until the wiring lands", read it as this wave's state at its merge.
+
 ## In short
 
 - **Task 1.** The standing check's deciders in `renewalFeed.ts` now take the stay's tail: whether this degraded stay
@@ -147,7 +153,8 @@ with and without the hunk, not by a floor mutant: the hunk is not in this tree.
 
 Apply to `server/src/continuity/generationsLane.ts` once wave 395's claim on it has ended. Measured in a scratch checkout of
 this branch's base plus this wave's files: the four cases fail without it and pass with it, and with it every
-`continuity-renewal*` suite (675 cases), the five `continuity-generations-*` suites and the generation-day sims (234) pass.
+`continuity-renewal*` suite (675 cases), the four `continuity-generations-*` suites (`-lane`, `-of`, `-org`, `-store`) and
+the generation-day sim (234 cases over the five files) pass (review 6318 F5).
 The hunk applies to `origin/main` as it stands at this wave's end: the file has not changed there since the base.
 
 ```diff
@@ -248,13 +255,16 @@ millisecond finding was measured.
 ## Known limits
 
 - Until the wiring lands, all four arms stand as wave 363 left them, with the scope this note corrects above.
-- Once wired, a stay can read as tailed when it did not follow exit 6 in two narrow paths, each needing a lost raise as well:
+- Once wired, a stay can read as tailed when it did not follow exit 6 in two narrow paths, each needing a lost write as well
+  (path 1 a lost raise and the Overlord's write-set step, path 2 a lost note; wave 399's note, task 3, and review 6318 F1):
   1. the generation went back to `active` after exit 6 (exit 6's own item says so), a later walk was degraded by a lasting
      refusal before it claimed a call, and that degrade's raise was lost too;
   2. a stay of the generation between the episode and this stay whose note could not be written.
 
   The standing raise then says the unit stopped, which is true of the generation since that exit 6, but not this degrade's
-  cause. A normal degrade is never affected: its step raises an item in the stay, which stands.
+  cause. A normal degrade is never affected: its step raises an item in the stay, which stands. The arm 1 and arm 2 cases
+  of `tailCases` (`sim/renewalActSets.ts`) run the deciders' composition, not the lane; the lane cases that prove both
+  arms end to end landed with the wiring (review 6318 F4).
 - Arm 3 and arm 4 are kept (table above).
 - The two degrade items for one generation, and the old-titled item raised before its stay's entry, are kept (table above).
 - The tailed standing raise reads the standing re-raise's how lines, which say the reason was not recorded.

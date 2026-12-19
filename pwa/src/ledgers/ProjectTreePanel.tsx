@@ -8,7 +8,7 @@
 // What it lists and in what order is `projectTree`'s; every word is `treeWords.ts`'.
 import { useCallback, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BareRow, Button, Select, cn } from '@overlord/ui';
+import { BareRow, Button, Icon, Select, cn } from '@overlord/ui';
 import type { FleetSession } from '../../../shared/api';
 import type { ProductWire } from '../../../shared/products';
 import { useFleetChrome } from '../fleet/FleetChrome';
@@ -100,11 +100,11 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
       <li key={p.slug} className="pt-programme" data-programme={p.slug} data-blocking={p.blocking || undefined}>
         <div className="tree-row">
           <BareRow className="pt-chevron" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${p.title}`} onClick={() => toggle(key)}>
-            <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} />
           </BareRow>
           <a className={cn(GHOST_ANCHOR, 'pt-name')} href={href} onClick={inAppClick(href)}>{p.title}</a>
           <Flag count={p.waiting} blocking={p.blocking} />
-          {p.openRuns > 0 && <span className="pt-runs">● {W.openRuns(p.openRuns)}</span>}
+          {p.openRuns > 0 && <span className="pt-runs">{W.openRuns(p.openRuns)}</span>}
         </div>
         {g.product === null && products !== null && <AssignControl slug={p.slug} products={products.products} />}
         {open && (
@@ -115,7 +115,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
             {p.workers.length > 0 && (
               <li className="pt-fold">
                 <BareRow className="pt-fold-toggle" aria-expanded={workersOpen} onClick={() => toggle(workersKey)}>
-                  <span aria-hidden="true">{workersOpen ? '▾' : '▸'}</span> {workersLine(p.workers, runs ?? [])}
+                  <Icon name={workersOpen ? 'chevron-down' : 'chevron-right'} /> {workersLine(p.workers, runs ?? [])}
                 </BareRow>
                 {workersOpen && <ul className="pt-sessions">{p.workers.map((s) => line(s))}</ul>}
               </li>
@@ -137,11 +137,13 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
       <section key={g.key} className="pt-project" data-project={g.key} data-blocking={g.blocking || undefined}>
         <div className="tree-row pt-project-head">
           <BareRow className="pt-chevron" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${g.name}`} onClick={() => toggle(key)}>
-            <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} />
           </BareRow>
           {href === null
             ? <span className={PROJECT_NAME}>{g.name}</span>
-            : <a className={cn(GHOST_ANCHOR, PROJECT_NAME)} href={href} onClick={inAppClick(href)}>{g.name}</a>}
+            : <a className={cn(GHOST_ANCHOR, PROJECT_NAME)} href={href} onClick={inAppClick(href)}>
+              <Icon name="folder-code" />{g.name}
+            </a>}
           <Flag count={g.waiting} blocking={g.blocking} />
         </div>
         {open && (
@@ -151,7 +153,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
             {g.others.length > 0 && (
               <div className="pt-fold">
                 <BareRow className="pt-fold-toggle" aria-expanded={othersOpen} onClick={() => toggle(othersKey)}>
-                  <span aria-hidden="true">{othersOpen ? '▾' : '·'}</span> {W.others(g.others.length)}
+                  <Icon name={othersOpen ? 'chevron-down' : 'chevron-right'} /> {W.others(g.others.length)}
                 </BareRow>
                 {othersOpen && <ul className="pt-sessions">{g.others.map((s) => line(s))}</ul>}
               </div>

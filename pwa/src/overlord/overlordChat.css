@@ -21,16 +21,16 @@
   overscroll-behavior: contain;
   display: grid;
   align-content: start;
-  gap: var(--sp-2);
-  padding: var(--sp-2) 0;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-2);
 }
 .oc-chat .oc-msg {
   justify-self: end;
   max-width: 85%;
   min-width: 0;
   background: var(--bg-raised);
-  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
-  padding: 10px 14px;
+  border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
+  padding: var(--sp-3) var(--sp-4);
   color: var(--ink-primary);
 }
 .oc-chat .oc-msg .oc-msg-text {
@@ -107,8 +107,8 @@
   margin: 0;
   display: grid;
   gap: var(--sp-1);
-  border-left: 2px solid var(--edge-strong);
-  padding-left: var(--sp-3);
+  border-left: 2px solid var(--accent);
+  padding-left: var(--sp-4);
 }
 .oc-chat .oc-reply .oc-reply-text {
   margin: 0;
