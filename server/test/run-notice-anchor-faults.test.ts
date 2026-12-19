@@ -21,6 +21,7 @@ import { Tmux, type Runner } from '../src/exec.js';
 import type { ChildReclaimSweepVerdict } from '../src/childReclaimSweep.js';
 import { childReclaimStaleTold } from '../src/coord/childReclaimStale.js';
 import { CHILD_RECLAIM_FEED_QUIET_NONE, reclaimChild, type ChildReclaimRequest } from '../src/coord/childReclaim.js';
+import { RECLAIM_STALE_CAP } from '../src/ccdargv.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { seedRoster, testDeps } from './helpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
@@ -344,6 +345,34 @@ describe('stale child notice faults', () => {
       expectNothing(s, before);
     });
   }
+});
+
+describe('stale child notice: the act answering gone', () => {
+  it('a reclaim whose act answers no-such-session is gone, and tells nobody (F4c)', async () => {
+    const home = mkTmp('ccrc-notice-fault-stale-act-gone-');
+    const s = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const id = workingRun(s);
+    expect(s.advance(id, 'failed', 'test').ok).toBe(true);
+    seedSession(home, WORKER);
+    writeFileSync(path.join(home, '.cc-sessions', `${WORKER}.child`), String(id));
+    const before = countsOf(s);
+    const calls: string[][] = [];
+    const run: Runner = async (_cmd, args) => {
+      calls.push(args);
+      if (args[0] === 'ws-audit') return { ran: true, code: 0, stdout: JSON.stringify({ id: WORKER, mode: 'reclaim', childOf: id, verdict: 'reclaimable', token: 'a'.repeat(64), detail: '' }), stderr: '' };
+      if (args[0] === 'ws-reclaim') return { ran: true, code: 0, stdout: JSON.stringify({ refused: 'no-such-session', detail: 'raced with a purge', paths: [] }), stderr: '' };
+      return { ran: true, code: 1, stdout: '', stderr: `unscripted ${args[0]}` };
+    };
+    const base = testDeps(home, run);
+    const out = await reclaimChild({ coord: s, io: base.io, cfg: base.cfg, runCcd: base.runCcd, viewers: { isVisible: () => false },
+      notifyLog: new NotifyLog(path.join(home, 'notify.json')),
+      fleetState: { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: ['ws-audit', 'ws-reclaim', 'ws-attic', 'reclaim-v1', 'actor-flags-v1', RECLAIM_STALE_CAP] } },
+    { sessionId: WORKER, runId: id, trigger: 'sweep', deferExpired: false, deferredSinceMs: null, feedQuiet: CHILD_RECLAIM_FEED_QUIET_NONE,
+      licenceGeneration: { kind: 'absent' }, stale: { word: 'review', holdDigest: null, holdText: null } });
+    expect(out).toEqual({ kind: 'gone', sessionId: WORKER });
+    expect(calls.map((c) => c[0])).toContain('ws-reclaim');
+    expectNothing(s, before);
+  });
 });
 
 describe.each([['review kept', reviewRig], ['close refused', closeRig]] as const)('%s lane faults', (_name, rig) => {
