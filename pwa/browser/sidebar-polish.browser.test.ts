@@ -324,11 +324,15 @@ export async function measureStatus(page: Page, rowName: string): Promise<Status
           }
           let ground: number[] = [255, 255, 255];
           for (const layer of layers.reverse()) ground = over(layer, ground);
-          const seen = ink === null ? Number.NaN : luminance(over(ink, ground));
+          // Opacity folds in: the marker's own, times the state word's and every ancestor's up to the document root (a
+          // parent's opacity dims its child's paint, though no computed colour of the child says so).
+          let opacity = Number.parseFloat(dot.opacity);
+          for (let el: Element | null = stateEl; el !== null; el = el.parentElement) opacity *= Number.parseFloat(getComputedStyle(el).opacity);
+          const seen = ink === null ? Number.NaN : luminance(over([ink[0], ink[1], ink[2], ink[3] * opacity], ground));
           const lg = luminance(ground);
           const [hi, lo] = seen >= lg ? [seen, lg] : [lg, seen];
           dotPaint = {
-            visible: dot.visibility === 'visible' && dot.display !== 'none' && ink !== null && ink[3] > 0,
+            visible: dot.visibility === 'visible' && dot.display !== 'none' && ink !== null && ink[3] * opacity > 0,
             contrast: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100,
           };
         }
@@ -804,7 +808,7 @@ describe('the class chooser keeps its keyboard and its screen-reader story', () 
           await group.waitFor({ state: 'detached', timeout: 5_000 });
           await focusBackOnTrigger(`Escape after ${key} gives focus back to the trigger`);
         }
-        // Fix round 1, F4: the panel is named "Class", and Tab leaves it as Tab left the select. Where the select's Tab
+        // Fix round 1, F4: the panel is named by its trigger (its name follows the trigger, "Class: Default" after a pick), and Tab leaves it as Tab left the select. Where the select's Tab
         // went is where the browser's own Tab from the closed trigger goes; Shift+Tab goes back to the trigger.
         const activeWord = (): Promise<string> =>
           page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '');
