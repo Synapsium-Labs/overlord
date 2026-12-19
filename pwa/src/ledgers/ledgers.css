@@ -121,7 +121,7 @@
   background: var(--bg-surface); color: var(--ink-primary);
   border: 1px solid var(--edge-subtle); border-left: 2px solid var(--pg, var(--edge-strong)); border-radius: var(--r-lg);
 }
-.wl-item[data-needed='blocking'][data-state='open'], .wl-capitem[data-needed='blocking'][data-state='open'] { border-left-color: var(--status-attention); }
+.wl-item[data-needed='blocking'][data-state='open'], .wl-capitem[data-needed='blocking'][data-state='open'] { border-top-color: var(--status-attention); }
 .wl-item[data-state='checking'], .wl-capitem[data-state='checking'] { background: var(--bg-surface); }
 .wl-item .wl-kind,
 .wl-capitem .wl-kind,

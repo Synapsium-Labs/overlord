@@ -23,16 +23,17 @@
   flex-direction: column;
   margin: var(--sp-1) 0 var(--sp-2);
   border: 1px solid var(--edge-subtle);
+  border-left: 3px solid var(--pg);
   border-radius: var(--r-lg);
   background: var(--bg-surface);
   overflow: hidden;
 }
 /* The state rides the outline, never the hue: needs is the attention edge, stalled the stall edge. No glow. */
 .pg-box[data-state='needs'] {
-  border-inline-start: 2px solid var(--status-attention);
+  border-top-color: var(--status-attention);
 }
 .pg-box[data-state='stalled'] {
-  border-inline-start: 2px solid var(--status-dead);
+  border-top-color: var(--status-dead);
 }
 
 /* The kicker uses the programme hue on the same neutral surface as the rows. Its words, icon, count and bar inherit the one colour. */
