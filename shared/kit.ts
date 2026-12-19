@@ -33,8 +33,10 @@ export interface KitPackage {
   /** The name of the `KitSource` it comes from. */
   source: string;
   kind: KitPackageKind;
-  /** `'unmeasured'`: a sighting at the selected version had unreadable parts. It is never empty parts: unmeasured parts
-   *  may conceal a hook (spec §10 fails closed, `mayCarryHook`). */
+  /** `'unmeasured'`: a sighting at the selected version had unreadable parts, or (Kit wave 25, D-9970) an installed
+   *  version's check left a manifest key unread or listed a code-running part the catalogue does not record (a script, a
+   *  workflow, an LSP server or a monitor: `CATALOGUE_PARTS` in `kitStore.ts`). It is never empty parts: unmeasured parts may conceal a hook (spec §10 fails
+   *  closed, `mayCarryHook`). */
   parts: KitPackageParts | 'unmeasured';
 }
 
