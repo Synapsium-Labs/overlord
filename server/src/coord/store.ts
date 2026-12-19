@@ -4102,8 +4102,9 @@ export class CoordStore {
     const phase: { at: JournalPhase } = { at: 'decide' };
     let held: LandingJournalSnapshot | null = null;
     const sent: LandingNoticeSent[] = [];   // the withdrawal's run-bound answers: logged below, once the commit stands
+    let written: LandingAuthorityWriteOf<C>;   // set once the commit stands; the log below runs outside the try, so a throwing log never fences it
     try {
-      const written = answer(tx(this.db, (): LandingAnyWrite => appendThenApply<{ snapshot: LandingJournalSnapshot; record: LandingJournalRecord;
+      written = answer(tx(this.db, (): LandingAnyWrite => appendThenApply<{ snapshot: LandingJournalSnapshot; record: LandingJournalRecord;
         mutation: Parameters<typeof landingRecordOf>[1] }, LandingAnyWrite, LandingAnyWrite>({
         decide: () => {
           const hist = this.landingHistory(log);
@@ -4153,8 +4154,6 @@ export class CoordStore {
             : { ok: true, entry, previous: null, changed: true, seq: record.seq, coordinator: { kind: 'no-run' }, released: [] };
         },
       }, phase)));
-      logUnboundLandingNotices(sent);
-      return written;
     } catch {
       const recovery = this.landingBoundary();
       if (phase.at === 'decide') return answer({ ok: false, error: 'landing-db-unavailable', recovery });
@@ -4162,6 +4161,8 @@ export class CoordStore {
       return answer({ ok: false, recovery, mayApply: true,
         error: phase.at === 'append' ? 'landing-journal-append' : phase.at === 'apply' ? 'landing-db-apply' : 'landing-db-commit' });
     } finally { (held as LandingJournalSnapshot | null)?.release(); }
+    logUnboundLandingNotices(sent);
+    return written;
   }
 
   /** Review findings 8/14: every `queued` or `delivered`-but-unacked delivery
