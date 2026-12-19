@@ -1029,6 +1029,8 @@ class _Request:
         self.cache_key = req.cache_key
         out.model = req.model
         out.buffered = not req.stream
+        if req.compaction:
+            st.stats.outcome("compact-guide:applied" if req.handoff_guided else "compact-guide:unmatched")
         if not req.stream:
             st.stats.outcome("streamFalse")
         reading = self.reading()
@@ -1090,6 +1092,9 @@ class _Request:
         st.stats.outcome("2xx")
         self.settle("2xx")  # D-8619: the message's last answer (a no-op when the cap already settled it)
         if req.compaction:  # a success only, beside 2xx (the plan's request sequence)
+            if req.handoff_guided:
+                size = "over-target" if out.text_chars > inbound.HANDOFF_TARGET else "within-target"
+                st.stats.outcome("compact-guide:" + (size if out.text_chars else "empty"))
             st.stats.outcome("compactionRequests")
         if out.buffered:
             out.commit()

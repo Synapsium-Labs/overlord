@@ -67,7 +67,7 @@ const has = (l: Line, family: string, value: string): boolean =>
 /** The neutral request's fields, exactly (the plan's "The neutral request"). */
 const NEUTRAL_FIELDS = [
   'model', 'developer', 'items', 'tools', 'name_map', 'tool_choice', 'parallel_tool_calls', 'effort', 'output_format',
-  'cache_key', 'session_id', 'stream', 'compaction', 'countable_bytes', 'image_count', 'tools_required',
+  'cache_key', 'session_id', 'stream', 'compaction', 'countable_bytes', 'image_count', 'tools_required', 'handoff_guided',
 ];
 
 /** The name a by-reference addition of a tool nothing offers is counted under (D-7143). */
@@ -737,6 +737,8 @@ describe.skipIf(!PY)('inbound: the named cases (codex-bridge plan Task 2)', () =
       op(body({ messages: [{ role: 'user', content: prompt }, { role: 'assistant', content: 'answer' }] }), cli),
     ]);
     const note = compact.request.items.at(-1).content.at(-1).text;
+    expect([plain, compact, blocks, quoted, ordinary, older].map((l) => l.request.handoff_guided))
+      .toEqual([false, true, true, false, false, false]);
     expect(note).toContain('28,000 characters');
     expect(note).toContain('unresolved');
     expect(compact.request.items).toEqual([userText('prior work'), asst('checked'), user(inText(prompt), inText(note))]);

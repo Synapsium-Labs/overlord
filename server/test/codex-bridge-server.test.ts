@@ -821,6 +821,8 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
       const failedStats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 1);
       expect(failedStats.outcomes.compactionRequests).toBeUndefined();
       expect(failedStats.outcomes['compact-failure:before-output']).toBe(1);
+      expect(failedStats.outcomes['compact-guide:unmatched']).toBe(1);
+      expect(failedStats.outcomes['compact-guide:applied']).toBeUndefined();
       const b = await call(bridge, '/v1/messages', { body: messages({ text: compact }) });
       expect(b.status, b.text).toBe(200);
       expect((await statsWhen(lane, (d) => d.outcomes['2xx'] === 1)).outcomes.compactionRequests).toBe(1);
@@ -844,7 +846,25 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
       }
       const stats = await statsWhen(lane, (d) => d.outcomes.compactionRequests === 1);
       expect(stats.outcomes).toMatchObject({ '5xx': 1, 'compact-failure:after-output': 1, compactionRequests: 1 });
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:applied': 2, 'compact-guide:within-target': 1 });
       expect(stats.outcomes['compact-failure:before-output']).toBeUndefined();
+    });
+  });
+
+  it('measures guidance coverage and character target without clipping a long streamed handoff', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Summarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const exact = '界'.repeat(28000);
+    await withBridge([exact, exact + '!'].map((s) => ({ status: 200, sse: textReply(s) })), async ({ bridge, lane }) => {
+      for (const expected of [exact, exact + '!']) {
+        const reply = await call(bridge, '/v1/messages', { body: messages({ text }), headers });
+        expect(reply.text).toContain(expected);
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes.compactionRequests === 2);
+      expect(stats.outcomes).toMatchObject({
+        'compact-guide:applied': 2, 'compact-guide:within-target': 1, 'compact-guide:over-target': 1,
+      });
+      expect(JSON.stringify(stats)).not.toContain('界');
     });
   });
 
