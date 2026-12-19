@@ -8,6 +8,10 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+REPLAY_FIELDS = ("text-hit", "call-hit", "text-empty", "text-absent", "call-absent")
+RETRY_OUTCOMES = ("absorbed", "fallback", "refresh-after-401", "continuations")
+FINAL_OUTCOMES = ("2xx", "4xx", "5xx", "client-gone", "drain-cut", "continuation-cap")
+
 GUIDANCE = (
     "Follow the repository and session instructions. Inspect relevant files before editing. "
     "Group independent reads when supported. Use the supplied editing tools and check each result. "
@@ -96,12 +100,14 @@ def measure(job, run):
             inp, cached, out = (tokens(usage[k]) for k in ("input_tokens", "cached_input_tokens", "output_tokens"))
             finished = True
         else:
-            require(row["v"] == 1 and row["session"] == job["session"] and row["model"] == job["model"],
+            require(type(row["v"]) is int and row["v"] == 1
+                    and row["session"] == job["session"] and row["model"] == job["model"],
                     "foreign bridge record")
             message, post = tokens(row["message"]), tokens(row["post"])
             require(message > 0 and post == next_post.get(message, 0), "invalid bridge answer sequence")
             outcome = row["outcome"]
-            if outcome in ("absorbed", "fallback", "refresh-after-401", "continuations"):
+            require(outcome in RETRY_OUTCOMES + FINAL_OUTCOMES, "invalid bridge outcome")
+            if outcome in RETRY_OUTCOMES:
                 next_post[message] = post + 1
                 totals["retries" if outcome != "continuations" else "continuations"] += 1
             else:
@@ -113,15 +119,21 @@ def measure(job, run):
             finished = outcome == "2xx"
             # The first POST owns replay counts even if its failure supplied no usage.
             replay = row.get("replay", {})
-            require(isinstance(replay, dict) and (post == 0 or not replay), "invalid bridge replay counts")
-            for name in ("text-hit", "call-hit", "text-empty", "text-absent", "call-absent"):
+            require(isinstance(replay, dict) and all(k in REPLAY_FIELDS for k in replay)
+                    and (post == 0 or not replay), "invalid bridge replay counts")
+            for name in REPLAY_FIELDS:
                 totals[name] += tokens(replay.get(name, 0))
-            if row["inputTokens"] is None and outcome not in ("continuations", "2xx"):
-                totals["unmeasured"] += 1
-                continue
+            # Model identity and effort are independent of the availability of usage.
             require(row["served"] != "other", "model substitution")
+            require(row["served"] in (None, "same", "absent"), "invalid served model indicator")
             if row["served"] != "same" or row["effort"] != job["effort"]:
                 totals["unverified"] += 1
+            if row["inputTokens"] is None and outcome not in ("continuations", "2xx"):
+                for field in ("cachedTokens", "outputTokens"):
+                    if row.get(field) is not None:
+                        tokens(row[field])
+                totals["unmeasured"] += 1
+                continue
             inp, cached, out = (tokens(row[k]) for k in ("inputTokens", "cachedTokens", "outputTokens"))
         require(cached <= inp, "cached exceeds input")
         totals.update(input=inp, cached=cached, output=out, measured=1)

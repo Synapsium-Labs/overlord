@@ -221,6 +221,32 @@ class PilotTest(unittest.TestCase):
         self.assertEqual(totals["unmeasured"], 1)
         self.assertEqual(totals["text-hit"], 2)
 
+    def test_bridge_evidence_checked_before_skipping_unmeasured_attempts(self):
+        from codexbridge import reqrecord
+
+        job = next(j for j in self.jobs if j["arm"] == "B")
+        run = next(r for r in self.runs if r["session"] == job["session"])
+        def event(post, outcome):
+            answer = reqrecord.Answer(1, post, job["model"], 0, 0)
+            answer.effort = job["effort"]
+            if post:
+                answer.measure(dict(model=job["model"], usage=dict(input=100, cached=50, output=5)))
+            return reqrecord.row(answer, session=job["session"], subagent=False, route="backend",
+                                 outcome=outcome, replay=None if post else {"call-hit": 1})
+        retry, final = event(0, reqrecord.ABSORBED), event(1, "2xx")
+        for patch in (dict(served="other"), dict(served="unknown"), dict(v=True), dict(v=1.0),
+                      dict(cachedTokens=-1), dict(outputTokens=False), dict(replay={"call-hits": 1})):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                measure(job, dict(run, events=[dict(retry, **patch), final]))
+        with self.assertRaisesRegex(ValueError, "outcome"):
+            measure(job, dict(run, events=[dict(retry, outcome="unrecognized")]))
+        totals = measure(job, dict(run, events=[retry, final]))
+        self.assertEqual(totals["accepted"], 1)
+        self.assertEqual(totals["unmeasured"], 1)
+        self.assertEqual(totals["unverified"], 1)
+        self.assertEqual(totals["measured"], 1)
+        self.assertEqual(totals["call-hit"], 1)
+
     def test_pairs(self):
         result = report(self.jobs, reversed(self.runs))
         for arm in ("A", "B", "guided"):

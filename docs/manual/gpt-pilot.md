@@ -108,6 +108,14 @@ can interleave. Replay counts belong to the first POST even if it failed
 before usage was available. Entirely absent messages cannot be detected
 from a filtered export alone.
 
+The offline pilot rejects an explicit model substitution even on a retry
+without usage. Unknown version-1 outcomes and replay fields also invalidate
+the export. An attempt with no reported model or a different effort counts
+as `unverified`. A failed attempt without input usage counts as `unmeasured`
+and contributes no token totals. The same attempt can increment both counters.
+This strict pilot check does not implement the full evaluation's separate
+primary and sensitivity analyses for off-protocol runs.
+
 The report is descriptive. It cannot certify parity. For live runs follow the
 [approved evaluation design](../superpowers/specs/2026-11-13-gpt-lane-parity-eval-design.md),
 including the signed window, spend limits and stop rules. Section 3.5 allows
