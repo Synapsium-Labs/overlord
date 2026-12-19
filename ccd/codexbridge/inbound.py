@@ -115,6 +115,15 @@ def cache_key(session_id: Optional[str], agent_id: Optional[str]) -> str:
     return "ccrc:" + session_id + ((":" + agent_id) if agent_id else "")
 
 
+def text_scope(session_id: Optional[str], agent_id: Optional[str]) -> Optional[str]:
+    """Keep parent keys compatible and anonymous replies unstored. A subagent shares its parent's session
+    header but has its own history. The leading NUL separates this internal scope from valid session headers.
+    Only the resulting text_key hash is stored."""
+    if not session_id or not agent_id:
+        return session_id
+    return "\0agent:" + json.dumps([session_id, agent_id], separators=(",", ":"))
+
+
 def text_key(session_id: Optional[str], text: str) -> str:
     """The reasoning store's key for an assistant text: a hash scoped to the session, so two sessions' equal replies
     never share reasoning. The key holds no text."""
@@ -741,7 +750,7 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
     reasoning = body.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
 
-    walk = _Translation(names, lookup, session_id)
+    walk = _Translation(names, lookup, text_scope(session_id, agent_id))
     walk.walk(messages)
     tools, tools_required = _fold_tool_changes(tools, name_map, walk.tool_changes, names)
     items = ([_developer_item(developer)] if developer is not None else []) + walk.items

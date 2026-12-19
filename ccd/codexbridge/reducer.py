@@ -28,7 +28,8 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       own and sets the refusal flag; an empty text gives no block; the `phase` is kept (`phases`), and the whole item
       is kept in `output_items`.
 - R11 a reasoning item with `encrypted_content` is recorded (`reasoning`) with the first call or message released
-      after it, never emitted as a block; one without it is counted and not recorded.
+      after it, never emitted as a block; one without it is counted and not recorded. When the response continues,
+      reasoning still waiting for a key follows the same client message into the next reducer.
 - R12 an unmapped item (`web_search_call`, `image_generation_call`, `compaction`, unknown) is skipped and its type
       counted `itemType:<type>`; an unknown event type is counted `eventType:<type>`.
 - R14 live text: an `output_text.delta` of the item at the release cursor is forwarded as a `text_delta` at once
@@ -61,8 +62,8 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       grew, which is when the last reasoning item before the first output finished. The reducer reads no clock.
 
 NOTHING HERE HOLDS CONTENT IN A COUNT OR A NAME. Names go to the NameSink by family (`itemType`, `eventType`,
-`incompleteReason`); counts are integers; warnings name what was wrong, never a value. Encrypted reasoning leaves this
-module only through `reasoning` and `output_items` (for the reasoning store and a continuation), never in a block.
+`incompleteReason`); counts are integers; warnings name what was wrong, never a value. Encrypted reasoning stays
+in the replay and continuation paths, never in a client block.
 """
 
 import json
@@ -227,7 +228,7 @@ class Reducer:
     what it returns; stop reading upstream the moment `terminal` is set; call `finish()` at EOF or then."""
 
     def __init__(self, *, name_map: Dict[str, str], names: NameSink, tools_required: FrozenSet[str] = frozenset(),
-                 live_text: bool = True) -> None:
+                 live_text: bool = True, pending_reasoning: Tuple[dict, ...] = ()) -> None:
         self.name_map = dict(name_map)
         self.names = names
         self.tools_required = frozenset(tools_required)
@@ -251,9 +252,12 @@ class Reducer:
         self._seen = set()  # type: set  (every output_index that got a finished item)
         self._finished = {}  # type: Dict[int, dict]
         self._added = {}  # type: Dict[str, int]  (item id -> output_index, from output_item.added)
+        self._announced = {}  # type: Dict[int, Tuple[str, str]]  (message id, phase)
         self._live = None  # type: Optional[dict]  ({"oi", "block", "sent"})
-        self._reasoning = []  # type: List[list]  ([item, key])
-        self._unkeyed = []  # type: List[int]  (indexes into _reasoning still waiting for their key)
+        # These items already went upstream as continuation input. Carry only their
+        # store association forward, without adding them to output or lead timing.
+        self._reasoning = [[item, None] for item in pending_reasoning]  # type: List[list]
+        self._unkeyed = list(range(len(pending_reasoning)))  # indexes still waiting for their key
 
     # ── what the server reads ──
     @property
@@ -265,8 +269,41 @@ class Reducer:
         return [(item, key) for item, key in self._reasoning]
 
     @property
+    def pending_reasoning(self) -> Tuple[dict, ...]:
+        """Only items waiting for a visible block, excluding discarded associations."""
+        return tuple(self._reasoning[i][0] for i in self._unkeyed)
+
+    @property
     def output_items(self) -> List[dict]:
         return [self._finished[k] for k in sorted(self._finished)]
+
+    @property
+    def continuation_items(self) -> List[dict]:
+        """Continue the visible answer. A live delta can survive an interruption without a done item,
+        or its item can carry text the client never received. Keep complete matching items verbatim."""
+        items = []  # type: List[dict]
+        for oi in sorted(self._finished.keys() | self.emitted_text.keys()):
+            item = self._finished.get(oi)
+            sent = self.emitted_text.get(oi)
+            if item is not None and item.get("type") == "message":
+                if not sent:
+                    continue
+                parts = item.get("content")
+                text = "".join(p["text"] for p in parts if isinstance(p, dict) and p.get("type") == "output_text"
+                               and isinstance(p.get("text"), str)) if isinstance(parts, list) else ""
+                if item.get("status") in (None, "completed") and text == sent:
+                    items.append(item)
+                    continue
+            if sent:
+                msg = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": sent}]}
+                if item and item.get("type") == "message" and item.get("phase") in ("commentary", "final_answer"):
+                    msg["phase"] = item["phase"]
+                elif item is None and oi in self._announced:
+                    msg["phase"] = self._announced[oi][1]
+                items.append(msg)
+            if item is not None and item.get("type") not in ("message", "function_call", "custom_tool_call"):
+                items.append(item)
+        return items
 
     def release(self) -> List[Tuple[str, dict]]:
         out, self._out = self._out, []
@@ -295,6 +332,14 @@ class Reducer:
             oi = _index(d.get("output_index"))
             if isinstance(item, dict) and isinstance(item.get("id"), str) and oi is not None:
                 self._added[item["id"]] = oi
+                # A terminal interruption can leave only this announcement and live deltas.
+                # Never attribute a late or conflicting announcement to already emitted text.
+                if oi < self._cursor or oi in self._seen:
+                    return
+                self._announced.pop(oi, None)
+                if (item.get("type") == "message" and item.get("phase") in ("commentary", "final_answer")
+                        and item["id"] and (self._live is None or self._live["oi"] != oi)):
+                    self._announced[oi] = (item["id"], item["phase"])
         elif etype == "response.output_text.delta":
             self._live_delta(d)
         elif etype == "response.output_item.done":
@@ -361,6 +406,8 @@ class Reducer:
             return
         if self._live is None:
             self._live = {"oi": oi, "block": self._open({"type": "text", "text": ""}), "sent": ""}
+        if oi in self._announced and self._announced[oi][0] != d.get("item_id"):
+            del self._announced[oi]
         self._delta(self._live["block"], {"type": "text_delta", "text": delta})
         self._live["sent"] += delta
 
@@ -373,6 +420,8 @@ class Reducer:
         self.emitted_text[live["oi"]] = live["sent"]
         self._key(("text", live["sent"]))
         phase = item.get("phase") if isinstance(item, dict) else None
+        if item is None and live["oi"] not in self._finished and live["oi"] in self._announced:
+            phase = self._announced[live["oi"]][1]
         if isinstance(phase, str) and phase:
             self.phases[live["sent"]] = phase
         return live["sent"]
