@@ -118,8 +118,6 @@ wave 19's note `docs/superpowers/programs/kit/kit-w6-flow.md` §7. The brief is 
 
 ## Mixed versions
 
-| Server | Fleet box (agent, ccd, ccrc) | Test box | What answers |
-|---|---|---|---|
 Each row was read against the code (fix round 1; round 2 reads it cell by cell). "Start" is `POST /api/kit/installs`, which first
 needs a seeded store (Decision 15: `seed-first` otherwise, whatever the boxes are).
 
@@ -129,6 +127,7 @@ needs a seeded store (Decision 15: `seed-first` otherwise, whatever the boxes ar
 | this wave | agent this wave, `ccd caps` without `kit-install-v1` (an older ccd) | this wave | Fetch and check work and the row reads `checked`. Confirm is refused `fleet-not-ready` (503) by `installActOf` before any step-up, release or pull |
 | this wave | this wave | older (its frame reader does not know `kit.submit`) | The box closes the connection with the policy code 1008. The agent (`agent/src/testboxKitOp.ts`) maps a 1008 close after the frame was sent to `box-unsupported`, and the start's fetch ends `refused` `box-unsupported` ("The test box is too old to fetch packages."). **Any other close with no `kit.state` is `transport`**, which the lane records as `refused` `fetch-failed` ("the test box could not be reached"), never `box-unsupported` (M4) |
 | this wave | this wave | older (its check lacks a field this wave's reader needs: `lspServers`, `monitors`, `otherLocations`, a package's `manifestName`) | The box answers `kit.state` `ended` with a check the strict reader (`readKitCheck`) refuses, so the agent answers `box-unsupported`, and the lane ends the fetch `refused` `box-unsupported`, stores nothing, and, since the box has packed and kept its tar, sends the drop (M8). D-9970: no stored row needs a migration |
+| this wave, local mode (no agent link) | none | any | `localIO.testboxKit` answers `no-op` (`server/src/io.ts`), so the lane ends every fetch `refused` `fleet-not-ready`, which on a server with no agent link reads as "update the fleet box". Nothing is sent or stored |
 | older | this wave | any | Nothing sends `testbox-kit` or `kit-pull`, and an older server's `ccd caps` reader ignores the cap line |
 | this wave | this wave | older (knows `kit.submit`, not `kit.act`) | Cannot happen: the four frames ship together in one box build. Were it to, the release frame is closed on with 1008, the agent answers `box-unsupported`, and Confirm records `delivery-failed` `box-unsupported` ("too old to take part in this delivery"), with no pull run and nothing placed. A release closed any other way is `transport`: `delivery-failed` `box-unreachable`, with the release's outcome unknown (a second Confirm re-runs it) |
 | this wave | this wave | this wave | as designed |
@@ -636,4 +635,19 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   first. The seed and `seededOf` are unchanged.
 - **D-9972** — (Fix round 1, M5.) The Confirm step-up has a third arm, which the first build added without recording it: it
   is asked when a programme's flow already draws on one of the install's packages (`facts.flowNamed`), failing closed on an
-  unread flow. It is the third arm of Decision 6, named in the header of `installDecide.ts`.
+  unread flow. It is the third arm of Decision 6, named in the header of `installDecide.ts` and of `installRoutes.ts`.
+- **D-9973** — (Fix round 2, F1.) A hooks file (`hooks/hooks.json`, or a file the manifest's `hooks` names) is refused when it
+  holds any top-level key other than `hooks` and `description`, naming the key and the path, as the manifest's inline hooks
+  already refuse a sibling key. A `modules` key makes the plugin a mod, which runs JavaScript in every session and which the
+  confirm screen cannot show. Follow-up `kit-install-mods-1`: list and show mods instead of refusing them. The note's section 6
+  has the table of what an unknown key does in every file the check parses.
+- **D-9974** — (Fix round 2, F7 second half.) A `workflows/` script, or a file under a path the manifest's `workflows` names, is
+  a code part, as a script, a language server and a monitor are: it is listed with the scripts, so the package is stored
+  `unmeasured` and the Overlord's role layer refuses it. A manifest `workflows` value that is not a path or a list of paths is
+  refused `manifest-unreadable` naming the key, never read as no workflows. The over-refusal goes into follow-up
+  `kit-install-code-parts-1`.
+- **D-9975** — (Fix round 2, CI.) The agent's request union gained `TestboxKitOpReq` (the `testbox-kit` op, D-9954), and the
+  delegation wave 3 closed-scope census records it as the twenty-sixth member, citing this number. No delegation word.
+- **D-9970 (clarified, fix round 2, F5)** — Skills, agents and commands are listed by name for the direct children of
+  `skills/`, `agents/` and `commands/` (and the manifest's paths) only. Nested agents, commands and skills are read for
+  frontmatter hooks, and an unreadable one is refused, but they are not listed. Follow-up `kit-check-nested-names-1`.
