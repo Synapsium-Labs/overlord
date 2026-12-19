@@ -7,6 +7,15 @@ The snapshot is cumulative across restarts. Check the timestamp before comparing
 exports. Older bridges do not collect all counters.
 
 A replay hit means the store found reasoning for a historical call or text item.
+The bridge scopes text and phase by session and, when present, Claude Code agent ID.
+This keeps identical replies from a parent and its subagents separate. Calls still
+use their unique call IDs. Older shared text rows remain readable by the parent
+until replaced or expired. Subagents start with cold text lookups after upgrade
+because the old rows cannot be attributed to a specific agent.
+If a response ends with reasoning and asks to continue, the bridge waits
+for the next visible text or tool call in that client message before saving
+the pending items. An interrupted attempt with no subsequent visible block
+creates no replay entry for those items.
 An empty text row had no reasoning to replay. A miss can mean an expired entry,
 an unreadable entry or a tool call that had no attached reasoning. A local hit
 does not guarantee that the upstream retained the reasoning. The viewer counts
@@ -79,6 +88,27 @@ transformation array supplies no comparisons. For each group the viewer shows
 items reported removed for prefix mismatch over all comparable items in that
 group. Other removal reasons can occur in the denominator. These are repeated
 observations of items, not independent trials or evidence of causality.
+
+**Probed responses with prefix removals** counts each observed upstream
+response once, including responses with unlinked removals. One response can
+remove several items. **First / repeat** counts only items with known origins.
+The first removal of a tracked item increments the first counter. Subsequent
+removals of that same item increment the repeat counter until eviction or
+restart. A high repeat count can reflect one old item replayed many times.
+These counters cannot establish how many user turns were affected.
+
+**Replay responses with prefix removals** separates compaction requests
+from ordinary requests using the bridge's compaction marker. Each denominator
+includes only responses with a transformation list whose input carried at
+least one encrypted reasoning item with an ID. Each response with a reported
+prefix removal counts once, even if the removal cannot be linked to an item.
+An empty list counts as an observation without reported removals. A missing
+list supplies no evidence. Compare these groups before attributing losses
+on long summary requests to ordinary tool use.
+
+**Removals with both instructions and tools changed** is a subset of the
+instructions group. Check this overlap before attributing losses to a prompt
+change alone. The viewer omits these rows when no counts are available.
 
 The probe adds a pass over input items and CPU cost for hashing. Removing
 the marker stops new observations. Existing fingerprints expire on eviction

@@ -705,21 +705,27 @@ class PrefixProbe:
         self._salt = os.urandom(32)
         self._lock = threading.Lock()
         self._origins = {}  # type: Dict[bytes, Tuple[bytes, ...]]
+        self._lost = set()  # subset of _origins, evicted with its keys
 
     def _digest(self, value: object) -> bytes:
         return hashlib.blake2b(backend.encode_body({"v": value}), key=self._salt, digest_size=16).digest()
 
-    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None]) -> None:
+    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None],
+                *, compaction: bool = False) -> None:
         changes = response.get("input_transformations")
         removed = set()
+        affected = False
         for entry in changes if isinstance(changes, list) else []:
             if reducer.transformation_key(entry) != "reasoning:removed:prefix_mismatch":
                 continue
+            affected = True
             rid = entry.get("id")
             if isinstance(rid, str) and rid:
                 removed.add(rid)
             else:
                 tally("prefix-probe:unlinked")
+        if affected:
+            tally("prefix-loss:responses")
 
         def key(item: dict) -> bytes:
             return self._digest([body["prompt_cache_key"], body["model"], item["id"], item["encrypted_content"]])
@@ -733,18 +739,27 @@ class PrefixProbe:
                  self._digest([body["tools"], body["tool_choice"], body["parallel_tool_calls"]]))
         history = hashlib.blake2b(key=self._salt, digest_size=16)
         full = history.copy()
+        replayed = False
         for item in items:
             if item is developer:
                 continue
             reasoning = item.get("type") == "reasoning"
             if reasoning and identifiable(item) and isinstance(changes, list):
+                replayed = True
                 token = key(item)
+                reported = item["id"] in removed
                 with self._lock:
                     original = self._origins.get(token)
-                reported = item["id"] in removed
+                    if reported and original is not None:
+                        repeated = token in self._lost
+                        self._lost.add(token)
                 removed.discard(item["id"])
                 reason = "unknown"
                 if original is not None:
+                    if reported:
+                        tally("prefix-loss:repeat" if repeated else "prefix-loss:first")
+                        if original[0] != fixed[0] and original[1] != fixed[1]:
+                            tally("prefix-loss:both-changed")
                     current = fixed + (history.digest(), full.digest())
                     fields = ("instructions", "tools", "history", "reasoning")
                     reason = next((name for name, a, b in zip(fields, original, current) if a != b), "stable")
@@ -753,6 +768,12 @@ class PrefixProbe:
             if not reasoning:
                 history.update(digest)
             full.update(digest)
+        if replayed:
+            # One observation per response, independent of how many items the history carried.
+            group = "prefix-replay:compact" if compaction else "prefix-replay:ordinary"
+            tally(group)
+            if affected:
+                tally(group + ":affected")
         for _ in removed:
             tally("prefix-probe:unlinked")
         if output and output[0].get("type") == "reasoning" and identifiable(output[0]):
@@ -760,7 +781,9 @@ class PrefixProbe:
             with self._lock:
                 self._origins[token] = fixed + (history.digest(), full.digest())
                 if len(self._origins) > self.LIMIT:
-                    del self._origins[next(iter(self._origins))]
+                    oldest = next(iter(self._origins))
+                    del self._origins[oldest]
+                    self._lost.discard(oldest)
 
 
 class TurnStates:
@@ -906,6 +929,7 @@ class _Request:
         self.cache_key = ""
         self._turn = None  # type: Optional[Tuple[Optional[str]]]
         self.probe_body = None  # type: Optional[dict]
+        self.pending_reasoning = ()  # type: Tuple[dict, ...]  (only within this client message)
         self.fell_back = False
         self.marks = frozenset()  # type: frozenset
         self.carried = ()  # type: Tuple[str, ...]
@@ -1047,7 +1071,9 @@ class _Request:
             st.stats.parity_replay(ROUTE, req.model, outcome, n)
         self.replay = replay  # D-8619: the same tally, on the message's first row
         self.session = req.session_id
-        self.subagent = inbound._header(self.h.headers, inbound.AGENT_HEADER) is not None
+        agent_id = inbound._header(self.h.headers, inbound.AGENT_HEADER)
+        self.subagent = agent_id is not None
+        text_scope = inbound.text_scope(req.session_id, agent_id)
         self.absorbs = inbound.from_claude_code(self.h.headers)
         self.history = data.get("messages")
         self.cache_key = req.cache_key
@@ -1081,7 +1107,7 @@ class _Request:
                 self._message_failure(out, result, req.compaction)
                 return
             red, term, reading = result
-            store.remember(st.store, red, req.session_id)
+            store.remember(st.store, red, text_scope)
             output_sum += term.usage.output
             last = term.usage
             for key, n in red.counts.items():
@@ -1100,7 +1126,8 @@ class _Request:
                 continued += 1
                 st.stats.outcome("continuations")
                 self.settle("continuations")
-                items = items + red.output_items
+                items = items + red.continuation_items
+                self.pending_reasoning = red.pending_reasoning
                 out.continuation()
                 continue
             break
@@ -1394,7 +1421,8 @@ class _Request:
         """One 2xx answer read to its end: (reducer, terminal, reading), or the upstream's failure for the caller to
         record. Raises `the bridge stopped` for a stream that is closed, which is not the upstream's."""
         st = self.state
-        red = reducer.Reducer(name_map=turn.name_map, names=st.stats, tools_required=turn.tools_required)
+        red = reducer.Reducer(name_map=turn.name_map, names=st.stats, tools_required=turn.tools_required,
+                              pending_reasoning=self.pending_reasoning)
         feed = _Feed(up)
         head_at = time.monotonic()
         last_event = head_at
@@ -1455,7 +1483,8 @@ class _Request:
             self.compact_stream_failure = _compact_stream_failure(timed_out, end_at is not None, end, now - ans.posted)
         if self.probe_body is not None and red.diagnostics is not None and isinstance(terminal_response, dict):
             try:
-                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome)
+                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome,
+                                    compaction=turn.compaction)
             except Exception:
                 st.stats.outcome("prefix-probe:error")
         released = red.release()
