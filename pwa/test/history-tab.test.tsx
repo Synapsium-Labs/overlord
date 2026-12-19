@@ -11,7 +11,18 @@ import { CommandLayer } from '../src/command/CommandLayer';
 import { createSessionStore } from '../src/stores/session';
 import { api } from '../src/lib/api';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
+const exitMotion = vi.hoisted(() => ({ held: false }));
+// A sheet whose exit motion has not ended keeps its content mounted while `open` is false; off by default (the real sheet).
+vi.mock('@overlord/ui', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@overlord/ui')>();
+  function Sheet(props: Parameters<typeof real.Sheet>[0]): ReactNode {
+    if (!exitMotion.held) return <real.Sheet {...props} />;
+    return <div data-open={String(props.open)}>{props.children}</div>;
+  }
+  return { ...real, Sheet };
+});
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); exitMotion.held = false; });
 
 const T0 = 1_755_000_000_000;
 
@@ -43,8 +54,9 @@ const firstEvent = async (): Promise<Element> => {
   return document.querySelector('.htl-event')!;
 };
 /** jsdom lays nothing out: a get/set `scrollTop` that records each write's element class, and a `scrollHeight` of 320 px
- *  per event the element holds (two events: 640), so a longer history has a further end. Returns the writes and the restore. */
-function standInScroll(): { writes: [string, number][]; restore: () => void } {
+ *  per event the element holds (two events: 640), so a longer history has a further end. Given a `view` height, a write is
+ *  clamped to the scroll range as a browser does (the write is still recorded as asked). Returns the writes and the restore. */
+function standInScroll(view?: number): { writes: [string, number][]; restore: () => void } {
   const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
   const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
   const at = new WeakMap<Element, number>();
@@ -52,7 +64,10 @@ function standInScroll(): { writes: [string, number][]; restore: () => void } {
   Object.defineProperty(Element.prototype, 'scrollTop', {
     configurable: true,
     get(this: Element) { return at.get(this) ?? 0; },
-    set(this: Element, v: number) { at.set(this, v); writes.push([this.className, v]); },
+    set(this: Element, v: number) {
+      at.set(this, view === undefined ? v : Math.min(Math.max(0, v), Math.max(0, this.scrollHeight - view)));
+      writes.push([this.className, v]);
+    },
   });
   Object.defineProperty(Element.prototype, 'scrollHeight', {
     configurable: true,
@@ -196,6 +211,71 @@ describe('HistoryTab', () => {
       expect(again.scrollTop, 'at its end').toBe(640);
       expect(again.getAttribute('data-scrolled'), 'its mark agrees with its position').toBe(again.scrollTop > 0 ? 'true' : null);
       expect(again.getAttribute('data-scrolled')).toBe('true');
+    } finally {
+      restore();
+    }
+  });
+
+  it('closed and reopened during the exit motion, the held timeline keeps its place and mark, then opens at its end', async () => {
+    // The real sheet unmounts its content in the commit after `open` turns false; in a browser the content stays through
+    // the exit motion. The stand-in sheet keeps it, so `open` alone is what re-runs the effect on a held scroller.
+    exitMotion.held = true;
+    const { writes, restore } = standInScroll();
+    try {
+      const spy = stub(twoEvents());
+      const { rerender } = tab();
+      const el = await freshScroller();
+      await waitFor(() => expect(el.scrollTop).toBe(640));
+      expect(el.getAttribute('data-scrolled')).toBe('true');
+      // The reader scrolls up part way.
+      el.scrollTop = 320;
+      fireEvent.scroll(el);
+      writes.length = 0;
+      rerender(closed());
+      expect(scrollerNow(), 'the closing sheet still holds its timeline').toBe(el);
+      expect(writes, 'a closing timeline is not moved').toEqual([]);
+      expect(el.scrollTop).toBe(320);
+      expect(el.getAttribute('data-scrolled'), 'a closing timeline keeps its mark while it is scrolled').toBe('true');
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>(() => {}));
+      rerender(opened());
+      await act(async () => {});
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(scrollerNow(), 'the same timeline').toBe(el);
+      expect(writes, 'the reopening writes the end once').toEqual([['htl-scroll', 640]]);
+      expect(el.scrollTop, 'at its end').toBe(640);
+      expect(el.getAttribute('data-scrolled')).toBe('true');
+    } finally {
+      restore();
+    }
+  });
+
+  it('reopened, a reread that lands with a history that fits clears the mark', async () => {
+    // Three events scroll 560 in a 400 px view; one event fits, so the landing write is clamped to 0 and the mark goes.
+    const { writes, restore } = standInScroll(400);
+    try {
+      const three: LifecycleQueryResult = {
+        events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 }), ev({ uid: 'c', at: T0 + 2_000 })], gaps: [],
+      };
+      const spy = stub(three);
+      const { rerender } = tab();
+      await waitFor(() => expect(document.querySelectorAll('.htl-event')).toHaveLength(3));
+      expect(scrollerNow()!.scrollTop).toBe(560);
+      expect(scrollerNow()!.getAttribute('data-scrolled')).toBe('true');
+      rerender(closed());
+      await scrollerGone();
+      let land!: (r: LifecycleQueryResult) => void;
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>((res) => { land = res; }));
+      rerender(opened());
+      const el = await freshScroller();
+      expect(el.scrollTop, 'the held three-event history is at its end').toBe(560);
+      expect(el.getAttribute('data-scrolled')).toBe('true');
+      writes.length = 0;
+      land({ events: [ev({ uid: 'a' })], gaps: [] });
+      await waitFor(() => expect(document.querySelectorAll('.htl-event')).toHaveLength(1));
+      expect(scrollerNow(), 'the same timeline').toBe(el);
+      expect(writes, 'the landing write').toEqual([['htl-scroll', 320]]);
+      expect(el.scrollTop, 'a history that fits sits at its top').toBe(0);
+      expect(el.hasAttribute('data-scrolled'), 'and its mark clears: it does not outlive a scroll range').toBe(false);
     } finally {
       restore();
     }
