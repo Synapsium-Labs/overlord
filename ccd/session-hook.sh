@@ -3791,11 +3791,24 @@ case "$event" in
     # diff list is bounded so that worst case still fits (`CARD_DIFF_LIST_MAX_CHARS`).
     # DEFINED HERE (D-5358), in the arm, not beside `_hook_hold_card`: nothing new goes above the tail line
     # (D-3615), and every line added up there moves the frozen compaction-card corpus's anchors.
+    # THE OVERLORD'S TEXTS (Overlord wave 406, task 3): an Overlord body is made by `ws-add` with a title and no `--child`, and
+    # no run holds it, so it passes the three silences, and before this wave it was told to load `ccrc-coordinator`, a skill
+    # its launch profile does not stage. Its row stages `ccrc-overlord` alone and its tools are `Agent`, `Skill` and the door's,
+    # so its texts name that skill and two of its doors (the card and the inbox) and nothing else. The role is read as the
+    # surface arm and `_hook_is_researcher` read it: the word before the first colon of `CCRC_LAUNCH_PROFILE`, compared whole.
     _hook_role_card() {
       CARD_ROLE=""
       [ -e "$CCRC_CARD_OFF" ] && return 0
       { [ -e "$REG/$id.child" ] || [ -L "$REG/$id.child" ]; } && return 0
       [ -e "$REG/$id.hold" ] && return 0
+      local lp="${CCRC_LAUNCH_PROFILE:-}"
+      if [[ "${lp%%:*}" == overlord ]]; then
+        case "$src" in
+          resume|fork|compact) CARD_ROLE="ccrc-role: You are still the Overlord. If the \`ccrc-overlord\` skill is not loaded in this context, load it now." ;;
+          *) CARD_ROLE="ccrc-role: You are the Overlord. Load the \`ccrc-overlord\` skill now, before anything else, and act as it says: read your card, then take your work from your inbox door, in its order." ;;
+        esac
+        return 0
+      fi
       case "$src" in
         # compact keeps the short reminder: Claude Code re-attaches skills already invoked, so reloading would only spend tokens.
         resume|fork|compact) CARD_ROLE="ccrc-role: You are still this project's coordinator. If the \`ccrc-coordinator\` skill is not loaded in this context, load it now. Your children's questions and permission prompts come to you first; your own you work out from the programme's goals first; only operator-only decisions go to the operator." ;;
