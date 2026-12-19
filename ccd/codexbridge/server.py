@@ -1037,7 +1037,9 @@ class _Request:
             st.stats.parity_replay(ROUTE, req.model, outcome, n)
         self.replay = replay  # D-8619: the same tally, on the message's first row
         self.session = req.session_id
-        self.subagent = inbound._header(self.h.headers, inbound.AGENT_HEADER) is not None
+        agent_id = inbound._header(self.h.headers, inbound.AGENT_HEADER)
+        self.subagent = agent_id is not None
+        text_scope = inbound.text_scope(req.session_id, agent_id)
         self.absorbs = inbound.from_claude_code(self.h.headers)
         self.history = data.get("messages")
         self.cache_key = req.cache_key
@@ -1068,7 +1070,7 @@ class _Request:
                 self.settle(_count_failure(st.stats, out, result))
                 return
             red, term, reading = result
-            store.remember(st.store, red, req.session_id)
+            store.remember(st.store, red, text_scope)
             output_sum += term.usage.output
             last = term.usage
             for key, n in red.counts.items():

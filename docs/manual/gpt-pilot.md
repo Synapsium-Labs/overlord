@@ -7,6 +7,11 @@ The snapshot is cumulative across restarts. Check the timestamp before comparing
 exports. Older bridges do not collect all counters.
 
 A replay hit means the store found reasoning for a historical call or text item.
+The bridge scopes text and phase by session and, when present, Claude Code agent ID.
+This keeps identical replies from a parent and its subagents separate. Calls still
+use their unique call IDs. Older shared text rows remain readable by the parent
+until replaced or expired. Subagents start with cold text lookups after upgrade
+because the old rows cannot be attributed to a specific agent.
 An empty text row had no reasoning to replay. A miss can mean an expired entry,
 an unreadable entry or a tool call that had no attached reasoning. A local hit
 does not guarantee that the upstream retained the reasoning. The viewer counts

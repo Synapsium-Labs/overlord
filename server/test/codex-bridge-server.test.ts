@@ -297,6 +297,34 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
     });
   });
 
+  it('identical replies in a parent and its subagents retain their own reasoning and phase', async () => {
+    const parent = { 'x-claude-code-session-id': 'same-session' };
+    const child = { ...parent, 'x-claude-code-agent-id': 'child' };
+    const sibling = { ...parent, 'x-claude-code-agent-id': 'sibling' };
+    const answer = (id: string, phase: string) => ({
+      status: 200, sse: created()
+        + done(0, { type: 'reasoning', id: 'rs_' + id, summary: [], encrypted_content: 'ENC-' + id })
+        + done(1, { ...msgItem('msg_' + id, 'Ready'), phase }) + completed(),
+    });
+    await withBridge([answer('main', 'final_answer'), answer('agent', 'commentary'),
+      ...[1, 2, 3].map(() => ({ status: 200, sse: textReply('next') }))], async ({ bridge, up }) => {
+      for (const headers of [parent, child]) {
+        const a = await call(bridge, '/v1/messages', { headers, body: messages() });
+        expect(textOf(a)).toBe('Ready');
+      }
+      const body = messages();
+      body.messages.push({ role: 'assistant', content: 'Ready' }, { role: 'user', content: 'continue' });
+      for (const headers of [parent, child, sibling]) {
+        const a = await call(bridge, '/v1/messages', { headers, body });
+        expect(a.status, a.text).toBe(200);
+      }
+      expect(up.requests.slice(2).map(({ body }) => [
+        body!.input.find((item: Json) => item.type === 'reasoning')?.id,
+        body!.input.find((item: Json) => item.role === 'assistant')?.phase,
+      ])).toEqual([['rs_main', 'final_answer'], ['rs_agent', 'commentary'], [undefined, undefined]]);
+    });
+  });
+
   it('a tool round trip: two parallel calls with full inputs, then their results replayed with the reasoning', async () => {
     const first = created()
       + done(0, { type: 'reasoning', id: 'rs_fx1', summary: [], encrypted_content: 'ENC-1' })
