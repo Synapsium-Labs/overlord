@@ -223,8 +223,9 @@ needs a seeded store (Decision 15: `seed-first` otherwise, whatever the boxes ar
   - `type KitInstallSource = { kind: 'repo'; repo: string; path: string | null; ref: string | null } | { kind: 'marketplace-plugin'; repo: string; plugin: string; ref: string | null } | { kind: 'marketplace'; repo: string; ref: string | null }`
   - `KIT_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/`; `KIT_REF_RE`: 1 to 128 of `[A-Za-z0-9._/-]`, no `..`, no leading `-` or `/`, no `//`; `KIT_PATH_RE`: relative `/`-separated segments of `[A-Za-z0-9._-]`, no `.` or `..` segment, at most 256 bytes.
   - `readKitInstallSource(v: unknown): KitInstallSource | null`, the one reader of a source on every side.
-  - `type KitFetchRefusal = 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable' | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready' | 'interrupted'`, with `KIT_FETCH_REFUSAL_MAP` and `KIT_FETCH_REFUSAL_SENTENCE`.
-  - `interface KitCheckedPackage { name: string; plugin: string; version: string; bytes: number; files: number; wrapped: boolean; parts: { skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[] }; templates: { path: string; text: string }[] }`
+  - `type KitFetchRefusal = 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable' | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready' | 'interrupted' | 'check-mismatch' | 'store-unreadable'` (the last two are the server's own, M7), with `KIT_FETCH_REFUSAL_MAP` and `KIT_FETCH_REFUSAL_SENTENCE`.
+  - `interface KitCheckedPackage { name: string; plugin: string; manifestName: string | null; version: string; bytes: number; files: number; wrapped: boolean; parts: KitCheckedParts; templates: { path: string; text: string }[] }`
+  - `interface KitCheckedParts { skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[]; unreadKeys: string[]; lspServers: string[]; monitors: string[]; otherLocations: string[] }` (D-9970; `manifestName` is the plugin manifest's own name when a marketplace entry names it otherwise, D-9957). `readKitCheck` is strict about all of them: a check from a box that lacks one is refused.
   - `interface KitCheck { commit: string; source: { name: string; location: string }; packages: KitCheckedPackage[]; tarSha256: string; tarBytes: number; listing: string; listingSha256: string }`. `listing` is the sorted `<path> <bytes>` and `<path> -> <target>` lines of the unpacked tree, prefixed by `<name>/` per package, in exactly `_kit_tree_listing`'s form: each package's
     lines in `LC_ALL=C` sort order, the packages in `LC_ALL=C` order of their names, every line ending `\n`. The box computes
     them with the same `find` arguments the library uses. `--listing-sha256` (Task 6) is the sha256 of exactly that text. The
@@ -232,7 +233,7 @@ needs a seeded store (Decision 15: `seed-first` otherwise, whatever the boxes ar
     `node:crypto` may be imported: the box's runner records it in the check as `listingSha256`, and the server passes that
     value to the pull.
   - `readKitCheck(v: unknown): KitCheck | null`, the one reader.
-  - `type KitDeliveryRefusal = 'kit-not-released' | 'kit-tar-absent' | 'kit-hash-mismatch' | 'kit-listing-mismatch' | 'kit-member-refused' | 'kit-store-differs' | 'kit-disk-low' | 'kit-disk-unmeasured' | 'kit-place-failed' | 'in-session' | 'box-unsupported' | 'box-unreachable' | 'fleet-not-ready' | 'pull-failed' | 'interrupted'`, with its map and sentences (`pull-failed` is any other admin-lane code, which rides in `detail`). `interrupted` is in both vocabularies (Decision 12).
+  - `type KitDeliveryRefusal = 'kit-not-released' | 'kit-tar-absent' | 'kit-hash-mismatch' | 'kit-listing-mismatch' | 'kit-member-refused' | 'kit-store-differs' | 'kit-disk-low' | 'kit-disk-unmeasured' | 'kit-disk-full' | 'kit-place-failed' | 'in-session' | 'box-unsupported' | 'box-unreachable' | 'fleet-not-ready' | 'pull-failed' | 'interrupted' | 'seed-first'`, with its map and sentences (`pull-failed` is any other admin-lane code, which rides in `detail`). `interrupted` is in both vocabularies (Decision 12).
   - `type KitInstallState = 'fetching' | 'checked' | 'refused' | 'placing' | 'stored' | 'delivery-failed' | 'declined' | 'expired'`, its map, and `KIT_INSTALL_TTL_MS = 24 * 3_600_000`.
   - `interface KitInstallView { id: string; at: number; actor: string; source: KitInstallSource; state: KitInstallState; refusal: KitFetchRefusal | KitDeliveryRefusal | null; detail: string | null; check: KitCheck | null; sourceTrusted: boolean | null; layered: readonly string[]; revision: number }`. `layered` is the install's package names that some layer already names (an update; Decision 6).
 - Produces, in `shared/kit.ts`: `KIT_STORE_NAME_RE = /^[a-z0-9_@][a-z0-9._@-]{0,95}$/` and `isKitStoreHoldable(name: string, version: string): boolean`, the twins of `_kit_store_name_ok` and `_kit_store_version_ok` (concrete, no `..`, at most 64 bytes).
@@ -259,7 +260,7 @@ needs a seeded store (Decision 15: `seed-first` otherwise, whatever the boxes ar
 
 **Interfaces:**
 - Consumes: Task 2's types, `isKitStoreHoldable`.
-- Produces: `interface KitTreeEntry { path: string; kind: 'file' | 'link' | 'dir' | 'other'; bytes: number; exec: boolean; target: string | null }`; `interface KitTree { entries: KitTreeEntry[]; texts: ReadonlyMap<string, string> }` (texts of the files the check asks for: every `.json` file of at most 64 KiB in the tree, which covers `.claude-plugin/*.json`, `hooks/hooks.json`, `.mcp.json`, `flows/*.json` and a hooks or MCP file a manifest names by path, and the first 4 KiB of every `SKILL.md` and `agents/*.md`, whose frontmatter `hooks:` children are hook events). A manifest `hooks` or `mcpServers` given as a path (or a list of paths) is read from `texts`; a named file that is absent, over 64 KiB or not the JSON it must be is `manifest-unreadable`, so a hook never goes unshown; `checkKitTree(source: KitInstallSource, commit: string, tree: KitTree): { ok: true; packages: KitCheckedPackage[]; sourceName: string } | { ok: false; refusal: KitFetchRefusal; detail: string }`; `sourceNameTakenOf(check: { source: { name: string; location: string } }, sources: readonly { name: string; location: string }[]): boolean` (the box cannot see the catalogue, so Task 7's lane applies this rule when a check arrives, and the install is then `refused` `source-name-taken`); `KIT_INSTALL_MAX_BYTES = 64 * 1024 * 1024`; `KIT_INSTALL_MAX_FILES = 2000`; `KIT_TEMPLATE_MAX = 16`; `KIT_TEMPLATE_MAX_BYTES = 65536`.
+- Produces: `interface KitTreeEntry { path: string; kind: 'file' | 'link' | 'dir' | 'other'; bytes: number; exec: boolean; target: string | null }`; `interface KitTree { entries: KitTreeEntry[]; texts: ReadonlyMap<string, string> }` (texts of the files the check asks for: every `.json` file of at most 64 KiB in the tree, which covers `.claude-plugin/*.json`, `hooks/hooks.json`, `.mcp.json`, `flows/*.json` and a hooks or MCP file a manifest names by path, and the first 4 KiB of every `SKILL.md` and `agents/*.md`, whose frontmatter `hooks:` children are hook events). A manifest `hooks` or `mcpServers` given as a path (or a list of paths) is read from `texts`; a named file that is absent, over 64 KiB or not the JSON it must be is `manifest-unreadable`, so a hook never goes unshown; `checkKitTree(source: KitInstallSource, commit: string, tree: KitTree): { ok: true; packages: KitCheckedPackage[]; sourceName: string } | { ok: false; refusal: KitFetchRefusal; detail: string }`; `sourceNameTakenOf(source: { name: string; location: string }, held: { kind: string; location: string } | undefined): boolean` (`installDecide.ts`, L1: `held` is the stored row of that name; the box cannot see the catalogue, so Task 7's lane applies this rule when a check arrives, and the install is then `refused` `source-name-taken`); `KIT_INSTALL_MAX_BYTES = 64 * 1024 * 1024`; `KIT_INSTALL_MAX_FILES = 2000`; `KIT_TEMPLATE_MAX = 16`; `KIT_TEMPLATE_MAX_BYTES = 65536`.
 
 Rules, in this order: the size caps (`over-size`). Then the source kind: a `marketplace` or `marketplace-plugin` needs
 `.claude-plugin/marketplace.json` (absent is `no-manifest`; not JSON or not `{name, plugins: [{name, source}]}` is
@@ -270,7 +271,14 @@ wrapped skill (Decision 4), and neither is `no-manifest`. Each package's name is
 is `commit.slice(0, 12)`, and both must pass `isKitStoreHoldable` (`unholdable`). A source name another source holds at
 another location is `source-name-taken`, decided by `sourceNameTakenOf` on the server (Task 7). Parts: skill directories (with `SKILL.md`), `agents/*.md`, `commands/*.md`,
 the hook events in `hooks/hooks.json` (or the manifest's inline `hooks`), the server names in `.mcp.json` (or the
-manifest's `mcpServers`), and scripts (regular files with the exec bit, plus anything under `scripts/` or `bin/`).
+manifest's `mcpServers`), the language servers in `.lsp.json` (or `lspServers`), the monitors in `monitors/monitors.json` (or
+`monitors`), and scripts (regular files with the exec bit, plus anything under `scripts/` or `bin/`), and `otherLocations`
+(`output-styles/`, `workflows/`, `themes/`, a root `SKILL.md`), D-9970. The manifest keys `commands`, `agents`,
+`outputStyles`, `workflows` and the themes and monitors keys REPLACE their default location (content left in a replaced
+default is `manifest-unreadable`); `hooks`, `mcpServers` and `lspServers` merge with theirs and `skills` adds. No link
+stands on any path the check reads or on the way to one (`manifest-unreadable`, naming the path), and a link target the pull
+refuses is `unholdable` (`linkTargetRefusal`, one rule with the pull; D-9960). A part name must pass `isShowableName`
+(`unholdable`, D-9957). A marketplace's bounds count the sum of the packed scopes, and a wrapped skill's count the one generated `.claude-plugin/plugin.json` too, so a check never passes a tar the pull refuses.
 Templates are `flows/*.json` up to the caps; past a cap the package still checks, and its `templates` is truncated with
 `detail` saying so.
 
@@ -358,7 +366,8 @@ the box may have acted), so it is never read as "update the test box" (M4; `Flee
 
 - [ ] **Step 1: Failing tests:** an op request with an off-grammar source, or a `release` with no hash, is refused before
   any connection; an advertised op round-trips a stub box's `ended` and a stub box's `kit.acted`; a stub box that closes on
-  `kit.submit` answers `box-unsupported`; the server's arm answers `no-op` for an agent whose `ops` lack it.
+  `kit.submit` with the policy code 1008 answers `box-unsupported`, and one that closes any other way (going away, a clean
+  close, a dropped connection) answers `transport`; the server's arm answers `no-op` for an agent whose `ops` lack it.
 - [ ] **Step 2 to 4:** Implement, then run both suites. Expected: PASS. Measure red: with the `ops` check removed, the
   `no-op` case fails.
 - [ ] **Step 5:** Commit: `feat(agent): the testbox-kit op (D-9954)`.
@@ -431,11 +440,11 @@ per package. `.work.<pid>` is removed on every exit and swept by `_kit_store_swe
 **Interfaces:**
 - Consumes: Tasks 2, 5, 6.
 - Produces: the tables `kit_installs (id TEXT PRIMARY KEY, at, actor, source JSON, state, refusal, detail, "check" JSON, revision INTEGER, endedAt)` and `kit_package_templates (name, version, path, text, PRIMARY KEY (name, version, path))`.
-- Produces: `installActOf(view: KitInstallView, act: 'confirm' | 'decline', body: { revision: number; trustSource: boolean }, now: number, facts: { capKitInstall: boolean; sourceTrusted: boolean | null; layered: readonly string[] }): { ok: true; pull: boolean; trust: boolean; stepUp: boolean } | { ok: false; refusal: 'not-checked' | 'expired' | 'stale-revision' | 'fleet-not-ready' | 'busy' }`. `stepUp` is true when `trustSource` is, when `layered` is not empty, and when `flowNamed` is not empty (Decision 6, three arms, D-9972; `facts` carries `flowNamed` too). Confirm is accepted from `checked` and from `delivery-failed` within the TTL (Decision 12).
+- Produces: `installActOf(view: KitInstallView, act: 'confirm' | 'decline', body: { revision: number; trustSource: boolean }, now: number, facts: { capKitInstall: boolean; sourceTrusted: boolean | null; layered: readonly string[]; flowNamed: readonly string[] }): { ok: true; pull: boolean; trust: boolean; stepUp: boolean } | { ok: false; refusal: 'not-checked' | 'expired' | 'stale-revision' | 'fleet-not-ready' | 'busy' }`. `stepUp` is true when `trustSource` is, when `layered` is not empty, and when `flowNamed` is not empty (Decision 6, three arms, D-9972; `facts` carries `flowNamed` too). Confirm is accepted from `checked` and from `delivery-failed` within the TTL (Decision 12).
 - Produces: `recordInstall(db, install: KitInstallView, placed: …, trust: boolean, actor: string): KitWrite`. It writes, in one `tx()`: each package's `kit_packages` row (origin `install`; a row of the same name moves to the new version), the source row if absent (kind `github`, untrusted, origin `install`), trust through the inner function `setSourceTrust` and it share when `trust` (Decision 13), each package's templates, and the install's `stored` state.
 - Produces: `settleInterruptedInstalls(db, now): number` (Decision 12), called once at server start before the doors register.
 - The doors (all session-gated, behind the account gate, refusing `auth-off` while sign-in is dark, none EXEMPT, none consulting the box token):
-  - `POST /api/kit/installs` `{ source }`: starts one install. It refuses `busy` while one is `fetching` or `placing`, and `bad-source` for a source the reader refuses. It answers `{ id }` and runs the op off the request.
+  - `POST /api/kit/installs` `{ source }`: starts one install. It refuses `busy` while one is `fetching` or `placing`, `bad-source` for a source the reader refuses, `seed-first` while the store is unseeded and `store-unreadable` when the store cannot be read (`installStartRefusalOf`, D-9971). It answers `{ id }` and runs the op off the request.
   - `GET /api/kit/installs`: the newest 20 installs as `KitInstallView[]`, an install past its TTL read as `expired`.
   - `POST /api/kit/installs/:id/confirm` `{ revision, trustSource }`: the step-up when `installActOf` says. It moves to `placing`, then, in this order: `kit.act release` (an answer other than `done` is `delivery-failed` with `kit-tar-absent`, `kit-hash-mismatch` or `box-unsupported`), `kit-pull` (the lane passes `check.commit` as its `--commit`), `recordInstall`, then `kit.act drop` (a failed drop is logged; the box's backstop removes it). A failed pull is `delivery-failed` with the pull's word.
   - `POST /api/kit/installs/:id/decline` `{ revision }`: `declined`, then `kit.act drop` (Decision 8). It sends no release and runs no pull.
@@ -618,9 +627,10 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   and `KitCheckedPackage` gained `manifestName`; **no install row exists live yet, so no stored row needs a migration**, and
   `readKitCheck` stays strict: a check from an older test box lacks those fields, is refused by the one reader, and reaches the
   console as `box-unsupported` ("The test box is too old to fetch packages."), with nothing checked or stored (Mixed versions).
-  The catalogue summary counts a language server, a monitor and a `bin/` script as code that may run without being asked for,
-  as it counts hooks: such a package's catalogue parts are `unmeasured`, which `mayCarryHook` fails closed on, so the
-  Overlord's role layer refuses it `overlord-hook` (A's carry).
+  The catalogue summary counts a language server, a monitor and every script the check lists (any executable regular file in
+  the package, and any file or link under `scripts/` or `bin/`) as code that may run without being asked for, as it counts
+  hooks: such a package's catalogue parts are `unmeasured`, which `mayCarryHook` fails closed on, so the Overlord's role
+  layer refuses it `overlord-hook` (A's carry). A skill with one executable script is therefore refused for the Overlord role.
 - **D-9971** — (Fix round 1, F4; Decision 15.) An install needs a seeded store: the start door refuses `seed-first` while
   `seededOf` is false, `recordInstall` asks it again in its own transaction, and the Install part says to apply the seed
   first. The seed and `seededOf` are unchanged.

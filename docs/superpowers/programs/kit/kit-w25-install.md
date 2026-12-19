@@ -26,7 +26,7 @@ fetch needs the test box; without it the page says so.
 | D-9958 | Wave 19's three carries: the package template source with a failure arm, `GET /api/flows` masked, and the template catalogue built only where a template is named or listed. A flow copied from a package template is masked at the create door. |
 | D-9959 | A pull of an install the operator did not confirm places nothing. The box side of `kit-pull` refuses without the release marker Confirm writes. Decline and expiry drop the box's tar. The sub refuses inside a session, and the classifier, the session hook and the child deny file each refuse `ccrc testbox-admin kit-pull` under every name. These are accident guards, not a credential wall: the release marker records the operator's Confirm where the bytes wait, but a session can read the test box token (`~/.ccrc/testbox.token`, the file its own `ccrc test` uses) and speak the box protocol on purpose, so it could send `kit.submit`, `kit.act drop` or `kit.act release` itself. Nothing it places reaches a session without a catalogue row. Follow-up: accept `kit.*` frames only under a credential the agent alone holds. |
 | D-9960 | (Fix round 1, F1 and F3. The number was first reserved for a growth waiver nobody needed.) The check refuses a link at any path it reads or on the way to one (a default component directory, a nested skill folder, a manifest-named path, `.claude-plugin`), as `manifest-unreadable` naming the path, and the tree reader never follows a link. One link-target rule (`linkTargetRefusal`, `shared/kitCheck.ts`) is the pull's rule written once for the check, and one case table of link targets is run by both the check's suite and the pull's suite, so a target the pull refuses (`//`, an empty segment, `..` out of the package, an absolute target and the rest) fails at the check. |
-| D-9970 | (F2.) The confirm screen shows every default location Claude Code loads from a plugin root: language servers (`.lsp.json`, `lspServers`), monitors (`monitors/monitors.json`, `monitors`) and every `bin/` file, each as a part that runs code, and the other locations (`output-styles/`, `workflows/`, `themes/`, a root `SKILL.md`) by name. A key that replaces its default location (`commands`, `agents`, `outputStyles`, `workflows`, the themes and monitors keys) changes what is read, and content left in a replaced location is refused. The check's parts and package gained fields; **no install row exists live yet, so no stored row needs a migration**, and the one reader (`readKitCheck`) stays strict, so a check from an older test box is refused and reaches the console as `box-unsupported`. A package with a language server, a monitor or a `bin/` script is stored with `unmeasured` parts, like one with an unread key, so the Overlord's role layer refuses it as it refuses a hook. |
+| D-9970 | (F2.) The confirm screen shows every default location Claude Code loads from a plugin root: language servers (`.lsp.json`, `lspServers`), monitors (`monitors/monitors.json`, `monitors`) and every `bin/` file, each as a part that runs code, and the other locations (`output-styles/`, `workflows/`, `themes/`, a root `SKILL.md`) by name. A key that replaces its default location (`commands`, `agents`, `outputStyles`, `workflows`, the themes and monitors keys) changes what is read, and content left in a replaced location is refused. The check's parts and package gained fields; **no install row exists live yet, so no stored row needs a migration**, and the one reader (`readKitCheck`) stays strict, so a check from an older test box is refused and reaches the console as `box-unsupported`. A package with a language server, a monitor or any script the check lists (an executable file anywhere, or a file under `scripts/` or `bin/`) is stored with `unmeasured` parts, like one with an unread key, so the Overlord's role layer refuses it as it refuses a hook; a skill with an executable script is refused for that role. |
 | D-9971 | (F4.) An install needs a seeded store. The start door answers `seed-first` while the store is unseeded, `recordInstall` asks again inside its transaction, and the Install part says to apply the seed first. Without it an install made first would have shut the seed door for good. A seed of homes with no plugin records a seed event, so one Apply seed unlocks installs on any box. |
 | D-9972 | (M5.) Confirm's step-up has a third arm, asked when a programme's flow already draws on one of the install's packages (failing closed on an unread flow). The first build added it without recording it. |
 
@@ -96,6 +96,11 @@ Nothing here is a comment.
 | A full disk is `kit-disk-full` (M3) | the mapping row deleted in a scratch copy | the failing-copy case read `kit-place-failed` |
 | A source mismatch and an unreadable store have their own words; the drop is sent after a server-side refusal (M7, M8) | the old lane in a scratch export | the mismatch (two), unreadable-store, name-taken, older-box and bad-listing cases (6 of the 9 reds, with F4's three) |
 | A language server, a monitor or a script is hook-capable (A's carry) | the old summary in a scratch export | the three cases |
+| The start door's refusal is an L1 decider (`installStartRefusalOf`) | the decider removed | the decide cases |
+| A record is not failed by an unrelated unreadable row (`seedFacts`) | the old whole-store read in a scratch export | the unreadable-row store case |
+| The `runFetch` catch and a record-time `source-name-taken` send the drop | the old lane in a scratch export | the two catch cases and the name-taken drop |
+| A submodule path in a detail passes the showable rule | the old `sayable` detail in a scratch copy | the bidi-submodule case |
+| A wrapped skill counts its generated manifest in the 2,000-file bound | the old `decide` in a scratch export | the exact-2,000 case |
 
 ## 3. Mixed versions
 
@@ -213,7 +218,14 @@ copy matches byte for byte. That stays open until a real lane is compared.
 - A marketplace repository's bound is the sum of what each package packs, so a plugin at the repository root beside nested
   plugins counts the nested files twice and can refuse `over-size` sooner than the tree's size suggests.
 - A package whose files include a link on any path the check reads (a default folder, a skill folder, `.claude-plugin`) is
-  refused "A plugin manifest in the repository could not be read." naming the path; the check never follows a link.
+  refused `manifest-unreadable` naming the path; the check never follows a link. A link whose target the pull refuses (it
+  leaves the package, or names a path the store cannot hold) is refused `unholdable` instead: `checkLinks` runs before
+  `refuseDefaultLinks`, so the target rule answers first. Both sentences now name those causes, and the detail names the path.
+- A part name that fails `isShowableName` (a bidi override, an invisible filler, an unassigned code point, a lone mark) is
+  refused `unholdable`. The rule reads the Unicode tables of the Node build that runs it, so the test box's engine and the
+  server's may differ on a code point assigned in a newer Unicode version: the box decides, and the server's reader
+  re-applies the rule only through `readKitCheck`'s name bounds, so a name one engine shows and the other does not can be
+  refused on one side only (follow-up `kit-install-unicode-1`).
 
 ### The sentences fix round 1 added
 
@@ -234,10 +246,11 @@ copy matches byte for byte. That stays open until a real lane is compared.
 |---|---|
 | `kit-install-external-1` | A marketplace entry whose source is another repository or a URL is fetched as its own pinned source, not refused |
 | `kit-store-collect-1` | (carried from wave 24) a version no pin and no layer names is removed; an update now leaves the old version behind by design |
-| `kit-install-drop-1` | A fetch that ends on a lost link or a timeout sends no drop (the box may or may not hold a tar, and is perhaps unreachable); its reaper removes what remains at 24 h. Fix round 1 sends the drop only where the box has certainly kept the tar |
+| `kit-install-drop-1` | A fetch that ends on a lost link or a timeout sends no drop (the box may or may not hold a tar, and is perhaps unreachable); its reaper removes what remains at 24 h. Fix round 1 sends the drop only where the box has certainly kept the tar: after a check came back and any refusal or error on this side (the `runFetch` catch included), and after a record-time `source-name-taken`, where no later Confirm can succeed. A record-time `seed-first` keeps the tar on purpose: apply the seed and Confirm again. The bytes a refused record leaves placed in the fleet box's store stay there |
 | `kit-install-copy-unreadable-1` | A present version whose source cannot be read answers `kit-place-failed` at the console (the library's word `copy-unreadable` is in the fleet host's log only); a word of its own needs a new admin code through both vocabularies |
-| `kit-install-code-parts-1` | A package with a language server, a monitor or a `bin/` script is stored `unmeasured`, so the Overlord's role layer refuses it as `overlord-hook`, which over-refuses a script-only package. A finer store summary (carrying those lists) would let the rule refuse only what runs unasked |
+| `kit-install-code-parts-1` | A package with a language server, a monitor or any listed script (an executable file anywhere, or a file under `scripts/` or `bin/`) is stored `unmeasured`, so the Overlord's role layer refuses it as `overlord-hook`, which over-refuses a package whose only code is an executable helper in a skill. A finer store summary (carrying those lists) would let the rule refuse only what runs unasked |
 | `kit-install-keycap-1` | M10's predicate keeps an emoji with U+FE0F but refuses a keycap or ZWJ emoji sequence in a part name; a sequence-aware reader would show them |
+| `kit-install-unicode-1` | `isShowableName` reads the running engine's Unicode tables, so the test box (which decides) and the server (whose `readKitCheck` re-applies the rule) can disagree on a code point newer than one engine's tables. A pinned code-point table in `shared/` would make both sides agree |
 
 Fix round 1 fixed M1 and M9 (D-9957) rather than listing them.
 
@@ -269,7 +282,6 @@ Deferred minors a later wave should pick up:
 - The reply reader ignores the agent envelope's `ok` (`readTestboxKitReply`).
 - The 32-hex and 64-hex rules are written in parallel in `shared/kitInstall.ts`, `shared/testbox.ts` and
   `shared/agent-protocol.ts`.
-- A wrapped skill's size and file counts count the source entries, not the generated manifest.
 - The check decider accepts manifest keys the reader refuses (empty, over 256, control characters): the whole check then
   fails closed as `unholdable`.
 - `hooks/hooks.json`, `.mcp.json`, `agents/` and `commands/` are matched case-sensitively.
