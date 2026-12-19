@@ -182,6 +182,19 @@ def compact_retry_body:
      and (.[0].sessionId as $sid | [.[] | select(.sessionId != $sid)] | length == 0)
   then .[5:-1] else .[3:-1] end;
 
+# A retry can resume real work. Keep edits, delegation, unknown tools and
+# unrelated shell calls eligible for compaction. This recognizes the shape
+# of a status check, not whether a shell command is free of side effects.
+def compact_retry_check:
+  .message.content
+  | type == "array" and length > 0 and ([.[] | select((
+      .type == "tool_use" and (
+        .name == "Read" or .name == "Glob" or .name == "Grep"
+        or (.name == "Bash" and (.input.command | type == "string"
+            and test("\\b(mail inbox|status|list)\\b")))
+      )
+    ) | not)] | length == 0);
+
 # A failed proactive /compact can itself trigger a provider retry. That retry
 # can take longer than the cooldown, so counting its reply as fresh work
 # immediately starts the same cycle again. Match only the exact injected line
@@ -213,7 +226,7 @@ def compact_retry_only($last):
                  and .isApiErrorMessage != true and (.message.model | startswith("gpt-")))
             # D-4940: jq 1.6 can catch a label/break inside try. Count exceptions instead.
             and ([$tail | compact_retry_body | .[] | select((
-              (.type == "assistant" and .message.stop_reason == "tool_use")
+              (.type == "assistant" and .message.stop_reason == "tool_use" and compact_retry_check)
               or (.type == "user" and (.message.content | type == "array" and length > 0
                                        and ([.[] | select(.type != "tool_result")] | length == 0)))
             ) | not)] | length == 0)

@@ -705,7 +705,8 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
     { type: 'system', subtype: 'local_command', parentUuid: 'cmd', timestamp: ISO(at + 901),
       commandRun: { command: 'compact' }, commandOutcome: { kind: 'failed' } },
     { type: 'user', timestamp: ISO(at + 970), message: { content: renderProviderRetryLine() } },
-    { type: 'assistant', timestamp: ISO(at + 1000), message: { model: 'gpt-fixture', stop_reason: 'tool_use' } },
+    { type: 'assistant', timestamp: ISO(at + 1000), message: { model: 'gpt-fixture', stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', name: 'Bash', input: { command: 'overlord mail inbox' } }] } },
     { type: 'user', timestamp: ISO(at + 1001), message: { content: [{ type: 'tool_result', content: 'ok' }] } },
     { type: 'assistant', timestamp: ISO(at + 1220), message: { model: 'gpt-fixture', stop_reason: 'end_turn' } },
   ].map((row) => JSON.stringify(row));
@@ -725,6 +726,23 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
     expect(sendKeys().join('\n')).toContain('/compact');
     expect(reason()).toBeNull();
   });
+
+  it.each(['Edit', 'Write', 'Agent', 'unknown', 'missing', 'Bash', 'text'])(
+    'a GPT retry that may have resumed project work still permits proactive compaction (%s)', (name) => {
+      const at = NOW() - COOLDOWN_PAST;
+      seed(); sessionJson('idle', 600);
+      h.sh(`_reg_set ${ID} lastcompact ${at}`);
+      const rows = retryRows(at);
+      const tool = JSON.parse(rows[3]!);
+      if (name === 'missing') delete tool.message.content;
+      else if (name === 'Bash') tool.message.content[0].input.command = 'npm test';
+      else if (name === 'text') tool.message.content.push({ type: 'text', text: 'Resuming the task' });
+      else tool.message.content.push({ type: 'tool_use', name, input: {} });
+      rows[3] = JSON.stringify(tool);
+      transcript(rows);
+      tick(MODEST);
+      expect(sendKeys().join('\n')).toContain('/compact');
+    });
 
   it.each(['auto', 'manual', 'missing-summary', 'visible-message', 'different-session', 'unlinked', 'new-work'])(
     'a client compaction inside the injected GPT retry requires a matching generated handoff (%s)', (variant) => {
