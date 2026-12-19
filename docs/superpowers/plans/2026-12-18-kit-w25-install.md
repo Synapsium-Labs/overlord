@@ -570,3 +570,5 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   without the release marker Confirm writes (Decision 11), Decline and expiry drop the box's tar (Decision 8), the sub
   refuses inside a session, and the classifier, the session hook and the child deny file each refuse `ccrc testbox-admin
   kit-pull` under every name (Task 10).
+- **D-9960** — Reserved for a growth waiver on `ccd/session-hook.sh` should Task 10's arm put it over its limit. Unused:
+  the growth check passed armed without a waiver, so no waiver file names it.
