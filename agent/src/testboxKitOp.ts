@@ -11,15 +11,16 @@
 // nothing here names an exec path. Never throws.
 //
 // What the op came to is the wire's `{ reply }` or `{ reason }` (`readTestboxKitReply`). Before the frame was sent, any fault
-// (no settings, no connection, hello or status answer) is `transport`. After it: the deadline is `timeout`; a close with no
-// answer, and a frame for this install that the box's frame reader refuses, is `box-unsupported` (a box that predates the
-// kit frames closes on `kit.submit` as a policy refusal); a failed connection is `transport`.
+// (no settings, no connection, hello or status answer) is `transport`. After it: the deadline is `timeout`; a close with the
+// policy code (1008), and a frame for this install that the box's frame reader refuses, is `box-unsupported` (a box that
+// predates the kit frames closes on `kit.submit` as a policy refusal); any other close or drop, and a failed connection, is
+// `transport` (the box may have restarted, or acted: the server reads a release's `transport` as unknown).
 import os from 'node:os';
 import {
   TESTBOX_KIT_ACT_DEADLINE_MS, TESTBOX_KIT_DEADLINE_MS, readTestboxKitReply, type TestboxKitReq,
 } from '../../shared/agent-protocol.js';
 import { readTestboxFrame } from '../../shared/testbox.js';
-import { boxTarget, readKnobs, wsUrl, type BoxTarget, type TestboxOpSeams } from './testboxOp.js';
+import { POLICY_CLOSE_CODE, boxTarget, readKnobs, wsUrl, type BoxTarget, type TestboxOpSeams } from './testboxOp.js';
 
 /** What the op's `res` body carries: the box's frame, or why there is none (the server's `no-op` is never sent). */
 export type TestboxKitOpAnswer =
@@ -91,7 +92,9 @@ function callBoxKit(t: BoxTarget, req: TestboxKitReq, waitMs: number): Promise<T
       if (readTestboxKitReply(answer, req) === null) { fail('box-unsupported'); return; }
       finish(answer);
     });
-    ws.addEventListener('close', () => fail(submitted ? 'box-unsupported' : 'transport'));
+    // Only the box's policy refusal of a frame it does not know (1008) says the box is too old; any other close or drop, a
+    // restart, a network fault or a proxy timeout among them, is a lost connection and the box may have acted: `transport`.
+    ws.addEventListener('close', (e) => fail(submitted && e.code === POLICY_CLOSE_CODE ? 'box-unsupported' : 'transport'));
     ws.addEventListener('error', () => fail('transport'));
   });
 }

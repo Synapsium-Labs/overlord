@@ -175,9 +175,21 @@ describe('kitTestbox (Kit W25, Task 5)', () => {
     expect(await run(world({ url: b.url }), FETCH)).toEqual({ reason: 'box-unsupported' });
   });
 
-  it('a box that closes on kit.act with no answer answers box-unsupported', async () => {
-    const b = await box((ws) => ws.close());
+  it('a box that closes on kit.act with the policy code answers box-unsupported', async () => {
+    const b = await box((ws) => ws.close(1008, 'unknown frame type'));
     expect(await run(world({ url: b.url }), RELEASE)).toEqual({ reason: 'box-unsupported' });
+  });
+
+  // I4 (final review): only the policy close says the box is too old; a restart or a drop is a lost connection.
+  it('a box that closes with another code after the frame (going away, a clean close, a dropped connection) answers transport, never box-unsupported', async () => {
+    for (const req of [FETCH, RELEASE, DROP]) {
+      const away = await box((ws) => ws.close(1001, 'going away'));
+      expect(await run(world({ url: away.url }), req)).toEqual({ reason: 'transport' });
+      const plain = await box((ws) => ws.close());
+      expect(await run(world({ url: plain.url }), req)).toEqual({ reason: 'transport' });
+      const dropped = await box((ws) => ws.terminate());
+      expect(await run(world({ url: dropped.url }), req)).toEqual({ reason: 'transport' });
+    }
   });
 
   it('a kit.state for this install that the frame reader refuses answers box-unsupported', async () => {
