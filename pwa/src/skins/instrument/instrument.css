@@ -347,10 +347,6 @@
   white-space: nowrap;
   font-size: var(--fs-sm);
 }
-@media (max-width: 420px) {
-  .ins-tabs { gap: 0; }
-  .ins-tabs .ins-tab { font-size: var(--fs-xs); padding-inline: calc(var(--sp-1) / 2); }
-}
 .ins-tab[aria-selected='true']::after {
   content: '';
   position: absolute;
