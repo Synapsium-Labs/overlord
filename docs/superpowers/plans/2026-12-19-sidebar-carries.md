@@ -272,3 +272,20 @@ the build-dist guard (`browser-dist`), the delegation word census (`delegation-w
 Also `deviation-refs` and the ledger guard's layout arm on the committed tree.
 - [ ] **Step 3: Commit the note, push once, open one draft PR** naming the two ticket keys in words, then measure and
 send the `wave-done` fingerprint.
+
+## Deviations found
+
+- **D-9998** (`gate-total-unchanged`): Task 2 expected the contrast gate's total to rise by 24 pairs. It stays at 15444,
+  because the gate prints one line per rule per palette over the rule's listed grounds, taking the worst. The middot's
+  12 lines now read all three grounds, and the worst is 4.52. A planning error; the cure is unaffected.
+- **D-9999** (`floor-mutant`): Task 5's floor mutant ("min-h-row" dropped from the chooser's Instrument class) could not
+  go red under a floor check, because the button falls back to its 44 px tap minimum. Its replacement, the desk New
+  project door's `--row-h` minimum deleted, stayed green too, because the head row's flex line stretches the door to the
+  toggle's 32 px. The two new floors are proved by shrink mutants instead: the chooser held to 28 px at a desk, and the
+  door held to 24 px. Both go red.
+- **D-10000** (`d-withdrawn`): Task 3's mono middot widens the status line by 5 px. That broke `instrument-desk`'s
+  settled two-line row at 1600 (T3b, D-7252), which fits with 0 px to spare on main: the context 180, the status line 115
+  and the 8 px float gap fill the row's 303 px. On a structured ask, the coordinator ruled to withdraw D (call 6772). The
+  dot stays in the UI font, and the gap case and its floors went with it.
+- **D-10001** (`haiku-by-space`): the keyboard case reaches Haiku by focusing the last choice and pressing Space. A
+  native radio group ignores End, and ArrowUp depends on which choice is in force.

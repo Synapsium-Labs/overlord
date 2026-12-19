@@ -3,7 +3,7 @@
 The carries from wave 227's review rounds 2 and 3 (tickets `visual-polish-r2-sidebar-review-4854-carries` and
 `visual-polish-r2-sidebar-review-4871-carries`). Each finding was a claim about an older head, so each was measured
 again on main `b00b4ab4a0` before anything was planned. Plan: `docs/superpowers/plans/2026-12-19-sidebar-carries.md`.
-Rulings: the coordinator's calls 6731 (what to cure and how) and 6732 (go), and a structured ask during the build that
+Rulings: the coordinator's calls 6731 (what to cure and how) and 6732 (go), and call 6772, on a structured ask during the build, which
 withdrew D (below).
 
 ## How it was measured
@@ -140,15 +140,15 @@ Each file was run alone, in the fleet's test slice, with two workers.
 
 ## Departures
 
-- D-TBD-gate-total-unchanged: the plan expected the gate's total to rise by 24 pairs. It stays at 15444, because the gate prints one line per rule
+- D-9998 (gate-total-unchanged): the plan expected the gate's total to rise by 24 pairs. It stays at 15444, because the gate prints one line per rule
   per palette over the rule's listed grounds, taking the worst. A planning error, with no effect on the cure.
-- D-TBD-floor-mutant: the plan's floor mutant for F ("min-h-row dropped from the chooser's Instrument class") could not go red under a
+- D-9999 (floor-mutant): the plan's floor mutant for F ("min-h-row dropped from the chooser's Instrument class") could not go red under a
   floor check: the button falls back to its 44 px tap minimum. It was replaced by deleting the desk New project door's
   `--row-h` minimum. That mutant stayed green too, because the head row stretches the door, so the two new floors are
   proved by the shrink mutants F2b and F2c instead.
-- D-TBD-d-withdrawn: the plan cured D with the mono dot (ruling D(a), call 6731). The final evidence run found that it
-  breaks `instrument-desk`'s settled two-line row at 1600 (T3b, D-7252), and on a structured ask the coordinator ruled to
-  withdraw D. The plan's gap case went with it. So did its floors, which the whole-branch review had already lowered from
+- D-10000 (d-withdrawn): the plan cured D with the mono dot (ruling D(a), call 6731). The final evidence run found that
+  it breaks `instrument-desk`'s settled two-line row at 1600 (T3b, D-7252), and on a structured ask the coordinator ruled
+  to withdraw D (call 6772). The plan's gap case went with it. So did its floors, which the whole-branch review had already lowered from
   14.5 and 15.5 to 12.5 and 14, to stay clear of another Chrome's metrics.
-- D-TBD-haiku-by-space: the plan said End or ArrowUp. ArrowUp from Automatic depends on which choice is in force, and
+- D-10001 (haiku-by-space): the plan said End or ArrowUp. ArrowUp from Automatic depends on which choice is in force, and
   a native radio group ignores End, so the case focuses the last choice and presses Space.
