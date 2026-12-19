@@ -731,7 +731,7 @@
    (`SidePanelList.tsx`), the project page (`ProjectScreen.tsx`), the landing (`ProjectsLandingRoute.tsx`), the portfolio bar
    (`PortfolioBar.tsx`) and the picker's groups (`ProgrammeHeader.tsx`). Every rule that sets a colour sits under a rule that
    gives its ground, so the contrast gate measures it. */
-.fleet-list.pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); color: var(--ink-primary); }
+.pt-tree { background: var(--bg-surface); border-radius: var(--r-lg); display: flex; flex-direction: column; gap: var(--sp-2); color: var(--ink-primary); }
 /* `tree-row`, never `pt-row` (D-9902): Tailwind reads `pt-row` in the source as padding-top: var(--row-h) and emits it. */
 .pt-tree .tree-row { display: flex; align-items: center; gap: 0; min-height: var(--tap-min); padding-right: var(--sp-2); }
 .pt-tree .pt-chevron {
@@ -753,7 +753,6 @@
   .pt-tree .pt-project-head:hover :is(.pt-name, .pt-coordinator) { text-decoration: underline; text-underline-offset: .2em; }
 }
 
-.pt-tree .pt-flag { font-family: var(--family-mono); font-size: var(--fs-meta); color: var(--status-attention-text); }
 .pt-tree .pt-flag[data-tone='danger'] { color: var(--status-dead-text); }
 .pt-tree .pt-none {
   margin: 0; padding-left: calc(var(--tap-min) + var(--sp-2)); font-size: var(--fs-meta); color: var(--ink-secondary);
@@ -787,12 +786,13 @@
 
 
 .pt-tree .pt-flag {
+  font-size: var(--fs-meta); color: var(--status-attention-text);
   display: inline-grid; place-items: center; min-width: 1.6em; padding-inline: var(--sp-1);
   border-radius: var(--r-lg); background: var(--bg-surface); border: 1px solid var(--edge-subtle); font-family: inherit; font-weight: var(--weight-semibold);
 }
 .pt-tree :is(.pt-lead, .pt-coordinator) > .truncate { text-align: start; }
 .pt-tree .pt-overview { display: inline-flex; align-items: center; justify-content: center; }
-.pp-repos { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
+.pv-card .pp-repos { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
 .pp-repos > span { display: inline-flex; align-items: center; gap: var(--sp-1); overflow-wrap: anywhere; min-width: 0; }
 .pp-repos svg { flex: none; }
 .pt-tree .pt-open { flex: 1; }
@@ -805,7 +805,6 @@
   background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--edge-subtle);
 }
 .pt-toolbar > button { border-color: transparent; }
-.pt-toolbar strong { color: var(--ink-secondary); }
 @media (hover: hover) and (pointer: fine) {
   .pt-tree .pt-actions { opacity: 0; }
   .pt-tree :is(.tree-row, .pt-session):is(:hover, :focus-within) .pt-actions { opacity: 1; }
