@@ -15,6 +15,33 @@ one response. The input change rate counts each affected response once.
 Reported service tiers describe replies, independently of requested markers. A successful compaction counts
 a request with the compaction marker that completed successfully.
 
+## Checking a slow compaction
+
+Compare changes in `outcomes` between two snapshots of the same lane. The
+counters below overlap. Counting them together would inflate the failure rate.
+
+* `compact-guide:applied` counts recognized Claude Code summary requests that
+  received a soft 28,000-character target. `compact-guide:unmatched` counts
+  other requests with the broader compaction marker. Check coverage after
+  client upgrades. The bridge never clips a summary to meet the target.
+* `compact-guide:within-target` and `compact-guide:over-target` count guided
+  normal stops by total emitted text, including analysis and continuations.
+  Explicit limits, tool use and refusals have separate stop counters.
+  `compact-guide:empty` counts rejected empty handoffs. Review the resumed
+  task for missing constraints even when the summary fits the target.
+* `compact-failure:before-output` and `compact-failure:after-output` distinguish
+  compaction errors counted as 5xx before and after the first text delta,
+  including failures at the continuation limit. Buffered text counts too.
+  Pings and empty continuations do not count as text.
+* For a failed final stream after an upstream 2xx, `compact-stream:idle`
+  indicates the bridge idle bound, `compact-stream:eof` an end without a
+  terminal event, `compact-stream:read-error` a reader exception and
+  `compact-stream:terminal-error` a terminal event the bridge treated as an
+  error. These counters exclude recovered attempts and client disconnects.
+  A suffix of `:near-900s` replaces the unsuffixed count when the final
+  upstream attempt lasted 870 through 930 seconds. This timing alone cannot
+  identify which service closed the connection.
+
 ## Interpreting failures
 
 After three continuations, a fourth unfinished response ends the request with

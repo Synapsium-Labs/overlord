@@ -20,6 +20,14 @@ class Fake:
 
 
 class FeedTest(unittest.TestCase):
+    def test_compact_stream_failure_labels(self):
+        label = server._compact_stream_failure
+        self.assertEqual(label(False, False, "error", 869.99), "compact-stream:read-error")
+        self.assertEqual(label(False, False, "error", 870), "compact-stream:read-error:near-900s")
+        self.assertEqual(label(False, True, "eof", 900), "compact-stream:terminal-error:near-900s")
+        self.assertEqual(label(False, False, "eof", 930), "compact-stream:eof:near-900s")
+        self.assertEqual(label(True, False, "timeout", 930.01), "compact-stream:idle")
+
     def test_full_queue_cancels(self):
         up = Fake([b": ping\n\n"] * 10000)
         feed = server._Feed(up)

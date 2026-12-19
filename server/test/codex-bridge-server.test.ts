@@ -818,10 +818,151 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     await withBridge([{ status: 200, sse: created() + failed('server_is_overloaded') }, { status: 200, sse: textReply('summary') }], async ({ bridge, lane }) => {
       const a = await call(bridge, '/v1/messages', { body: messages({ text: compact }) });
       expect(a.status).toBe(529);
-      expect((await statsWhen(lane, (d) => d.outcomes['5xx'] === 1)).outcomes.compactionRequests).toBeUndefined();
+      const failedStats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 1);
+      expect(failedStats.outcomes.compactionRequests).toBeUndefined();
+      expect(failedStats.outcomes['compact-failure:before-output']).toBe(1);
+      expect(failedStats.outcomes['compact-guide:unmatched']).toBe(1);
+      expect(failedStats.outcomes['compact-guide:applied']).toBeUndefined();
       const b = await call(bridge, '/v1/messages', { body: messages({ text: compact }) });
       expect(b.status, b.text).toBe(200);
       expect((await statsWhen(lane, (d) => d.outcomes['2xx'] === 1)).outcomes.compactionRequests).toBe(1);
+    });
+  });
+
+  it('distinguishes a lost partial summary from a failed start and preserves the summary on retry', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const partial = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'partial');
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    await withBridge([{ status: 200, sse: partial }, { status: 200, sse: textReply('complete') }], async ({ bridge, lane, up }) => {
+      const first = await call(bridge, '/v1/messages', { body: messages({ text }), headers });
+      expect(events(first).at(-1)).toBe('error');
+      expect(events(first)).not.toContain('message_stop');
+      const retry = await call(bridge, '/v1/messages', { body: messages({ text, stream: false }), headers });
+      expect(retry.status).toBe(200);
+      expect(retry.text).toContain('complete');
+      expect(up.requests).toHaveLength(2);
+      for (const request of up.requests) {
+        expect(JSON.stringify(request.body).split('28,000 characters')).toHaveLength(2);
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes.compactionRequests === 1);
+      expect(stats.outcomes).toMatchObject({ '5xx': 1, 'compact-failure:after-output': 1, compactionRequests: 1 });
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:applied': 2, 'compact-guide:within-target': 1 });
+      expect(stats.outcomes['compact-failure:before-output']).toBeUndefined();
+    });
+  });
+
+  it('distinguishes a compact stream ending early from an explicit failure or the bridge idle bound', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const partial = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'visible');
+    const answers = [partial, partial + failed('server_error'), { chunks: [partial], holdOpenMs: 3000 }, partial]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane }) => {
+      for (let i = 0; i < answers.length; i++) {
+        const reply = await call(bridge, '/v1/messages', { body: i === 3 ? messages() : messages({ text }),
+          headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+        expect(events(reply).at(-1)).toBe('error');
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 4);
+      expect(stats.outcomes).toMatchObject({ 'compact-failure:after-output': 3, 'compact-stream:eof': 1,
+        'compact-stream:terminal-error': 1, 'compact-stream:idle': 1 });
+      expect(Object.keys(stats.outcomes).filter((key) => key.startsWith('compact-stream:'))).toHaveLength(3);
+    }, { consts: { 'backend.IDLE_TIMEOUT_S': 0.5 } });
+  });
+
+  it('counts actual compaction text across continuations including capped turns', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const more = created() + completed({}, { end_turn: false });
+    const started = created() + done(0, msgItem('msg_a', 'draft')) + completed({}, { end_turn: false });
+    const answers = [more, created(), more, more, more, more, started, more, more, more]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      expect(events(await ask(true)).at(-1)).toBe('error');
+      const buffered = await ask(false);
+      expect(buffered.status).toBe(502);
+      expect(buffered.json?.error.message).toContain('continuation-cap');
+      const partial = await ask(true);
+      expect(textOf(partial)).toBe('draft');
+      expect(events(partial).at(-1)).toBe('error');
+      expect(up.requests).toHaveLength(10);
+      await bridge.stop();
+      expect(readStats(lane).outcomes).toMatchObject({ '5xx': 3, 'continuation-cap': 2,
+        'compact-failure:before-output': 2, 'compact-failure:after-output': 1, 'compact-stream:eof': 1 });
+    });
+  });
+
+  it('measures guidance coverage and character target without clipping a long streamed handoff', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const exact = '界'.repeat(28000);
+    await withBridge([exact, exact + '!'].map((s) => ({ status: 200, sse: textReply(s) })), async ({ bridge, lane }) => {
+      for (const expected of [exact, exact + '!']) {
+        const reply = await call(bridge, '/v1/messages', { body: messages({ text }), headers });
+        expect(reply.text).toContain(expected);
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes.compactionRequests === 2);
+      expect(stats.outcomes).toMatchObject({
+        'compact-guide:applied': 2, 'compact-guide:within-target': 1, 'compact-guide:over-target': 1,
+      });
+      expect(JSON.stringify(stats)).not.toContain('界');
+    });
+  });
+
+  it('does not settle an empty guided handoff as successful or treat a refusal or limit as a short summary', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const incomplete = (reason: string) => created() + done(0, msgItem('msg_a', 'partial')) +
+      ev('response.incomplete', { response: { id: 'resp_fx1', status: 'incomplete', usage: usage(),
+        incomplete_details: { reason }, output: [] } });
+    const skipped = created() + completed({}, { output: [{ ...msgItem('msg_a', 'discarded'), status: 'incomplete' }] });
+    const answers = [skipped, textReply(' \n\t'), incomplete('max_output_tokens'), incomplete('content_filter'),
+      created() + completed()].map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      const empty = await ask(false);
+      expect(empty.status).toBe(502);
+      expect(empty.headers['x-should-retry']).toBe('false');
+      const blank = await ask(true);
+      expect(events(blank).at(-1)).toBe('error');
+      expect(events(blank)).not.toContain('message_stop');
+      expect((await ask(false)).json?.stop_reason).toBe('max_tokens');
+      expect((await ask(false)).json?.stop_reason).toBe('refusal');
+      const ordinary = await call(bridge, '/v1/messages', { body: messages({ stream: false }), headers });
+      expect(ordinary.json?.stop_reason).toBe('end_turn');
+      expect(up.requests).toHaveLength(5);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 3);
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:empty': 2, 'compact-guide:max_tokens': 1,
+        'compact-guide:refusal': 1, '5xx': 2 });
+      expect(stats.outcomes['compact-guide:within-target']).toBeUndefined();
+    });
+  });
+
+  it('requires usable handoff text after Claude Code removes the analysis section', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const analysis = '<analysis>draft</analysis>';
+    const split = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', '<anal')
+      + delta(0, 'msg_fx1', 'ysis>draft</ana') + delta(0, 'msg_fx1', 'lysis>') + completed();
+    const first = created() + done(0, msgItem('msg_a', '<analysis>draft</ana')) + completed({}, { end_turn: false });
+    const answers = [split, textReply(analysis + '\n<summary>  </summary>'), textReply('<summary></summary>'),
+      textReply('<analysis>draft'), first, textReply('lysis><summary>Keep this</summary>'),
+      textReply(analysis + 'Keep this'), textReply(analysis)]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      const streamed = await ask(true);
+      expect(events(streamed).at(-1)).toBe('error');
+      expect(events(streamed)).not.toContain('message_stop');
+      expect((await ask(false)).status).toBe(502);
+      expect((await ask(false)).status).toBe(502);
+      expect((await ask(false)).status).toBe(502);
+      expect(textOf(await ask(true))).toBe(analysis + '<summary>Keep this</summary>');
+      expect((await ask(false)).json?.content[0].text).toBe(analysis + 'Keep this');
+      const ordinary = await call(bridge, '/v1/messages', { body: messages(), headers });
+      expect(textOf(ordinary)).toBe(analysis);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 3);
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:empty': 4, compactionRequests: 2, continuations: 1 });
     });
   });
 
