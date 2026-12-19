@@ -15,6 +15,7 @@ import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
 import { ccrcSettingsNames } from './ccrcSettingsLine.js';
 import { describeLinux } from './platformFixtures.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 import { BOX_SETTING_SPECS } from '../../shared/api.js';
 
 removeTmpFixturesEachTest();
@@ -56,7 +57,7 @@ function envOf(home: string, extra: Record<string, string> = {}): Record<string,
 
 /** `ccrc settings <args>` with stdin a pipe: the shape a session's tool, and the agent's op, has. */
 function piped(home: string, args: string[], extra: Record<string, string> = {}): Result {
-  const r = spawnSync(BASH, [CCRC, 'settings', ...args], { env: envOf(home, extra), encoding: 'utf8', input: '', timeout: 60_000 });
+  const r = spawnSyncGroup(BASH, [CCRC, 'settings', ...args], { env: envOf(home, extra), encoding: 'utf8', input: '', timeout: 60_000 });
   return { code: r.status ?? -1, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, stdout: r.stdout ?? '' };
 }
 /** `ccrc settings <args>` on a real terminal (node-pty), the operator's shape. A pty merges the two streams. */
