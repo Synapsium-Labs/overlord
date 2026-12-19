@@ -21,7 +21,8 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       even across positions and tool types. A done event with an unfinished tool leaves its position
       open for a completed replacement. An otherwise empty completion with only unfinished tools fails.
 - R8  `function_call` -> `tool_use{id: call_id, name: name_map.get(n, n), input: {}}` and ONE `input_json_delta`
-      carrying the arguments verbatim when they parse as a JSON object; `''`, invalid JSON or a non-object is `{}`,
+      carrying the arguments verbatim when they parse as a JSON object. For malformed arguments first check
+      the same completed call in terminal output. Unrecovered `''`, invalid JSON or a non-object is `{}`,
       counted `invalidArguments` (the raw text is never counted or kept); an emitted `{}` for a tool in
       `tools_required` is counted `emptyArguments`. `custom_tool_call` -> `{"input": <raw>}`.
 - R9  an `incomplete` item not yet released (a call, a message never streamed live) is skipped with a warning; a
@@ -253,6 +254,7 @@ class Reducer:
         self._held = {}  # type: Dict[int, dict]  (finished items waiting for the cursor)
         self._seen = set()  # type: set  (every output_index that got a finished item)
         self._pending_tools = set()  # type: set  (positions awaiting a finished tool)
+        self._bad_args = set()  # type: set  (hold these slots for a matching terminal correction)
         self._call_ids = set()  # type: set  (released calls, in output order)
         self._finished = {}  # type: Dict[int, dict]
         self._added = {}  # type: Dict[str, int]  (item id -> output_index, from output_item.added)
@@ -405,7 +407,9 @@ class Reducer:
         self._seen.add(oi)
         self._finished[oi] = item
         self._held[oi] = item
-        while self._cursor in self._held:  # R6
+        if item.get("type") == "function_call" and _json_object(item.get("arguments")) is None:
+            self._bad_args.add(oi)
+        while self._cursor in self._held and self._cursor not in self._bad_args:  # R6
             self._release(self._cursor, self._held.pop(self._cursor))
             self._cursor += 1
 
@@ -533,6 +537,17 @@ class Reducer:
                 return
         output = resp.get("output")
         for pos, it in enumerate(output if isinstance(output, list) else []):  # R5
+            if pos in self._bad_args and isinstance(it, dict):
+                # A valid done payload always wins. A damaged one may be repaired only by
+                # the same call in this slot, never by a delta or another parallel call.
+                prior = self._held[pos]
+                if (it.get("status") in (None, "completed")
+                        and all(isinstance(it.get(k), str) and it[k] and it[k] == prior.get(k)
+                                for k in ("type", "id", "call_id", "name"))
+                        and _json_object(it.get("arguments")) is not None):
+                    self._held[pos] = self._finished[pos] = it
+                    self.counts["recoveredArguments"] = self.counts.get("recoveredArguments", 0) + 1
+                continue
             if pos in self._seen or pos < self._cursor or not isinstance(it, dict):
                 continue
             status = it.get("status")

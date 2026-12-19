@@ -318,6 +318,24 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
     });
   });
 
+  it('recovers a malformed done payload from the matching terminal call before releasing later calls', async () => {
+    const first = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', arguments: '{"file_path":' };
+    const repaired = { ...first, status: 'completed', arguments: '{"file_path": "a"}' };
+    const second = { ...first, id: 'fc_b', call_id: 'call_b', arguments: '{"file_path":"b"}' };
+    const sse = created() + done(0, first) + done(1, second)
+      + completed({}, { output: [repaired, { ...second, arguments: '{"file_path":"changed"}' }] });
+    await withBridge([{ status: 200, sse }, { status: 200, sse }], async ({ bridge, lane }) => {
+      const streamed = await call(bridge, '/v1/messages', { body: messages() });
+      expect(streamed.frames.filter((f) => f.event === 'content_block_delta').map((f) => f.data.delta.partial_json))
+        .toEqual([repaired.arguments, second.arguments]);
+      const buffered = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+      expect(buffered.json?.content.map((b: Json) => b.input)).toEqual([{ file_path: 'a' }, { file_path: 'b' }]);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 2);
+      expect(stats.outcomes.recoveredArguments).toBe(2);
+      expect(stats.outcomes.invalidArguments).toBeUndefined();
+    });
+  });
+
   it('rejects a completed response containing only a failed tool instead of issuing that call or claiming success', async () => {
     const tool = { type: 'custom_tool_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'failed', input: 'private-body' };
     const sse = created() + done(0, tool) + completed({}, { output: [tool] });

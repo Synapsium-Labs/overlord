@@ -344,6 +344,22 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
     expect(pendingOnly.terminal.error).toMatchObject({ status: 502 });
   });
 
+  it('never borrows arguments from another item, call, tool, slot or failed output', async () => {
+    const item = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', arguments: '{' };
+    const final = { ...item, arguments: '{"file_path":"other"}' };
+    const cases = [{ ...final, id: 'fc_b' }, { ...final, call_id: 'call_b' }, { ...final, name: 'Write' },
+      { ...final, status: 'failed' }, { ...final, type: 'custom_tool_call' }, { ...final, arguments: '[]' }];
+    const replies = await run([...cases.map((other) => [other]), [null, final]].map((output) => inline([
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response: { id: 'resp_fx1', output } },
+    ])));
+    for (const reply of replies) {
+      expect(reply.counted.counts.invalidArguments).toBe(1);
+      expect(reply.counted.counts.recoveredArguments).toBeUndefined();
+      expect(fold(reply.events as Ev[])).toEqual([{ type: 'tool_use', id: 'call_a', name: 'Read', input: {}, json: '{}' }]);
+    }
+  });
+
   it('a call with no call_id is skipped, and arguments that are not strict JSON are invalid', async () => {
     const [line] = await run([inline([
       { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', id: 'fc_fx0', name: 'probe_tool', arguments: '{}' } },
