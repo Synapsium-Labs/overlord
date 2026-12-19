@@ -200,16 +200,17 @@ _child_deny_json() {
   for v in update rollback rollout setup 'sizing apply'; do   # setup: the terminal finish (wave 9); sizing apply (wave 3)
     for h in "${heads_ccrc[@]}"; do rules+=("Bash($h $v:*)"); done
   done
+  # kit-pull (Kit wave 25): the operator's, under both command names and as the direct script. It sits before the claude rows,
+  # which vary with the roster's upstream id, so the list's fixed prefix stays the same for every id.
+  for h in "${heads_ccrc[@]}"; do rules+=("Bash($h testbox-admin kit-pull:*)"); done
+  rules+=("Bash(ccrc-testbox-admin kit-pull:*)")
+  if (( CHILD_DENY_PATH_QUALIFIED )); then rules+=("Bash(*/ccrc-testbox-admin kit-pull:*)" "Bash(~/.local/bin/ccrc-testbox-admin kit-pull:*)"); fi
   for p in "${claudes[@]}"; do
     for v in install update; do
       rules+=("Bash($p $v:*)")
       if (( CHILD_DENY_PATH_QUALIFIED )); then rules+=("Bash(*/$p $v:*)" "Bash(~/.local/bin/$p $v:*)"); fi
     done
   done
-  # kit-pull (Kit wave 25): the operator's, under both command names and as the direct script.
-  for h in "${heads_ccrc[@]}"; do rules+=("Bash($h testbox-admin kit-pull:*)"); done
-  rules+=("Bash(ccrc-testbox-admin kit-pull:*)")
-  if (( CHILD_DENY_PATH_QUALIFIED )); then rules+=("Bash(*/ccrc-testbox-admin kit-pull:*)" "Bash(~/.local/bin/ccrc-testbox-admin kit-pull:*)"); fi
   printf '%s\n' "${rules[@]}" | jq -R . | jq -s '{permissions:{deny:.}}'
 }
 # THE DENY FILE'S DIGEST HISTORY (Overlord approvals PR 0, plan 2026-11-18-overlord-approvals.md §3.2.1). Every child
