@@ -1729,8 +1729,9 @@ describe('8. the closed scope census', () => {
     // runner's op, spec 2026-11-22 §2.5; the twenty-third, `models`, is model classes R3's W4a op, D-8687,
     // declared as two arms of one request type, so the scan below meets its word twice; the twenty-second, `overlord-history`, is the Overlord W1 history
     // op, its PR A; the twentieth, `backup`, is backup health's D-7858; the twenty-first, `testbox-admin`, is the test box connect plan's TC11, D-8166; the eighteenth and nineteenth, `testbox` and `testbox-tools-sync`, are the test box plan's TB9, D-7411; the seventeenth, `pressure`, is the host-pressure read of #1170; the sixteenth, `disk`, is fleet disk retention's DR-2, D-6614; the fifteenth, `account`, is the accounts plan's A8, not
-    // delegation's), whatever form a new one is declared in (an interface, or a `type X = { ...; op: 'x' }` alias, which an
-    // interface-shaped parse cannot see), and exactly twenty-six members of the union
+    // delegation's). The quoted-word scan sees an op declared as `op: 'x'`, in an interface or in a `type X = { ...; op: 'x' }` alias
+    // (which an interface-shaped parse cannot see), but NOT one declared as `op: typeof SOME_CONST` (`TestboxKitOpReq`): that one is
+    // caught by the closed-union check below, which holds exactly twenty-six members
     const ops = [...proto.matchAll(/\bop:\s*'([\w-]+)'/g)].map((m) => m[1]!);
     expect(ops, 'every request op the protocol declares').toEqual(['exec', 'read', 'readFrom', 'readB64', 'readdir', 'stat', 'lstat', 'caps', 'writeB64', 'tailOpen',
       'tailClose', 'ptyOpen', 'update', 'token-sync', 'account', 'disk', 'testbox-admin', 'pressure', 'testbox', 'testbox-tools-sync', 'backup',

@@ -13420,7 +13420,7 @@ const childDenyHeads = (prog: string): readonly string[] =>
   CHILD_DENY_PATH_QUALIFIED ? [prog, `*/${prog}`, `~/.local/bin/${prog}`] : [prog];
 
 /** The deny list for a box whose roster's upstream id is `upstreamId` (D-5696, spec §7.6): the forbidden `ccd` verbs
- *  (`roll` and the operator's `claude …` switches among them), then the child-scope verbs (`ws-add`, D-8978), then `ccrc update`, `rollback`, `rollout`, `setup` (the operator's terminal finish, effortless install wave 9), `sizing apply` (wave 3), `settings set` and `settings apply` (settings S5: the operator's writes of the box's ccrc.env; bare `settings`, its flags and `settings export` only read and are no rule), then Claude
+ *  (`roll` and the operator's `claude …` switches among them), then the child-scope verbs (`ws-add`, D-8978), then `ccrc update`, `rollback`, `rollout`, `setup` (the operator's terminal finish, effortless install wave 9), `sizing apply` (wave 3), `settings set` and `settings apply` (settings S5: the operator's writes of the box's ccrc.env; bare `settings`, its flags and `settings export` only read and are no rule), then `testbox-admin kit-pull` under every name (Kit wave 25; after `settings apply`, before the claude rows), then Claude
  *  Code's own `install` and `update` under its name and, when the roster names the upstream account otherwise, under
  *  that id too. `upstreamId` is a roster id `parseRoster` has already admitted, or `null` for no roster. The bash twin
  *  reads the id from the generated roster (`CCRC_UPSTREAM`) and is held equal to this by iteration. */

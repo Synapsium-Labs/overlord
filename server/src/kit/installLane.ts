@@ -64,9 +64,11 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
 
   // ── the fetch ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** The fetch's outcome, and whether the box has packed and KEPT the tar (a check came back, or an older box answered a check this
-   *  side's reader refused): a refusal on this side after that sends the drop, as Decline does (M8). A box's own refusal, a
-   *  transport fault and a timeout keep nothing this side knows of: the box's reaper removes what remains at its own age. */
+  /** The fetch's outcome, and whether this side sends the drop (`kept`): after a check came back, after an older box answered a check
+   *  this side's reader refused, and after EVERY `box-unsupported`, including a 1008 close on `kit.submit` where the box kept nothing
+   *  (the drop is then harmless: an absent answer is logged, never retried). A refusal on this side after a check sends the drop, as
+   *  Decline does (M8). A box's own refusal, a transport fault and a timeout send none: the box's reaper removes what remains at
+   *  its own age. */
   const settleFetch = (r: TestboxKitReply): { outcome: Parameters<typeof recordCheck>[3]; kept: boolean } => {
     const refused = (refusal: KitFetchRefusal, detail: string | null = null, kept = false) => ({ outcome: { kind: 'refused' as const, refusal, detail }, kept });
     if (!r.ok) {
