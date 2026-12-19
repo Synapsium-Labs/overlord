@@ -65,6 +65,47 @@ describe('ItemRoute: the item text\'s object references (D-9977)', () => {
   });
 });
 
+describe('WaitingRoute: the list reads the repositories once and passes them to its rows (D-9979)', () => {
+  const measured = (slug: string) => ({
+    teamKey: null, override: null, mode: 'private', initiatives: 'on', linearOwner: null, ownsTeam: false,
+    measured: { state: 'measured', visibility: 'private', slug, template: 'absent', at: 1 },
+  });
+
+  it('two rows of one programme link their pull request in its repository, from one read of the project list', async () => {
+    const store = mk();
+    act(() => store.setState({
+      fleetFrameSeen: true, sessions: [], runsFrameSeen: true,
+      runs: [runRow({ id: 1, program: 'prog-a', state: 'working', homeProject: 'project-a' } as never)],
+      waiting: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'First', why: 'Landed in PR #12' }),
+        itemView({ id: 6, program: 'prog-a', title: 'Second', why: 'Also PR #13' }),
+      ] }),
+    }));
+    const list = vi.spyOn(api, 'projects').mockResolvedValue({ roots: ['/w'], projects: [
+      { name: 'project-a', workdir: '/w/project-a', linking: measured('owner-a/repo-a') },
+    ] as never });
+    render(<WaitingRoute store={store} />);
+    expect(await screen.findByRole('link', { name: 'PR #12' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/pull/12');
+    expect(screen.getByRole('link', { name: 'PR #13' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/pull/13');
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('a project list that cannot be read leaves the pull request as words', async () => {
+    const store = mk();
+    act(() => store.setState({
+      fleetFrameSeen: true, sessions: [], runsFrameSeen: true,
+      runs: [runRow({ id: 1, program: 'prog-a', state: 'working', homeProject: 'project-a' } as never)],
+      waiting: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'First', why: 'Landed in PR #12 and run 7' })] }),
+    }));
+    const list = vi.spyOn(api, 'projects').mockRejectedValue(new Error('offline'));
+    render(<WaitingRoute store={store} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'run 7' })).toHaveAttribute('href', '/runs/7');
+  });
+});
+
 describe('ItemRoute', () => {
   it('a tick calls the route with the typed answer, then reads the list again', async () => {
     const store = mk();

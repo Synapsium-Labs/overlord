@@ -917,6 +917,31 @@ describe('the grouped Recently cleared list and item references on a card (D-819
       expect(rowOf(5).querySelector('.wl-refs')).toBeNull();
     });
 
+    it('each row opens its pull request in its own programme\'s repository: another programme with no repository links none', () => {
+      const runs = [
+        runRow({ id: 31, program: 'prog-a', homeProject: 'project-a' } as never),
+        runRow({ id: 32, program: 'prog-b', homeProject: 'project-b' } as never),
+      ];
+      const slugs = { repoOf: (p: string | null) => (p === 'project-a' ? 'owner-a/repo-a' : null), measured: ['owner-a/repo-a'] };
+      open({ itemHref, repoSlugs: slugs, runs, view: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'Row A', why: 'PR #12 and run 7' }),
+        itemView({ id: 6, program: 'prog-b', title: 'Row B', why: 'PR #12 and run 7' }),
+      ] }) });
+      expect(within(rowOf(5)).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+        ['PR #12', 'https://github.com/owner-a/repo-a/pull/12'], ['run 7', '/runs/7'],
+      ]);
+      expect(within(rowOf(6)).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['run 7', '/runs/7']]);
+    });
+
+    it('with no item address the line still draws a run and a document link', () => {
+      open({ repoSlugs, runs: RUNS, view: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'Check', why: 'run 7 and docs/superpowers/specs/a.md, item 4' }),
+      ] }) });
+      expect(within(rowOf(5)).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+        ['run 7', '/runs/7'], ['docs/superpowers/specs/a.md', '/docs/project-a/specs/a.md'],
+      ]);
+    });
+
     it('a pull request named in the title and again in the why is one link', () => {
       open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Land PR #12', why: 'PR #12 is green' })] }) });
       expect(within(rowOf(5)).getAllByRole('link').map((a) => a.textContent)).toEqual(['PR #12']);
