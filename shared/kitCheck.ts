@@ -381,7 +381,7 @@ const ALWAYS_LISTED_ROOT_NAMES: readonly string[] = ['settings.json', 'CLAUDE.md
 /** The one fold the always-listed names are compared through: NFKC, then upper case, then lower case, so a Unicode fold a
  *  case-folding filesystem applies (U+017F long s to `s`) is applied here too. For `ALWAYS_LISTED_ROOT_NAMES` only, here and in the
  *  confirm screen's words (`pwa/src/kit/kitInstallWords.ts#unreadLineOf`), which pick the settings line out of the entries listed through it. */
-export const rootNameFold =(s: string): string => s.normalize('NFKC').toUpperCase().toLowerCase();
+export const rootNameFold = (s: string): string => s.normalize('NFKC').toUpperCase().toLowerCase();
 /** The manifest keys that may name a path in the package (inline objects name none). */
 const PATH_NAMING_KEYS: readonly string[] = [
   'skills', 'agents', 'commands', 'outputStyles', 'workflows', 'themes', 'hooks', 'mcpServers', 'lspServers', 'monitors',
