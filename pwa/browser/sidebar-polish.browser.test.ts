@@ -65,6 +65,18 @@ const NO_PR = fleetSession({
   ...SESSION, id: 'project-a-ws-b', workspace: 'ws-b', name: 'ws-b', pr: null, status: 'idle', bucket: 'idle', ctxPct: 20,
   statusUpdatedAt: NOW_MS - 60_000,
 });
+/** A main checkout (wave 276, A): no workspace, no PR, no hold, on `main`, in the stress row's state and context, stalled
+ *  `stalledMs` before the file loaded (`flushFixture` re-stamps it when a case opens it). */
+const mainCheckout = (id: string, name: string, stalledMs: number): ReturnType<typeof fleetSession> =>
+  fleetSession({
+    ...SESSION, id, workspace: null, name, pr: null, held: null, branch: 'main', statusUpdatedAt: NOW_MS - stalledMs,
+  });
+const MAIN_STALL_MS = 3 * 3_600_000 + 75_000;
+const MAIN_LONG_STALL_MS = 13 * 3_600_000 + 59 * 60_000;
+/** The state word fits whole beside "ctx 95% · stalled 3h 1m" at Instrument's desk as drawn. */
+const MAIN = mainCheckout('project-a-1', 'project-a-main-checkout-name', MAIN_STALL_MS);
+/** "ctx 95% · stalled 13h 59m": the state word drops whole, so the attention words stand alone on the line. */
+const MAIN_LONG = mainCheckout('project-a-2', 'project-a-other-checkout-name', MAIN_LONG_STALL_MS);
 const WORDS = ['the', 'header', 'names', 'the', 'session', 'and', 'the', 'transcript', 'is', 'the', 'work'];
 const PARAGRAPH = Array.from({ length: 120 }, (_, i) => WORDS[i % WORDS.length]).join(' ') + '.';
 const backlog = (): object => ({
@@ -124,6 +136,24 @@ const busyFixture = (): AppFixture => ({
   ],
 });
 
+/** The single fixture's api with the stress row, a main checkout whose state word fits, one whose state word drops, and
+ *  the idle row; each stall is stamped when a case opens it, so a long run does not move a row's minute (wave 276). */
+const flushFixture = (): AppFixture => {
+  const now = Date.now();
+  return {
+    api: FIXTURE.api,
+    fleetFrames: [{
+      type: 'fleet',
+      sessions: [
+        { ...SESSION, statusUpdatedAt: now - MAIN_STALL_MS },
+        { ...MAIN, statusUpdatedAt: now - MAIN_STALL_MS },
+        { ...MAIN_LONG, statusUpdatedAt: now - MAIN_LONG_STALL_MS },
+        NO_PR,
+      ],
+    }],
+  };
+};
+
 // ---- the measure ---------------------------------------------------------------------------------------------------
 export interface StatusLine {
   /** The line's text, as drawn (the cells' middots are CSS, so they are not in it). */
@@ -148,6 +178,9 @@ export interface StatusLine {
   /** The gap from the attention words' right edge to the row body's right edge, in px, or null with no marker (fix
    *  round 2: Instrument's desk Status view ends every row's status flush right). */
   markerGap: number | null;
+  /** Where the leftmost drawn word of the line starts, from the row body's content-box left, in px (wave 276, B: the line
+   *  packs from its start, so with nothing to fill the line's left it reads 0 wherever the line is not floated right). */
+  lineStart: number;
 }
 export interface SidebarFigures {
   /** The stalled row's status line. */
@@ -173,12 +206,12 @@ export interface SidebarFigures {
   pageOverflowX: boolean;
 }
 
-export async function measureSidebar(page: Page): Promise<SidebarFigures> {
-  return page.evaluate((): SidebarFigures => {
+/** The status line of the row whose name holds `rowName`, or null where no such row (or no status line) is drawn. */
+export async function measureStatus(page: Page, rowName: string): Promise<StatusLine | null> {
+  return page.evaluate((name: string): StatusLine | null => {
     const fleet = document.querySelector<HTMLElement>('#fleet')!;
-    // ---- 1. the stalled row's status line
     const row = [...fleet.querySelectorAll<HTMLElement>('.sess-line')]
-      .find((r) => (r.querySelector('.sess-open')?.textContent ?? '').includes('a-long-session-title'));
+      .find((r) => (r.querySelector('.sess-open')?.textContent ?? '').includes(name));
     const meta = row?.querySelector<HTMLElement>('.sess-body > .sess-meta:not(.sess-meta--context)') ?? null;
     let status: StatusLine | null = null;
     if (row !== undefined && meta !== null) {
@@ -259,8 +292,25 @@ export async function measureSidebar(page: Page): Promise<SidebarFigures> {
           const end = body.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(body).paddingRight);
           return Math.round((end - marker.getBoundingClientRect().right) * 10) / 10;
         })(),
+        // Wave 276 (B): where the leftmost DRAWN word starts, from the row body's content-box left. NaN (never in range)
+        // where no word is drawn.
+        lineStart: (() => {
+          const body = meta.parentElement;
+          if (body === null || words.length === 0) return Number.NaN;
+          const b = body.getBoundingClientRect();
+          const origin = b.left + Number.parseFloat(getComputedStyle(body).borderLeftWidth) + Number.parseFloat(getComputedStyle(body).paddingLeft);
+          return Math.round((Math.min(...words.map((w) => w.r.left)) - origin) * 10) / 10;
+        })(),
       };
     }
+    return status;
+  }, rowName);
+}
+
+export async function measureSidebar(page: Page): Promise<SidebarFigures> {
+  const status = await measureStatus(page, 'a-long-session-title');
+  const rest = await page.evaluate((): Omit<SidebarFigures, 'status'> => {
+    const fleet = document.querySelector<HTMLElement>('#fleet')!;
     // ---- 2. the chooser
     const selects = fleet.querySelectorAll('select').length;
     const trigger = [...fleet.querySelectorAll<HTMLElement>('button, select')]
@@ -328,11 +378,12 @@ export async function measureSidebar(page: Page): Promise<SidebarFigures> {
       .filter((c) => c.getBoundingClientRect().width > 0)
       .map((c) => ({ text: (c.textContent ?? '').replace(/\s+/g, ' ').trim(), height: c.getBoundingClientRect().height }));
     return {
-      status, selects, chooser, chooserHeight, topLines: rows.length, top: rows.map((r) => r.text.filter((t) => t !== '').join(' | ')),
+      selects, chooser, chooserHeight, topLines: rows.length, top: rows.map((r) => r.text.filter((t) => t !== '').join(' | ')),
       topCut, topOverlaps,
       newProject, chips, pageOverflowX: document.documentElement.scrollWidth > window.innerWidth + 0.5,
     };
   });
+  return { status, ...rest };
 }
 
 let dist: string | undefined;
@@ -395,6 +446,14 @@ async function keep(page: Page, view: AppView, m: SidebarFigures, suffix = ''): 
   await page.screenshot({ path: path.join(shots, `sidebar-${view.skin}-${view.theme}-${view.width}${suffix}.png`) });
 }
 
+/** The WCAG 1.4.12 text-spacing overrides, as one stylesheet. */
+const TEXT_SPACING =
+  '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }';
+async function withTextSpacing(page: Page): Promise<void> {
+  await page.addStyleTag({ content: TEXT_SPACING });
+  await page.waitForTimeout(400);
+}
+
 describe('the sidebar, measured in every view', () => {
   for (const view of VIEWS) {
     it(named(view), async () => {
@@ -432,6 +491,12 @@ describe('the sidebar, measured in every view', () => {
           // the one whose state word dropped included.
           if (view.skin === INSTRUMENT && view.width >= DESK_PX && mode === 'as opened') {
             expect(s.markerGap, `${mode}: the attention words' gap to the row's right edge`).toBeLessThanOrEqual(1);
+          }
+          // Wave 276 (B): the line packs from its start, so its first drawn word stands at the row body's left. Instrument's
+          // desk Status view floats its lines right on purpose (the flush describe below measures them there).
+          if (!(view.skin === INSTRUMENT && view.width >= DESK_PX && mode === 'as opened')) {
+            expect(s.lineStart, `${mode}: the status line's first word, from the row body's left`).toBeGreaterThanOrEqual(-0.5);
+            expect(s.lineStart, `${mode}: the status line's first word, from the row body's left`).toBeLessThanOrEqual(1);
           }
           // The fixture stalled three hours before the file loaded, so a slow run reads "3h 1m" (measured under load).
           expect(s.title, `${mode}: the status line's title`).toMatch(/^working · ctx 95% · stalled 3h(?: \d+m)?$/);
@@ -474,6 +539,43 @@ describe('the sidebar, measured in every view', () => {
         }
         // The chooser is drawn where it was: every phone view, Refined's desk, and Instrument's desk in Project mode.
         expect(views.at(-1)!.m.chooser, 'the class chooser').toMatch(/^Class\b/);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+});
+
+// Wave 276 (A): at Instrument's desk, in the Status view as opened, every row's status ends flush right: the stress row's,
+// a main checkout's whose state word fits, and one whose state word drops whole (a main checkout has no context fact, so
+// its line was a flex row that packed at the left). Drawn as is, and again under the WCAG 1.4.12 text spacing, which makes
+// the lines longer so the state words drop.
+describe('every status row at Instrument\'s desk ends flush right', () => {
+  for (const theme of THEMES) {
+    it(`${INSTRUMENT}, ${theme}, 1280px`, async () => {
+      const { ctx, page, errors } = await openSidebar({ skin: INSTRUMENT, theme, width: 1280 }, flushFixture());
+      try {
+        const rows = ['a-long-session-title', MAIN.name!, MAIN_LONG.name!];
+        const measure = async (when: string): Promise<Record<string, StatusLine>> => {
+          const got: Record<string, StatusLine> = {};
+          for (const name of rows) {
+            const s = await measureStatus(page, name);
+            expect(s, `${when}: the status line of "${name}" is drawn`).not.toBeNull();
+            got[name] = s!;
+            expect(s!.markerGap, `${when}: "${name}" (${s!.text}): the attention words' gap to the row's right edge`)
+              .toBeGreaterThanOrEqual(-0.5);
+            expect(s!.markerGap, `${when}: "${name}" (${s!.text}): the attention words' gap to the row's right edge`)
+              .toBeLessThanOrEqual(1);
+          }
+          return got;
+        };
+        const drawn = await measure('as drawn');
+        // F6's pin: the long stall drops its state word whole, the short one keeps it.
+        expect(drawn[MAIN_LONG.name!]!.state, `${MAIN_LONG.name} (${drawn[MAIN_LONG.name!]!.text}): the state word drops`).toBe('none');
+        expect(drawn[MAIN.name!]!.state, `${MAIN.name} (${drawn[MAIN.name!]!.text}): the state word fits`).toBe('whole');
+        await withTextSpacing(page);
+        await measure('under text spacing');
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
