@@ -1513,15 +1513,23 @@ its carry-copies warning no longer quotes the value (D18, D-7918, D-7919). Its `
 again. It writes only the `value` settings of the class table outside the test box's (a key outside that list is refused
 `not-settable`, by name), judges a value by that setting's own check and refuses it in the check's words without printing
 it (`bad-value`), and holds `~/.ccrc/update.lock` for the whole act (`busy` when another run holds it). It replaces the
-key's line where it stands and keeps every other line, a comment above it included, or appends a line when none names the
-key, by a temp file and a rename. `--expect <old>` refuses `moved` and writes nothing unless `overlord settings` shows
-`<old>` for the key now. It is the operator's, typed in their own terminal: it refuses inside a Claude Code session, without
-a terminal and inside a fleet session's pane, and the approval classifier, the session hook and a dispatched child's deny
-file refuse it, and `overlord settings apply`, to every session. The console reaches it through its own form, `--from
-console`, which keeps the two session refusals, needs no terminal and is refused without `--expect` (D-9651, D-9652). Its
-answer is one line on standard output, `<word>: <sentence>`: `written`, `removed` or `unchanged` (exit 0), or `moved`,
-`not-settable`, `bad-value`, `unmeasured` or `busy` (exit 1). Bare `overlord settings` and its `--from timer` read and stay
-open everywhere.
+key's first line where it stands, drops any later line naming the key, and keeps every other line, a comment above it
+included, or appends a line when none names the key, by a temp file and a rename. Before the rename it reads the key back
+from the temp file with the same reader: when a line above carries on across lines (a backslash at its end, or an open
+quote) and would swallow the new line, it answers `unmeasured` and leaves the file as it was. A line of the sized file it
+cannot read never stops a write, which touches `ccrc.env` alone. `--expect <old>` refuses `moved` and writes nothing unless
+the box's settings files give `<old>` for the key now: `ccrc.env`, else the sized file, else the built-in default, never
+the process environment, since the write rewrites the file (D-9962); when they cannot be read for the key it answers
+`unmeasured`. It is the operator's, typed in their own terminal: it refuses inside a Claude Code session, without a terminal
+and inside a fleet session's pane, as `overlord settings apply` will (`_ccrc_operator_only`): speed bumps, not walls. The
+approval classifier's forbidden row, the session hook's verb row and a dispatched child's deny file name both verbs under
+both names, so a child is refused them by its deny file and the hook; a top-level session runs with permissions bypassed,
+so neither fires for it, and it is held by the verb's own checks and by convention. The console reaches it through its own
+form, `--from console`, which keeps the two session refusals, needs no terminal and is refused without `--expect` (D-9651,
+D-9652). Its answer is one line on standard output, `<word>: <sentence>`: `written`, `removed` or `unchanged` (exit 0), or
+`moved`, `not-settable`, `bad-value`, `unmeasured` or `busy` (exit 1). Bare `overlord settings` and its `--from timer` read
+and stay open everywhere; `overlord settings export` will read and stay open once settings plan S6 lands, and this build
+answers that it is not here yet.
 
 ## The session gate: `CCRC_AUTH` (off by default)
 

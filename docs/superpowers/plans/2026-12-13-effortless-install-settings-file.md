@@ -1203,8 +1203,10 @@ writes its file, and the pinned list moves with it.
     `_ccrc_operator_only`, and requires `--expect`. `account`, `models` and `update --from pwa` carry no in-verb session
     refusal at all, so this form is stricter than they are.
   - `--from` names the caller, as `ccrc update --from pwa` names the console.
-  - The classifier, the child deny file and the hook still refuse `settings set` and `settings apply` in every form to
-    every session. Like every operator-only check, this is a speed bump, not a wall.
+  - The classifier's row, the child deny file and the hook's verb row name `settings set` and `settings apply` in every
+    form under both names. A dispatched child is refused them by its deny file and the hook. A top-level session runs with
+    permissions bypassed, so neither fires for it: it is held by the verb's own operator-only checks and by convention
+    (review 6418's F3). Like every operator-only check, these are speed bumps, not walls.
 - **D-9653** (the spec's Table 8, its decision-gate examples: "a decision gate back to shadow" narrowing, "a gate armed"
   widening). `main`'s `server/src/coord/decisionLines.ts#decisionRowDirection` governs, all six rules, through
   `authorityDirection`: arming a gate from `shadow` narrows what passes; a row leaving `off` widens, so `off` to
@@ -1521,13 +1523,22 @@ writes its file, and the pinned list moves with it.
   - `server/test/session-hook-atcmd-linear.test.ts`: its cost payloads name each command-position literal, so the hook's
     settings row is run by its linearity cases only once `settings` is among them;
   - `server/test/ccrc-settings-census.test.ts`: its C4 pins every `_ccrc_knob` call that passes a key in a variable, and
-    the verb's measure of the one key it was handed is a fifth;
+    the verb's measure of the one key it was handed (`_settings_measured`, before the write and on the read-back) is a
+    fifth;
   - `server/test/raw-spawn-census.test.ts`: it places every program a script-naming spawn uses, and the verb's busy case
     runs it under `flock`, a runner.
-- **D-9962** (S5 Task 1, the verb's contract). Four readings S6's op relies on, and one the guards add:
-  - `--expect` compares the value the box's own view resolves for the key (`ccrc settings --json`, the layer below included
-    when no line names it), not the raw line of the file. The op passes a change's `from`, which is the document's value,
-    so a key the file does not name is compared against its sized or built-in value;
+- **D-9962** (S5 Task 1, the verb's contract). Five readings S6's op relies on, and one the guards add:
+  - `--expect` compares the value the FILE LAYER gives the key, not the raw line of the file: the box's own view read with
+    `KNOB_FILE_ONLY=1` (`_settings_file_json`), so `ccrc.env`, else the layers below it (the sized file, the built-in
+    default), never the process environment. The write rewrites the file, so its compare reads the same layer: a hand
+    edit of `ccrc.env` answers `moved` for the six `updates`-family keys too, which the bare view reads environment first
+    (the coordinator's call 6623 on review 6418's F2). A layer that reads unmeasured for the key answers `unmeasured`.
+    The op passes a change's `from`, which is the document's value, so a key the file does not name is compared against
+    its sized or built-in value. S6's Check reads the same file layer;
+  - the write measures the key in `ccrc.env` alone (`_settings_measured`), before it and again from the temp file before
+    the rename: a line of the sized file it cannot read refuses no write, and a key that does not read back as the value
+    written (an appended line a backslash or an open quote above it would swallow) answers `unmeasured` with the file
+    unchanged (review 6418's F1 and F4);
   - the answer is one line on stdout, `<word>: <sentence>`, because the op reads stdout only. `written`, `removed` and
     `unchanged` exit 0; `not-settable`, `bad-value`, `moved`, `busy` and `unmeasured` exit 1; a usage refusal exits 2 on
     stderr. A value equal to the file's line answers `unchanged` and rewrites nothing;
@@ -1537,9 +1548,11 @@ writes its file, and the pinned list moves with it.
     yet" until S6 builds them; `--from console` with no `set`, and `settings set … --from timer`, are refused;
   - the guards' expansion arm, sizing's, refuses `ccrc settings --from $R`, a read with a variable operand (a safe-direction
     over-refusal). `--from timer` written out stays open.
-- **D-9963** (S5, the growth waiver). `ccd/ccrc` grows +117 net code lines, measured armed against the merge-base:
-  +110 for the verb's functions beside `cmd_settings` and its dispatch, +7 for the usage text. The waiver is
-  `server/test/growth-waivers/D-9963-ccd-ccrc.json`.
+- **D-9963** (S5, the growth waiver). `ccd/ccrc` grows +123 net code lines, measured armed against the merge-base:
+  +110 for the verb's functions beside `cmd_settings` and its dispatch, +7 for the usage text, and +6 in fix round 1
+  (review 6418): `_settings_file_json` and `_settings_measured`, one line each, and the five lines of the read-back
+  before the rename, less one line where the answer word is set beside the act's name. The waiver was 117 at the wave's
+  hand-off and is raised to 123 for those six lines. The waiver is `server/test/growth-waivers/D-9963-ccd-ccrc.json`.
 
 ## Where things stand
 

@@ -242,8 +242,9 @@ real values: `deploy/reference-fleet.md` (gitignored).
   `settings-write` agent op (wave S6), as `ccrc settings set <KEY> <VALUE> --expect <old> --from console`: that form keeps
   both session refusals, skips only the terminal test, and is refused without `--expect`, so it writes only over the value
   the console read (D-9651, D-9652). Speed bumps, not walls. The classifier's forbidden row, the session hook's row and
-  the child deny file and its bash twin name both verbs under both names. Bare `ccrc settings`, `ccrc settings --from
-  timer` and `ccrc settings export`, which only read, stay open to every session.
+  the child deny file and its bash twin name both verbs under both names. Bare `ccrc settings` and `ccrc settings --from
+  timer`, which only read (`--write` records `~/.ccrc/box-settings.json`, never `ccrc.env`), stay open to every session;
+  so will `ccrc settings export` once wave S6 lands, and this build answers that it is not there yet.
 
 ## Build / test / deploy
 **No root `package.json`, no root runner.** FIVE packages, each `"type":"module"`, run cd'd in:
