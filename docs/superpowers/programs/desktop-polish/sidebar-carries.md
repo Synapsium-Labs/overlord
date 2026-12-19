@@ -126,7 +126,8 @@ Each file was run alone, in the fleet's test slice, with two workers.
   - The hibernation census passes 13 and `deviation-refs` 35.
   - Case-only name clashes: lower-casing every tracked path, the note's included, gives no duplicate. The wave adds no
     module.
-  - The ledger guard's layout arm: LEDGER_GUARD.
+  - The ledger guard, on the committed tree, passes both arms: no existing programme or plan file is edited, and every
+    new spec and plan file takes the review judge's layout.
 - **Load flakes:** at a load average near 7, `delegation-rows`, `console-spacing` and `session-polish` each failed a
   different case across two passes: 20 s waits for a selector, and one title tap. Every one of those cases passed when
   its file was run alone.
