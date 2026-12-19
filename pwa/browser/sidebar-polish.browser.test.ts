@@ -743,7 +743,8 @@ describe('the class chooser keeps its keyboard and its screen-reader story', () 
         await trigger.focus();
         await page.keyboard.press('Enter');
         await group.waitFor({ timeout: 5_000 });
-        expect(await page.getByRole('dialog', { name: 'Class' }).count(), 'the panel named "Class"').toBe(1);
+        // Wave 276, E: the panel is named by its trigger, so a reader hears the choice before the set's "Class".
+        expect(await page.getByRole('dialog', { name: 'Class: Default' }).count(), 'the panel named by its trigger').toBe(1);
         await page.keyboard.press('Tab');
         await group.waitFor({ state: 'detached', timeout: 5_000 });
         await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-after-trigger') ?? false),
@@ -755,6 +756,48 @@ describe('the class chooser keeps its keyboard and its screen-reader story', () 
         await group.waitFor({ state: 'detached', timeout: 5_000 });
         await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName),
           { timeout: 3_000, message: 'Shift+Tab out of the panel goes back to the trigger' }).toBe('Class: Default');
+        // Wave 276, E: Tab and Shift+Tab leave the panel without visiting a choice. A recorder on every focus, started once
+        // the panel is open on the choice in force, holds each element that took focus on the way out: no radio among them.
+        const focusLog = async (): Promise<string[]> => page.evaluate(() => (window as unknown as { __focusLog: string[] }).__focusLog);
+        const startRecorder = (): Promise<void> => page.evaluate(() => {
+          const log: string[] = [];
+          (window as unknown as { __focusLog: string[] }).__focusLog = log;
+          document.addEventListener('focusin', (e) => {
+            const el = e.target as HTMLElement;
+            const label = el.closest('label')?.textContent?.trim();
+            log.push(el instanceof HTMLInputElement && el.type === 'radio' ? `radio:${label ?? ''}` : el.getAttribute('aria-label') ?? el.tagName);
+          }, true);
+        });
+        const activeWord = (): Promise<string> =>
+          page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '');
+        // Shift+Tab with Automatic (the first choice) in force: Default's open panel steps back one with ArrowUp.
+        await trigger.focus();
+        await page.keyboard.press('Enter');
+        await group.waitFor({ timeout: 5_000 });
+        await page.keyboard.press('ArrowUp');
+        await expect.poll(() => trigger.getAttribute('aria-label')).toBe('Class: Automatic');
+        expect(await page.getByRole('dialog', { name: 'Class: Automatic' }).count(), 'the panel named by its trigger, Automatic').toBe(1);
+        await startRecorder();
+        await page.keyboard.press('Shift+Tab');
+        await group.waitFor({ state: 'detached', timeout: 5_000 });
+        await expect.poll(activeWord, { timeout: 3_000, message: 'Shift+Tab from the first choice ends on the trigger' }).toBe('Class: Automatic');
+        const afterShiftTab = await focusLog();
+        console.log(`class chooser focus after Shift+Tab (${named(view)}): ${JSON.stringify(afterShiftTab)}`);
+        expect(afterShiftTab.filter((t) => t.startsWith('radio:')), 'Shift+Tab visits no choice').toEqual([]);
+        // Tab with Haiku (the last choice) in force: ArrowUp from Automatic wraps to Haiku.
+        await trigger.focus();
+        await page.keyboard.press('Enter');
+        await group.waitFor({ timeout: 5_000 });
+        await page.keyboard.press('ArrowUp');
+        await expect.poll(() => trigger.getAttribute('aria-label')).toBe('Class: Haiku');
+        await startRecorder();
+        await page.keyboard.press('Tab');
+        await group.waitFor({ state: 'detached', timeout: 5_000 });
+        await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-after-trigger') ?? false),
+          { timeout: 3_000, message: 'Tab from the last choice moves on to the control after the trigger' }).toBe(true);
+        const afterTab = await focusLog();
+        console.log(`class chooser focus after Tab (${named(view)}): ${JSON.stringify(afterTab)}`);
+        expect(afterTab.filter((t) => t.startsWith('radio:')), 'Tab visits no choice').toEqual([]);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

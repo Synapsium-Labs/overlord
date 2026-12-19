@@ -17,9 +17,11 @@
 // name), and the set's legend is "Class", so a screen reader hears the group and the choice, as it heard the select. The
 // keyboard is the select's: Enter or Space opens it with focus on the choice in force, an arrow moves the choice (each
 // move is the command, `chooseClass`, as an arrow on a closed select was), and Escape closes it. A press on a choice also
-// closes it, as a select closes on a pick. The panel is named "Class" too (the wave's fix round 1, the review's F4), and Tab
-// leaves it as Tab left the select: Tab closes it and moves on to the control after the trigger, Shift+Tab closes it on the
-// trigger.
+// closes it, as a select closes on a pick. The panel is named by its trigger (`aria-labelledby`; it was "Class" in the
+// wave's fix round 1, the review's F4), so a reader hears "Class: <choice>" before the set's "Class", and Tab leaves it as
+// Tab left the select: Tab closes it and moves on to the control after the trigger, Shift+Tab closes it on the trigger.
+// Both focus the trigger first (desktop polish wave 276): Shift+Tab used to visit the last choice on the way, because the
+// library's looping Tab handler on the panel runs after this one and found focus still on the first choice.
 import { useId, useRef, useState, type ReactNode } from 'react';
 import {
   Button, Icon, Popover, PopoverContent, PopoverTrigger, RadioFieldset,
@@ -46,6 +48,8 @@ export function ClassChooser({ rowHeight = false }: { rowHeight?: boolean } = {}
   const [open, setOpen] = useState(false);
   // The radios' group name: one per mounted chooser, so two never share a set.
   const name = useId();
+  // The panel's accessible name is its trigger's ("Class: <choice>"), by this id.
+  const triggerId = useId();
   // A pointer press on a choice closes the panel, as a pick closes a select; an arrow key moves the choice and keeps it open.
   const pressed = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -58,6 +62,7 @@ export function ClassChooser({ rowHeight = false }: { rowHeight?: boolean } = {}
             scan (`button-line-height.test.ts`) reads every class this trigger can wear. */}
         <Button
           ref={trigger}
+          id={triggerId}
           variant="quiet"
           size="fit"
           className={rowHeight ? 'class-chooser flex-none max-w-full gap-1 min-h-row' : 'class-chooser flex-none max-w-full gap-1'}
@@ -71,7 +76,7 @@ export function ClassChooser({ rowHeight = false }: { rowHeight?: boolean } = {}
       <PopoverContent
         align="start"
         className="min-w-[10rem] px-3 py-2"
-        aria-label="Class"
+        aria-labelledby={triggerId}
         // Focus the choice in force, as a select opens on its own value (Radix would take the first radio).
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -82,8 +87,11 @@ export function ClassChooser({ rowHeight = false }: { rowHeight?: boolean } = {}
           pressed.current = false;
           if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
           if (e.shiftKey) {
-            // Back to the trigger: Radix gives focus back to it when the panel closes.
+            // Back to the trigger. Radix's FocusScope loops Tab on this same element, after this handler: from the first
+            // tabbable it would focus the LAST choice before the panel closed. Focus on the trigger first, as Tab does
+            // below, and it finds focus off its first tabbable and leaves it.
             e.preventDefault();
+            trigger.current?.focus();
             setOpen(false);
             return;
           }
