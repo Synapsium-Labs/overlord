@@ -1341,15 +1341,30 @@ describe('every stylesheet under src/ is audited', () => {
     expect(INHERITED_GROUNDS['.code-block-lang']?.under).toEqual(['var(--well-bar-bg)']);
   });
 
-  it("grounds the state word's middot on every ground the rows sit on (wave 276, C2 and C3)", () => {
-    // Refined's rows sit on the project card, Instrument's on the page (every
-    // view, phones included), and a selected row at a desk on the accent tint.
-    // The entry names all three, and its reason names the gate's selected-row
-    // table, not the achromatic group that is gone.
+  it("gates the state word's middot on the worst of its three grounds, the selected row's tint (wave 276, D-10007)", () => {
+    // The auditor reads an entry's `under` as ONE paint stack, so the entry can name one ground, not three. It names
+    // the tint, and this case measures that the tint is the lowest of the card, the page and the tint in every
+    // palette; the card and the page are held by the token contract's ink-tertiary pairs in contrast-check.mjs.
     const MIDDOT = '.sess-body > .sess-meta:not(.sess-meta--context) > .sess-state:not(:last-child)::after';
-    expect(INHERITED_GROUNDS[MIDDOT]?.under).toEqual(['var(--bg-surface)', 'var(--bg-page)', 'var(--accent-tint)']);
-    expect(INHERITED_GROUNDS[MIDDOT]?.why).toContain('SELECTED_ROW_INKS');
-    expect(INHERITED_GROUNDS[MIDDOT]?.why).not.toContain('achromatic');
+    const rule = rulesOf(ROOT, 'src/fleet/fleet.css').find((r) => ruleKey(r) === MIDDOT);
+    expect(rule, 'the middot rule exists in fleet.css').toBeDefined();
+    const ink = declOf((rule as { body: string }).body, 'color') as string;
+    expect(ink).toBe('var(--ink-tertiary)');
+    const entry = INHERITED_GROUNDS[MIDDOT];
+    expect(entry?.under).toEqual(['var(--accent-tint)']);
+    expect(entry?.why).toContain('SELECTED_ROW_INKS');
+    expect(entry?.why).not.toContain('achromatic');
+    const palettes = loadThemes(ROOT).all as [string, Record<string, string>][];
+    expect(palettes).toHaveLength(THEME_COUNT);
+    for (const [name, theme] of palettes) {
+      const card = ratio(ink, ['var(--bg-surface)'], theme);
+      const page = ratio(ink, ['var(--bg-page)'], theme);
+      const tint = ratio(ink, ['var(--accent-tint)'], theme);
+      expect(tint, `${name} tint ${tint.toFixed(2)} vs card ${card.toFixed(2)}`).toBeLessThanOrEqual(card);
+      expect(tint, `${name} tint ${tint.toFixed(2)} vs page ${page.toFixed(2)}`).toBeLessThanOrEqual(page);
+      expect(ratio(ink, entry?.under ?? [], theme), `${name} the gate's figure for the entry`)
+        .toBeCloseTo(Math.min(card, page, tint), 9);
+    }
   });
 
   it('clears its floor on every pair, in both themes', () => {
