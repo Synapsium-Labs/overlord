@@ -13431,6 +13431,8 @@ export function childDenyRules(upstreamId: string | null): readonly string[] {
     ...CHILD_SCOPE_DENY_CCD_VERBS.flatMap((v) => commandNames('ccd').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
     ...['update', 'rollback', 'rollout', 'setup', 'sizing apply'].flatMap((v) => commandNames('ccrc').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
     ...claudes.flatMap((p) => ['install', 'update'].flatMap((v) => childDenyHeads(p).map((h) => `Bash(${h} ${v}:*)`))),
+    // Kit wave 25: `kit-pull` is the operator's (an accident guard on every session; the hook's `CCD_KITPULL_RE` is the other layer).
+    ...[...commandNames('ccrc').map((n) => `${n} testbox-admin`), 'ccrc-testbox-admin'].flatMap(childDenyHeads).map((h) => `Bash(${h} kit-pull:*)`),
   ];
 }
 

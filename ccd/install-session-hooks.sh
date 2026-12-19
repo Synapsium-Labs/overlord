@@ -206,6 +206,10 @@ _child_deny_json() {
       if (( CHILD_DENY_PATH_QUALIFIED )); then rules+=("Bash(*/$p $v:*)" "Bash(~/.local/bin/$p $v:*)"); fi
     done
   done
+  # kit-pull (Kit wave 25): the operator's, under both command names and as the direct script.
+  for h in "${heads_ccrc[@]}"; do rules+=("Bash($h testbox-admin kit-pull:*)"); done
+  rules+=("Bash(ccrc-testbox-admin kit-pull:*)")
+  if (( CHILD_DENY_PATH_QUALIFIED )); then rules+=("Bash(*/ccrc-testbox-admin kit-pull:*)" "Bash(~/.local/bin/ccrc-testbox-admin kit-pull:*)"); fi
   printf '%s\n' "${rules[@]}" | jq -R . | jq -s '{permissions:{deny:.}}'
 }
 # THE DENY FILE'S DIGEST HISTORY (Overlord approvals PR 0, plan 2026-11-18-overlord-approvals.md §3.2.1). Every child

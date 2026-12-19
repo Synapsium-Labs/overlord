@@ -636,6 +636,9 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
     // match stays linear. Bash text and MCP string leaves only: any other tool naming it escalates (spec §4.5).
     { why: 'a workflow control', re: /\/api\/sessions\/['"]?[^/\s'"]+['"]?\/workflows\/['"]?[^/\s'"]+['"]?\/control(?![\w-])/ },
   ].map(({ why, re }) => ({ why, test: (t: string) => re.test(t) })),
+  // Kit wave 25: a pull writes the package store under `~/.ccrc/kit/`, whose hooks run code, so it is the operator's
+  // (`ccrc testbox-admin kit-pull`, both names, and the direct script). Its own row, beside no other.
+  { why: 'ccrc testbox-admin kit-pull', test: kitPullRow() },
   ...[
     { why: 'a session unit or the tmux scope', sep: /\n/,
       head: new RegExp(`${WB}(?:systemctl|systemd-run|kill|pkill|killall)(?![\\w-])`), tail: g('claude-session@|ccrc|tmux') },
@@ -647,6 +650,16 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
 ];
 
 const isForbiddenText = (text: string): boolean => FORBIDDEN_PATTERNS.some((p) => p.test(text));
+
+/** `ccrc testbox-admin kit-pull` under either command name, path-qualified or not, with flags between the words, and the
+ *  direct script `ccrc-testbox-admin kit-pull` in any path: read at the command position, after wrappers, by the shared
+ *  reading of `runsAtCommand`. `status`, `build-copy` and the other subs stay open. A function declaration, so the row in
+ *  `FORBIDDEN_PATTERNS` above reads it before this line runs. The session hook's `CCD_KITPULL_RE` is the twin. */
+function kitPullRow(): (text: string) => boolean {
+  const head = String.raw`(?:(?:\S*/)?${NAMES('ccrc')}\s+${RUN_FLAGS}testbox-admin|(?:\S*/)?ccrc-testbox-admin)\s+${RUN_FLAGS}kit-pull(?![\w-])`;
+  const anyHead = String.raw`(?:${NAMES('ccrc')}\s+(?:-\S+\s+){0,32}testbox-admin|ccrc-testbox-admin)\s+(?:-\S+\s+){0,32}kit-pull(?![\w-])`;
+  return runsAtCommand('kit-pull', new RegExp(RUN_LEAD + RUN_WRAP + head), new RegExp(WBA + anyHead));
+}
 
 const PATH_FIELDS = ['file_path', 'path', 'notebook_path'] as const;
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
