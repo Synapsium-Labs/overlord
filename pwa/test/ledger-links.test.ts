@@ -478,6 +478,14 @@ describe('object references in item text (D-9977)', () => {
     expect(links(obj(t)).map((r) => r.text)).toEqual(want);
   });
 
+  // After a singular head a later number carries its `#`, which a bare number links by itself, so there the separator changes no
+  // link. The separator is one source (`LIST_SEPARATOR`) that a denied word's list reads too, and there each form decides: a form
+  // the list does not read frees its number as a bare pull request.
+  it.each(['calls #5, and #6', 'calls #5, or #6', 'calls #5, & #6', 'calls #5 or #6', 'calls #5 & #6', 'calls #5 and #6'])(
+    'every separator form keeps a denied word\'s list words: %s', (t) => {
+      expect(links(obj(t))).toEqual([]);
+    });
+
   // F5 of review 6476, the stated limits of D-10003 and of the number rule (Known edges in the task note).
   it('limits: two counts after a plural head read as a list; a colon after a head is no head; an unsafe first number drops', () => {
     expect(links(obj('it runs 10 and 12 tests')).map((r) => r.text)).toEqual(['runs 10', '12']);

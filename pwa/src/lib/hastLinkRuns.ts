@@ -134,22 +134,20 @@ function splitChildren<T extends RootContent | ElementContent>(
   return out ?? (children as T[]);
 }
 
-/** Inline marks whose text runs on in the sentence around them: no break between their text and the words beside it. */
-const RUNS_ON: ReadonlySet<string> = new Set(['strong', 'em', 'del']);
 /** What stands in the joined prose for a span the page draws but never splits: the mark the list's prose leaves for it. */
 const DROPPED_SPAN = ` ${PROSE_DROPPED} `;
 
-/** The tree's prose as one text, in reading order, and where each prose text node starts in it (D-10010). Emphasis runs on with
- *  the words beside it; any other element is a break (a space); a link, an image, inline code and `kbd` stand as the list's
- *  prose leaves them (`DROPPED_SPAN`), and a fenced block as a break, which the list leaves too. */
+/** The tree's prose as one text, in reading order, and where each prose text node starts in it (D-10010). Every element's text
+ *  runs on with the words beside it: emphasis is part of its sentence, and between two blocks, or after a hard break, the parse
+ *  writes a line break text of its own (measured over paragraphs, lists, quotes, tables, task lists, headings, rules, fenced
+ *  blocks and hard breaks), which the join keeps. A link, an image, inline code and `kbd` stand as the list's prose leaves them
+ *  (`DROPPED_SPAN`); a fenced block adds nothing, as the list's prose keeps nothing of it. */
 function joinProse(children: readonly (RootContent | ElementContent)[], joined: { text: string; at: Map<Text, number> }): void {
   for (const node of children) {
     if (node.type === 'text') { joined.at.set(node, joined.text.length); joined.text += node.value; continue; }
-    if (node.type !== 'element') continue;
-    if (node.tagName === 'pre') joined.text += ' ';
-    else if (node.tagName === 'a' || node.tagName === 'img' || NEVER_SPLIT.has(node.tagName)) joined.text += DROPPED_SPAN;
-    else if (RUNS_ON.has(node.tagName)) joinProse(node.children, joined);
-    else { joined.text += ' '; joinProse(node.children, joined); joined.text += ' '; }
+    if (node.type !== 'element' || node.tagName === 'pre') continue;
+    if (node.tagName === 'a' || node.tagName === 'img' || NEVER_SPLIT.has(node.tagName)) joined.text += DROPPED_SPAN;
+    else joinProse(node.children, joined);
   }
 }
 
