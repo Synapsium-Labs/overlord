@@ -116,7 +116,7 @@ export function twgProjectionOf(value: unknown, mask: TwgMask): string {
 
 export type TwgAnswerWord = Extract<KitGatewayRefusal | TwgRefusal,
   'service-signed-out' | 'service-sign-in-expired' | 'twg-upgrade-required' | 'twg-usage' | 'service-unreachable'
-  | 'service-answer-too-large' | 'twg-unreadable'>;
+  | 'service-answer-too-large' | 'twg-unreadable' | 'twg-busy' | 'twg-binary-unplaced' | 'twg-binary-mismatch'>;
 
 export type TwgAnswer =
   | { kind: 'answer'; exit: number; stdout: string }
@@ -142,6 +142,48 @@ export function twgAnswerOf(o: TwgOutcome, mask: TwgMask): TwgAnswer {
     case 'too-large': return refused('service-answer-too-large');
     case 'login-timeout':
     case 'unreadable': return refused('twg-unreadable');
+  }
+}
+
+/** What the runner answered for one call (`twgRunner.ts#TwgRunResult`, read structurally so this policy imports no adapter). */
+export type TwgRunEvidence =
+  | { kind: 'busy' }
+  | { kind: 'binary'; state: { kind: 'unplaced' | 'mismatch' | 'unmeasured' } }
+  | { kind: 'not-started' }
+  | { kind: 'ran'; run: TwgRun; mask: TwgMask };
+
+/** One run's answer to the session: no free slot is `twg-busy`; the binary not placed or not the pin's are their own words; an
+ *  unmeasured binary and a run that never started are `twg-unreadable`; a run that finished is classified first, then answered. */
+export function twgRunAnswerOf(r: TwgRunEvidence): TwgAnswer {
+  switch (r.kind) {
+    case 'busy': return refused('twg-busy');
+    case 'binary':
+      return refused(r.state.kind === 'unplaced' ? 'twg-binary-unplaced' : r.state.kind === 'mismatch' ? 'twg-binary-mismatch' : 'twg-unreadable');
+    case 'not-started': return refused('twg-unreadable');
+    case 'ran': return twgAnswerOf(twgOutcomeOf(r.run), r.mask);
+  }
+}
+
+/** What Check answers (`auth refresh`, plan Point 4): the sign-in's state, or a refusal word. Signed in, expired and signed out
+ *  are three states; a run that could not say which is never read as signed out. */
+export type TwgCheck =
+  | { kind: 'state'; state: 'signed-in' | 'expired' | 'signed-out' }
+  | { kind: 'refused'; word: TwgAnswerWord };
+
+export function twgCheckOf(r: TwgRunEvidence): TwgCheck {
+  if (r.kind !== 'ran') {
+    const a = twgRunAnswerOf(r);
+    return a.kind === 'refused' ? a : { kind: 'refused', word: 'twg-unreadable' };
+  }
+  const o = twgOutcomeOf(r.run);
+  switch (o.class) {
+    case 'ok': return { kind: 'state', state: 'signed-in' };
+    case 'sign-in-expired': return { kind: 'state', state: 'expired' };
+    case 'signed-out': return { kind: 'state', state: 'signed-out' };
+    case 'upgrade-required': return { kind: 'refused', word: 'twg-upgrade-required' };
+    case 'usage': return { kind: 'refused', word: 'twg-usage' };
+    case 'timeout': return { kind: 'refused', word: 'service-unreachable' };
+    default: return { kind: 'refused', word: 'twg-unreadable' };
   }
 }
 
@@ -171,6 +213,69 @@ export function twgPolicyOf(manifest: unknown, pinned: string): TwgPolicy {
   const minimum = minimumVersion as string;
   if (mode === 'warn') return { kind: 'warn', minimum };
   return { kind: 'refuse', minimum, mode };
+}
+
+// ─── The sign-in's prompts ───────────────────────────────────────────────────────────────────────────────────────
+
+/** The device grant's measured prompts (wave 22, 4b and 4c): a "Visit:" line whose address is Atlassian's activation page with
+ *  the code as `user_code`, a "Code:" line of eight characters in two groups of four, and "Open in browser? [Y/n]", which the
+ *  server answers no, once. The address must be exactly this origin and path with only that query. */
+export const TWG_SIGN_IN = {
+  origin: 'https://auth.atlassian.com',
+  path: '/oauth/activate',
+  query: 'user_code',
+  browserPrompt: 'Open in browser? [Y/n]',
+  /** How much of the transcript is read: past it the prompt is unreadable. */
+  maxTranscript: 64 * 1024,
+} as const;
+
+/** What the sign-in's transcript shows so far. `reading` is nothing decidable yet; `device` is the address and code, read once
+ *  and agreeing, and whether the browser prompt has been shown; `unreadable` is a transcript the server will not act on, with
+ *  a reason word (never a value). */
+export type TwgSignInStep =
+  | { step: 'reading' }
+  | { step: 'device'; url: string; code: string; browserPrompt: boolean }
+  | { step: 'unreadable'; why: 'too-long' | 'two-addresses' | 'two-codes' | 'address' | 'code' | 'code-differs' };
+
+/** Terminal escapes: CSI sequences, OSC strings and the two-byte escapes. */
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-_]/g;
+
+/** The transcript as text: terminal escapes removed and carriage returns read as line ends. */
+const plainOf = (t: string): string => t.replace(ANSI, '').replace(/\r\n?/g, '\n');
+
+/** The address's code, or null when the address is not exactly the activation page with only `user_code`. */
+function codeOfAddress(raw: string): string | null {
+  let u: URL;
+  try { u = new URL(raw); } catch { return null; }
+  if (u.origin !== TWG_SIGN_IN.origin || u.pathname !== TWG_SIGN_IN.path || u.username !== '' || u.password !== ''
+    || u.hash !== '' || u.port !== '') return null;
+  const keys = [...u.searchParams.keys()];
+  if (keys.length !== 1 || keys[0] !== TWG_SIGN_IN.query) return null;
+  const code = u.searchParams.get(TWG_SIGN_IN.query) ?? '';
+  return /^[A-Z0-9]{4}-?[A-Z0-9]{4}$/.test(code) ? code : null;
+}
+
+const bare = (code: string): string => code.replace(/-/g, '');
+
+/** Reads the sign-in's transcript (plan Point 4). Pure: the composition calls it on each chunk and acts on the answer. */
+export function twgSignInStepOf(transcript: string): TwgSignInStep {
+  if (transcript.length > TWG_SIGN_IN.maxTranscript) return { step: 'unreadable', why: 'too-long' };
+  const text = plainOf(transcript);
+  // Only whole lines are read: a line with no line end after it is still being written. The browser prompt waits for an
+  // answer with no line end, so it is looked for in the whole text.
+  const whole = text.slice(0, text.lastIndexOf('\n') + 1);
+  // Every whole line that starts with the label counts, whatever follows it, so a malformed one is refused rather than waited on.
+  const visits = [...whole.matchAll(/^[ \t]*Visit:(.*)$/gm)].map((m) => m[1]!.trim());
+  const codes = [...whole.matchAll(/^[ \t]*Code:(.*)$/gm)].map((m) => m[1]!.trim());
+  if (visits.length > 1) return { step: 'unreadable', why: 'two-addresses' };
+  if (codes.length > 1) return { step: 'unreadable', why: 'two-codes' };
+  if (visits.length === 0 || codes.length === 0) return { step: 'reading' };
+  const fromAddress = codeOfAddress(visits[0]!);
+  if (fromAddress === null) return { step: 'unreadable', why: 'address' };
+  const code = codes[0]!;
+  if (!/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/.test(code)) return { step: 'unreadable', why: 'code' };
+  if (bare(code) !== bare(fromAddress)) return { step: 'unreadable', why: 'code-differs' };
+  return { step: 'device', url: visits[0]!, code, browserPrompt: text.includes(TWG_SIGN_IN.browserPrompt) };
 }
 
 // ─── The recorded contract ───────────────────────────────────────────────────────────────────────────────────────

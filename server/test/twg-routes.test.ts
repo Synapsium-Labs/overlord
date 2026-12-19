@@ -1,0 +1,279 @@
+// Kit wave 23, the twg console doors (`server/src/kit/twgRoutes.ts`): every door asks the account gate first (dark: `auth-off`,
+// no session: `unauthenticated`), only the sign-in takes the step-up, and every refusal is an L1 word at its one status. All
+// fakes: no real twg runs, nothing reaches a network or signs in to anything.
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createAccountGate } from '../src/accounts/gate.js';
+import { parseCookies, SESSION_COOKIE } from '../src/auth/cookie.js';
+import { KIT_TWG_DOOR_KEYS, registerKitTwgRoutes, type KitTwgRouteDeps } from '../src/kit/twgRoutes.js';
+import type { TwgHost } from '../src/kit/twgArm.js';
+import type { TwgRunner, TwgRunResult } from '../src/kit/twgRunner.js';
+import type { TwgSignIn, TwgSignInStart, TwgSignInState } from '../src/kit/twgSession.js';
+import { refuseRoute } from '../src/refuse.js';
+import { REFUSAL_STATUS } from '../../shared/refusal.js';
+import { TWG_MANIFEST } from '../../shared/twgManifest.js';
+import { mkTmp } from './tmpHelpers.js';
+
+const CONSOLE = 'http://127.0.0.1:7788';
+const COOKIE = `${SESSION_COOKIE}=session-token-a`;
+const TOKEN = 'session-token-a';
+const URL_SECRET = 'https://login.example.invalid/device/abc';
+const CODE_SECRET = 'ABCD-1234';
+const PASSED = { v: 1, manifest: TWG_MANIFEST.id, verdict: 'passed', at: 1 };
+const LINUX = { platform: 'linux', arch: 'x64' };
+
+let apps: FastifyInstance[] = [];
+afterEach(() => { for (const a of apps) void a.close(); apps = []; vi.restoreAllMocks(); });
+
+const ran = (act: 'refresh' | 'logout', exit: number | null, stdout = ''): TwgRunResult => ({
+  kind: 'ran', mask: { paths: [] },
+  run: { act, exit, stdout, stderr: '', timedOut: false, tooLarge: false },
+});
+
+interface Rig {
+  app: FastifyInstance; slot: string; steppedUp: Set<string>;
+  asked: boolean[]; started: string[]; ownersSeen: string[]; cancelled: string[]; runs: unknown[];
+  call(method: 'GET' | 'POST', url: string, o?: { cookie?: string | null }): Promise<{ status: number; json: Record<string, unknown>; body: string }>;
+}
+
+function rig(o: {
+  enabled?: boolean; host?: TwgHost; staging?: unknown; platform?: { platform: string; arch: string };
+  start?: TwgSignInStart; state?: TwgSignInState; runResult?: TwgRunResult; runnerWired?: boolean; signInWired?: boolean;
+  throwInStaging?: boolean; slot?: string; runThrows?: boolean;
+} = {}): Rig {
+  const slot = o.slot ?? mkTmp('ccrc-twg-routes-');
+  const steppedUp = new Set<string>();
+  const asked: boolean[] = [];
+  const base = createAccountGate({
+    enabled: o.enabled ?? true, origin: CONSOLE,
+    sessionAuth: (req) => (parseCookies(req.headers.cookie).get(SESSION_COOKIE) !== undefined
+      ? { allow: true, verdict: 'ok', reason: 'session', device: 'device-a' }
+      : { allow: false, verdict: 'no-session', reason: 'refused', device: null }),
+    fleetState: () => ({ ccdVerbs: [] }),
+    stepUp: {
+      requireRecentAssertion: () => (req, reply) => {
+        asked.push(true);
+        const t = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
+        if (t !== undefined && steppedUp.has(t)) return false;
+        void refuseRoute(reply, 'step-up-required');
+        return true;
+      },
+    },
+  });
+  const started: string[] = [];
+  const ownersSeen: string[] = [];
+  const cancelled: string[] = [];
+  const runs: unknown[] = [];
+  const signIn: TwgSignIn = {
+    start: async (owner) => { started.push(owner); return o.start ?? { kind: 'device', url: URL_SECRET, code: CODE_SECRET, expiresAt: 99 }; },
+    state: (owner) => { ownersSeen.push(owner); return o.state ?? { state: 'waiting', expiresAt: 99 }; },
+    cancel: (owner) => { cancelled.push(owner); return true; },
+  };
+  const runner = {
+    run: async (x: unknown) => { runs.push(x); if (o.runThrows === true) throw new Error('boom'); return o.runResult ?? ran('refresh', 0, '{}'); },
+    invalidate: () => undefined,
+  } as unknown as TwgRunner;
+  const deps: KitTwgRouteDeps = {
+    gate: base, slot,
+    signIn: () => (o.signInWired === false ? undefined : signIn),
+    runner: () => (o.runnerWired === false ? undefined : runner),
+    host: () => o.host ?? 'elsewhere',
+    staging: () => { if (o.throwInStaging === true) throw new Error('boom'); return 'staging' in o ? o.staging : PASSED; },
+    platform: () => o.platform ?? LINUX,
+  };
+  const app = Fastify({ logger: false });
+  registerKitTwgRoutes(app, deps);
+  apps.push(app);
+  return {
+    app, slot, steppedUp, asked, started, ownersSeen, cancelled, runs,
+    async call(method, url, c = {}) {
+      const cookie = c.cookie === undefined ? COOKIE : c.cookie;
+      const res = await app.inject({ method, url, headers: cookie === null ? {} : { cookie } });
+      return { status: res.statusCode, json: res.body === '' ? {} : (res.json() as Record<string, unknown>), body: res.body };
+    },
+  };
+}
+
+const refusedAs = (r: { status: number; json: Record<string, unknown> }, word: keyof typeof REFUSAL_STATUS): void => {
+  expect(r.json['error']).toBe(word);
+  expect(r.status).toBe(REFUSAL_STATUS[word]);
+};
+
+const DOORS: readonly { key: (typeof KIT_TWG_DOOR_KEYS)[number]; method: 'GET' | 'POST'; url: string }[] = KIT_TWG_DOOR_KEYS.map((key) => {
+  const [method, url] = key.split(' ') as ['GET' | 'POST', string];
+  return { key, method, url };
+});
+
+describe('the gate, on every door', () => {
+  for (const d of DOORS) {
+    it(`${d.key} refuses auth-off while sign-in is dark`, async () => {
+      const r = rig({ enabled: false });
+      refusedAs(await r.call(d.method, d.url), 'auth-off');
+      expect(r.started).toEqual([]);
+      expect(r.runs).toEqual([]);
+    });
+    it(`${d.key} refuses unauthenticated without a session`, async () => {
+      const r = rig();
+      refusedAs(await r.call(d.method, d.url, { cookie: null }), 'unauthenticated');
+      expect(r.started).toEqual([]);
+      expect(r.runs).toEqual([]);
+    });
+  }
+  it('names exactly the five doors', () => { expect(DOORS).toHaveLength(5); });
+});
+
+describe('POST sign-in', () => {
+  it('asks the step-up and refuses without it', async () => {
+    const r = rig();
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'step-up-required');
+    expect(r.asked.length).toBeGreaterThan(0);
+    expect(r.started).toEqual([]);
+  });
+  it('no other door asks the step-up', async () => {
+    const r = rig();
+    for (const d of DOORS.filter((x) => x.key !== 'POST /api/kit/twg/sign-in')) await r.call(d.method, d.url);
+    expect(r.asked).toEqual([]);
+  });
+  it('refuses twg-staging-unpassed with no staging record (A2)', async () => {
+    const r = rig({ staging: undefined }); r.steppedUp.add(TOKEN);
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'twg-staging-unpassed');
+    expect(r.started).toEqual([]);
+  });
+  it('refuses twg-staging-unpassed for a failed record and for another manifest id (A2)', async () => {
+    for (const staging of [{ ...PASSED, verdict: 'failed' }, { ...PASSED, manifest: 'twg-manifest-0' }]) {
+      const r = rig({ staging }); r.steppedUp.add(TOKEN);
+      refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'twg-staging-unpassed');
+      expect(r.started).toEqual([]);
+    }
+  });
+  it('refuses twg-sessions-here when the host is here', async () => {
+    const r = rig({ host: 'here' }); r.steppedUp.add(TOKEN);
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'twg-sessions-here');
+    expect(r.started).toEqual([]);
+  });
+  it('refuses twg-platform-unsupported on another platform', async () => {
+    const r = rig({ platform: { platform: 'darwin', arch: 'arm64' } }); r.steppedUp.add(TOKEN);
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'twg-platform-unsupported');
+  });
+  it('an unmeasured host does not refuse', async () => {
+    const r = rig({ host: 'unmeasured' }); r.steppedUp.add(TOKEN);
+    const res = await r.call('POST', '/api/kit/twg/sign-in');
+    expect(res.status).toBe(200);
+    expect(r.started).toHaveLength(1);
+  });
+  it('a passed staging record reaches start with the console session key and answers url, code, expiresAt, no-store', async () => {
+    const r = rig(); r.steppedUp.add(TOKEN);
+    const res = await r.app.inject({ method: 'POST', url: '/api/kit/twg/sign-in', headers: { cookie: COOKIE } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, url: URL_SECRET, code: CODE_SECRET, expiresAt: 99 });
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(r.started).toHaveLength(1);
+    expect(r.started[0]).not.toBe('');
+    expect(r.started[0]).not.toContain(TOKEN);
+  });
+  it('a refused start answers its word', async () => {
+    const r = rig({ start: { kind: 'refused', word: 'twg-busy' } }); r.steppedUp.add(TOKEN);
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'twg-busy');
+  });
+  it('an unwired composition answers twg-unreadable', async () => {
+    const r = rig({ signInWired: false }); r.steppedUp.add(TOKEN);
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'twg-unreadable');
+  });
+  it('a throw answers internal with one detail-free warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const r = rig({ throwInStaging: true }); r.steppedUp.add(TOKEN);
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'internal');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toBe('ccrc-server: twg: sign-in failed with a throw');
+    expect(warn.mock.calls[0]).toHaveLength(1);
+  });
+});
+
+describe('GET sign-in', () => {
+  it('answers the state under the same owner key start used, never the url or code', async () => {
+    const r = rig(); r.steppedUp.add(TOKEN);
+    await r.call('POST', '/api/kit/twg/sign-in');
+    const res = await r.app.inject({ method: 'GET', url: '/api/kit/twg/sign-in', headers: { cookie: COOKIE } });
+    expect(res.json()).toEqual({ ok: true, state: 'waiting', expiresAt: 99 });
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body).not.toContain(URL_SECRET);
+    expect(res.body).not.toContain(CODE_SECRET);
+    expect(r.ownersSeen).toEqual(r.started);
+  });
+  it('unwired answers none', async () => {
+    const r = rig({ signInWired: false });
+    expect((await r.call('GET', '/api/kit/twg/sign-in')).json).toEqual({ ok: true, state: 'none' });
+  });
+});
+
+describe('POST cancel', () => {
+  it('cancels the console session own flow', async () => {
+    const r = rig();
+    const res = await r.call('POST', '/api/kit/twg/sign-in/cancel');
+    expect(res.json).toEqual({ ok: true, cancelled: true });
+    expect(r.cancelled).toHaveLength(1);
+  });
+  it('unwired answers cancelled false', async () => {
+    const r = rig({ signInWired: false });
+    expect((await r.call('POST', '/api/kit/twg/sign-in/cancel')).json).toEqual({ ok: true, cancelled: false });
+  });
+});
+
+describe('POST check', () => {
+  it('answers the three states', async () => {
+    const ok = rig({ runResult: ran('refresh', 0, '{}') });
+    expect((await ok.call('POST', '/api/kit/twg/check')).json).toEqual({ ok: true, state: 'signed-in' });
+    expect(ok.runs).toEqual([{ kind: 'act', act: 'refresh' }]);
+    const out = rig({ runResult: ran('refresh', 77, '{"error":{"code":"AUTH_REQUIRED","statusCode":401}}') });
+    expect((await out.call('POST', '/api/kit/twg/check')).json).toEqual({ ok: true, state: 'signed-out' });
+    const exp = rig({ runResult: ran('refresh', 77, '{"error":{"code":"AUTH_INVALID","statusCode":401}}') });
+    expect((await exp.call('POST', '/api/kit/twg/check')).json).toEqual({ ok: true, state: 'expired' });
+  });
+  it('answers a refusal word', async () => {
+    refusedAs(await rig({ runResult: { kind: 'busy' } }).call('POST', '/api/kit/twg/check'), 'twg-busy');
+  });
+  it('is not refused for sessions here, and an unwired runner answers twg-unreadable', async () => {
+    const here = rig({ host: 'here' });
+    expect((await here.call('POST', '/api/kit/twg/check')).status).toBe(200);
+    refusedAs(await rig({ runnerWired: false }).call('POST', '/api/kit/twg/check'), 'twg-unreadable');
+  });
+  it('a throw answers internal', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    refusedAs(await rig({ runThrows: true }).call('POST', '/api/kit/twg/check'), 'internal');
+  });
+});
+
+describe('POST sign-out', () => {
+  const plant = (slot: string): void => {
+    for (const d of ['config', 'cache', 'bin']) { mkdirSync(path.join(slot, d), { recursive: true }); writeFileSync(path.join(slot, d, 'f'), 'x'); }
+  };
+  it('runs logout, removes config/ and cache/ and leaves the other directories', async () => {
+    const r = rig({ runResult: ran('logout', 0) }); plant(r.slot);
+    const res = await r.call('POST', '/api/kit/twg/sign-out');
+    expect(res.json).toEqual({ ok: true, loggedOut: true });
+    expect(r.runs).toEqual([{ kind: 'act', act: 'logout' }]);
+    expect(existsSync(path.join(r.slot, 'config'))).toBe(false);
+    expect(existsSync(path.join(r.slot, 'cache'))).toBe(false);
+    expect(existsSync(path.join(r.slot, 'bin', 'f'))).toBe(true);
+  });
+  it('a failed logout still removes the files and says loggedOut false', async () => {
+    const r = rig({ runResult: ran('logout', 1) }); plant(r.slot);
+    expect((await r.call('POST', '/api/kit/twg/sign-out')).json).toEqual({ ok: true, loggedOut: false });
+    expect(existsSync(path.join(r.slot, 'config'))).toBe(false);
+  });
+  it('answers even when the runner is unwired', async () => {
+    const r = rig({ runnerWired: false }); plant(r.slot);
+    expect((await r.call('POST', '/api/kit/twg/sign-out')).json).toEqual({ ok: true, loggedOut: false });
+    expect(existsSync(path.join(r.slot, 'cache'))).toBe(false);
+  });
+  it('a removal that throws answers twg-unreadable', async () => {
+    // A slot whose parent is a file cannot be removed from: rm with force still throws ENOTDIR.
+    const dir = mkTmp('ccrc-twg-routes-');
+    const file = path.join(dir, 'afile');
+    writeFileSync(file, 'x');
+    const r = rig({ slot: file, runnerWired: false });
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-out'), 'twg-unreadable');
+  });
+});

@@ -28,14 +28,16 @@
 // (`passthroughCatalogDue`), the input with every key and string leaf masked by the masker the door hands in and then by the
 // egress profile (`gatewayPassthroughInput`), and a remote failure as the caller is answered (`passthroughRefusal`).
 import {
-  GATEWAY_IDENTITY_RE, GATEWAY_SERVICES, GATEWAY_TOOLS, HAND_LAUNCH_ID_RE, isGatewayService as isService, passthroughRowOf,
-  type GatewayLinearVerb, type GatewayService, type GatewayTool, type GatewayWord, type LaunchRecord, type PassthroughGatewayTool,
+  GATEWAY_IDENTITY_RE, GATEWAY_SERVICES, GATEWAY_TOOLS, HAND_LAUNCH_ID_RE, cliRowOf, isGatewayService as isService, passthroughRowOf,
+  type CliRow, type GatewayLinearVerb, type GatewayService, type GatewayTool, type GatewayWord, type LaunchRecord,
+  type PassthroughGatewayTool,
 } from '../../../shared/gateway.js';
 import { KIT_LANE_WORDS, type KitEntry, type KitPin, type SignInService } from '../../../shared/kit.js';
 import type { AttributionRead, AttributionRefusal } from '../coord/openRun.js';
 import { redactShapedCount } from '../coord/redact.js';
 import { LINEAR_OPS } from '../linear/ops.js';
 import { budgetAfter, gatewayBudgetTake, type BudgetState, type BudgetVerdict } from './gatewayBudget.js';
+import { twgCallOf, twgGrantOf, type TwgCall } from './twgPolicy.js';
 
 /** A read as the gateway's reads answer it (`gatewayReads.ts`): the value, a proven absence, or why it could not be measured. */
 export type Measured<T> = { kind: 'read'; value: T } | { kind: 'absent' } | { kind: 'unmeasured'; detail: string };
@@ -57,7 +59,13 @@ export interface GatewayFacts {
   /** A passthrough service's stored catalog (Kit W5), the tools the gateway offers for it. Linear reads none. For a passthrough
    *  service, a catalog not held, not readable or not handed over is `service-tools-unmeasured`, never an empty list. */
   catalog?: Measured<readonly PassthroughGatewayTool[]>;
+  /** A cli service's call (Kit wave 23): the words the session's command sent, from the call's input as it arrived. Parsed here
+   *  against the pinned manifest (`twgCallOf`); anything but a list of words is refused `twg-input-refused`. */
+  argv?: unknown;
 }
+
+/** A cli call the checks passed: an operation with its typed inputs, or help, which the door answers from the manifest. */
+export type CliRun = Extract<TwgCall, { kind: 'op' | 'help' }>;
 
 /** The words the checks before the lane can answer: every gateway word but the budget's (decided after the lane, in live only) and
  *  the shadow word itself. The shadow verdict's `would` is one of these or a pass, so the type keeps `gateway-budget` out of it. */
@@ -65,6 +73,7 @@ export type CheckedWord = Exclude<GatewayWord, 'gateway-budget' | 'gateway-shado
 
 export type GatewayVerdict =
   | { kind: 'pass'; tool: GatewayTool }
+  | { kind: 'run'; call: CliRun }
   | { kind: 'shadow'; would: 'pass' | CheckedWord }
   | { kind: 'refused'; word: GatewayWord | AttributionRefusal; retryAfterS?: number };
 
@@ -95,14 +104,16 @@ function pinComposed(pin: KitPin): boolean {
 /** A hand launch (`ccrc run`) may only read: its write tools are refused before any Linear call (the Linear programme's ruling). */
 const handWrite = (f: GatewayLaunchFacts, tool: GatewayTool): boolean => f.launch.kind === 'hand' && tool.write;
 
-/** Every check before the lane, in order: the first gateway word, the attribution's own word, or the tool when all hold. */
-type Checked = { kind: 'word'; word: CheckedWord } | { kind: 'identity'; word: AttributionRefusal } | { kind: 'tool'; tool: GatewayTool };
+/** Every check before the lane, in order: the first gateway word, the attribution's own word, or the tool (or a cli service's
+ *  parsed call) when all hold. */
+type Checked = { kind: 'word'; word: CheckedWord } | { kind: 'identity'; word: AttributionRefusal } | { kind: 'tool'; tool: GatewayTool }
+  | { kind: 'cli'; call: CliRun };
 const word = (w: CheckedWord): { kind: 'word'; word: CheckedWord } => ({ kind: 'word', word: w });
 
 /** The launch's own checks, in order: the attribution, the credential presented, the record, the digest. The record when all
  *  hold. Both doors ask exactly these, so there is one order. */
 function launchChecked(f: GatewayLaunchFacts, digestOf: (s: string) => string, same: (a: string, b: string) => boolean):
-  Exclude<Checked, { kind: 'tool' }> | { kind: 'record'; record: LaunchRecord } {
+  Exclude<Checked, { kind: 'tool' | 'cli' }> | { kind: 'record'; record: LaunchRecord } {
   // The attribution reaches the caller as the proxy reads it (`linear/proxyRoutes.ts`, `attributed.error`): its word is the
   // refusal, unchanged. That mapping has no exported owner beyond `AttributionRead` itself, so it is read the same way here.
   if (f.launch.kind === 'fleet' && !f.launch.attribution.ok) return { kind: 'identity', word: f.launch.attribution.error };
@@ -133,8 +144,33 @@ function toolChecked(f: GatewayFacts, service: GatewayService): { kind: 'word'; 
   return tool === undefined ? word('unknown-tool') : { kind: 'tool', tool };
 }
 
+/** A cli service's order (Kit wave 23, plan Point 3): the tool must be the row's one command; the call's words are parsed against
+ *  the pinned manifest (its refusal word answers at once, before the attribution, as an unknown tool does); then the launch's
+ *  checks and the kit exactly as for any service; then the role grant (`twgGrantOf`: a hand launch reads only, a fleet launch by
+ *  its pin's role). Help passes the same launch and kit checks and is granted to every launch that reaches it. */
+function cliChecked(f: GatewayFacts, row: CliRow, digestOf: (s: string) => string, same: (a: string, b: string) => boolean): Checked {
+  if (f.tool !== row.tool) return word('unknown-tool');
+  const call = twgCallOf(f.argv);
+  if (call.kind === 'refused') return word(call.word);
+  const l = launchChecked(f, digestOf, same);
+  if (l.kind !== 'record') return l;
+  const kit = kitWord(f, l.record, row.package);
+  if (kit !== null) return word(kit);
+  if (call.kind === 'op') {
+    // The kit check passed, so a fleet launch's pin was read (`kitWord` answers for an absent or unmeasured one).
+    const grantee = f.launch.kind === 'hand' ? { kind: 'hand' as const }
+      : f.pin !== null && f.pin.kind === 'read' ? { kind: 'fleet' as const, role: f.pin.value.role } : null;
+    if (grantee === null) return word('kit-unmeasured');
+    const g = twgGrantOf(call.op, grantee);
+    if (g !== null) return word(g);
+  }
+  return { kind: 'cli', call };
+}
+
 function checked(f: GatewayFacts, digestOf: (s: string) => string, same: (a: string, b: string) => boolean): Checked {
   if (!isService(f.service)) return word('unknown-service');
+  const cli = cliRowOf(f.service);
+  if (cli !== null) return cliChecked(f, cli.row, digestOf, same);
   const t = toolChecked(f, f.service);
   if (t.kind === 'word') return t;
   const tool = t.tool;
@@ -154,7 +190,8 @@ export function gatewayVerdict(f: GatewayFacts, digestOf: (s: string) => string,
   if (c.kind === 'identity') return { kind: 'refused', word: c.word };
   if (f.lane === 'shadow') return { kind: 'shadow', would: c.kind === 'word' ? c.word : 'pass' };
   if (c.kind === 'word') return { kind: 'refused', word: c.word };
-  return f.budget.ok ? { kind: 'pass', tool: c.tool } : { kind: 'refused', word: 'gateway-budget', retryAfterS: f.budget.retryAfterS };
+  if (!f.budget.ok) return { kind: 'refused', word: 'gateway-budget', retryAfterS: f.budget.retryAfterS };
+  return c.kind === 'cli' ? { kind: 'run', call: c.call } : { kind: 'pass', tool: c.tool };
 }
 
 /** One call's verdict and the budget state the door keeps after it. The budget is taken only for a service the gateway offers

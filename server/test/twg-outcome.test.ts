@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
 import { TWG_OPS, type TwgOpName } from '../../shared/twgManifest.js';
 import {
-  twgAnswerOf, twgContractHolds, twgOutcomeOf, twgPolicyOf, twgProjectionOf, type TwgMask, type TwgOutcome,
+  twgAnswerOf, twgCheckOf, twgContractHolds, twgOutcomeOf, twgPolicyOf, twgProjectionOf, twgRunAnswerOf, twgSignInStepOf, type TwgAnswerWord, type TwgMask,
+  type TwgOutcome, type TwgRunEvidence,
 } from '../src/kit/twgOutcome.js';
 
 type Run = Parameters<typeof twgOutcomeOf>[0];
@@ -219,5 +220,102 @@ describe('twgContractHolds', () => {
       { ...good, leaves: { a: { options: [], positionals: 1.5 } } }]) {
       expect(twgContractHolds(bad, TWG_OPS)).toEqual({ holds: 'unmeasured' });
     }
+  });
+});
+
+// Task 6, Review Focus 4: the device prompt read wrongly is unreadable, never shown. Fixture codes only.
+describe('twgSignInStepOf', () => {
+  const URL_OK = 'https://auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH';
+  const shown = (url = URL_OK, code = 'ABCD-EFGH'): string => `Starting sign-in\nVisit: ${url}\nCode: ${code}\n`;
+
+  it('reads the address and the code once both whole lines are written, and then the browser prompt', () => {
+    expect(twgSignInStepOf('')).toEqual({ step: 'reading' });
+    expect(twgSignInStepOf('Starting sign-in\nVisit: https://auth.atl')).toEqual({ step: 'reading' });
+    expect(twgSignInStepOf(`Starting sign-in\nVisit: ${URL_OK}\nCode: ABCD-E`)).toEqual({ step: 'reading' });
+    expect(twgSignInStepOf(shown())).toEqual({ step: 'device', url: URL_OK, code: 'ABCD-EFGH', browserPrompt: false });
+    expect(twgSignInStepOf(`${shown()}Open in browser? [Y/n] `)).toEqual({ step: 'device', url: URL_OK, code: 'ABCD-EFGH', browserPrompt: true });
+  });
+
+  it('reads through terminal escapes and carriage returns', () => {
+    const t = `\u001b[1mVisit:\u001b[0m ${URL_OK}\r\n\u001b[32mCode:\u001b[0m ABCD-EFGH\r\nOpen in browser? [Y/n] `;
+    expect(twgSignInStepOf(t)).toEqual({ step: 'device', url: URL_OK, code: 'ABCD-EFGH', browserPrompt: true });
+  });
+
+  it('refuses another host, scheme, port, path, a user part, a fragment and a query beyond user_code', () => {
+    for (const bad of [
+      'https://auth.example.com/oauth/activate?user_code=ABCD-EFGH',
+      'http://auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH',
+      'https://auth.atlassian.com:8443/oauth/activate?user_code=ABCD-EFGH',
+      'https://auth.atlassian.com/oauth/activate/x?user_code=ABCD-EFGH',
+      // A user part, spelled with an escape so the line is not an address in the tree's text (topology-clean's email class).
+      'https://someone\u0040auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH',
+      'https://auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH#x',
+      'https://auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH&next=https://example.com',
+      'https://auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH&user_code=ABCD-EFGH',
+      'https://auth.atlassian.com.example.com/oauth/activate?user_code=ABCD-EFGH',
+      'not a url',
+    ]) expect(twgSignInStepOf(shown(bad)), bad).toEqual({ step: 'unreadable', why: 'address' });
+  });
+
+  it('refuses two addresses, two codes, a malformed code and a code that differs from the address', () => {
+    expect(twgSignInStepOf(`${shown()}Visit: ${URL_OK}\n`)).toEqual({ step: 'unreadable', why: 'two-addresses' });
+    expect(twgSignInStepOf(`${shown()}Code: ABCD-EFGH\n`)).toEqual({ step: 'unreadable', why: 'two-codes' });
+    expect(twgSignInStepOf(shown(URL_OK, 'ABC-EFGH'))).toEqual({ step: 'unreadable', why: 'code' });
+    expect(twgSignInStepOf(shown(URL_OK, 'WXYZ-EFGH'))).toEqual({ step: 'unreadable', why: 'code-differs' });
+  });
+
+  it('refuses a transcript past its bound', () => {
+    expect(twgSignInStepOf('x'.repeat(64 * 1024 + 1))).toEqual({ step: 'unreadable', why: 'too-long' });
+  });
+});
+
+describe('twgRunAnswerOf: one run result to the session', () => {
+  const refusedWith = (word: string): unknown => ({ kind: 'refused', word });
+
+  it('busy, the binary states, and a run that never started each have their own word', () => {
+    expect(twgRunAnswerOf({ kind: 'busy' })).toEqual(refusedWith('twg-busy'));
+    expect(twgRunAnswerOf({ kind: 'binary', state: { kind: 'unplaced' } })).toEqual(refusedWith('twg-binary-unplaced'));
+    expect(twgRunAnswerOf({ kind: 'binary', state: { kind: 'mismatch' } })).toEqual(refusedWith('twg-binary-mismatch'));
+    expect(twgRunAnswerOf({ kind: 'binary', state: { kind: 'unmeasured' } })).toEqual(refusedWith('twg-unreadable'));
+    expect(twgRunAnswerOf({ kind: 'not-started' })).toEqual(refusedWith('twg-unreadable'));
+  });
+
+  it('a run that finished is classified, then answered, exactly as twgAnswerOf reads its outcome', () => {
+    const okRun = run({ stdout: JSON.stringify({ ok: true, data: { path: `${SLOT}/x` } }) });
+    const usageRun = run({ exit: 1, stderr: STDERR });
+    for (const r of [okRun, usageRun]) {
+      const ev: TwgRunEvidence = { kind: 'ran', run: r, mask: MASK };
+      expect(twgRunAnswerOf(ev)).toEqual(twgAnswerOf(twgOutcomeOf(r), MASK));
+    }
+    expect(twgRunAnswerOf({ kind: 'ran', run: okRun, mask: MASK })).toEqual({ kind: 'answer', exit: 0, stdout: '{"ok":true,"data":{"path":"<server>/x"}}' });
+    expect(twgRunAnswerOf({ kind: 'ran', run: usageRun, mask: MASK })).toEqual(refusedWith('twg-usage'));
+  });
+
+  it('REFUSAL_STATUS holds a status for every word an answer can carry', () => {
+    // `satisfies` makes this list exhaustive over the answer's word type: a word added there is a compile error here.
+    const words = {
+      'service-signed-out': 0, 'service-sign-in-expired': 0, 'twg-upgrade-required': 0, 'twg-usage': 0, 'service-unreachable': 0,
+      'service-answer-too-large': 0, 'twg-unreadable': 0, 'twg-busy': 0, 'twg-binary-unplaced': 0, 'twg-binary-mismatch': 0,
+    } satisfies Record<TwgAnswerWord, 0>;
+    for (const w of Object.keys(words)) expect(REFUSAL_STATUS, w).toHaveProperty(w);
+  });
+});
+
+// Task 8: what Check answers from an `auth refresh` run. Three states, never one folded into another.
+describe('twgCheckOf', () => {
+  const ran = (over: Partial<Run>): TwgRunEvidence => ({ kind: 'ran', run: run({ act: 'refresh', ...over }), mask: MASK });
+  it('reads signed in, expired and signed out apart', () => {
+    expect(twgCheckOf(ran({ exit: 0, stdout: '{"ok":true}' }))).toEqual({ kind: 'state', state: 'signed-in' });
+    expect(twgCheckOf(ran({ exit: 77, stdout: authError('AUTH_INVALID') }))).toEqual({ kind: 'state', state: 'expired' });
+    expect(twgCheckOf(ran({ exit: 77, stdout: authError('AUTH_REQUIRED') }))).toEqual({ kind: 'state', state: 'signed-out' });
+  });
+  it('never reads a run that could not say as signed out', () => {
+    expect(twgCheckOf(ran({ exit: 77, stdout: authError('OTHER') }))).toEqual({ kind: 'refused', word: 'twg-unreadable' });
+    expect(twgCheckOf(ran({ exit: 0, stdout: 'not json' }))).toEqual({ kind: 'refused', word: 'twg-unreadable' });
+    expect(twgCheckOf(ran({ exit: null, timedOut: true }))).toEqual({ kind: 'refused', word: 'service-unreachable' });
+    expect(twgCheckOf(ran({ exit: 1, stderr: 'Upgrade required' }))).toEqual({ kind: 'refused', word: 'twg-upgrade-required' });
+    expect(twgCheckOf({ kind: 'busy' })).toEqual({ kind: 'refused', word: 'twg-busy' });
+    expect(twgCheckOf({ kind: 'binary', state: { kind: 'unplaced' } })).toEqual({ kind: 'refused', word: 'twg-binary-unplaced' });
+    expect(twgCheckOf({ kind: 'not-started' })).toEqual({ kind: 'refused', word: 'twg-unreadable' });
   });
 });

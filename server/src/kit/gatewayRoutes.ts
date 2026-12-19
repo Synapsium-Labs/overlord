@@ -63,7 +63,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
-  GATEWAY_SERVICES, GATEWAY_TOOLS, LAUNCH_CREDENTIAL_HEADER, passthroughRowOf, type GatewayWord, type PassthroughGatewayTool, type PassthroughRow,
+  GATEWAY_SERVICES, GATEWAY_TOOLS, LAUNCH_CREDENTIAL_HEADER, cliRowOf, passthroughRowOf, type CliRow, type GatewayWord,
+  type PassthroughGatewayTool, type PassthroughRow,
 } from '../../../shared/gateway.js';
 import { CATALOG_OUTCOME_PREFIX, TOOL_ERROR_OUTCOME, type GatewayRecordRow, type GatewayRecordView } from '../../../shared/kit.js';
 import type { AttributionRead } from '../coord/openRun.js';
@@ -79,6 +80,9 @@ import {
   type GatewayCaller, type GatewayLaunchFacts, type Measured, type PassthroughToolsFacts,
 } from './gatewayVerdict.js';
 import type { LiveCatalogFetch, OAuthSession } from './oauthSession.js';
+import { twgRunAnswerOf } from './twgOutcome.js';
+import { twgHelpOf } from './twgPolicy.js';
+import type { TwgRunner, TwgRunResult } from './twgRunner.js';
 import type { RemoteMcpResult } from './mcpRemote.js';
 
 /** The doors' route keys, as the token check counts a retired token against them. */
@@ -112,6 +116,9 @@ export interface GatewayDeps {
   passthrough?: {
     session: () => GatewayPassthroughPort | undefined; lane: (lane: PassthroughRow['lane']) => 'live' | 'shadow'; mask: (text: string) => string;
   };
+  /** The cli services (Kit wave 23, `twg`): the row's own Shadow lanes row (`kit-gateway-cli`), read at each call, live only on
+   *  its exact `live`, and the one runner of the pinned binary. Absent: every cli call is in shadow and nothing can run. */
+  cli?: { lane: (lane: CliRow['lane']) => 'live' | 'shadow'; runner: () => TwgRunner | undefined };
 }
 
 /** What the doors use of the sign-in composition, declared here by its consumer: whether it serves a service, the store's view
@@ -195,12 +202,17 @@ const offered = (service: string, tool: string, catalog?: Measured<readonly Pass
     || (catalog?.kind === 'read' && catalog.value.some((t) => t.service === service && t.name === tool)) ? tool : '',
 });
 
-export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayDeps): { ring: GatewayShadowRing; oauthRing: GatewayShadowRing } {
+export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayDeps):
+  { ring: GatewayShadowRing; oauthRing: GatewayShadowRing; cliRing: GatewayShadowRing } {
   // One budget state and one record per Shadow lanes row per server, held here between calls: `ring` is `kit-gateway`'s (Linear,
-  // and a call naming no service the gateway offers), `oauthRing` is `kit-gateway-oauth`'s (the passthrough services).
+  // and a call naming no service the gateway offers), `oauthRing` is `kit-gateway-oauth`'s (the passthrough services), `cliRing`
+  // is `kit-gateway-cli`'s (the cli services, Kit wave 23).
   let budget: BudgetState = emptyBudgetState();
   const ring = new GatewayShadowRing(deps.now);
   const oauthRing = new GatewayShadowRing(deps.now);
+  const cliRing = new GatewayShadowRing(deps.now);
+  /** A cli row's lane, read now: live only on its row's exact `live`; no wiring is shadow. */
+  const cliLane = (row: CliRow): 'live' | 'shadow' => (deps.cli?.lane(row.lane) === 'live' ? 'live' : 'shadow');
 
   /** A passthrough row's lane, read now: live only on its row's exact `live`; no wiring is shadow. */
   const passthroughLane = (row: PassthroughRow): 'live' | 'shadow' => (deps.passthrough?.lane(row.lane) === 'live' ? 'live' : 'shadow');
@@ -336,23 +348,46 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayDeps): 
     // A passthrough service reads its own row's lane and its sign-in facts; Linear (and a service the gateway does not offer)
     // reads `kit-gateway` and nothing more, as before.
     const pt = passthroughRowOf(service);
+    const cli = cliRowOf(service);
     const port = pt === null ? undefined : portFor(pt.service);
     const ptFacts: PtFacts | null = pt === null ? null : passthroughFacts(port, pt.service);
-    const lane = pt === null ? deps.lane() : passthroughLane(pt.row);
+    const lane = cli !== null ? cliLane(cli.row) : pt === null ? deps.lane() : passthroughLane(pt.row);
     const now = deps.now();
     const facts = ptFacts === null ? {} : { signIn: ptFacts.signIn, catalog: ptFacts.catalog };
-    const decided = gatewayCallVerdict({ ...launch, service, tool, lane, ...facts }, budget, now, digestOf, same);
+    // A cli call's words ride its input's `argv`, parsed by the verdict against the pinned manifest (never read here).
+    const cliFacts = cli === null ? {} : { argv: input['argv'] };
+    const decided = gatewayCallVerdict({ ...launch, service, tool, lane, ...facts, ...cliFacts }, budget, now, digestOf, same);
     budget = decided.budget;
     const v = decided.verdict;
-    const into = pt === null ? ring : oauthRing;
+    const into = cli !== null ? cliRing : pt === null ? ring : oauthRing;
+    // A cli row records its service and its one command, never the call's words (they carry its inputs).
+    const recordTool = cli !== null ? { service: cli.service, tool: tool === cli.row.tool ? tool : '' } : offered(service, tool, ptFacts?.catalog);
     const record = (outcome: string): void =>
-      into.record({ at: now, launch: { kind: caller.kind, id: caller.id }, ...offered(service, tool, ptFacts?.catalog), lane, outcome });
+      into.record({ at: now, launch: { kind: caller.kind, id: caller.id }, ...recordTool, lane, outcome });
 
     if (v.kind === 'shadow') { record(v.would); return refuseRoute(reply, 'gateway-shadow', { would: v.would }); }
     if (v.kind === 'refused') {
       record(v.word);
       if (v.retryAfterS !== undefined) reply.header('retry-after', String(v.retryAfterS));
       return refuseRoute(reply, v.word, identityDetail(launch));
+    }
+    if (v.kind === 'run') {
+      // Help is answered from the manifest, never by running the binary (plan Point 1).
+      if (v.call.kind === 'help') { record('pass'); return { ok: true, twg: { exit: 0, stdout: twgHelpOf(v.call.op) } }; }
+      const runner = deps.cli?.runner();
+      if (runner === undefined) { record('twg-unreadable'); return refuseRoute(reply, 'twg-unreadable'); }
+      let res: TwgRunResult;
+      try {
+        res = await runner.run({ kind: 'op', op: v.call.op, inputs: v.call.inputs });
+      } catch {
+        record('internal');
+        console.warn('ccrc-server: gateway: a twg run failed with a throw');
+        return refuseRoute(reply, 'internal');
+      }
+      const answered = twgRunAnswerOf(res);
+      if (answered.kind === 'refused') { record(answered.word); return refuseRoute(reply, answered.word); }
+      record(answered.exit === 0 ? 'pass' : TOOL_ERROR_OUTCOME);
+      return { ok: true, twg: { exit: answered.exit, stdout: answered.stdout } };
     }
     // A pass is recorded by what the service answered, never before it (review 4650 m1): `pass` only on its ok, else its own word.
     const passed = v.tool;
@@ -392,5 +427,5 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayDeps): 
     return reply.code(answer.status).send(answer.payload);
   });
 
-  return { ring, oauthRing };
+  return { ring, oauthRing, cliRing };
 }

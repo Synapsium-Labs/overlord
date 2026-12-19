@@ -1,0 +1,132 @@
+// L4 delivery, context C12 (Kit): the console doors of the twg sign-in (Kit wave 23; plan 2026-12-19-kit-w23-twg-arm, Point 4,
+// ruling A2). Every door asks the account gate first with `cap: null`, so each refuses `auth-off` while sign-in is dark and
+// `unauthenticated` without a session; none consults the box token. Only the sign-in takes the step-up (a sign-out is a
+// narrowing, one tap).
+//
+//   POST /api/kit/twg/sign-in          STEP-UP: the device prompt (address and code), once, to the caller alone
+//   GET  /api/kit/twg/sign-in          the flow's state for this console session; never the address or code
+//   POST /api/kit/twg/sign-in/cancel   stops this console session's flow
+//   POST /api/kit/twg/check            `auth refresh`: signed in, expired or signed out
+//   POST /api/kit/twg/sign-out         `auth logout`, then the slot's config/ and cache/ removed whatever it answered
+//
+// DECIDE IN L1, ACT HERE. The sign-in's refusals are `twgSignInRefusalOf`'s and the staging fact is `twgStagingPassed`'s; Check's
+// states are `twgCheckOf`'s. This file reads the facts, calls them, acts and answers; it decides nothing. Check and sign-out are
+// not refused for sessions here (the mixed-version rows: the binary door, Check and sign-out answer).
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { TWG_MANIFEST } from '../../../shared/twgManifest.js';
+import type { AccountGate } from '../accounts/gate.js';
+import { refuseRoute } from '../refuse.js';
+import { twgSignInRefusalOf, twgStagingPassed, type TwgHost } from './twgArm.js';
+import { twgCheckOf } from './twgOutcome.js';
+import type { TwgRunner } from './twgRunner.js';
+import type { TwgSignIn } from './twgSession.js';
+
+export const KIT_TWG_DOOR_KEYS = [
+  'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel',
+  'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out',
+] as const;
+
+export interface KitTwgRouteDeps {
+  gate: AccountGate;
+  /** undefined: not wired on this server. */
+  signIn: () => TwgSignIn | undefined;
+  runner: () => TwgRunner | undefined;
+  /** The slot path: its config/ and cache/ are removed by sign-out. */
+  slot: string;
+  /** Where sessions run, measured by the caller. */
+  host: () => TwgHost;
+  /** The staging record as read (undefined until it is written). */
+  staging: () => unknown;
+  /** process.platform and process.arch in production. */
+  platform: () => { platform: string; arch: string };
+}
+
+export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps): void {
+  /** A throw in a door's composition: one detail-free line, then `internal`. */
+  const threw = (reply: FastifyReply, door: string): FastifyReply => {
+    console.warn(`ccrc-server: twg: ${door} failed with a throw`);
+    return refuseRoute(reply, 'internal');
+  };
+
+  app.post('/api/kit/twg/sign-in', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: true });
+    if (!gate.pass) return reply;
+    try {
+      const refusal = twgSignInRefusalOf({
+        host: deps.host(), platform: deps.platform(), stagingPassed: twgStagingPassed(deps.staging(), TWG_MANIFEST.id),
+      });
+      if (refusal !== null) return refuseRoute(reply, refusal);
+      const signIn = deps.signIn();
+      if (signIn === undefined) return refuseRoute(reply, 'twg-unreadable');
+      const r = await signIn.start(gate.sessionIdHash);
+      if (r.kind === 'refused') return refuseRoute(reply, r.word);
+      void reply.header('cache-control', 'no-store');
+      return { ok: true, url: r.url, code: r.code, expiresAt: r.expiresAt };
+    } catch {
+      return threw(reply, 'sign-in');
+    }
+  });
+
+  app.get('/api/kit/twg/sign-in', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: false });
+    if (!gate.pass) return reply;
+    try {
+      const signIn = deps.signIn();
+      void reply.header('cache-control', 'no-store');
+      return { ok: true, ...(signIn === undefined ? { state: 'none' as const } : signIn.state(gate.sessionIdHash)) };
+    } catch {
+      return threw(reply, 'sign-in state');
+    }
+  });
+
+  app.post('/api/kit/twg/sign-in/cancel', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: false });
+    if (!gate.pass) return reply;
+    try {
+      const signIn = deps.signIn();
+      return { ok: true, cancelled: signIn === undefined ? false : signIn.cancel(gate.sessionIdHash) };
+    } catch {
+      return threw(reply, 'sign-in cancel');
+    }
+  });
+
+  app.post('/api/kit/twg/check', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: false });
+    if (!gate.pass) return reply;
+    try {
+      const runner = deps.runner();
+      if (runner === undefined) return refuseRoute(reply, 'twg-unreadable');
+      const c = twgCheckOf(await runner.run({ kind: 'act', act: 'refresh' }));
+      return c.kind === 'state' ? { ok: true, state: c.state } : refuseRoute(reply, c.word);
+    } catch {
+      return threw(reply, 'check');
+    }
+  });
+
+  app.post('/api/kit/twg/sign-out', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: false });
+    if (!gate.pass) return reply;
+    try {
+      let loggedOut = false;
+      const runner = deps.runner();
+      if (runner !== undefined) {
+        // Its answer is not a refusal: the files go either way.
+        try {
+          const r = await runner.run({ kind: 'act', act: 'logout' });
+          loggedOut = r.kind === 'ran' && r.run.exit === 0;
+        } catch { loggedOut = false; }
+      }
+      try {
+        await rm(path.join(deps.slot, 'config'), { recursive: true, force: true });
+        await rm(path.join(deps.slot, 'cache'), { recursive: true, force: true });
+      } catch {
+        return refuseRoute(reply, 'twg-unreadable');
+      }
+      return { ok: true, loggedOut };
+    } catch {
+      return threw(reply, 'sign-out');
+    }
+  });
+}
