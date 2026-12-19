@@ -337,7 +337,7 @@ describe('stale child notice faults', () => {
       const base = testDeps(home, async (_cmd, args) => { calls.push(args); return { ran: true, code: 0, stdout: '', stderr: '' }; });
       const again = await reclaimChild({ coord: s, io: base.io, cfg: base.cfg, runCcd: base.runCcd, viewers: { isVisible: () => false },
         notifyLog: new NotifyLog(path.join(home, 'notify.json')),
-        fleetState: { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: ['ws-audit', 'ws-reclaim', 'reclaim-v1', 'actor-flags-v1'] } },
+        fleetState: { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: ['ws-audit', 'ws-reclaim', 'reclaim-v1', 'actor-flags-v1', 'ws-attic'] } },
       { ...request, trigger: 'close', deferExpired: false, deferredSinceMs: null, feedQuiet: CHILD_RECLAIM_FEED_QUIET_NONE, licenceGeneration: { kind: 'none' } });
       expect(again).toEqual({ kind: 'gone', sessionId: WORKER });
       expect(calls).toEqual([]);
