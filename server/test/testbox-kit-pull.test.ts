@@ -812,8 +812,7 @@ describe('the sources', () => {
   it('KIT_INSTALL_CAP is the token the plan names', () => {
     expect(KIT_INSTALL_CAP).toBe('kit-install-v1');
   });
-  // enabled with the cmd_caps line, after ccd/ccd's claim is released
-  it.skip('`ccd caps` prints kit-install-v1 (the line goes in cmd_caps beside kit-roles-v1, and in ccdCapTokens.ts)', () => {
+  it('`ccd caps` prints kit-install-v1 (the line is in cmd_caps beside kit-roles-v1, and the token is in ccdCapTokens.ts)', () => {
     const h = makeCcdHarness('kit-caps-');
     const caps = h.sh(`bash ${JSON.stringify(CCD)} caps`).split('\n');
     expect(caps).toContain(KIT_INSTALL_CAP);
