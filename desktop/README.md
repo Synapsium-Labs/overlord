@@ -26,6 +26,10 @@ To override the saved server for a launch, set `OVERLORD_URL` to its HTTPS addre
 
 Minimize the console to keep the character above other apps. Closing the console closes the companion too. Floating is opt-in each run. The launcher remembers the position during that run. Task summaries may be visible during screen sharing. Supported browsers offer a standard picture-in-picture window instead.
 
+## App icon
+
+The desktop app and taskbar use the original glowing green caret from the [Phosphor & Ink icons](https://github.com/Synapsium-Labs/overlord/tree/926b3d2d1/pwa/public/icons). Keep this mark independent of the character selected for the floating companion.
+
 ## Build and test
 
 From the repository's `desktop` directory on each target system, use Node 22.16 or newer.

@@ -15,7 +15,7 @@ function chooseServer(file, current) {
   return new Promise((resolve, reject) => {
     const setup = new BrowserWindow({
       width: 520, height: 430, autoHideMenuBar: true, resizable: false,
-      icon: app.isPackaged ? path.join(process.resourcesPath, 'helmet.png') : undefined,
+      icon: app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : undefined,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'setup.cjs') },
     });
     const web = setup.webContents;
@@ -44,7 +44,7 @@ async function start() {
     : await chooseServer(file, configured ? serverAddress(configured).origin : '');
   const trusted = url => URL.canParse(url) && new URL(url).origin === target.origin;
   const owner = new BrowserWindow({
-    icon: app.isPackaged ? path.join(process.resourcesPath, 'helmet.png') : path.join(__dirname, '../pwa/public/icons/icon-512.png'),
+    icon: app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : path.join(__dirname, 'icons/caret-512.png'),
     width: 1320, height: 900, minWidth: 920, minHeight: 560, autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

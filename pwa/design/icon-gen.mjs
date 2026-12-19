@@ -110,15 +110,9 @@ const composite = (top, alpha, base) => top.map((c, i) => Math.round(c * alpha +
  * One icon. `window` crops the grid (x, y, w, h in cells); `scale` is pixels per cell; `ground` is the colour the
  * mark sits on; `maskable` draws the body and crown in the page colour; `radius` rounds the square (corners transparent).
  */
-// The desktop application uses the horned character for its taskbar and executable.
-export function renderDesktopIcon(size) {
-  const grid = stillGrid(parseArt(readFileSync(path.join(REPO, 'docs/design/overlord/svg/dark-lord-neutral.svg'), 'utf8')));
-  return renderIcon({ size, grid, scale: Math.floor(size / 36), radius: Math.round(size * 0.22), ground: PAGE });
-}
-
-function renderIcon({ size, scale, grid = GRID, window = [0, 0, 32, 32], ground, maskable = false, radius = 0 }) {
+function renderIcon({ size, scale, window = [0, 0, 32, 32], ground, maskable = false, radius = 0 }) {
   const [wx, wy, ww, wh] = window;
-  const cells = crop(grid, wx, wy, ww, wh);
+  const cells = crop(GRID, wx, wy, ww, wh);
   const ox = Math.floor((size - ww * scale) / 2);
   const oy = Math.floor((size - wh * scale) / 2);
   const rgba = Buffer.alloc(size * size * 4);
