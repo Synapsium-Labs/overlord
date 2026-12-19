@@ -808,8 +808,9 @@ describe('the class chooser keeps its keyboard and its screen-reader story', () 
           await group.waitFor({ state: 'detached', timeout: 5_000 });
           await focusBackOnTrigger(`Escape after ${key} gives focus back to the trigger`);
         }
-        // Fix round 1, F4: the panel is named by its trigger (its name follows the trigger, "Class: Default" after a pick), and Tab leaves it as Tab left the select. Where the select's Tab
-        // went is where the browser's own Tab from the closed trigger goes; Shift+Tab goes back to the trigger.
+        // Fix round 1, F4: the panel is named by its trigger (its name follows the trigger, "Class: Default" after a
+        // pick), and Tab leaves it as Tab left the select. Where the select's Tab went is where the browser's own Tab
+        // from the closed trigger goes; Shift+Tab goes back to the trigger.
         const activeWord = (): Promise<string> =>
           page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '');
         await trigger.focus();
