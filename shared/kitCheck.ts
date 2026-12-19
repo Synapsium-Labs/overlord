@@ -570,7 +570,7 @@ function buildPlugin(
   }
   // A workflow is a script Claude Code runs, so every file of one (under `workflows/`, or under what the manifest's `workflows` names)
   // is listed with the scripts, and a package carrying one is stored unmeasured like a script (D-9974).
-  const workflowRoots = replaced('workflows') ? customPaths(s, declared.filter((d) => pathListOf(d['workflows']) !== null), 'workflows') : ['workflows'];
+  const workflowRoots = replaced('workflows') ? customPaths(s, declared, 'workflows') : ['workflows']; // any other form is refused (customPaths), never read as no workflows
   const workflowFiles = [...s.files].filter(([k, x]) => x.kind !== 'dir' && workflowRoots.some((r) => k === r || k.startsWith(`${r}/`))).map(([k]) => k);
   const templates: { path: string; text: string }[] = [];
   let truncated = false;

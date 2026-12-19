@@ -1107,6 +1107,13 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
     expect(parts(plugin({ 'os/o.md': 'o', 'th/t.json': '{}' }, manifest({ outputStyles: './os', themes: './th' }))).scripts).toEqual([]);
   });
 
+  // D-9974: a `workflows` value that is not a path or a list of paths names code this check cannot find, so it is refused
+  it('refuses a manifest workflows value that is not a path or a list of paths, naming the key', () => {
+    for (const v of [{ inline: 'x' }, 5, true, null, ['./a', 1]]) {
+      expect(unreadable(plugin({ 'wf/x.js': 'x' }, manifest({ workflows: v }))), JSON.stringify(v)).toContain("the manifest's workflows is in a form this check does not read");
+    }
+  });
+
   // D-9973: one row per file the check parses, pinning what an unknown key does there
   describe('an unknown key, file by file', () => {
     it('plugin.json: listed in unreadKeys, never refused', () => {
