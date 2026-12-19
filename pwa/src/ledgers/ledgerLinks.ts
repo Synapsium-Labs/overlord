@@ -314,6 +314,27 @@ export function itemRefIds(texts: readonly string[]): number[] {
   return [...new Set(texts.flatMap((t) => itemRefsIn(t).map((r) => r.id)))];
 }
 
+/** The links of a list row's texts, for its Mentions line (D-9979): every link `linkRuns` finds over the texts in the order given
+ *  (the title, the why, the sent-back note), the words dropped, each address once at the place it is first named, and the row's
+ *  own item reference left out (an item linking itself). `itemHref` and `objects` are `linkRuns`'s, so what links there links
+ *  here and what stays words stays words. */
+export function mentionLinks(
+  texts: readonly string[], homeProject: string | null, itemHref: ((id: number) => string | null) | undefined,
+  objects: ObjectLinks | undefined, ownItemId: number,
+): readonly Extract<LinkRun, { kind: 'link' }>[] {
+  const seen = new Set<string>();
+  const out: Extract<LinkRun, { kind: 'link' }>[] = [];
+  for (const text of texts) {
+    for (const run of linkRuns(text, homeProject, itemHref, objects)) {
+      if (run.kind !== 'link' || seen.has(run.href)) continue;
+      if (run.ref?.kind === 'item' && run.ref.id === ownItemId) continue;
+      seen.add(run.href);
+      out.push(run);
+    }
+  }
+  return out;
+}
+
 /** An item's text as runs of text and links, in order; the runs' texts put together are the text, and no two text runs are
  *  adjacent. `homeProject` is the programme's home project, where a document path opens; null, a document path stays text.
  *  `itemHref` answers the page of an item a reference names, or null for a number that is no item (D-8194); absent, every

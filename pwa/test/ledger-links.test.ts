@@ -5,7 +5,7 @@ import type { ProjectRow, RunSummary } from '../../shared/api';
 import type { GoalsView } from '../../shared/ledgers';
 import { docHref } from '../src/docs/docsLinks';
 import {
-  BARE_NUMBER_DENY_WORDS, goalHref, homeProjectOf, itemRefIds, itemRefsIn, linkRuns, measuredSlugsOf, objectRefsIn, programmeSpecHref, repoSlugOf, specHref,
+  BARE_NUMBER_DENY_WORDS, goalHref, homeProjectOf, itemRefIds, itemRefsIn, linkRuns, measuredSlugsOf, mentionLinks, objectRefsIn, programmeSpecHref, repoSlugOf, specHref,
   type LinkRun, type ObjectLinks,
 } from '../src/ledgers/ledgerLinks';
 import { runPath } from '../src/lib/routes';
@@ -531,5 +531,38 @@ describe('repoSlugOf and measuredSlugsOf: the measured linking slug of a project
   it('every measured slug, and only those', () => {
     expect(measuredSlugsOf(rows)).toEqual(['owner-a/repo-a']);
     expect(measuredSlugsOf([])).toEqual([]);
+  });
+});
+
+// The links a list row's text names (D-9979): the one decision the Waiting on you list's Mentions line draws.
+describe('mentionLinks: every link the texts name, once, in the order first named', () => {
+  const OBJ: ObjectLinks = { repo: 'owner-a/repo-a', measured: ['owner-a/repo-a'] };
+  const item = (id: number): string | null => (id === 4 || id === 9 ? `/waiting/${id}` : null);
+
+  it('collects over every text, drops the words, and keeps the first-named order', () => {
+    const got = mentionLinks(['Merged as PR #12', 'review run 31, see item 4', 'and b00b4ab4a0'], HOME, item, OBJ, 9);
+    expect(got.map((l) => [l.text, l.href, l.external])).toEqual([
+      ['PR #12', 'https://github.com/owner-a/repo-a/pull/12', true],
+      ['review run 31', runPath(31), false],
+      ['item 4', '/waiting/4', false],
+      ['b00b4ab4a0', 'https://github.com/owner-a/repo-a/commit/b00b4ab4a0', true],
+    ]);
+  });
+
+  it('a link named twice, in one text or two, is drawn once (the same href)', () => {
+    const got = mentionLinks(['PR #12 and again PR #12', 'PR #12'], HOME, item, OBJ, 9);
+    expect(got).toHaveLength(1);
+  });
+
+  it('the row\'s own item reference is left out, another item\'s is kept', () => {
+    expect(mentionLinks(['item 9 and item 4'], HOME, item, OBJ, 9).map((l) => l.text)).toEqual(['item 4']);
+  });
+
+  it('a text with no link gives none: wave, call and decision numbers stay words', () => {
+    expect(mentionLinks(['call 6653, wave 275, D-9977'], HOME, item, OBJ, 9)).toEqual([]);
+  });
+
+  it('with no item address, item references stay words; with no repository, pull and commit stay words and a run links', () => {
+    expect(mentionLinks(['item 4 and run 3 and PR #12'], HOME, undefined, { repo: null, measured: [] }, 9).map((l) => l.text)).toEqual(['run 3']);
   });
 });

@@ -13,6 +13,7 @@ import { sessionLabel } from '../fleet/sessionLabel';
 import { isRunClosed, sessionProgramme } from '../fleet/runWords';
 import { needsYou, needsYouCount } from './needsYou';
 import { ITEM_PATH_HEAD } from '../lib/routes';
+import type { TextRef } from './ledgerLinks';
 import type { AskMarkRow } from '../../../shared/answerMarks';
 import { isRatificationWhy, isRatifiedByKind, type GoalsView, type Ratification, type RatificationWhy, type RatifiedBy } from '../../../shared/ledgers';
 
@@ -84,6 +85,19 @@ export function clearedGroups(trail: readonly ClearedEntry[]): ClearedGroup[] {
 export const MENTIONS_WORD = 'Mentions';
 /** A reference's words on that line. */
 export const itemRefWord = (id: number): string => `item ${id}`;
+/** What one link of the line says (D-9979), whatever the text wrote ("items #4", "#12", "review run 31"): `item 4`, `PR #12` (or
+ *  `owner/repo#12` when qualified), `run 31`, `commit b00b4ab` (or `commit owner/repo@b00b4ab`); an address keeps its text as
+ *  written. A commit's hash is cut to its first seven, as the hash is shown elsewhere; the link's address keeps all of it. */
+export function mentionWord(run: { readonly text: string; readonly ref?: TextRef }): string {
+  const ref = run.ref;
+  if (ref === undefined) return run.text;
+  switch (ref.kind) {
+    case 'item': return itemRefWord(ref.id);
+    case 'pull': return ref.repo === undefined ? `PR #${ref.id}` : `${ref.repo}#${ref.id}`;
+    case 'run': return `run ${ref.id}`;
+    case 'commit': return `commit ${ref.repo === undefined ? '' : `${ref.repo}@`}${ref.id.slice(0, 7)}`;
+  }
+}
 /** A cleared group's count, beside its programme's name. */
 export const clearedCountWord = (n: number): string => `${n} cleared`;
 

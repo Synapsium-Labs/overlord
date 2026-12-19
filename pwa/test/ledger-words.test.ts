@@ -6,7 +6,7 @@ import {
   limitRows, positionWords, programmeIsLive, programmeWaitingCount, questionRows, resolveList, shownSummary, summaryCounts, summaryWords, waitingTotal,
   type ItemList, type QuestionRow, CLEARED_SHOWN, clearedGroups, clearedTrail, itemNumber, type ClearedEntry,
 } from '../src/ledgers/ledgerWords';
-import { RATIFICATION_UNREADABLE_WORDS, RATIFY_UNAVAILABLE_TEXT, doneWhenPlacement, ratificationWords, ratifyFailureOf, ratifyOffered } from '../src/ledgers/ledgerWords';
+import { mentionWord, RATIFICATION_UNREADABLE_WORDS, RATIFY_UNAVAILABLE_TEXT, doneWhenPlacement, ratificationWords, ratifyFailureOf, ratifyOffered } from '../src/ledgers/ledgerWords';
 import type { GoalsView, Ratification, RatificationWhy } from '../../shared/ledgers';
 import { CLEARED_WINDOW_MS } from '../../shared/ledgers';
 import type { AskMarkRow } from '../../shared/answerMarks';
@@ -520,5 +520,26 @@ describe('doneWhenPlacement: where the stored definition of done is drawn (revie
   });
   it('alone when the pin is the writer but none is drawn', () => {
     expect(doneWhenPlacement(g({ inShort: null, inShortAt: null, doneWhenVersion: { pin: { inShortAt: 1000 } } }))).toEqual({ at: 'alone' });
+  });
+});
+
+// The words of one link on the Waiting on you list's Mentions line (D-9979).
+describe('mentionWord: what a Mentions link says', () => {
+  it('an item, a pull request, a run and a commit, each in its own word', () => {
+    expect(mentionWord({ text: 'items #4', ref: { kind: 'item', id: 4 } })).toBe('item 4');
+    expect(mentionWord({ text: 'PR #12', ref: { kind: 'pull', id: 12 } })).toBe('PR #12');
+    expect(mentionWord({ text: '#12', ref: { kind: 'pull', id: 12 } })).toBe('PR #12');
+    expect(mentionWord({ text: 'review run 31', ref: { kind: 'run', id: 31 } })).toBe('run 31');
+    expect(mentionWord({ text: 'b00b4ab4a0', ref: { kind: 'commit', id: 'b00b4ab4a0' } })).toBe('commit b00b4ab');
+  });
+
+  it('a qualified pull request or commit names its repository', () => {
+    expect(mentionWord({ text: 'owner-c/repo-c#12', ref: { kind: 'pull', id: 12, repo: 'owner-c/repo-c' } })).toBe('owner-c/repo-c#12');
+    expect(mentionWord({ text: 'owner-c/repo-c@b00b4ab4a0', ref: { kind: 'commit', id: 'b00b4ab4a0', repo: 'owner-c/repo-c' } })).toBe('commit owner-c/repo-c@b00b4ab');
+  });
+
+  it('an address, which carries no reference, keeps its text as written', () => {
+    expect(mentionWord({ text: 'docs/superpowers/specs/a.md' })).toBe('docs/superpowers/specs/a.md');
+    expect(mentionWord({ text: 'https://example.com/x' })).toBe('https://example.com/x');
   });
 });
