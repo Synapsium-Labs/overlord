@@ -37,7 +37,13 @@ export type KitCheckResult =
   | { ok: false; refusal: KitFetchRefusal; detail: string };
 
 class Refuse extends Error {
-  constructor(readonly refusal: KitFetchRefusal, readonly detail: string) { super(detail); }
+  readonly refusal: KitFetchRefusal;
+  readonly detail: string;
+  constructor(refusal: KitFetchRefusal, detail: string) {
+    super(detail);
+    this.refusal = refusal;
+    this.detail = detail;
+  }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
