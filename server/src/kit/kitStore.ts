@@ -222,7 +222,7 @@ const CATALOGUE_PARTS = (c: KitCheckedParts): KitPackageParts | 'unmeasured' =>
   // A key the check did not read may declare anything, a hook included: such a package's parts are unmeasured, which the
   // Overlord's no-hook rule fails closed on (`mayCarryHook`). So is a package that brings code the four stored lists do not hold: a
   // language server, a monitor (each runs a command in every session) or any script the check lists (an executable regular file
-  // anywhere in the package, or a file or link under `scripts/` or `bin/`: `scriptsOf`), so a skill with an executable script is
+  // anywhere in the package, or a file or link under `scripts/` or `bin/`: `scriptsOf`; and every workflow file, D-9974), so a skill with an executable script is
   // unmeasured too and is refused for the Overlord's role. The catalogue row keeps
   // only skills, agents, MCP servers and hook events, and the rule is about code that runs without being asked for, so these are
   // counted where a hook is rather than dropped from the summary (Kit W25 fix round 1, A's carry; D-9970).

@@ -158,7 +158,7 @@ export const KIT_INSTALL_TTL_MS = 24 * 3_600_000;
 // ─── The check ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What a checked package carries, by name only (never a command, a URL or an argument). `scripts` are the executable files
- *  the package ships. `unreadKeys` are the manifest and marketplace-entry keys the check does not read (sorted, de-duplicated):
+ *  the package ships, every file under `scripts/` or `bin/`, and every workflow file (D-9974). `unreadKeys` are the manifest and marketplace-entry keys the check does not read (sorted, de-duplicated):
  *  whatever they declare is not listed above, so the confirm screen warns on a non-empty list as it warns on a hook. */
 export interface KitCheckedParts {
   skills: string[]; agents: string[]; commands: string[]; hookEvents: string[]; mcpServers: string[]; scripts: string[];
