@@ -1,0 +1,43 @@
+{
+  "base": "48ca4e1d97639de1f2293b902aec55db4ffa2266",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "provider-endpoints",
+      "id": "ENDPT-1",
+      "tbd": "TBD-validate-endpoint"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S1",
+      "tbd": "TBD-normalize"
+    },
+    {
+      "id": "OVD-S2",
+      "tbd": "TBD-local"
+    },
+    {
+      "id": "OVD-S3",
+      "tbd": "TBD-insecure"
+    },
+    {
+      "id": "OVD-S4",
+      "tbd": "TBD-credentials"
+    },
+    {
+      "id": "OVD-S5",
+      "tbd": "TBD-query"
+    },
+    {
+      "id": "OVD-S6",
+      "tbd": "TBD-fragment"
+    },
+    {
+      "id": "OVD-S7",
+      "tbd": "TBD-invalid"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-18-provider-endpoints-design.md"
+}
