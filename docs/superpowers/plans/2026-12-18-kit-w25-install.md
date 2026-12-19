@@ -595,6 +595,27 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   (`kit.submit`/`kit.state`, and `kit.act`/`kit.acted` for release and drop) and a new agent op (`testbox-kit`), not a
   capture recipe, because a capture names a Claude Code build (Decision 1). Approved by the coordinator as a big call
   (mail 67404); the spec's "the existing capture delivery copies it" is amended on the coordinator's ledger PR.
+  The check reads a carrier's frontmatter in `frontmatterEvents` (`shared/kitCheck.ts`), the one reader of every carrier
+  (skills, agents, commands, the paths the `skills`, `agents` and `commands` keys name, a root `SKILL.md`, all through
+  `buildPlugin`, and `buildWrapped`'s skill). Two rules there are recorded under this number:
+  - *The cut (fix round 6, H).* The box carries the first 4 KiB of a `.md`, so when a carrier's file holds more bytes than
+    its carried text, a frontmatter close on the last carried line counts as not closed (it may be the head of a longer
+    line, `---xyz`) and the carrier is refused `manifest-unreadable` as never closed; a close a line break follows in the
+    text still counts. The text is counted fail-closed (`carriedBytesAtLeast`): the raw text, byte-order mark included, in
+    UTF-8, with a U+FFFD as one byte, because the box writes one for a sequence the cut split or for any invalid sequence
+    of one to three bytes, and a lone surrogate as one byte too. So a whole file holding a real U+FFFD or any invalid
+    multi-byte sequence, whose frontmatter closes on its last line with no line break after it, reads as cut and is
+    refused: the cost errs closed. Pinned in `server/test/kit-check.test.ts` by the reviewer's shape, its control, the
+    eight "the same rule on …" cases (one per route), the UTF-8 counting case and the lone-surrogate case. With the bytes
+    compare removed, 11 red of 516 in that file (fix round 6 measured 10 of 502, and 0 of 72 in the agent's three files,
+    before the lone-surrogate case); a U+FFFD counted as three bytes, the count taken after the mark is stripped, every
+    close refused when cut, and a lone surrogate counted as three bytes, 1 red each.
+  - *The encoding (fix round 7, F1).* The box decodes a carrier's head as UTF-8, so a carrier in UTF-16 or UTF-32 reads as
+    NUL-separated text whose `---` does not match, and was skipped as having no frontmatter, stored measured with no hook
+    events. A carried text that holds a NUL is refused `manifest-unreadable` before any other test; a UTF-8 carrier that
+    starts with the mark still reads, and a clean one with no frontmatter is still skipped. Pinned by twelve cases (UTF-16
+    LE with a mark, LE with none and BE with none, on a skill, an agent, a command and a wrapped skill) and two negatives;
+    with the NUL test removed, 12 red of 516, exactly those twelve.
 - **D-9955** — Delivery is a new admin lane sub, `kit-pull`, the reverse of `build-copy`, and the store library gains
   `_kit_store_place`. A growth waiver for the library is added under this number only if the measured delta needs one.
   The new cap is `kit-install-v1`.
