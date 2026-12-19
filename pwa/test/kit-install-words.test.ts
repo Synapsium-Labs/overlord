@@ -8,7 +8,7 @@ import {
 import { KIT_INSTALL_REFUSALS } from '../../shared/refusal';
 import { ApiError } from '../src/lib/api';
 import {
-  EMPTY_FORM, INSTALL_DOOR_SENTENCE, INSTALL_WORDS, hookLineOf, installRefusalText, newestInstallOf, pollMsOf, readKitInstalls, refusalSentenceOf,
+  EMPTY_FORM, INSTALL_DOOR_SENTENCE, detailLineOf, INSTALL_WORDS, hookLineOf, installRefusalText, newestInstallOf, pollMsOf, readKitInstalls, refusalSentenceOf,
   sourceOfForm, unreadLineOf,
 } from '../src/kit/kitInstallWords';
 
@@ -19,6 +19,18 @@ const view = (over: Partial<KitInstallView> = {}): KitInstallView => ({
 const pkgOf = (over: Partial<KitCheckedPackage['parts']> = {}): KitCheckedPackage => ({
   name: 'pkg-a@market-a', plugin: 'pkg-a', version: '1.0.0', bytes: 10, files: 1, wrapped: false, templates: [],
   parts: { skills: [], agents: [], commands: [], hookEvents: [], mcpServers: [], scripts: [], unreadKeys: [], ...over },
+});
+
+describe('M1: the shared delivery sentences name the test box and the fleet box, never one for the other\'s fault', () => {
+  it('box-unsupported and box-unreachable name both boxes, and the detail line carries which', () => {
+    for (const w of ['box-unsupported', 'box-unreachable'] as const) {
+      expect(KIT_DELIVERY_REFUSAL_SENTENCE[w]).toContain('test box');
+      expect(KIT_DELIVERY_REFUSAL_SENTENCE[w]).toContain('fleet box');
+    }
+    expect(detailLineOf(view({ state: 'delivery-failed', detail: ' the test box is too old ' }))).toBe('the test box is too old');
+    expect(detailLineOf(view({ state: 'delivery-failed', detail: '  ' }))).toBeNull();
+    expect(detailLineOf(view({ state: 'stored', detail: 'x' }))).toBeNull();
+  });
 });
 
 describe('a refusal word draws its sentence from the shared maps', () => {

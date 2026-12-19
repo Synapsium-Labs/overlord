@@ -2,7 +2,7 @@
 // refusal word; every refusal asserts its word and that no `packages` field is answered.
 import { describe, it, expect } from 'vitest';
 import {
-  KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, KIT_TEMPLATE_MAX, KIT_TEMPLATE_MAX_BYTES, checkKitTree, sourceNameTakenOf,
+  KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, KIT_TEMPLATE_MAX, KIT_TEMPLATE_MAX_BYTES, checkKitTree,
   type KitTree, type KitTreeEntry,
 } from '../../shared/kitCheck.js';
 import { KIT_CHECK_LIMITS, readKitCheck, type KitInstallSource } from '../../shared/kitInstall.js';
@@ -787,6 +787,22 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       expect(r.refusal).toBe('unholdable');
       expect(r.detail).toContain(path);
     });
+    // M4 (final review): what the pull refuses (`_tba_kit_members_ok`) fails at the check, never after Confirm
+    it.each([
+      ['a backslash in a file name', 'a\\b.txt', 'x'],
+      ['a backslash in a directory name', 'd\\e/f.txt', 'x'],
+      ['a backslash in a link name', 'l\\k', { link: 'x' }],
+      ['a backslash in a link target', 'l', { link: 'a\\b' }],
+      ['" -> " in a link name', 'a -> b', { link: 'x' }],
+      ['" -> " in a link target', 'l', { link: 'a -> b' }],
+    ] as [string, string, F][])('unholdable: %s', (_n, path, f) => {
+      const r = refused(checkKitTree(REPO, COMMIT, tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }), [path]: f })));
+      expect(r.refusal).toBe('unholdable');
+    });
+    it('accepts a regular file whose name holds " -> " (the pull places it)', () => {
+      const t = tree({ '.claude-plugin/plugin.json': json({ name: 'pkg-a' }), 'a -> b.txt': 'x' });
+      expect(accepted(checkKitTree(REPO, COMMIT, t)).packages).toHaveLength(1);
+    });
     it('accepts a link whose target stays inside, and one that climbs and descends back inside', () => {
       const t = plugin({ 'a/b/l': { link: '../c' }, 'm/l2': { link: '../a/b/./x' } });
       expect(accepted(checkKitTree(REPO, COMMIT, t)).packages).toHaveLength(1);
@@ -872,21 +888,5 @@ describe('checkKitTree: the root each package was decided at', () => {
     const t = tree({ 'skills/skill-a/SKILL.md': '# s', 'skills/skill-a/x': 'x' });
     expect(roots(checkKitTree({ ...REPO, path: 'skills/skill-a' }, COMMIT, t))).toEqual([['skill-a@owner-a-repo-a', 'skills/skill-a']]);
     expect(roots(checkKitTree({ ...REPO, repo: 'owner-a/skill-z' }, COMMIT, tree({ 'SKILL.md': '# z' })))).toEqual([['skill-z@owner-a-skill-z', '']]);
-  });
-});
-
-describe('sourceNameTakenOf', () => {
-  const check = { source: { name: 'owner-a-repo-a', location: 'owner-a/repo-a' } };
-  it('is true when another location holds the name', () => {
-    expect(sourceNameTakenOf(check, [{ name: 'owner-a-repo-a', location: 'owner-b/repo-a' }])).toBe(true);
-  });
-  it('is false for the same location (case aside), another name, or no sources', () => {
-    expect(sourceNameTakenOf(check, [{ name: 'owner-a-repo-a', location: 'owner-a/repo-a' }])).toBe(false);
-    expect(sourceNameTakenOf(check, [{ name: 'owner-a-repo-a', location: 'Owner-A/Repo-A' }])).toBe(false);
-    expect(sourceNameTakenOf(check, [{ name: 'market-a', location: 'owner-b/market-a' }])).toBe(false);
-    expect(sourceNameTakenOf(check, [])).toBe(false);
-  });
-  it('is true when any one of several sources holds the name elsewhere', () => {
-    expect(sourceNameTakenOf(check, [{ name: 'market-a', location: 'x/y' }, { name: 'owner-a-repo-a', location: 'owner-a/other' }])).toBe(true);
   });
 });

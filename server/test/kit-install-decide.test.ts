@@ -2,7 +2,7 @@
 // has a case that goes red with that arm removed.
 import { describe, it, expect } from 'vitest';
 import { KIT_INSTALL_TTL_MS } from '../../shared/kitInstall.js';
-import { flowNamedOf, installActOf, placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf, type InstallFacts } from '../src/kit/installDecide.js';
+import { checkMatchesSource, flowNamedOf, installActOf, placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf, type InstallFacts } from '../src/kit/installDecide.js';
 import { VERSION, checkOf, idOf, viewOf } from './kitInstallFixtures.js';
 
 const FACTS: InstallFacts = { capKitInstall: true, sourceTrusted: null, layered: [], flowNamed: [] };
@@ -74,6 +74,49 @@ describe('sourceNameTakenOf (plan Decision 3)', () => {
     expect(sourceNameTakenOf(check, { kind: 'github', location: 'owner-a/repo-a' })).toBe(false);
     expect(sourceNameTakenOf(check, { kind: 'github', location: 'owner-b/repo-b' })).toBe(true);
     expect(sourceNameTakenOf(check, { kind: 'git', location: 'owner-a/repo-a' })).toBe(true);
+  });
+  it('I2: the same repository in another letter case is not taken, either way round; another kind or repository still is', () => {
+    expect(sourceNameTakenOf(check, { kind: 'github', location: 'Owner-A/Repo-A' })).toBe(false);
+    expect(sourceNameTakenOf({ name: 'repo-a', location: 'Owner-A/REPO-A' }, { kind: 'github', location: 'owner-a/repo-a' })).toBe(false);
+    expect(sourceNameTakenOf(check, { kind: 'git', location: 'Owner-A/Repo-A' })).toBe(true);
+    expect(sourceNameTakenOf(check, { kind: 'github', location: 'Owner-B/Repo-A' })).toBe(true);
+  });
+});
+
+describe('checkMatchesSource (final review I3)', () => {
+  const REPO = { kind: 'repo', repo: 'owner-a/repo-a', path: null, ref: null } as const;
+  const PLUGIN = { kind: 'marketplace-plugin', repo: 'owner-a/repo-a', plugin: 'pkg-a', ref: null } as const;
+  const MARKET = { kind: 'marketplace', repo: 'owner-a/repo-a', ref: null } as const;
+  const withWrapped = (c: ReturnType<typeof checkOf>) => ({ ...c, packages: c.packages.map((p) => ({ ...p, wrapped: true })) });
+
+  it('every kind accepts the check of what it asked for, the repository in any letter case', () => {
+    expect(checkMatchesSource(checkOf(), REPO)).toEqual({ ok: true });
+    expect(checkMatchesSource(checkOf(), PLUGIN)).toEqual({ ok: true });
+    expect(checkMatchesSource(checkOf({ plugins: ['pkg-a', 'pkg-b'] }), MARKET)).toEqual({ ok: true });
+    expect(checkMatchesSource(withWrapped(checkOf()), REPO)).toEqual({ ok: true });
+    expect(checkMatchesSource(checkOf(), { ...REPO, repo: 'OWNER-A/Repo-A' })).toEqual({ ok: true });
+  });
+
+  it('location arm: another repository is refused, for every kind', () => {
+    for (const asked of [REPO, PLUGIN, MARKET]) {
+      expect(checkMatchesSource(checkOf(), { ...asked, repo: 'owner-b/repo-b' })).toMatchObject({ ok: false, detail: expect.stringContaining('another repository') });
+    }
+  });
+
+  it('plugin arm: exactly the requested plugin, never another, two, or a wrapped skill', () => {
+    expect(checkMatchesSource(checkOf({ plugins: ['pkg-z'] }), PLUGIN).ok).toBe(false);
+    expect(checkMatchesSource(checkOf({ plugins: ['pkg-a', 'pkg-z'] }), PLUGIN).ok).toBe(false);
+    expect(checkMatchesSource(withWrapped(checkOf()), PLUGIN).ok).toBe(false);
+  });
+
+  it('repo arm: exactly one package', () => {
+    expect(checkMatchesSource(checkOf({ plugins: ['pkg-a', 'pkg-b'] }), REPO).ok).toBe(false);
+    expect(checkMatchesSource({ ...checkOf(), packages: [] }, REPO).ok).toBe(false);
+  });
+
+  it('marketplace arm: at least one plugin and no wrapped skill', () => {
+    expect(checkMatchesSource({ ...checkOf(), packages: [] }, MARKET).ok).toBe(false);
+    expect(checkMatchesSource(withWrapped(checkOf()), MARKET).ok).toBe(false);
   });
 });
 

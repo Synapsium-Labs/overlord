@@ -14,7 +14,7 @@ import type { TestboxKitReply } from '../../../shared/agent-protocol.js';
 import type { FleetIO } from '../io.js';
 import { decisionOf, type TestboxAdminOps } from '../testboxAdmin.js';
 import { kitPull } from './kitPull.js';
-import { placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf } from './installDecide.js';
+import { checkMatchesSource, placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf } from './installDecide.js';
 import { kitStoreView, markInstall, recordCheck, recordInstall, startInstall, type KitWrite } from './kitStore.js';
 
 export interface InstallLaneDeps {
@@ -76,7 +76,7 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
     if (f.state === 'ended' && f.check !== null) {
       // The listing's hash is taken on the box; this side re-takes it, where `node:crypto` may be imported.
       if (sha256Hex(f.check.listing) !== f.check.listingSha256) return refused('fetch-failed', 'the check\'s listing does not match its hash');
-      return { kind: 'checked', check: f.check };
+      return { kind: 'checked', check: f.check, detail: f.detail };
     }
     return refused(f.refusal ?? 'fetch-failed', f.detail);
   };
@@ -87,7 +87,9 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
       if (outcome.kind === 'checked') {
         // The source's name must not already stand as another repository (Decision 3): `sourceNameTakenOf`, the one predicate.
         const store = kitStoreView(db);
-        if (store.kind === 'unreadable') outcome = { kind: 'refused', refusal: 'fetch-failed', detail: 'the kit store could not be read to check the source name' };
+        const bound = checkMatchesSource(outcome.check, source);
+        if (!bound.ok) outcome = { kind: 'refused', refusal: 'fetch-failed', detail: bound.detail };
+        else if (store.kind === 'unreadable') outcome = { kind: 'refused', refusal: 'fetch-failed', detail: 'the kit store could not be read to check the source name' };
         else if (sourceNameTakenOf(outcome.check.source, store.value.sources.get(outcome.check.source.name))) {
           outcome = { kind: 'refused', refusal: 'source-name-taken', detail: null };
         }
@@ -112,9 +114,9 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
       const rel = await ask({ act: 'release', installId: view.id, tarSha256: check.tarSha256 });
       if (!rel.ok) {
         if (rel.reason === 'no-op') return failPlacing(db, view.id, 'fleet-not-ready', null);
-        if (rel.reason === 'box-unsupported') return failPlacing(db, view.id, 'box-unsupported', null);
+        if (rel.reason === 'box-unsupported') return failPlacing(db, view.id, 'box-unsupported', 'the test box is too old to release a package');
         // UNKNOWN: the box may have written its marker. No retry here; a second Confirm re-runs the idempotent release.
-        return failPlacing(db, view.id, 'box-unreachable', `the release got no answer (${rel.reason}); confirm again to re-run it`);
+        return failPlacing(db, view.id, 'box-unreachable', `the test box gave no answer to the release (${rel.reason}); confirm again to re-run it`);
       }
       const acted = releaseAnswerOf(rel.reply, view.id);
       if (acted === 'wrong-frame') return failPlacing(db, view.id, 'pull-failed', 'the test box answered a release with another frame');

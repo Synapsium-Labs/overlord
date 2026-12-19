@@ -171,6 +171,13 @@ export function refusalSentenceOf(view: KitInstallView): string | null {
   return INSTALL_WORDS.genericRefusal;
 }
 
+/** The install's own `detail`, shown as a quiet line beside the refusal sentence (which box, what was left out): only where the
+ *  install is refused, failed on delivery or checked, and only when it holds words. */
+export function detailLineOf(view: KitInstallView): string | null {
+  if (view.state !== 'refused' && view.state !== 'delivery-failed' && view.state !== 'checked') return null;
+  return view.detail !== null && view.detail.trim() !== '' ? view.detail.trim() : null;
+}
+
 // ─── The check ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Whether the package declares a hook. */

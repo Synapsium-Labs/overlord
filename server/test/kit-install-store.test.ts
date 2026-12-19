@@ -49,6 +49,17 @@ describe('startInstall and the moves', () => {
     db.close();
   });
 
+  it('M2: recordCheck keeps the check\'s own detail on the install, and a check with none reads null', () => {
+    const db = openFresh();
+    start(db, 1);
+    recordCheck(db, idOf(1), 1_100, { kind: 'checked', check: checkOf(), detail: 'A submodule of pkg-a was left out.' });
+    expect(view(db, 1)).toMatchObject({ state: 'checked', detail: 'A submodule of pkg-a was left out.' });
+    start(db, 2);
+    recordCheck(db, idOf(2), 1_100, { kind: 'checked', check: checkOf() });
+    expect(view(db, 2).detail).toBeNull();
+    db.close();
+  });
+
   it('markInstall is a compare-and-set on state and revision', () => {
     const db = openFresh();
     start(db, 1);

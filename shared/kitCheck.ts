@@ -1,8 +1,8 @@
 // Context C12 Kit, L1 policy (Kit W25, Task 3; plan docs/superpowers/plans/2026-12-18-kit-w25-install.md). The ONE decider that
 // reads a fetched repository tree and answers which packages it holds, or one refusal word. The test box's kit runner builds the
 // `KitTree` from a git checkout (no link followed out of it, no `.git`) and calls `checkKitTree`; the server applies
-// `sourceNameTakenOf` when a check arrives, because the box cannot see the catalogue. Pure: it imports `shared/` siblings only
-// (the PWA bundles them), makes no I/O and reads no clock.
+// the server's `installDecide.ts#sourceNameTakenOf` and `checkMatchesSource` when a check arrives, because the box cannot see the
+// catalogue or what the operator typed. Pure: it imports `shared/` siblings only (the PWA bundles them), makes no I/O and reads no clock.
 
 import { KIT_STORE_NAME_RE, isKitStoreHoldable } from './kit.js';
 import {
@@ -252,6 +252,10 @@ function refuseUnreadYaml(fm: readonly string[], path: string): void {
  *  the package. The store refuses such a link too; this refuses it at the check. */
 function checkLinks(s: Scope): void {
   for (const [rel, e] of s.files) {
+    // The pull refuses a backslash in any name or link target and a link whose name or target holds " -> " (its listing is one
+    // line per entry, `ccd/testbox-kit-pull#_tba_kit_members_ok`), so a package holding one fails here, never after Confirm.
+    if (rel.includes('\\') || (e.target ?? '').includes('\\')) throw new Refuse('unholdable', `the name ${fullPath(s, rel)} holds a backslash, which the store cannot place`);
+    if (e.kind === 'link' && (rel.includes(' -> ') || (e.target ?? '').includes(' -> '))) throw new Refuse('unholdable', `the link ${fullPath(s, rel)} holds " -> " in its name or its target, which the store cannot place`);
     if (e.kind !== 'link') continue;
     const path = fullPath(s, rel);
     const t = e.target;
@@ -539,15 +543,4 @@ export function checkKitTree(source: KitInstallSource, commit: string, tree: Kit
     if (e instanceof Refuse) return { ok: false, refusal: e.refusal, detail: e.detail };
     throw e;
   }
-}
-
-/** True when another source already holds this check's source name at another location (compared without regard to case: a
- *  repository's owner and name are case-insensitive, and the name is lowercased). The box cannot see the catalogue, so the
- *  server applies this when a check arrives, and the install is then `refused` `source-name-taken`. */
-export function sourceNameTakenOf(
-  check: { source: { name: string; location: string } },
-  sources: readonly { name: string; location: string }[],
-): boolean {
-  const here = check.source.location.toLowerCase();
-  return sources.some((s) => s.name === check.source.name && s.location.toLowerCase() !== here);
 }

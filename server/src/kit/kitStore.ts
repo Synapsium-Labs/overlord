@@ -229,12 +229,13 @@ export function startInstall(db: DatabaseSync, row: { id: string; at: number; ac
 /** The fetch's end: a check (`checked`) or a refusal (`refused`), only from `fetching`. */
 export function recordCheck(
   db: DatabaseSync, id: string, at: number,
-  outcome: { kind: 'checked'; check: KitCheck } | { kind: 'refused'; refusal: KitFetchRefusal; detail: string | null },
+  outcome: { kind: 'checked'; check: KitCheck; detail?: string | null } | { kind: 'refused'; refusal: KitFetchRefusal; detail: string | null },
 ): KitWrite {
   return tx(db, () => {
+    // A check's own detail (a submodule left out, templates cut) is kept on the row, so the view carries it to the confirm screen.
     const r = outcome.kind === 'checked'
-      ? db.prepare("UPDATE kit_installs SET state = 'checked', \"check\" = ?, endedAt = ?, revision = revision + 1 WHERE id = ? AND state = 'fetching'")
-        .run(JSON.stringify(outcome.check), at, id)
+      ? db.prepare("UPDATE kit_installs SET state = 'checked', \"check\" = ?, detail = ?, endedAt = ?, revision = revision + 1 WHERE id = ? AND state = 'fetching'")
+        .run(JSON.stringify(outcome.check), outcome.detail ?? null, at, id)
       : db.prepare("UPDATE kit_installs SET state = 'refused', refusal = ?, detail = ?, endedAt = ?, revision = revision + 1 WHERE id = ? AND state = 'fetching'")
         .run(outcome.refusal, outcome.detail, at, id);
     return r.changes > 0 ? { ok: true } : missed(db, id);

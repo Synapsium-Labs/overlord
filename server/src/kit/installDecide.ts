@@ -2,7 +2,7 @@
 // Decisions 6 and 12). Pure: the install as the console read it, the act, the body, the clock and the facts arrive as arguments.
 // The doors read, ask this, and act on the verdict; they decide nothing.
 import type { KitSource } from '../../../shared/kit.js';
-import { KIT_INSTALL_TTL_MS, type KitCheck, type KitInstallView } from '../../../shared/kitInstall.js';
+import { KIT_INSTALL_TTL_MS, type KitCheck, type KitInstallSource, type KitInstallView } from '../../../shared/kitInstall.js';
 
 export type InstallAct = 'confirm' | 'decline';
 export type InstallActRefusal = 'not-checked' | 'expired' | 'stale-revision' | 'fleet-not-ready' | 'busy';
@@ -48,11 +48,31 @@ export function installActOf(
 
 // ─── The source's name (plan Decision 3), the delivery's rule and the box's answers ───────────────────────────────────
 
-/** True when a source row of the check's name already stands as another repository: another kind, or another location. Its
- *  packages and its trust must never go to that row, so the check refuses `source-name-taken` when it is recorded, and
- *  `recordInstall` asks it again inside its transaction (a row may appear between the two). The ONE predicate of both. */
+/** True when a source row of the check's name already stands as another repository: another kind, or another location. A
+ *  GitHub repository's owner and name are case-insensitive, so the location is compared without regard to case and the kind
+ *  exactly. Its packages and its trust must never go to that row, so the check refuses `source-name-taken` when it is recorded,
+ *  and `recordInstall` asks it again inside its transaction (a row may appear between the two). The ONE definition of both. */
 export function sourceNameTakenOf(source: { name: string; location: string }, held: Pick<KitSource, 'kind' | 'location'> | undefined): boolean {
-  return held !== undefined && (held.kind !== 'github' || held.location !== source.location);
+  return held !== undefined && (held.kind !== 'github' || held.location.toLowerCase() !== source.location.toLowerCase());
+}
+
+/** Whether the box's check is of what the operator asked for (final review I3): the check's repository is the one typed (an
+ *  `owner/repo` is case-insensitive), and its packages fit the kind asked. A plugin request yields exactly that plugin and
+ *  nothing wrapped; a repository request yields exactly one package; a whole marketplace yields at least one plugin, none of
+ *  them a wrapped skill. The box is trusted code, but the trust and the source row the server writes come from the check, so the
+ *  server binds them to what the operator read on the screen. The `detail` is what the console shows beside the refusal word. */
+export function checkMatchesSource(
+  check: Pick<KitCheck, 'source' | 'packages'>, asked: KitInstallSource,
+): { ok: true } | { ok: false; detail: string } {
+  if (check.source.location.toLowerCase() !== asked.repo.toLowerCase()) return { ok: false, detail: 'the check names another repository than the one asked for' };
+  const bad = (why: string): { ok: false; detail: string } => ({ ok: false, detail: `the check's packages do not fit what was asked for: ${why}` });
+  const pkgs = check.packages;
+  if (asked.kind === 'marketplace-plugin') {
+    if (pkgs.length !== 1 || pkgs[0]!.plugin !== asked.plugin || pkgs[0]!.wrapped) return bad(`not exactly the plugin ${asked.plugin}`);
+  } else if (asked.kind === 'repo') {
+    if (pkgs.length !== 1) return bad('not exactly one package');
+  } else if (pkgs.length < 1 || pkgs.some((p) => p.wrapped)) return bad('no plugin, or a wrapped skill among them');
+  return { ok: true };
 }
 
 /** The install's package names a flow draws on, from the flow layers the Kit page reads (`pinnedFlowLayersOf`): a met name in a

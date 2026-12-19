@@ -222,6 +222,19 @@ describe('refusals and states', () => {
     expect(root().querySelector('[data-kit-install-refusal]')!.textContent).toBe(KIT_DELIVERY_REFUSAL_SENTENCE[w]);
     expect(within(root()).getByRole('button', { name: 'Install' })).toBeInTheDocument();
   });
+  it('M1/M2: the install\'s detail shows as a quiet line beside the sentence (refused, failed delivery, and a check\'s own note), and only when there is one', async () => {
+    await open([installOf({ state: 'delivery-failed', refusal: 'box-unreachable', detail: 'the test box gave no answer to the release (transport)' })]);
+    expect(root().querySelector('[data-kit-install-detail]')!.textContent).toBe('the test box gave no answer to the release (transport)');
+    expect(root().querySelector('[data-kit-install-refusal]')!.textContent).toBe(KIT_DELIVERY_REFUSAL_SENTENCE['box-unreachable']);
+  });
+  it('M2: a checked install shows its check\'s detail on the confirm screen, and none when it has none', async () => {
+    await open([installOf({ state: 'checked', detail: 'A submodule of pkg-a was left out.' })]);
+    expect(root().querySelector('[data-kit-install-detail]')!.textContent).toBe('A submodule of pkg-a was left out.');
+  });
+  it('a stored or detail-less install shows no detail line', async () => {
+    await open([installOf({ state: 'stored', detail: 'stale words' })]);
+    expect(root().querySelector('[data-kit-install-detail]')).toBeNull();
+  });
   it('a refusal word with no sentence still shows one', async () => {
     await open([installOf({ state: 'refused', refusal: 'brand-new-word' as never, check: null })]);
     const text = root().querySelector('[data-kit-install-refusal]')!.textContent!;

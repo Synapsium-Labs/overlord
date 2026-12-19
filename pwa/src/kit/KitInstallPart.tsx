@@ -15,13 +15,15 @@ import { api } from '../lib/api';
 import { usePoll } from '../lib/usePoll';
 import { DoorLines, useCardDoor, type SectionCtx } from '../screens/settings/overlordCards';
 import {
-  EMPTY_FORM, INSTALL_WORDS as IW, SOURCE_CHOICES, awaitsOperator, commitOf, hookLineOf, installReadWords, installRefusalText, newestInstallOf,
+  EMPTY_FORM, INSTALL_WORDS as IW, SOURCE_CHOICES, awaitsOperator, commitOf, detailLineOf, hookLineOf, installReadWords, installRefusalText, newestInstallOf,
   partRowsOf, pollMsOf, refusalSentenceOf, showsTrustBox, sizeOf, sourceLineOf, sourceOfForm, trustLabelOf, unreadLineOf, updateLineOf,
   wrappedLineOf, type InstallForm, type SourceChoice,
 } from './kitInstallWords';
 import { KIT_WORDS as W, type KitRead } from './kitWords';
 
 const CARD = 'install';
+/** A label that wraps a radio or a checkbox: the whole line is the tap target (`.kit-install-choice` carries the floor). */
+const CHOICE_LABEL = 'kit-note kit-install-choice';
 
 function PackageItem({ pkg, commit }: { readonly pkg: KitCheckedPackage; readonly commit: string }): ReactNode {
   const hook = hookLineOf(pkg);
@@ -86,6 +88,7 @@ export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode
 
   const readNote = read === null ? null : installReadWords(read);
   const refusal = newest === null ? null : refusalSentenceOf(newest);
+  const detail = newest === null ? null : detailLineOf(newest);
   const sourceName = newest?.check?.source.name ?? '';
   const choice = (k: SourceChoice): void => set({ kind: k });
   return (
@@ -94,7 +97,7 @@ export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode
         <legend className="kit-note">{IW.choiceLabel}</legend>
         <div className="kit-actions" role="radiogroup" aria-label={IW.choiceLabel}>
           {SOURCE_CHOICES.map((c) => (
-            <label key={c.kind} className="kit-note kit-install-choice">
+            <label key={c.kind} className={CHOICE_LABEL}>
               <input type="radio" name="kit-install-kind" checked={form.kind === c.kind} onChange={() => choice(c.kind)} />
               {` ${c.label}`}
             </label>
@@ -128,6 +131,7 @@ export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode
           {newest.state === 'fetching' && <p className="kit-note" role="status" data-kit-install-fetching>{IW.fetching}</p>}
           {newest.state === 'placing' && <p className="kit-note" role="status" data-kit-install-placing>{IW.placing}</p>}
           {refusal !== null && <p className="kit-warning" role="alert" data-kit-install-refusal={newest.refusal ?? ''}>{refusal}</p>}
+          {detail !== null && <p className="kit-note" data-kit-install-detail>{detail}</p>}
           {newest.state === 'stored' && <p className="kit-note" role="status" data-kit-install-stored>{IW.stored}</p>}
           {newest.state === 'declined' && <p className="kit-note" role="status" data-kit-install-declined>{IW.declined}</p>}
           {newest.check !== null && awaitsOperator(newest) && (
@@ -137,7 +141,7 @@ export function KitInstallPart({ ctx }: { readonly ctx: SectionCtx }): ReactNode
               {showsTrustBox(newest) && (
                 <div data-kit-install-trust>
                   <p className="kit-warning">{IW.trustNotice}</p>
-                  <label className="kit-note">
+                  <label className={CHOICE_LABEL}>
                     <input
                       type="checkbox" checked={trusting} disabled={off}
                       onChange={(e) => setTrust({ key: trustKey, on: e.target.checked })}

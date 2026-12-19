@@ -39,8 +39,8 @@ export async function kitPull(ops: Pick<TestboxAdminOps, 'run'>, read: KitPullRe
   const ran = await ops.run('kit-pull', { install: installId, sha256: check.tarSha256, listingSha256: check.listingSha256, commit: check.commit });
   switch (ran.kind) {
     case 'refused': return fail('pull-failed', 'the request was refused before it was sent');
-    case 'unsupported': return fail('box-unsupported');
-    case 'not-started': return fail('box-unreachable');
+    case 'unsupported': return fail('box-unsupported', 'the fleet box is too old to take a delivery');
+    case 'not-started': return fail('box-unreachable', 'the fleet box could not be reached');
     case 'timeout': case 'too-large': case 'lost':
       return fail('pull-failed', `the outcome is unknown (${ran.kind}); confirm again to re-run it`);
     case 'exited': break;

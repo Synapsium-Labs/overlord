@@ -172,6 +172,33 @@ describe('start', () => {
     r.kit.answer = (req) => ({ ok: true, reply: { t: 'kit.state', installId: req.installId, state: 'ended', refusal: null, detail: null, check: bad } });
     expect(stateOf(r, await checked(r))).toBe('refused:fetch-failed');
   });
+
+  // I3 (final review): the check is bound to what the operator typed, before anything is stored or trusted.
+  it('I3: a check whose repository is not the one typed is refused fetch-failed and stores nothing; another letter case is the same repository', async () => {
+    const other = checkOf(); other.source.location = 'owner-b/repo-b';
+    const r = rig({ check: other });
+    const id = await checked(r);
+    expect(stateOf(r, id)).toBe('refused:fetch-failed');
+    const v = installViewOf(r.db, id, r.clock.now);
+    expect(v.kind === 'read' && v.value?.detail).toContain('another repository');
+    expect(r.db.prepare('SELECT * FROM kit_sources').all()).toEqual([]);
+    const cased = checkOf(); cased.source.location = 'OWNER-A/Repo-A';
+    const r2 = rig({ check: cased });
+    expect(stateOf(r2, await checked(r2))).toBe('checked');
+  });
+
+  it('M2: the detail the box sent with the check reaches the install\'s view', async () => {
+    const r = rig();
+    r.kit.answer = (req) => ({ ok: true, reply: { t: 'kit.state', installId: req.installId, state: 'ended', refusal: null, detail: 'A submodule was left out.', check: checkOf() } });
+    const id = await checked(r);
+    const v = installViewOf(r.db, id, r.clock.now);
+    expect(v.kind === 'read' && v.value).toMatchObject({ state: 'checked', detail: 'A submodule was left out.' });
+  });
+
+  it('I3: two packages for a repository request are refused fetch-failed', async () => {
+    const r = rig({ check: checkOf({ plugins: ['pkg-a', 'pkg-b'] }) });
+    expect(stateOf(r, await checked(r))).toBe('refused:fetch-failed');
+  });
 });
 
 describe('Confirm', () => {
@@ -333,6 +360,12 @@ describe('a source name that already stands as another repository (Decision 3, S
   it('the same source at the same location is no conflict', async () => {
     const r = rig();
     addSource(r.db, 'github', 'owner-a/repo-a');
+    expect(stateOf(r, await checked(r))).toBe('checked');
+  });
+
+  it('I2: an install typed in another letter case of the stored repository is not refused', async () => {
+    const r = rig();
+    addSource(r.db, 'github', 'Owner-A/Repo-A');
     expect(stateOf(r, await checked(r))).toBe('checked');
   });
 
