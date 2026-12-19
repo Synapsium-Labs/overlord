@@ -114,8 +114,13 @@ function namesInFile(tree: KitTree, s: Scope, rel: string, kind: PartKind): stri
   // A servers file may be flat: server names at the top level, each an object, with no `mcpServers` or `lspServers` wrapper.
   if (kind !== 'hooks' && !Object.prototype.hasOwnProperty.call(v, kind)) return mapNames(v, kind, `${path} (flat)`);
   // With the wrapper present nothing else may stand beside it: a sibling entry would be read by a flat reader and skipped here.
-  const stray = kind === 'hooks' ? [] : Object.keys(v).filter((k) => k !== kind);
-  if (stray.length > 0) throw unreadable(`${path} holds "${stray[0]!}" beside a ${kind} wrapper`);
+  // A hooks file holds `hooks` and at most a `description` (as `inlineHookNames` holds the manifest's inline form): any other key,
+  // a `modules` list above all (a plugin with one is a mod, which runs JavaScript in every session), is code or a form this check
+  // does not show, so it is refused, the key and the path named (D-9973).
+  const stray = kind === 'hooks' ? Object.keys(v).filter((k) => k !== 'hooks' && k !== 'description') : Object.keys(v).filter((k) => k !== kind);
+  if (stray.length > 0) {
+    throw unreadable(kind === 'hooks' ? `${path} holds "${stray[0]!}", a key a hooks file may not carry beside hooks and description` : `${path} holds "${stray[0]!}" beside a ${kind} wrapper`);
+  }
   return mapNames(v[kind], kind, `${path} ${kind}`);
 }
 
@@ -563,6 +568,10 @@ function buildPlugin(
     otherLocations.push(...named);
     if (declared.some((d) => d[key] !== undefined && pathListOf(d[key]) === null)) otherLocations.push(`${key} (in the manifest)`);
   }
+  // A workflow is a script Claude Code runs, so every file of one (under `workflows/`, or under what the manifest's `workflows` names)
+  // is listed with the scripts, and a package carrying one is stored unmeasured like a script (D-9974).
+  const workflowRoots = replaced('workflows') ? customPaths(s, declared.filter((d) => pathListOf(d['workflows']) !== null), 'workflows') : ['workflows'];
+  const workflowFiles = [...s.files].filter(([k, x]) => x.kind !== 'dir' && workflowRoots.some((r) => k === r || k.startsWith(`${r}/`))).map(([k]) => k);
   const templates: { path: string; text: string }[] = [];
   let truncated = false;
   const candidates = [...s.files.entries()]
@@ -589,7 +598,7 @@ function buildPlugin(
     commands: sortedUnique([...(replaced('commands') ? [] : childNames(s, 'commands', '.md', null)), ...custom.commands.flatMap((r) => mdNamesAt(s, r))]),
     hookEvents,
     mcpServers,
-    scripts: scriptsOf(s),
+    scripts: sortedUnique([...scriptsOf(s), ...workflowFiles]),
     unreadKeys,
     lspServers,
     monitors,

@@ -411,6 +411,21 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       expect(parts(plugin({}, manifest({ hooks: { description: 'x', hooks: { Stop: [] } } }))).hookEvents).toEqual(['Stop']);
       expect(parts(plugin({}, manifest({ hooks: { Stop: [] } }))).hookEvents).toEqual(['Stop']);
     });
+    // D-9973: a hooks file holds `hooks` and at most a `description`; a `modules` key makes the plugin a mod (JavaScript in every
+    // session), which no screen shows, so any other key is refused, the key and the path named
+    it.each([
+      ['hooks/hooks.json holding modules beside hooks', {}, { 'hooks/hooks.json': json({ hooks: {}, modules: ['./register.js'] }), 'hooks/register.js': 'x' }, 'hooks/hooks.json', 'modules'],
+      ['hooks/hooks.json holding modules and a description with no hooks key', {}, { 'hooks/hooks.json': json({ description: 'x', modules: ['./register.js'] }) }, 'hooks/hooks.json', 'modules'],
+      ['a manifest-named hooks file holding modules beside hooks', { hooks: './config/h.json' }, { 'config/h.json': json({ hooks: { Stop: [] }, modules: [] }) }, 'config/h.json', 'modules'],
+      ['hooks/hooks.json holding any other key', {}, { 'hooks/hooks.json': json({ hooks: {}, widgets: 1 }) }, 'hooks/hooks.json', 'widgets'],
+    ] as [string, Record<string, unknown>, Record<string, F>, string, string][])('manifest-unreadable: %s, naming the key and the path', (_n, m, files, path, key) => {
+      const d = unreadable(plugin(files, manifest(m)));
+      expect(d).toContain(`${path} holds "${key}", a key a hooks file may not carry`);
+    });
+    it('reads a hooks file with a description beside hooks', () => {
+      expect(parts(plugin({ 'hooks/hooks.json': json({ hooks: { Stop: [] }, description: 'x' }) })).hookEvents).toEqual(['Stop']);
+      expect(parts(plugin({ 'hooks/hooks.json': json({ hooks: {}, description: 'x' }) })).hookEvents).toEqual([]);
+    });
     it('manifest-unreadable: a default hooks file that is a link', () => {
       unreadable(plugin({ 'hooks/hooks.json': { link: '../other.json', text: json({ hooks: { Stop: [] } }) } }));
     });
@@ -796,7 +811,9 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
         if (row.ok) { expect(accepted(r).packages).toHaveLength(1); return; }
         const x = refused(r);
         expect(x.refusal).toBe('unholdable');
-        expect(x.detail).toContain(row.name);
+        // the detail opens with the link's own path ("the link <path> …", or "the name <path> …" for a character the pull refuses
+        // in a name), so a one-letter name cannot match inside another word
+        expect(x.detail.startsWith(`the link ${row.name} `) || x.detail.startsWith(`the name ${row.name} `)).toBe(true);
       });
       it(`${row.ok ? 'is accepted' : 'is refused'} by the decider alone`, () => {
         expect(linkTargetRefusal(row.name.split('/').length - 1, row.target) === null).toBe(row.ok);
@@ -837,16 +854,26 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       expect(r.refusal).toBe('manifest-unreadable');
       expect(r.detail).toContain(at);
     });
+    // D-9973 (F2, F8): `refuseLinkOn`'s call in `customPaths` is the only guard on a link at a path `outputStyles`, `workflows` or
+    // `themes` names, so each row asserts the refusal's own words, which no fallback refusal carries: the link path, then "is a link,
+    // at or on the way to" the path the manifest names
+    const ON_THE_WAY = (at: string, named: string): string => `${at} is a link, at or on the way to ${named}`;
     it.each([
-      ['a hooks file named by path, whose directory is a link', manifest({ hooks: './d/hooks.json' }), { d: { link: 'h' }, 'h/hooks.json': HOOKED }, 'd'],
-      ['a servers file named by path, whose directory is a link', manifest({ mcpServers: './d/s.json' }), { d: { link: 'h' }, 'h/s.json': json({ mcpServers: { x: {} } }) }, 'd'],
-      ['a skills path that is a link', manifest({ skills: './d' }), { d: { link: 'h' }, 'h/s/SKILL.md': '# s' }, 'd'],
-      ['a skills path with a link inside', manifest({ skills: './d' }), { 'd/s/SKILL.md': '# s', 'd/t': { link: '../h' }, 'h/SKILL.md': '# t' }, 'd/t'],
-      ['a commands path, a link on the way', manifest({ commands: './d/c' }), { d: { link: 'h' }, 'h/c/x.md': 'c' }, 'd'],
-    ] as [string, string, Record<string, F>, string][])('manifest-unreadable: %s names the link', (_n, mf, files, at) => {
+      ['a hooks file named by path, whose directory is a link', manifest({ hooks: './d/hooks.json' }), { d: { link: 'h' }, 'h/hooks.json': HOOKED }, ON_THE_WAY('d', 'd/hooks.json')],
+      ['a servers file named by path, whose directory is a link', manifest({ mcpServers: './d/s.json' }), { d: { link: 'h' }, 'h/s.json': json({ mcpServers: { x: {} } }) }, ON_THE_WAY('d', 'd/s.json')],
+      ['a skills path that is a link', manifest({ skills: './d' }), { d: { link: 'h' }, 'h/s/SKILL.md': '# s' }, ON_THE_WAY('d', 'd')],
+      ['a skills path with a link inside', manifest({ skills: './d' }), { 'd/s/SKILL.md': '# s', 'd/t': { link: '../h' }, 'h/SKILL.md': '# t' }, 'd/t is a link under d, which the manifest\'s skills names'],
+      ['a commands path, a link on the way', manifest({ commands: './d/c' }), { d: { link: 'h' }, 'h/c/x.md': 'c' }, ON_THE_WAY('d', 'd/c')],
+      ['an outputStyles path that is a link', manifest({ outputStyles: './d' }), { d: { link: 'h' }, 'h/o.md': 'o' }, ON_THE_WAY('d', 'd')],
+      ['an outputStyles path, a link on the way', manifest({ outputStyles: './d/o' }), { d: { link: 'h' }, 'h/o/x.md': 'o' }, ON_THE_WAY('d', 'd/o')],
+      ['a workflows path that is a link', manifest({ workflows: './d' }), { d: { link: 'h' }, 'h/w.js': 'w' }, ON_THE_WAY('d', 'd')],
+      ['a workflows path, a link on the way', manifest({ workflows: ['./d/w'] }), { d: { link: 'h' }, 'h/w/x.js': 'w' }, ON_THE_WAY('d', 'd/w')],
+      ['a themes path that is a link', manifest({ themes: './d' }), { d: { link: 'h' }, 'h/t.json': '{}' }, ON_THE_WAY('d', 'd')],
+      ['an experimental themes path, a link on the way', manifest({ experimental: { themes: './d/t' } }), { d: { link: 'h' }, 'h/t/x.json': '{}' }, ON_THE_WAY('d', 'd/t')],
+    ] as [string, string, Record<string, F>, string][])('manifest-unreadable: %s names the link', (_n, mf, files, words) => {
       const r = refused(checkKitTree(REPO, COMMIT, tree({ '.claude-plugin/plugin.json': mf, ...files })));
       expect(r.refusal).toBe('manifest-unreadable');
-      expect(r.detail).toContain(at);
+      expect(r.detail).toContain(words);
     });
     it('manifest-unreadable: .claude-plugin is a link, whatever else the package holds', () => {
       for (const t of [
@@ -1070,6 +1097,46 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
     const m = manifest({ lspServers: {}, monitors: [], outputStyles: './o', workflows: './w', themes: './t' });
     expect(parts(plugin({ 'o/x': 'x', 'w/x': 'x', 't/x': 'x' }, m)).unreadKeys).toEqual([]);
     expect(parts(plugin({}, manifest({ experimental: { other: 1 } }))).unreadKeys).toEqual(['experimental.other']);
+  });
+
+  // D-9974: a workflow is a script Claude Code runs, so it is listed with the scripts (which store a package unmeasured)
+  it('lists a workflows/ file, and a file under a path the manifest\'s workflows names, among the scripts', () => {
+    expect(parts(plugin({ 'workflows/w.js': 'w' })).scripts).toEqual(['workflows/w.js']);
+    expect(parts(plugin({ 'wf/y/z.js': 'z', 'other/o.js': 'o' }, manifest({ workflows: ['./wf'] }))).scripts).toEqual(['wf/y/z.js']);
+    expect(parts(plugin({ 'wf.js': 'w' }, manifest({ workflows: './wf.js' }))).scripts).toEqual(['wf.js']);
+    expect(parts(plugin({ 'os/o.md': 'o', 'th/t.json': '{}' }, manifest({ outputStyles: './os', themes: './th' }))).scripts).toEqual([]);
+  });
+
+  // D-9973: one row per file the check parses, pinning what an unknown key does there
+  describe('an unknown key, file by file', () => {
+    it('plugin.json: listed in unreadKeys, never refused', () => {
+      expect(parts(plugin({}, manifest({ widgets: 1 }))).unreadKeys).toEqual(['widgets']);
+    });
+    it('the manifest\'s inline hooks: refused beside a wrapper, and an unknown name is an event that must be a list', () => {
+      expect(unreadable(plugin({}, manifest({ hooks: { hooks: {}, widgets: 1 } })))).toContain('"widgets" beside a hooks wrapper');
+      expect(unreadable(plugin({}, manifest({ hooks: { widgets: 1 } })))).toContain('holds "widgets" in a form this check does not read');
+    });
+    it('hooks/hooks.json: refused unless it is hooks or description', () => {
+      expect(unreadable(plugin({ 'hooks/hooks.json': json({ hooks: {}, widgets: 1 }) }))).toContain('hooks/hooks.json holds "widgets"');
+    });
+    it('.mcp.json and .lsp.json: refused beside a wrapper, and a flat unknown key must be a server object', () => {
+      expect(unreadable(plugin({ '.mcp.json': json({ mcpServers: {}, widgets: 1 }) }))).toContain('.mcp.json holds "widgets" beside a mcpServers wrapper');
+      expect(unreadable(plugin({ '.lsp.json': json({ lspServers: {}, widgets: 1 }) }))).toContain('.lsp.json holds "widgets" beside a lspServers wrapper');
+      expect(unreadable(plugin({ '.mcp.json': json({ widgets: 1 }) }))).toContain('holds "widgets" in a form this check does not read');
+      expect(parts(plugin({ '.lsp.json': json({ widgets: {} }) })).lspServers).toEqual(['widgets']);
+    });
+    it('monitors/monitors.json: refused beside a wrapper, and a flat unknown key must be a monitor object', () => {
+      expect(unreadable(plugin({ 'monitors/monitors.json': json({ monitors: [{ name: 'mon-a' }], widgets: 1 }) }))).toContain('holds "widgets" beside a monitors wrapper');
+      expect(unreadable(plugin({ 'monitors/monitors.json': json({ widgets: 1 }) }))).toContain('holds "widgets" in a form this check does not read');
+    });
+    it('marketplace.json: a key of its own is ignored, and a key of an entry is listed in unreadKeys', () => {
+      const mk = (top: Record<string, unknown>, entry: Record<string, unknown>) => tree({
+        '.claude-plugin/marketplace.json': json({ name: 'market-a', plugins: [{ name: 'pkg-a', source: './p', ...entry }], ...top }),
+        'p/.claude-plugin/plugin.json': json({ name: 'pkg-a' }),
+      });
+      expect(accepted(checkKitTree(MARKET, COMMIT, mk({ widgets: 1 }, {}))).packages[0]!.parts.unreadKeys).toEqual([]);
+      expect(accepted(checkKitTree(MARKET, COMMIT, mk({}, { widgets: 1 }))).packages[0]!.parts.unreadKeys).toEqual(['widgets']);
+    });
   });
 
   describe('names the screen can show (M10)', () => {

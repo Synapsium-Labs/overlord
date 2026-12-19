@@ -10,7 +10,8 @@ import {
   installViewOf, installsView, kitEvents, kitStoreView, markInstall, recordCheck, recordInstall, setLayer, setSourceTrust,
   settleInterruptedInstalls, startInstall,
 } from '../src/kit/kitStore.js';
-import { SOURCE, VERSION, checkOf, idOf, openFresh, viewOf } from './kitInstallFixtures.js';
+import { checkKitTree } from '../../shared/kitCheck.js';
+import { COMMIT, SOURCE, VERSION, checkOf, idOf, openFresh, viewOf } from './kitInstallFixtures.js';
 
 const start = (db: DatabaseSync, n: number, at = 1_000): 'started' | 'busy' => startInstall(db, { id: idOf(n), at, actor: 'actor-a', source: SOURCE });
 const view = (db: DatabaseSync, n: number, now = 2_000) => {
@@ -190,6 +191,19 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
   ])('%s: the catalogue row is unmeasured, which mayCarryHook fails closed on', (_n, parts) => {
     const db = openFresh();
     recordInstall(db, placing(db, 1, checkOf({ parts })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
+    expect(rows(db, 'SELECT parts FROM kit_packages')).toEqual([{ parts: '"unmeasured"' }]);
+    const store = kitStoreView(db);
+    expect(store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!)).toBe(true);
+    db.close();
+  });
+  it('D-9974: a package whose only code is a workflows/ script, as the real check lists it, is stored unmeasured', () => {
+    const r = checkKitTree(SOURCE, COMMIT, {
+      entries: [{ path: '.claude-plugin/plugin.json', kind: 'file', bytes: 20, exec: false, target: null }, { path: 'workflows/w.js', kind: 'file', bytes: 1, exec: false, target: null }],
+      texts: new Map([['.claude-plugin/plugin.json', '{"name":"pkg-a"}'], ['workflows/w.js', 'w']]),
+    });
+    if (!r.ok) throw new Error(`refused: ${r.detail}`);
+    const db = openFresh();
+    recordInstall(db, placing(db, 1, checkOf({ parts: { scripts: r.packages[0]!.parts.scripts } })), placed(['pkg-a@repo-a']), false, 'actor-a', 3_000);
     expect(rows(db, 'SELECT parts FROM kit_packages')).toEqual([{ parts: '"unmeasured"' }]);
     const store = kitStoreView(db);
     expect(store.kind === 'read' && mayCarryHook(store.value.packages.get('pkg-a@repo-a')!)).toBe(true);
