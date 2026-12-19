@@ -234,8 +234,69 @@ def compact_retry_only($last):
         end
     else false end;
 
+# A successful proactive /compact can itself cause a coordinator wake. The
+# client appends the command AFTER the boundary and summary, preserving the
+# original command timestamp. Do not infer "waiting" from the model's prose.
+def compact_nudge_check:
+  if .type == "thinking" then true
+  elif .type != "tool_use" then false
+  elif .name == "Skill" then .input.skill == "ccrc-coordinator"
+  elif .name == "Bash" then
+    .input.command | type == "string" and test("\\b(ccrc|overlord)\\b")
+      and test("\\b(card|list|inbox|status|show)\\b")
+      and (test("\\b(ack|send|reply|commit|push|merge|apply|edit|write|rm|mv|tee|submit|create|close|patch|install|deploy|npm|pnpm|make|cargo|build|pytest)\\b") | not)
+      and (test(">\\s*(?!/dev/null|&1|[0-9])\\S") | not)
+  else .name == "Read" or .name == "Glob" or .name == "Grep" end;
+
+def compact_stamp: .timestamp[:19] | strptime("%Y-%m-%dT%H:%M:%S") | mktime;
+def compact_nudge_only($last):
+  "Continue with the next steps your card ends with. If they all wait on the operator, say so in one line and stop." as $prompt
+  | if ($last | test("^[0-9]+$")) and contains($prompt) then
+      split("\n") | map(select(length > 0) | try fromjson catch null)
+      | map(select(type != "object" or .type == "user" or .type == "assistant"
+                   or .subtype == "local_command" or .subtype == "compact_boundary"))
+      | . as $rows | [to_entries[] | select(.value.subtype == "compact_boundary") | .key]
+      | if length == 0 then false else
+          $rows[.[-1]:] as $t
+          | ($t[3] | compact_stamp) as $cmd
+          | ($t[5] | compact_stamp) as $wake
+          | ($t[0] | compact_stamp) as $boundary
+          | ($t[-1] | compact_stamp) as $end
+          | ($cmd >= ($last | tonumber) and $cmd <= ($last | tonumber) + 15)
+            and $boundary >= $cmd and $wake >= $boundary and $wake <= $boundary + 120
+            and $end >= $wake and $end <= $wake + 120
+            and ($t[0].sessionId | type == "string" and length > 0)
+            and ([$t[] | select(.sessionId != $t[0].sessionId)] | length == 0)
+            and $t[0].type == "system" and $t[0].compactMetadata.trigger == "manual"
+            and $t[1].isCompactSummary == true and $t[1].isVisibleInTranscriptOnly == true
+            and $t[2].isMeta == true and ($t[2].message.content | startswith("<local-command-caveat>"))
+            and ($t[3].message.content | startswith("<command-name>/compact</command-name>"))
+            and ($t[4].message.content | startswith("<local-command-stdout>"))
+            and ([range(1;5) as $i | select(($t[$i - 1].uuid | type != "string" or length == 0)
+                  or $t[$i].parentUuid != $t[$i - 1].uuid)] | length == 0)
+            and ([range(1;6) as $i | $t[$i] | select(.type != "user")] | length == 0)
+            and $t[5].isMeta != true and $t[5].message.content == $prompt
+            and ($t[-1] | .type == "assistant" and .message.stop_reason == "end_turn"
+                 and .isApiErrorMessage != true and (.message.content | type == "array" and length == 1
+                 and .[0].type == "text" and (.[0].text | type == "string" and length > 0 and length <= 512)))
+            # Native Claude can split thinking and the final text into separate rows.
+            and ([$t[6:-1][] | select((
+              (.type == "assistant" and .isApiErrorMessage != true and
+                (.message.stop_reason == "tool_use" or
+                 (.message.stop_reason == "end_turn" and [.message.content[].type] == ["thinking"]))
+                and (.message.content | type == "array" and length > 0
+                     and ([.[] | select(compact_nudge_check | not)] | length == 0)))
+              or (.type == "user" and ((.isMeta == true and (.message.content | type == "string"))
+                   or (.message.content | type == "array" and length > 0
+                       and ([.[] | select(.type != "tool_result")] | length == 0))))
+            ) | not)] | length == 0)
+        end
+    else false end;
+
 def compact_activity($last):
-  if (try compact_retry_only($last) catch false) then "compact-retry-only" else last_turn_ts end;
+  if (try compact_retry_only($last) catch false) then "compact-retry-only"
+  elif (try compact_nudge_only($last) catch false) then "compact-nudge-only"
+  else last_turn_ts end;
 
 # IS THE NEWEST REAL ROW A LIMIT BANNER (D-2362, D-2456, D-3522, D-3526; #2367
 # moved it here from an inline python reader). `_transcript_limit_banner` in

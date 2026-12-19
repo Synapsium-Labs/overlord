@@ -3680,6 +3680,11 @@ On GPT, `compact-retry-only` means a failed proactive compaction triggered a
 provider retry and the only subsequent turn was that recovery. The supervisor
 waits for fresh work before sending another `/compact`. Manual compaction,
 the client’s own automatic compaction and normal provider retries still work.
+On Claude and GPT, `compact-nudge-only` means the supervisor recognised its
+own successful compaction followed by the coordinator continuation prompt
+and a brief reply, with at most routine checks. Below 80% context it skips
+another proactive compaction for this pattern. A new user turn, evidence of
+other work or high context pressure restores normal eligibility.
 `touch ~/.cc-sessions/autocompact-disabled` stops it fleet-wide; while it stands, Settings › Automation › Overrides in
 force names it (D-8382).
 
