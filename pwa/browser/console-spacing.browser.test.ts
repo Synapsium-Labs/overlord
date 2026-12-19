@@ -1341,7 +1341,14 @@ for (const skin of [REFINED, INSTRUMENT]) {
       await lead.waitFor();
       expect(await page.locator('.pt-tree').getByText('project-a').count()).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-      await page.getByRole('button', {name:'New project', exact:true}).click();
+      const group = page.locator('.pt-project').filter({ has: lead });
+      await group.locator('.pt-programme .pt-chevron').click();
+      const starts = await group.evaluate(root => [
+        '.pt-project-name .truncate', '.pt-coordinator .truncate', '.pt-session .truncate',
+      ].map(selector => root.querySelector(selector)!.getBoundingClientRect().left));
+      expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(16);
+      expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(16);
+      await page.getByRole('button', { name: 'New project', exact: true }).click();
       await page.getByRole('textbox', { name: 'Project name' }).fill('New release');
       await page.getByRole('button', {name:'Cancel',exact:true}).click();
       await lead.click();

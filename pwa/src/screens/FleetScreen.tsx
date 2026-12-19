@@ -363,7 +363,10 @@ export function FleetScreen({
       ) : sessions.length === 0 && firstRun.kind === 'ready' && !firstRun.wire.everRan && !sawSession.current ? (
         // Nothing has ever run on this box: the three first-run steps (effortless install wave 10). Every other answer
         // (absent, failed, not the wire, a session has run) keeps the plain block below.
-        <FirstRunPanel wire={firstRun.wire} />
+        <>
+          {projects && <SidePanelList selectedId={selectedId} onOpen={open} fallback={null} />}
+          <FirstRunPanel wire={firstRun.wire} />
+        </>
       ) : sessions.length === 0 && !projects ? (
         <section className="first-run">
           <p className="first-run-mark" aria-hidden="true">

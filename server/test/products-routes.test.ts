@@ -35,6 +35,10 @@ describe('the project doors (Projects P1)', () => {
     if (!a.ok || !b.ok) throw Error('fixture');
     db.exec("INSERT INTO programs (slug, title, createdAt, state, homeProject) VALUES ('p','P',1,'active','shared'),('q','Q',1,'active','shared')");
     db.exec("INSERT INTO runs (program, wave, project, state, openedAt, dispatchedAt) VALUES ('p',1,'used','done',1,2),('p',2,'used','done',3,4),('p',3,'planned','open',5,NULL)");
+    db.exec('BEGIN');
+    db.exec("UPDATE runs SET inPlace = 1 WHERE project = 'planned'");
+    expect(store.list().unassigned[0]?.repositories).toEqual(['planned', 'shared', 'used']);
+    db.exec('ROLLBACK');
     expect(store.list().unassigned[0]?.repositories).toEqual(['shared', 'used']);
     store.assign('p', a.product.id);
     store.assign('q', a.product.id);
