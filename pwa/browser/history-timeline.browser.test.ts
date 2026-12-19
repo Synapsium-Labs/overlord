@@ -876,11 +876,14 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(seen.bodyOverflow, "the sheet's body has nothing to scroll").toBe(0);
         expect(seen.mark, 'its mark agrees: scrolled').toBe('true');
         expect(seen.mask, 'and its top edge fades').not.toBe('none');
-        // The read lands with the same journal: the timeline stays at its end.
-        for (const route of held) await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(journal()) });
-        await page.waitForTimeout(400);
+        // The read lands with one newer event, and the timeline goes to its new end once the new row renders.
+        const more = journal();
+        more.events.push({ ...(more.events.at(-1) as object), uid: 'landed-newer-event', at: Date.now() - 30_000, act: 'ensure', verb: 'ensure', outcome: 'done' });
+        for (const route of held) await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(more) });
+        await sheet.locator('.htl-event').nth(20).waitFor({ state: 'attached', timeout: 20_000 });
         const landed = await readReopened(sheet);
-        expect(Math.abs(landed.scrollTop - landed.max), 'the timeline stays at its end once the read lands').toBeLessThanOrEqual(1);
+        expect(Math.abs(landed.scrollTop - landed.max), 'the landed read takes the timeline to its new end').toBeLessThanOrEqual(1);
+        expect(landed.newest, 'the newly landed event is in view').toBe(true);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
