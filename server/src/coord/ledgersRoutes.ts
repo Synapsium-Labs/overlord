@@ -62,7 +62,7 @@ import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import { endRequestEndedMail, itemMailSubject, tickMail } from './ledgersMail.js';
 import { callViewOf } from './coordCalls.js';
 import { actsInOf, callsFor, operatorActsSince } from './callsFor.js';
-import { insertSystemMailTx } from './rundefsTx.js';
+import { insertSystemMailTx, sendRunNoticeTx, warnUnboundNotice } from './rundefsTx.js';
 import { DECIDE_YOURSELF_BY, decideYourselfPlan } from './decideYourself.js';
 import { programmeRequestVerdict } from './requestMail.js';
 import { WITHDRAWN_DUPLICATE_WINDOW_MS, decideItemRaise, readDoneWhenLine } from './itemRaisePolicy.js';
@@ -535,12 +535,17 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
     if (act === 'withdraw' && isActing(coord, item.id)) return refuseRoute(reply, 'not-open', { detail: ACT_IN_FLIGHT_DETAIL(item.id) });
     const ending = act === 'withdraw' && isEndRunAction(item.action) ? item.action : null;
     const asker = ending !== null && item.raisedBy !== byId ? item.raisedBy : null;
+    // The mail is `send-unbound` (run notice provenance): another programme or a run with no witness still tells the asker, and the log says so.
+    let sent = null as { queued: boolean } | null;
     const res = asker !== null && ending !== null
       ? coord.moveItemWithMail(item.id, act, 'coordinator', {}, deps.now(), { programmeHasOpenRun: true }, (moved) => {
         const endedMail = endRequestEndedMail(moved, ending.runId, 'withdrawn');
-        return insertSystemMailTx(coord, null, { fromId: 'coordinator', toId: asker, runId: null, kind: 'status', subject: endedMail.subject, body: endedMail.body });
+        sent = sendRunNoticeTx(coord, { notice: 'end-request-withdrawn', runId: ending.runId, want: { program: item.program },
+          mode: 'send-unbound', handle: coord }, null, { fromId: 'coordinator', toId: asker, runId: null, kind: 'status', subject: endedMail.subject, body: endedMail.body });
+        return sent;
       })
       : coord.moveItem(item.id, act, 'coordinator', act === 'return' ? { note } : {}, deps.now(), { programmeHasOpenRun: true });
+    if (sent !== null && ending !== null) warnUnboundNotice('end-request-withdrawn', ending.runId, sent);
     if (!res.ok) {
       const verbed = act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn';
       // A flow gate's item is the operator's to answer and settles on their answer (D-9735), so a confirm or return finds it
@@ -1547,9 +1552,11 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const action = item.action as { runId: number };
     const res = coord.moveItemWithMail(id, 'decline', 'operator', {}, now, { programmeHasOpenRun: true }, (moved) => {
       const mail = endRequestEndedMail(moved, action.runId, 'declined');
-      return insertSystemMailTx(coord, null, { fromId: 'operator', toId: moved.raisedBy, runId: null, kind: 'status', subject: mail.subject, body: mail.body });
+      return sendRunNoticeTx(coord, { notice: 'end-request-declined', runId: action.runId, want: { program: item.program },
+        mode: 'send-unbound', handle: coord }, null, { fromId: 'operator', toId: moved.raisedBy, runId: null, kind: 'status', subject: mail.subject, body: mail.body });
     });
     if (!res.ok) return refuseRoute(reply, res.why, { detail: `item ${id} cannot be declined from here` });
+    warnUnboundNotice('end-request-declined', action.runId, res.mail);
     deps.bus.emit('waiting');
     return reply.code(200).send({ ok: true, item: operatorView(coord, res.item, now) });
   });

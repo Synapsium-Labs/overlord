@@ -122,7 +122,10 @@ describe('admission_wake_mail: the notice helper is called by the producers\' tr
   });
 });
 
-const ANCHOR_CALLERS = ['server/src/coord/endRequest.ts', 'server/src/coord/reviewRelease.ts',
+const ANCHOR_CALLERS = ['server/src/coord/endRequest.ts', 'server/src/coord/ledgersRoutes.ts', 'server/src/coord/reviewRelease.ts',
+  'server/src/coord/runCloseRefusals.ts', 'server/src/coord/rundefsTx.ts'];
+/** The list as the first pull request left it, before the withdraw and the decline moved into `ledgersRoutes.ts`. */
+const PR_A_ANCHOR_CALLERS = ['server/src/coord/endRequest.ts', 'server/src/coord/reviewRelease.ts',
   'server/src/coord/runCloseRefusals.ts', 'server/src/coord/rundefsTx.ts'];
 
 const anchorCallersOf = (fs: readonly string[]): string[] => fs.filter((f) => {
@@ -203,6 +206,12 @@ describe('run notice anchor caller census', () => {
     expect(ANCHOR_CALLERS).toEqual([...ANCHOR_CALLERS].sort());
     expect(anchorCallersOf(ALL.filter((f) => !rel(f).startsWith('pwa/')))).toEqual(ANCHOR_CALLERS);
     expect(ANCHOR_CALLERS).not.toEqual(HELPER_CALLERS);
+  });
+
+  it('CONTROL: the list before the ledger routes joined is no longer the tree\'s, and the new list is that one with the file in code-unit order', () => {
+    const tree = anchorCallersOf(ALL.filter((f) => !rel(f).startsWith('pwa/')));
+    expect(tree).not.toEqual(PR_A_ANCHOR_CALLERS);
+    expect([...PR_A_ANCHOR_CALLERS, 'server/src/coord/ledgersRoutes.ts'].sort()).toEqual(tree);
   });
 
   it('limits writer and anchor calls within the transaction helper to their two functions', () => {

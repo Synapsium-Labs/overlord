@@ -43,6 +43,15 @@ describe('run notice anchor: vocabulary', () => {
     expect([...LANDING_WITHDRAW_NOTICE_WORDS]).toEqual(['landing-withdrawn', 'landing-held']);
   });
 
+  it('pins the two subject words a run notice shares as literals (a rename of either subject renames the stored word)', () => {
+    // The brief's and the dispatch abandon's mail subjects are also stored words of the evidence rows (the column has no
+    // CHECK), so a rename of either constant's value would silently rename the word new rows store.
+    expect(WAVE_BRIEF_SUBJECT).toBe('wave-brief');
+    expect(DISPATCH_ABANDON_SUBJECT).toBe('dispatch-abandoned');
+    expect(RUN_NOTICE_WORDS[4]).toBe('wave-brief');
+    expect(RUN_NOTICE_WORDS[8]).toBe('dispatch-abandoned');
+  });
+
   it('RUN_NOTICE_ANCHOR is total: the first four observation, the fifteen transition', () => {
     expect(Object.keys(RUN_NOTICE_ANCHOR).sort()).toEqual([...RUN_NOTICE_WORDS].sort());
     RUN_NOTICE_WORDS.forEach((w, i) => expect(RUN_NOTICE_ANCHOR[w]).toBe(i < 4 ? 'observation' : 'transition'));

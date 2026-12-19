@@ -243,6 +243,12 @@ describe('the landing door notices bind in send-unbound mode', () => {
     if (!r.ok) throw new Error('fixture landing read refused');
     return r.facts.entries.find((e) => e.pr === pr)!.id;
   };
+  const unboundLines = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes(' sent unbound ('));
+  const runOf = (s: CoordStore, pr: number): number => {
+    const r = s.readLanding(LP);
+    if (!r.ok) throw new Error('fixture landing read refused');
+    return r.facts.entries.find((e) => e.pr === pr)!.runId!;
+  };
   const withdrawCmd = (pr: number, pinnedAt: number) => ({ kind: 'withdraw' as const, project: LP, pr, pinnedAt, setBy: 'operator' as const, actor: 'flag-off' });
   const mail = (s: CoordStore) => s.db.prepare("SELECT id, toId, runId, subject FROM mail WHERE subject LIKE 'landing-%' ORDER BY id").all() as
     { id: number; toId: string; runId: number | null; subject: string }[];
@@ -300,7 +306,44 @@ describe('the landing door notices bind in send-unbound mode', () => {
     expect(done.notices.map((n) => n.kind)).toEqual(['queued', 'queued']);
     expect(mail(real)).toHaveLength(2);
     expect(evidenceRows(real)).toEqual([]);
-    expect(evidenceOf(real, mail(real)[0]!.id)).toEqual([]);  });
+    expect(evidenceOf(real, mail(real)[0]!.id)).toEqual([]);
+    // One warn line per unbound notice, each naming its own entry's run (the entry's, then the dependant's).
+    expect(unboundLines()).toEqual([
+      `ccrc-server: landing-withdrawn of run #${runOf(real, 7)} sent unbound (recipient-changed)`,
+      `ccrc-server: landing-held of run #${runOf(real, 8)} sent unbound (recipient-changed)`]);
+  });
+
+  it('a withdrawal with one session notice sent unbound logs one warn line, only after the authority write committed', () => {
+    const real = landingStore();
+    const r1 = landingMerging(real, 'coord-a');
+    const inTxAtWarn: boolean[] = [];
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => { inTxAtWarn.push(real.db.isTransaction); });
+    const drifted = wrapStore(real, { runNoticeAnchor: (call, args) => {
+      const r = call(...args) as AnchorRead | null;
+      return r === null ? r : { ...r, claimedBy: 'coord-z' };
+    } }, 'unbound');
+    const done = drifted.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(real, 7)), 9000);
+    expect(done).toMatchObject({ ok: true });
+    expect(mail(real)).toHaveLength(1);
+    expect(unboundLines()).toEqual([`ccrc-server: landing-withdrawn of run #${r1} sent unbound (recipient-changed)`]);
+    expect(inTxAtWarn).toEqual([false]);   // the transaction had committed when the line went out
+  });
+
+  it('a warn that throws escapes after the commit: the withdrawal stands and the landing line is not fenced', () => {
+    const real = landingStore();
+    landingMerging(real, 'coord-a');
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => { throw new Error('log sink broke'); });
+    const drifted = wrapStore(real, { runNoticeAnchor: (call, args) => {
+      const r = call(...args) as AnchorRead | null;
+      return r === null ? r : { ...r, claimedBy: 'coord-z' };
+    } }, 'unbound');
+    // At the tip the log runs after the transaction, so its throw escapes the call (nothing answers `landing-db-commit`).
+    expect(() => drifted.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(real, 7)), 9000)).toThrow('log sink broke');
+    expect(mail(real)).toHaveLength(1);
+    expect((real as unknown as { landingFence: unknown }).landingFence).toBeNull();
+    const read = real.readLanding(LP);
+    expect(read).toMatchObject({ ok: true });
+  });
 
   it('a replay of the withdrawal queues no mail and writes no evidence', () => {
     const s = landingStore();
