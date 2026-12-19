@@ -5993,6 +5993,24 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE claude_build_own_lists ADD COLUMN unreads INTEGER NOT NULL DEFAULT 0 CHECK (unreads >= 0);
   ALTER TABLE claude_build_own_lists ADD COLUMN unreadVersion TEXT;
   `,
+
+  // ── 191: user_version 190 -> 191 ──────────────────────────────────────────
+  // Package install (Kit W25, plan docs/superpowers/plans/2026-12-18-kit-w25-install.md, Decisions 9, 12, 13). `kit_installs`: one
+  // row per install the operator started from a GitHub repository (`source` the `KitInstallSource` JSON, `state` a `KitInstallState`
+  // word, `refusal` and `detail` when it ended without the store, `check` the box's `KitCheck` JSON once checked, `revision` the
+  // count of moves so a Confirm names the screen it read, `endedAt` when the check came back). `kit_package_templates`: the
+  // `flows/<stem>.json` texts of each installed package version, written with the catalogue row. ONE writer of both,
+  // `kit/kitStore.ts`. TWO NEW TABLES only: an older build opening a file at this `user_version` takes `db.ts` rule 3, never names
+  // them, and boots. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must
+  // print 190 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE kit_installs (id TEXT PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL,
+    refusal TEXT, detail TEXT, "check" TEXT, revision INTEGER NOT NULL DEFAULT 0, endedAt INTEGER);
+  CREATE INDEX kit_installs_by_at ON kit_installs (at);
+  CREATE TABLE kit_package_templates (name TEXT NOT NULL, version TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
+    PRIMARY KEY (name, version, path));
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

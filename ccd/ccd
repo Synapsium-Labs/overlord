@@ -9925,6 +9925,8 @@ EOF
   # `kit-roles-v1` (Kit W3): `kit` is taken at `start` and `enable` too, when the call creates the row (`_kit_mint_ctx`), and the live arm
   # composes the Overlord's two rules (a profile's own `--setting-sources` of `project`/`local`, and its own hooks and status line).
   echo kit-roles-v1
+  # `kit-install-v1` (Kit W25): `ccrc testbox-admin kit-pull` and `_kit_store_place` are installed on this box.
+  echo kit-install-v1
   # pool-sync-installed / pool-sync-absent — whether this box pulls the projection `_pool_ok` reads (D-8015). `account-pools`
   # says this ccd CAN honour a central tag; with no timer unit nothing ever pulls one, so `_acct_pool_state` falls back to
   # the declared roster and a tag set from the PWA binds only the server. One measured fact, so exactly one word, and

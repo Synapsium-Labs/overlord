@@ -1,0 +1,360 @@
+# Kit wave 25: install a package
+
+**Task note** · 2026-12-19 · Plan: `docs/superpowers/plans/2026-12-18-kit-w25-install.md` (Tasks 1 to 11) · Spec:
+`docs/superpowers/specs/2026-12-08-kit-open-install-design.md` (§1, §3, §9) · Earlier note:
+`docs/superpowers/programs/kit/kit-w24-package-store.md`
+
+## In short
+
+The Kit page can now install a package from a GitHub repository. You name a source. The test box fetches it and checks
+it, and you see what it brings before anything is stored. When you press Install, the package is copied to the fleet
+box's store, `~/.ccrc/kit`. Nothing runs from it until you add it to a role or project layer.
+
+Four new doors carry this: `POST /api/kit/installs`, `GET /api/kit/installs`, `POST /api/kit/installs/:id/confirm` and
+`POST /api/kit/installs/:id/decline`. All four are session-gated, behind the account gate. None takes the box token. The
+fetch needs the test box; without it the page says so.
+
+## 1. What changed, by D number
+
+| D | What |
+|---|---|
+| D-9953 | Wave 24's review round 5 carries (F1 to F5, F9): the store summary's bytes and unmeasured count, the free-space reader's path, the darwin size arm, the doctor fix's stop line. The old report file is gone, so the work followed the brief's text. |
+| D-9954 | Fetch and check are a new box job kind (`kit.submit`/`kit.state`, and `kit.act`/`kit.acted` for release and drop) and a new agent op, `testbox-kit`. They are not a capture recipe, because a capture names a Claude Code build. The coordinator approved this as a big call; the spec's "the existing capture delivery copies it" is amended on the coordinator's ledger PR. The check itself (`shared/kitCheck.ts`) is one decider over a tree listing. |
+| D-9955 | Delivery is a new admin lane sub, `kit-pull`, the reverse of `build-copy`. The store library gains `_kit_store_place`. The new capability token is `kit-install-v1`. No growth waiver was needed. |
+| D-9956 | The install record (`kit_installs`, schema version 191), its lane and the four doors in `server/src/kit/installRoutes.ts`, with a hand-kept census list `KIT_INSTALL_DOORS`. `kit_packages` gains the origin `install`; an update moves the row's version. |
+| D-9957 | The confirm screen: the fifth Kit part, "Install a package". Trust is a checkbox on Confirm, so trusting and installing are one step-up act. An update of a package a layer already names takes the step-up too. |
+| D-9958 | Wave 19's three carries: the package template source with a failure arm, `GET /api/flows` masked, and the template catalogue built only where a template is named or listed. A flow copied from a package template is masked at the create door. |
+| D-9959 | A pull of an install the operator did not confirm places nothing. The box side of `kit-pull` refuses without the release marker Confirm writes. Decline and expiry drop the box's tar. The sub refuses inside a session, and the classifier, the session hook and the child deny file each refuse `ccrc testbox-admin kit-pull` under every name. These are accident guards, not a credential wall: the release marker records the operator's Confirm where the bytes wait, but a session can read the test box token (`~/.ccrc/testbox.token`, the file its own `ccrc test` uses) and speak the box protocol on purpose, so it could send `kit.submit`, `kit.act drop` or `kit.act release` itself. Nothing it places reaches a session without a catalogue row. Follow-up: accept `kit.*` frames only under a credential the agent alone holds. |
+| D-9960 | (Fix round 1, F1 and F3. The number was first reserved for a growth waiver nobody needed.) The check refuses a link at any path it reads or on the way to one (a default component directory, a nested skill folder, a manifest-named path, `.claude-plugin`), as `manifest-unreadable` naming the path, and the tree reader never follows a link. One link-target rule (`linkTargetRefusal`, `shared/kitCheck.ts`) is the pull's rule written once for the check, and one case table of link targets is run by both the check's suite and the pull's suite, so a target the pull refuses (`//`, an empty segment, `..` out of the package, an absolute target and the rest) fails at the check. |
+| D-9970 | (F2.) The confirm screen shows the default locations the check reads in a plugin root (not a claim that these are every location Claude Code loads from one: D-9980 lists everything else): language servers (`.lsp.json`, `lspServers`), monitors (`monitors/monitors.json`, `monitors`) and every `bin/` file, each as a part that runs code, and the other locations (`output-styles/`, `workflows/`, `themes/`, a root `SKILL.md`) by name. A key that replaces its default location (`commands`, `agents`, `outputStyles`, `workflows`, the themes and monitors keys) changes what is read, and content left in a replaced location is refused. The check's parts and package gained fields; **no install row exists live yet, so no stored row needs a migration**, and the one reader (`readKitCheck`) stays strict, so a check from an older test box is refused and reaches the console as `box-unsupported`. A package with a language server, a monitor or any script the check lists (an executable file anywhere, a file under `scripts/` or `bin/`, or, since D-9974, a workflow file) is stored with `unmeasured` parts, like one with an unread key, so the Overlord's role layer refuses it as it refuses a hook; a skill with an executable script is refused for that role. |
+| D-9971 | (F4.) An install needs a seeded store. The start door answers `seed-first` while the store is unseeded, `recordInstall` asks again inside its transaction, and the Install part says to apply the seed first. Without it an install made first would have shut the seed door for good. A seed of homes with no plugin records a seed event, so one Apply seed unlocks installs on any box. |
+| D-9972 | (M5.) Confirm's step-up has a third arm, asked when a programme's flow already draws on one of the install's packages (failing closed on an unread flow). The first build added it without recording it. |
+| D-9973 | (Fix round 2, F1.) A hooks file (`hooks/hooks.json`, or a file the manifest's `hooks` names) is refused when it carries any top-level key other than `hooks` and `description`, naming the key and the path. The manifest's inline hooks refuse a sibling key only beside a `hooks` wrapper: with no wrapper every key is an event, so an inline `{"modules":[...]}` reads as an event named `modules` and is shown as a hook (nothing is hidden; pinned in `server/test/kit-check.test.ts`). The hooks-file rule is unchanged. A `modules` key makes the plugin a mod, which runs JavaScript in every session and which the confirm screen cannot show, so it is refused (follow-up `kit-install-mods-1`). The unknown-key table is in section 6. |
+| D-9974 | (Fix round 2, F7 second half.) A `workflows/` script, or a file under a path the manifest's `workflows` names, is a code part like a script, a language server and a monitor: it is listed in `parts.scripts`, so the package is stored unmeasured and the Overlord's role layer refuses it. A manifest `workflows` value that is not a path or a list of paths is refused `manifest-unreadable`, naming the key, rather than read as no workflows. The over-refusal goes to `kit-install-code-parts-1`. |
+| D-9975 | (Fix round 2, CI.) The agent's request union gained `TestboxKitOpReq` (the `testbox-kit` op of D-9954), and the delegation wave 3 closed-scope census records it as its twenty-sixth member, with no delegation word. Its `op` is `typeof TESTBOX_KIT_OP`, so only the union scan meets it. |
+| D-9980 | (Fix round 3, F1.) A plugin-root entry the check does not know is listed on the confirm screen and the package is stored `unmeasured`, so the Overlord's role layer refuses it as it refuses a hook. The new `KitCheckedParts.unknownEntries` is read as strictly as the other lists, so a check from an older box is refused and reaches the console as `box-unsupported`. The rule is `shared/kitCheck.ts#unknownRootEntries`, called by `buildPlugin` for a plugin root only (a wrapped skill folder never reaches it: nothing sits at a plugin root of a package packed under `skills/<skill>/`; a marketplace repository's root is a plugin root only for a `./` source; no `.git` entry reaches it). **Known, so not listed:** the default directories (`PLUGIN_DEFAULT_DIRS`, `.claude-plugin` included) and `flows/`, matched as folders; the default files (`PLUGIN_DEFAULT_FILES`), matched as files; the first segment of every path a manifest key names; and the inert list: names beginning `README`, `LICENSE`, `LICENCE`, `CHANGELOG` or `NOTICE`, `.gitignore` and `.gitattributes`. Everything else is listed. **A root `settings.json` and `CLAUDE.md` are always listed, whatever a manifest names** (`ALWAYS_LISTED_ROOT_NAMES`), compared through one fold (`rootNameFold`: NFKC, upper, lower), so a case or Unicode variant such as `ſettings.json` is listed too. Claude Code loads a plugin's own `settings.json`, which can make it run a command and choose an agent, so the screen says so when the exact name `settings.json` is listed; a variant is listed under its own name with the general warning only. Kept as measured, not defects: a plugin with a `scripts/` folder lists `scripts` too (the row was unmeasured through its scripts already, so the store is unchanged and the screen names it twice); a `./` marketplace plugin lists its sibling plugins' folders as unknown and is stored unmeasured (an over-refusal for the Overlord's role only, pinned). Follow-ups `kit-check-loader-census-1` and `kit-check-frontmatter-name-1`. |
+
+D-9970 says "lists each package, its skills, agents and commands" for the direct children of `skills/`, `agents/` and
+`commands/` and of the paths the manifest names. Nested agents, commands and skills are read for frontmatter hooks, and an
+unreadable one is refused, but they are not listed by name (follow-up `kit-check-nested-names-1`).
+
+D-9957 also covers fix round 1's M1 (the size and file bounds count the sum of the packed scopes), M9 (a marketplace plugin whose own manifest names it differently shows both names) and M10 (a part name with an invisible, joining, reversing or unassigned character, or no visible base character, is refused).
+
+## 2. The guards, and what went red when each was removed
+
+Each row is a mutation made on its own, the named test run, the exact original restored, and the test run green again.
+Nothing here is a comment.
+
+| Guard | What was removed or changed | What went red |
+|---|---|---|
+| Store summary bytes (T1) | the caller put back to a listing sum | a `blob -> x` case read `1 staged (64 bytes)` where `(3000064 bytes)` was expected |
+| Unmeasured count (T1) | the fold put back to `|| bytes=0` | the unmeasured case read `(0 bytes)` and not `(0 bytes, 2 unmeasured)` |
+| Free-space path (T1) | `_set_df "$_KS_STORE"` made bare | `disk-low` in the path df case |
+| Darwin and linux size arms (T1) | an arm widened to count links | the floor case and the agreement case, on each arm |
+| Doctor fix stop line (T1) | the rc 4 line put back | the "staging stopped" case |
+| Name and version holdable (T2) | the name class widened to allow a leading `-` | the parity cases in `kit-concrete-version` |
+| Frame fields exact (T2) | `exact(...)` dropped from `readKitSubmit` | the round-trip case that refuses an extra field |
+| Check detail on an ended check (T2) | the old detail rule put back | the `kit.state` cross-field case |
+| Package name equals `<plugin>@<source>` (T2) | a `startsWith` check instead | the other-source case |
+| Template bounds in UTF-8 bytes, 16 per package (T2) | `.length` instead of bytes; limit 32 | the byte-measure case and the 17th-template case |
+| Repository name `.` or `..` (T2) | the lookahead removed | three repo-name cases |
+| Size and file caps (T3) | the caps removed | the 64 MiB, 2,000-file and cap-order cases |
+| Hooks, MCP servers and unread keys are shown (T3) | each reader removed in turn, over four review rounds | the matching group each time: nested frontmatter, quoted keys, anchors, flow forms, carriage returns, links, custom paths |
+| `ulimit -f` on every git process (T4) | the wrapper removed | a 300 KiB file under a 100 KiB cap was not `over-size` |
+| `ls-tree` bound before checkout (T4) | both `over-size` throws disabled | a checkout call was recorded for 2,001 entries |
+| Caller's HOME and git config kept out (T4) | `HOME` and `GIT_CONFIG_GLOBAL` passed through | a smudge-filter marker file was touched |
+| `.git` kept out of the tar (T4) | the exclude broken | the tar held 13 `.git` names |
+| Reaper keeps released and unreleased installs apart (T4) | each limit swapped | the 25 h and 24 h cases |
+| `protocol.allow=never`, `unpackLimit`, `env -i`, no-redirect (T4) | each removed | its own case (a `file://` fetch, the pinned git config, the smudge marker) |
+| The fleet agent has no `ready.ops` entry, so `no-op` (T5) | the check removed | `no-op` read as `transport` |
+| Tar hash checked on the fleet side (T6) | the hash check replaced by `true` | "a changed byte is `kit-hash-mismatch`" |
+| Listing hash checked (T6) | replaced by `true` | "a listing that differs" placed |
+| `kit-pull` refuses inside a session (T6) | the `CLAUDECODE` check removed | "inside a Claude Code session it answers `in-session`" |
+| Hostile tar members (T6) | the member check alone made to pass (`_tba_kit_members_ok` returning 0) | 7 of the 14 `HOSTILE` rows in `server/test/testbox-kit-pull.test.ts` go red: "a member named ../x", "a member named with a dot-dot segment inside", "an absolute member", "a hard link", "a member under a link", "a name with a backslash", "a top-level name the store would not hold" (16 tests in all go red in that file). The tree walk (`_tba_kit_tree_ok`) refuses the other 7 with the same `kit-member-refused` and keeps them green: "a link to /etc", "a link that climbs out of its package", "a link at the package root that climbs", "a link target that climbs after descending", "a FIFO", "a character device", "a top-level file". Each layer has its own red case (the S1 cases stub the member check and require the walk's refusal) |
+| Box refuses an unreleased pull (T6) | the marker compare removed | the "released holds another hash" cases |
+| Plain tar only, entry and size bounds at unpack (T6) | the `ustar` magic, the compression signatures, the checksum, the 2,000 and 64 MiB limits and the unpack `ulimit` each removed | one case group each; with both the signature and the checksum off, 11 cases, and the attack was placed |
+| Numeric owner, link containment, UTF-8 names (T6) | each removed | its own case |
+| Decline sends one drop and no release (T7) | a `runPlacing` call, or no drop | the Decline route case |
+| Confirm's order: release, pull, record, drop (T7) | the final drop removed | three route cases |
+| Step-up when trusting or when a layer names the package (T7) | each arm removed | the decide case and the route case for each |
+| Step-up when a flow names the package (T7) | the flow arm removed | four cases |
+| Source row at another location (T7) | the compare removed, in the lane and in `recordInstall` | the store and route cases |
+| Place check: what the pull placed equals what was checked (T7) | the check returns true | "a pull that placed other packages" |
+| Release answer keeps its distinctions (T7) | wrong frame folded into `mismatch` | four cases |
+| One install at a time (T7) | the busy arm removed | the store and route cases |
+| Account gate on each door (T7) | removed from the start, list, confirm and decline doors | "dark: each door refuses `auth-off`" |
+| Compare-and-set on Confirm (T7) | removed | 14 cases, including two Confirms and Confirm racing Decline |
+| Boot settle of in-flight rows (T7) | not called | the "row left by a restart" case |
+| Hook line shown for a package with a hook (T8) | the test inverted | two cases |
+| Unread-parts line (T8) | the test inverted | the words case and the screen case |
+| Trust box for a first-time source (T8) | `=== false` for `!== true` | two cases |
+| A failed poll keeps the list (T8) | newest derived from the latest read | the failed-poll case |
+| Template catalogue is read lazily (T9) | made eager on create and on hide | "create without a template never asks the port" and "a hide asks, a show never does" |
+| An unreadable template source refuses (T9) | read as an empty list | the 503 cases |
+| `/api/flows` masked (T9) | removed from `MASKED_GET_ROUTES` | a credential leaked in the mask case, and the egress inventory |
+| A flow copied from a package template is masked (T9) | the masking line removed | the raw string appeared in the detail read |
+| `kit-pull` refused to sessions (T10) | the classifier row; the deny-file line; the hook arm | 11, 2 and 22 cases, each only its own layer. Before the work, 35 of 44 failed |
+| No link on a read path; one link-target table, run by the check and the pull (fix round 1, F1/F3, D-9960) | the new check suite run against the old check (`4967db8c66`) in a scratch export | 60 failed of 330: every default location as a link, a nested skill link, a link on a manifest-named path, `.claude-plugin` as a link, and each table row the pull refuses (`a//x`, `a/b//`, an empty segment, `..` forms, control characters, ` -> `). The same 31-row table agrees with the pull on its first run |
+| Default locations shown, replaced locations refused (F2, D-9970) | the new suite against the old check | 84 failed of 353: `.lsp.json`, monitors, `bin/`, the named locations, the root `SKILL.md`, the replacing keys, the unread-key list; 15 more for the replaced-default and wrapper rules |
+| Part names are showable (M10, D-9957) | the suite against the old predicate; and again against the control-and-format-only predicate | the zero-width, bidi, separator and filler names; then 10 more (default-ignorable, unassigned, private-use, lone surrogate, no visible base) |
+| Bounds count the packed scopes; both names shown (M1, M9) | the suite against the old check | the nested-plugin over-size case; the renamed-plugin case |
+| Install needs a seeded store (F4, D-9971) | the start door, the `recordInstall` check and the lane word each removed (the old files restored in a scratch export) | the unseeded-start case, the lost-seed Confirm case, the unseeded `recordInstall` case |
+| The pull's host-side stream cap (F5) | the `ulimit -S -f` line before the ssh stream deleted in a scratch copy | the new case answered ok; before it, the old size-cap case stayed green. Restored green |
+| A present version with an unreadable source is not `store-differs` (M2) | the old arm in a scratch copy | the `copy-unreadable` case |
+| A full disk is `kit-disk-full` (M3) | the mapping row deleted in a scratch copy | the failing-copy case read `kit-place-failed` |
+| A source mismatch and an unreadable store have their own words; the drop is sent after a server-side refusal (M7, M8) | the old lane in a scratch export | the mismatch (two), unreadable-store, name-taken, older-box and bad-listing cases (6 of the 9 reds, with F4's three) |
+| A language server, a monitor or a script is hook-capable (A's carry) | the old summary in a scratch export | the three cases |
+| The start door's refusal is an L1 decider (`installStartRefusalOf`) | the decider removed | the decide cases |
+| A record is not failed by an unrelated unreadable row (`seedFacts`) | the old whole-store read in a scratch export | the unreadable-row store case |
+| The `runFetch` catch and a record-time `source-name-taken` send the drop | the old lane in a scratch export | the two catch cases and the name-taken drop |
+| A submodule path in a detail passes the showable rule | the old `sayable` detail in a scratch copy | the bidi-submodule case |
+| A wrapped skill counts its generated manifest in the 2,000-file bound | the old `decide` in a scratch export | the exact-2,000 case |
+| A hooks file takes two keys only (D-9973; `shared/kitCheck.ts#namesInFile`) | the stray-key filter for a hooks file made empty (fix round 2 review, measured) | 5 red in `server/test/kit-check.test.ts`: a manifest-named hooks file with modules; `hooks/hooks.json` with any other key; modules and description with no hooks key; modules beside hooks; "an unknown key, file by file > hooks/hooks.json" |
+| A workflows file is a code part (D-9974; `shared/kitCheck.ts#buildPlugin`, the `workflowFiles` list in `scripts`) | `...workflowFiles` removed from `scripts` | 2 red: `server/test/kit-check.test.ts` ("lists a workflows/ file … among the scripts") and `server/test/kit-install-store.test.ts` (D-9974 "only code is a workflows/ script … stored unmeasured") |
+| A `workflows` value that is not a path or a list of paths is refused (D-9974; `shared/kitCheck.ts#customPaths`) | `customPaths` run over the filtered list again | 1 red in `server/test/kit-check.test.ts` ("refuses a manifest workflows value that is not a path or a list of paths, naming the key") |
+| No link on a path a custom key names (D-9960, round 2 review F2; `shared/kitCheck.ts#customPaths`, its `refuseLinkOn` call) | the call removed | 8 red in `server/test/kit-check.test.ts`: commands, skills, themes, workflows, outputStyles and experimental-themes paths |
+| The link refusal's loop bound (`shared/kitCheck.ts#refuseLinkOn`) | the bound off by one (`<=` to `<`) | 4 red in `server/test/kit-check.test.ts`: the skills, themes, workflows and outputStyles "path that is a link names the link" cases |
+| Unknown plugin-root entries are listed and the package is stored unmeasured (D-9980; `shared/kitCheck.ts#unknownRootEntries`, `server/src/kit/kitStore.ts#CATALOGUE_PARTS`) | (A) `unknownEntries` always `[]` in `buildPlugin`; (B) `CATALOGUE_PARTS` ignoring `unknownEntries`; each in a scratch copy of the fixed tree (fixer A's probe, kit server and agent suites) | (A) 17 red from the rule, 10 in `kit-check.test.ts` (cases 1, 2, 3, 4, 6; a default directory name held as a root file; the first segment of a path a manifest key names; a manifest key naming a root settings.json or CLAUDE.md; an unshowable root name refused `unholdable`; a `./` marketplace's root) and 7 in `kit-install-store.test.ts` (cases 1, 2, 3 and the four "names a root file Claude Code loads by name" cases), plus one load timeout in `testbox-kit-pull.test.ts` that is not the mutation; agent suites 72 of 72 green. (B) 7 red, all in `kit-install-store.test.ts`, the same seven store cases. Control, unmutated: 828 server and 72 agent green |
+
+## 3. Mixed versions
+
+Each row was read against the code in fix round 1 (the plan's table has the same rows). The start door first needs a seeded
+store (`seed-first`, D-9971) whatever the boxes are.
+
+| Server | Fleet box | Test box | What answers |
+|---|---|---|---|
+| this wave | agent older (its `ready.ops` lacks `testbox-kit`) | any | The server answers `no-op` without sending anything, so the fetch ends `refused` `fleet-not-ready` ("The fleet box is not ready to take packages yet."). Confirm is never reached |
+| this wave | agent this wave, `ccd caps` without `kit-install-v1` (an older ccd) | this wave | Fetch and check work and the row reads `checked`. Confirm is refused `fleet-not-ready` before the step-up, any release or any pull |
+| this wave | this wave | older (does not know `kit.submit`) | The box closes the connection with the policy code 1008 and the fetch ends `refused` `box-unsupported` ("The test box is too old to fetch packages."), after which the lane sends the drop, which reaches a box that kept nothing (an absent answer, logged, never retried). Any other close with no `kit.state` is `transport`, and the fetch ends `refused` `fetch-failed` (the test box could not be reached) |
+| this wave | this wave | older (its check lacks `lspServers`, `monitors`, `otherLocations`, `unknownEntries` or a package's `manifestName`) | The check is refused by the one strict reader, so the fetch ends `refused` `box-unsupported`, nothing is checked or stored, and the box's kept tar is dropped. No stored row needs a migration |
+| older | this wave | any | Nothing sends `testbox-kit` or `kit-pull`. An older server ignores the cap line |
+| this wave, local mode (`CCRC_FLEET` not `remote`: no agent link) | none | any | `localIO.testboxKit` answers `no-op` (`server/src/io.ts`), so every start's fetch ends `refused` `fleet-not-ready` ("The fleet box is not ready to take packages yet."), which on a server with no agent link reads as "update the fleet box". Nothing is sent and no package or check is stored (the install row is kept, `refused`); a package is installed only through a server in remote mode |
+| this wave | this wave | older (knows `kit.submit`, not `kit.act`) | Cannot happen: the four frames ship together in one box build. Were it to, the release is closed on with 1008 and Confirm records `delivery-failed` `box-unsupported`, with no pull run and nothing placed. A release closed any other way is `delivery-failed` `box-unreachable`, its outcome unknown, and a second Confirm re-runs it |
+| this wave | this wave | this wave | as designed |
+
+Update the fleet box first, then the server, as `overlord rollout` does: it moves those two boxes only and names no test
+box. The test box is moved by its own path: its tool sync (the console's button, or `ccrc-api testbox tools-sync`, which
+`ccrc update` also sends) switches its installed tree to the fleet host's release, and `ccrc testbox-admin apply-release`
+then re-runs that tree's installer. Do that before the first install, since a test box that has not taken this wave's
+build answers `box-unsupported`.
+
+## 4. Installing the first package, and giving it to workers and reviewers
+
+You do this from the console. Have the repository as `owner/repo` and, for a skill, the folder's path inside it. The
+examples below use `owner-a/repo-a`, a package called `pkg-a` and a marketplace called `market-a`.
+
+1. Open the Kit page. Find the part titled **Install a package**.
+2. Choose **What the source is**:
+   - **A repository** holds a plugin, or a plain skill folder. Fill **Repository (owner/repo)**, for example
+     `owner-a/repo-a`. For a skill that sits in a folder, fill **Path inside the repository (optional)**.
+   - **A plugin in a marketplace** needs the **Repository (owner/repo)** and the **Plugin** name, for example `pkg-a` in
+     `owner-a/repo-a`.
+   - **A whole marketplace** needs the repository only, and installs every plugin it lists.
+   - For a third-party skill, use **A repository** and give the skill folder's path. The package is then stored under the
+     folder's name, packed as a package with one skill.
+   - **Branch, tag or commit (optional)** pins a ref. Blank means the default branch. The version the store records is the
+     first 12 hex of the commit that was fetched.
+   If the store has not been seeded yet, the part says "Apply the seed first. Until the store is seeded from the account
+   homes, a package cannot be installed." and **Check it** is held. Apply the seed in the Seed part of the same page once
+   (a seed of homes with no plugin counts), then come back.
+3. Press **Check it**. The page says "The test box is fetching and checking the package." This takes a short while.
+4. Read the confirm screen. It lists each package, its skills, agents, commands, hooks, MCP servers and scripts, and its
+   size. Skills, agents and commands are listed by name for the direct children of `skills/`, `agents/` and `commands/` (and
+   of the paths the manifest names); nested ones (`agents/sub/x.md`, `skills/s/deep/SKILL.md`) are read for hooks, and an
+   unreadable one is refused, but they are not listed by name (follow-up `kit-check-nested-names-1`). Read these lines with care:
+   - "This package has a hook. A hook runs in every session that has the package."
+   - "This package declares parts the check does not read: <names>. They may run code in every session that has the
+     package."
+   - "This skill folder was packed as a package with one skill."
+   - "This package starts a language server or a monitor. Each runs a command in every session that has the package."
+     The rows **Language servers**, **Monitors** and **Other places Claude Code loads** (output styles, workflows, themes,
+     a root skill file) show what else Claude Code would load from the package. Scripts under `bin/` are listed too, and
+     they are on the command path while the package is enabled.
+   - "The marketplace lists this plugin as <name>; its own manifest calls it <name>, the name a session shows for its
+     skills." appears when the two names differ.
+   A package with a language server, a monitor or a script is stored with its parts as unmeasured, so it reaches no
+   Overlord role layer (the same rule as a hook).
+   If a refusal shows instead (for example "The package is larger than the store takes (64 MiB or 2,000 files)."), nothing
+   was fetched past the check and nothing is stored.
+5. If the source is new, the box **Trust <source>** is shown with "This source is not trusted yet. You can trust it now; you
+   will not be asked again for it." Tick it to trust the source in the same act. A package from a source you do not trust
+   may still be stored, but it reaches no session until the source is trusted.
+6. Press **Install**. The page asks for your passkey when the act widens anything: trusting the source, an update of a
+   package a layer already names (the page then says "This is an update. Sessions whose layers name <name> get this
+   version at their next launch."), or a package a programme's flow already draws on. The flow case asks for the passkey and
+   shows no reason line, because the screen cannot see a flow (`KitInstallPart`'s header). A first install of a package that nothing names takes no passkey beyond being
+   signed in. If it asks, confirm with the passkey and press **Install** again.
+7. The page says "The package is being placed in the store." and then "Stored. Add it to a role or project layer to give it
+   to sessions." The package is in the store and in the catalogue. No session has it yet.
+8. In the same Kit page, open the layers. Open the **worker** role layer. Press "Add a package…", choose the package, and
+   save ("Saved."). Do the same for the **reviewer** role layer. Do not add it to the coordinator role layer: coordinators
+   are not given the package. A project layer also works for one project only.
+9. Sessions get the package at their next launch. A session already running keeps what it started with.
+
+**Not now** declines: "Declined. Nothing was stored." and the box drops its copy at once. An install you leave alone
+expires after 24 hours ("This install waited too long and expired. Start it again.").
+
+## 5. When a lane already holds the same version with other files
+
+A plugin with no manifest version is stored under the first 12 hex of its commit. Claude Code's lanes use the same form.
+So a lane that already installed the package at that commit may have staged the same `name@version` in an earlier update.
+
+On Confirm the fleet box compares the two copies, first the file listing, then the digests. The same files answer `kept`:
+the catalogue records the version the store already holds. Other files refuse, and the store is not changed. The page says:
+"The store already holds a different copy of that package version." (`kit-store-differs`). The cause is a file one side has
+and the other has not: a `.git` or other untracked file in the lane's copy, or a line-ending conversion from that home's own
+git config.
+
+**Remedy (Decision 14):** install the package at another commit, a newer branch, tag or commit in **Branch, tag or
+commit**. That is a new version and is stored beside the old one. The lane's copy stays, as every stored version does until
+follow-up `kit-store-collect-1`. The store never rewrites a version.
+
+**What was measured (Task 6), and its limit.** In a fixture home, a repository was cloned and the plugin directory at the
+commit was copied to a lane's plugin cache path and staged. A tar of the same commit, built the way the box builds it, was
+then pulled. The same files gave `kept` and left the store's tree hash unchanged. A lane copy with one extra untracked file
+gave `kit-store-differs` and left the store unchanged. **The limit:** the lane copy was made by the test, a copy of a
+clone's plugin directory, not by Claude Code. So this measures our side of the comparison, not whether Claude Code's own
+copy matches byte for byte. That stays open until a real lane is compared.
+
+## 6. Limits an operator can meet
+
+- **A large repository refuses `over-size`.** The cap is on the whole fetched tree, not on one package: 64 MiB of regular
+  files or 2,000 files. A marketplace repository with many plugins can refuse although one plugin in it is small. Nothing is
+  checked out past the bound.
+- **The pull runs under the agent's 60 second bound.** A package near 64 MiB needs about 1 MiB a second, so delivery may
+  fail (`delivery-failed`). The box still holds the released tar, and a second **Install** (Confirm) retries within the
+  day. A pull of a version already placed answers `kept`.
+- **One unreadable stored template row refuses the whole Flows list.** `GET /api/flows` answers 503
+  (`template-source-unreadable`) rather than show a list that silently leaves templates out. This was chosen: it fails
+  closed.
+- **Expiry relies on the test box's reaper.** An unreleased install is dropped 24 hours after its check, within about a
+  minute, by the box service's reaper. A released one is kept 26 hours as a backstop for a drop that never arrived.
+- A marketplace plugin whose files live in another repository is refused `external-plugin-source` (follow-up below).
+- A package whose manifest shows a key the check cannot read is shown with the "parts the check does not read" line and is
+  stored with its parts as `unmeasured`, so it reaches no Overlord role layer.
+- The fleet box must be on this wave's build, and so must the test box. Section 3 shows what the page says if not.
+- A marketplace repository's bound is the sum of what each package packs, so a plugin at the repository root beside nested
+  plugins counts the nested files twice and can refuse `over-size` sooner than the tree's size suggests.
+- A package whose files include a link on any path the check reads (a default folder, a skill folder, `.claude-plugin`) is
+  refused `manifest-unreadable` naming the path; the check never follows a link. A link whose target the pull refuses (it
+  leaves the package, or names a path the store cannot hold) is refused `unholdable` instead when it sits at a path the
+  check reaches after `readManifest`: a default component directory, a path under one or a manifest-named path (`checkLinks`
+  runs before `refuseDefaultLinks`, so the target rule answers first). A link at `.claude-plugin`, on the way to the manifest,
+  or at `marketplace.json` answers `manifest-unreadable` whatever its target, because `readManifest` refuses it first
+  (`refuseLinkOn`, before `buildPlugin` reaches `checkLinks`). Both words refuse before any byte moves, and the detail
+  names the path.
+- A part name that fails `isShowableName` (a bidi override, an invisible filler, an unassigned code point, a lone mark) is
+  refused `unholdable`. The rule reads the Unicode tables of the Node build that runs it, so the test box's engine and the
+  server's may differ on a code point assigned in a newer Unicode version: the box decides, and the server's reader
+  re-applies the rule only through `readKitCheck`'s name bounds, so a name one engine shows and the other does not can be
+  refused on one side only (follow-up `kit-install-unicode-1`).
+
+### What an unknown key does, file by file (D-9973)
+
+Each row is pinned by a case in `server/test/kit-check.test.ts` ("an unknown key, file by file").
+
+| File | An unknown key |
+|---|---|
+| `plugin.json` (the manifest) | listed in `parts.unreadKeys`: the package is stored unmeasured and the screen says it "may run code". Refused `unholdable` only when the key's name is not a showable name (`isShowableName`, which `refuseUnshowable` applies to `unreadKeys` like every part list): empty, longer than 256 characters, only spaces, or holding an invisible, bidi, control or private-use character, or a combining mark with no base |
+| the manifest's inline `hooks` | beside a `hooks` wrapper: refused (only `description` is allowed); with no wrapper every key is an event and must be a list, else refused |
+| `hooks/hooks.json`, or a hooks file the manifest names | refused: only `hooks` and `description` are allowed; the detail names the key and the path |
+| `.mcp.json`, `.lsp.json`, or a servers file the manifest's `mcpServers` or `lspServers` names | beside a wrapper: refused; flat, every key is a server and must be an object, else refused |
+| `monitors/monitors.json`, or inline monitors | beside a `monitors` wrapper: refused; flat, every key is a monitor object, else refused |
+| `marketplace.json` | a top-level key is ignored; a key of a plugin entry the check does not know is listed in `unreadKeys` |
+
+### The sentences fix round 1 added
+
+| Where it shows | Word | What the operator reads, and what to do |
+|---|---|---|
+| start door, install part | `seed-first` | "Apply the seed first. Until the store is seeded from the account homes, a package cannot be installed." Apply the seed on the Kit page, then check the package again |
+| failed delivery | `seed-first` | "The store has not been seeded yet. Apply the seed first, then confirm this install again." The package bytes were placed; apply the seed and press Install again, which answers `kept` and writes the row |
+| refused fetch | `check-mismatch` | "The test box checked something other than what was asked for, so nothing was installed." Check the repository, plugin name and path you typed, and try again. The box's copy is dropped |
+| refused fetch | `store-unreadable` | "The kit store could not be read to check the source name, so nothing was installed." Read the Kit page's store note; try again once it reads. The box's copy is dropped |
+| refused fetch | `source-name-taken` | "That source name already stands for a different repository." The box's copy is now dropped too |
+| refused fetch | `box-unsupported` | "The test box is too old to fetch packages." Also what a test box that predates this wave's check answers; its copy is dropped |
+| failed delivery | `kit-disk-full` | "The fleet box ran out of disk space while copying the package." Free space on the fleet box and press Install again; a version already placed answers `kept` |
+| failed delivery | `kit-place-failed` (the fleet host's `testbox-admin` log line says `copy-unreadable`) | "The package could not be placed in the store." A version already in the store could not be compared with the unpacked copy (its listing or digest could not be read), so nothing was changed; press Install again. It is no longer reported as "The store already holds a different copy" |
+
+## 7. Follow-ups
+
+| Slug | What |
+|---|---|
+| `kit-install-external-1` | A marketplace entry whose source is another repository or a URL is fetched as its own pinned source, not refused |
+| `kit-store-collect-1` | (carried from wave 24) a version no pin and no layer names is removed; an update now leaves the old version behind by design |
+| `kit-install-drop-1` | A fetch that ends on a lost link or a timeout sends no drop (the box may or may not hold a tar, and is perhaps unreachable); its reaper removes what remains at 24 h. Fix round 1 sends the drop where the box has kept the tar: after a check came back and any refusal or error on this side (the `runFetch` catch included), and after a record-time `source-name-taken`, where no later Confirm can succeed (no door changes a source row, so a later Confirm of that install answers `kit-tar-absent`). A record-time `seed-first` keeps the tar on purpose: apply the seed and Confirm again. The bytes a refused record leaves placed in the fleet box's store stay there. **A drop is also sent after every `box-unsupported`**, including a 1008 close on `kit.submit` where the box kept nothing (the lane cannot tell it from an older box's refused check): harmless, an absent answer is logged and never retried (fix round 3, F4: the code is kept, the text corrected) |
+| `kit-check-loader-census-1` | (D-9980, the round 3 review's whole-branch pass) The default and inert tables (`PLUGIN_DEFAULT_DIRS`, `PLUGIN_DEFAULT_FILES`, the inert list) are measured against Claude Code's documentation, and each review round has found another entry missing. Measure them against Claude Code's own loader, not only its documentation, and name every root file it loads by name. Fixer A's search for one other than `settings.json` and `CLAUDE.md` was narrow and inconclusive, not a measured "no" |
+| `kit-check-frontmatter-name-1` | (F11) The confirm screen names a skill or agent by its folder or file name, while Claude Code names it by the frontmatter `name:`, which the check never compares (`frontmatterEvents` already reads the first 4 KiB). A display spoof inside the plugin's own namespace. Not covered by `kit-check-nested-names-1` or `kit-plugin-name-clash-1` |
+| `kit-install-copy-unreadable-1` | A present version whose source cannot be read answers `kit-place-failed` at the console (the library's word `copy-unreadable` is in the fleet host's log only); a word of its own needs a new admin code through both vocabularies |
+| `kit-install-code-parts-1` | A package with a language server, a monitor or any listed script (an executable file anywhere, a file under `scripts/` or `bin/`, or a workflow file) is stored `unmeasured`, so the Overlord's role layer refuses it as `overlord-hook`, which over-refuses a package whose only code is an executable helper in a skill. A finer store summary (carrying those lists) would let the rule refuse only what runs unasked |
+| `kit-install-keycap-1` | M10's predicate keeps an emoji with U+FE0F but refuses a keycap or ZWJ emoji sequence in a part name; a sequence-aware reader would show them |
+| `kit-install-unicode-1` | `isShowableName` reads the running engine's Unicode tables, so the test box (which decides) and the server (whose `readKitCheck` re-applies the rule) can disagree on a code point newer than one engine's tables. A pinned code-point table in `shared/` would make both sides agree. Also open: a refusal detail that names a package path (for example the path a link sits at) still echoes that path as the box read it, so an invisible or bidi character in it reaches the detail line; only part names and submodule paths go through the showable rule. Widened by the round 2 review (F19): a refusal detail also echoes a JSON key (a hooks, MCP, LSP or monitors file's, and the manifest's) and a frontmatter line as the package wrote it; the agent's `sayable` strips control characters only. The screen renders details as React text (no raw HTML, no log path), so this is a documentation point |
+| `kit-install-mods-1` | (D-9973) A hooks file that carries a `modules` key is a mod: a plugin that runs JavaScript in every session. The check refuses it today, since the confirm screen cannot show it; a later wave lists and shows mods instead of refusing them |
+| `kit-manifest-keys-1` | (F7, first half) Documented, harmless manifest keys that `MANIFEST_KEYS` does not name (`$schema`, `displayName`, `metadata`, `icon`, `defaultEnabled`, `engines`, `network`, the support and policy URLs) land in `unreadKeys`, so the screen says the package "may run code" and it is stored unmeasured, which trains the operator past the warning. Some keys that look like data, such as `dependencies`, `userConfig`, `channels` and `types`, can pull in code, so each needs its own reading before it joins the list |
+| `kit-hooks-file-keys-1` | (D-9973) A hooks file's harmless keys other than `hooks` and `description`, such as `$schema`, are refused today (fails closed). Each needs its own reading before the hooks-file rule allows it |
+| `kit-check-case-1` | The check reads its default locations by exact case. On a fleet box whose filesystem ignores case, Claude Code could load a `Hooks/hooks.json` the check never read. Measure whether any fleet box is such a box, and if one is, refuse a package holding a case variant of a default location |
+| `kit-check-link-words-1` | A link whose target holds a backslash is refused with words that say its name holds one; the refusal is right, only its words are off |
+| `kit-install-code-parts-1` (widened, D-9974) | Also: a `workflows/` script (or a file under a path the manifest's `workflows` names) is a code part like a script, an LSP server or a monitor, so a package that carries one is stored unmeasured and refused for the Overlord role. That over-refuses a package whose workflows are inert; a finer store summary would let the rule refuse only what runs unasked |
+| `kit-check-nested-names-1` | (F5) Direct children of `skills/`, `agents/` and `commands/` are listed by name. Nested agents, commands and skills (`agents/sub/x.md`, `commands/db/migrate.md`, `skills/s/deep/SKILL.md`) are read for frontmatter hooks, and an unreadable one is refused, but their names are not listed. Listing them would show every part the session loads |
+| `kit-store-copy-word-1` | (F15) Any `cp -a` failure in the store library sets the stop word `disk-full`, which the console says as "ran out of disk space"; a permission or I/O error gets the wrong sentence. It is still a refusal and places nothing. A word per cause needs a new admin code through both vocabularies |
+| `kit-install-extra-folder-1` | (F16) An extra, empty top-level package folder in the tar adds no listing line, so the listing hash matches and `_kit_store_place` places it before the server's `placedMatchesCheck` refuses. Only a test box that lies would send it, and the orphan folder reaches no session (ccd composes one plugin directory per pinned name and version) |
+| `kit-plugin-name-clash-1` | (F17) Nothing compares plugin names across store entries. A repository package whose manifest names itself like an installed one shares the session-visible name, and Claude Code registers the hooks of only one of two same-named plugins. It needs a layer edit and a trusted source, each behind a step-up |
+| `kit-install-templates-shown-1` | (F18) A package's `flows/*.json` templates (at most 16, 64 KiB each) are stored at Confirm and listed in the Flows catalogue whatever the source's trust, but the confirm screen does not show them. Text becomes a prompt only after the operator copies it and publishes (a step-up, and the copy is masked) |
+
+Observations from the round 2 review that need no work (F9, F10): several link guards overlap (removing one of them reds nothing, because another refusal catches the same link, and nothing gets through); and the pull's half of the shared link table asserts only `kit-member-refused`, since `_tba_kit_tree_ok` repeats the empty, absolute, control-character and climbing rules of `_tba_kit_members_ok`, so one bash arm's mutation is masked by the other for those rules. "Agree" for the link rules means a shared table, as D-9960 says.
+
+Fix round 1 fixed M1 and M9 (D-9957) rather than listing them.
+
+**The skipped tests.** Two files in the kit area skip a case, and neither is a kit install case that is switched off.
+`server/test/secret-mask.test.ts` has one perf-only case, `it.runIf(process.env['CCRC_PERF'] === '1')`, which runs only
+under `CCRC_PERF=1`; it is the one skip in the review's server group 2, the file is one this branch touches, and the same
+case stands on `origin/main`. `server/test/kit-store-stage.test.ts` has two locale cases, `skipIf(EN_US_LOCALE === undefined)`,
+which run wherever an `en_US` UTF-8 locale is installed. `testbox-kit-pull.test.ts`'s I1 locale case runs there too (105 cases,
+none skipped, on the test box and locally). The `canRead000` cases skip only as root, and the testbox-admin suites'
+`HAS_KEYGEN` groups only without `ssh-keygen`.
+
+## 8. Left for the coordinator
+
+- CLAUDE.md's box-token bullet names the four install doors and `KIT_INSTALL_DOORS`: that sentence and its census case
+  landed in commit 60d7f33b (`CLAUDE.md`, and `server/test/box-token-census.test.ts`, where the kit-doors union includes the
+  install doors and the install doors' own describe checks `kit/installRoutes.ts` against `KIT_INSTALL_DOORS` in both
+  directions). The case runs; it is no longer skipped. Nothing is left here for it.
+- The wave's ledger-PR amendment of the spec's "the existing capture delivery copies it" (D-9954).
+
+Deferred minors a later wave should pick up:
+
+- A source-name clash found only at record time (`recordInstall`'s re-check) comes after the bytes are placed; the lane's
+  own check before Confirm already refuses a clash standing at that time (final review M3, ruled: left as it is).
+- A `lost` pull can still place after a Decline, though no catalogue row is written, so no session gets it (final review M6,
+  ruled: left as it is).
+- Frames `kit.*` are accepted under the test box token, which sessions can read: only an agent-held credential would make the
+  release marker a wall (final review M5).
+
+- The reply reader ignores the agent envelope's `ok` (`readTestboxKitReply`).
+- The 32-hex and 64-hex rules are written in parallel in `shared/kitInstall.ts`, `shared/testbox.ts` and
+  `shared/agent-protocol.ts`.
+- An unknown manifest key that is empty, longer than 256 characters or holds an invisible or bidi character is refused
+  `unholdable` by the decider (`refuseUnshowable` walks `unreadKeys`), the same rule `readKitCheck` applies; the whole check
+  fails closed, so a package with such a key is not installable (the Unicode-table caveat is `kit-install-unicode-1`).
+- The names of the files the check reads by default (`hooks/hooks.json`, `.mcp.json`, `.lsp.json`) are matched
+  case-sensitively, and so are the `skills/`, `agents/` and `commands/` folders when the check lists parts. The hook read's
+  carrier regexes carry `/i` on the whole path, folder included (`SKILL.md`, a `.md` file under `agents/` or `commands/`), so
+  `Agents/x.md` is read for frontmatter hooks, and refused when that frontmatter cannot be read, but is not listed as an agent.
+  On a fleet box whose filesystem ignores case, Claude Code could load a `Hooks/hooks.json` the check never reads; whether any
+  fleet box is such a box is unmeasured (follow-up `kit-check-case-1`).
+- A failed `for-each-ref` folds to `not-found`; a very large history answers the `over-size` word for its ancestry check;
+  the chmod-000 tests run non-root only.
+- A lane copy whose link target does not resolve passes on the lexical check alone, with no test for that branch. Directory
+  entries do not count toward the 2,000-entry limit (the 100 MiB tar cap bounds them). The tar helper reads the file four
+  times. The tar header's stored checksum parse is slightly lenient.
+- A `kit-pull` that places nothing should refuse `kit-place-failed` (unreachable behind the release gate).
+- No `kit_events` row records a catalogue move at install (needs a migration).
+- `GET /api/kit/installs` returns full checks, template texts included, for up to 20 rows: consider a lighter list view.
+- The race tests accept three loser error words; a skill need with no source is matched by plugin name only.
+- The pwa has no sentence for `template-source-unreadable` (the generic word shows), and the install part has a generic
+  fallback for a refusal word in neither map. The role radiogroup is labelled twice.
+- A hide of a built-in template refuses 503 on an unreadable package source.
+- A secret-shaped id or key in a masked package copy fails only at Publish, not at create.
+- A `whitelist-subset` layer 4c row for the separate-module `testbox-kit` op (its own source scan stands in for it).
+- `shared/kitCheck.ts`'s class fields were made explicit for the pwa's `erasableSyntaxOnly` (carried, done in `b5c9219`).
+- Run `typecheck-tests` and the full shellcheck ratchet on a quiet box: they could not finish in the test-box runs of
+  Tasks 1, 5, 6 and 10 and were measured by hand or by plain `tsc`.
