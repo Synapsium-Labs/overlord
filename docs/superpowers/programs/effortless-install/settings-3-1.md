@@ -129,9 +129,11 @@ and `rebrand-command-names.test.ts`.
 
 ## Deviations
 
-- **D-9961:** three files outside the claim list, `ccd/install-session-hooks.sh` (the deny file's bash twin),
-  `server/test/rebrand-command-names.test.ts` (the both-names pin) and `server/test/session-hook-atcmd-linear.test.ts`
-  (its cost payloads now name `settings`, so the hook's row is run there).
+- **D-9961:** five files outside the claim list, `ccd/install-session-hooks.sh` (the deny file's bash twin),
+  `server/test/rebrand-command-names.test.ts` (the both-names pin), `server/test/session-hook-atcmd-linear.test.ts`
+  (its cost payloads now name `settings`, so the hook's row is run there), `server/test/ccrc-settings-census.test.ts`
+  (the verb's `_ccrc_knob "$key"` is a fifth reasoned variable-name call) and `server/test/raw-spawn-census.test.ts`
+  (`flock`, which runs the verb in the busy case, is a runner).
 - **D-9962:** the verb's contract (the view's resolved value for `--expect`, the stdout answer line, the envelope, export
   and apply refused until S6) and the guards' refusal of `ccrc settings --from $R`.
 - **D-9963:** the growth waiver, `ccd/ccrc` +117 (`server/test/growth-waivers/D-9963-ccd-ccrc.json`).
@@ -152,3 +154,17 @@ second merges `main`.
 - On `main`, the whole hook program in deny mode is slow on a long line of `ccrc ` and flag words holding `$` (the Task 2
   reviewer measured 6.4 s at 12 KB and 26 s at 24 KB at the merge-base, the same with or without the settings row).
   `EXPV`'s and the sizing twin's unbounded flag runs are candidates; it needs its own follow-up.
+
+## A pre-existing cost: the deny program on quote-dense text
+
+`session-hook-atcmd-linear.test.ts`' case "deny: 64 KB of quotes behind the four literals stays within the bound of the
+same line naming none" is `main`'s, not this wave's (the coordinator's ruling; follow-up `deny-quote-cost-1`, carried in
+the ledger). The suite's payloads now name `settings` as well, so the new row runs in its cases; no bound was widened.
+
+- On the merge-base hook, the deny program's reference line (one naming no literal) costs 60 to 74 s of CPU on 64 KB of
+  quotes, and a line naming the literals costs 70 to 80 s. The S5 hook costs the same order, 60 to 84 s, with run-to-run
+  noise in both directions; in account mode on 16 KB of pipes the two hooks agree within noise (8.5 to 10.0 s). The
+  case's own comment expects a floor of about 300 ms.
+- The test's `childCpu` stops a jq run at 120 s of wall time. Under load, `main`'s own file, run unmodified against
+  `main`'s hook, fails that case the same way (`ETIMEDOUT`, 258 s, load 13); a whole-file run of it earlier passed. The
+  S5 tree fails it the same way (`ETIMEDOUT`, 120 s, load 5 to 12).

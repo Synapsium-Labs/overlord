@@ -3124,7 +3124,7 @@ already running).
             prunes and never takes ~/.ccrc/update.lock.
             settings set <KEY> <VALUE> | settings set <KEY> --unset   the
             operator's, typed in their own terminal: write (or remove) one
-            setting's line in ~/.ccrc/ccrc.env under ~/.ccrc/update.lock, by temp
+            setting's line in the box's ccrc.env under ~/.ccrc/update.lock, by temp
             and rename. Only the value settings outside the test box's are
             written, each judged by its own check. [--expect <old>] refuses
             'moved' unless the box's view shows <old> now; [--from console] is
@@ -29974,7 +29974,7 @@ _settings_now() {
   SETTINGS_NOW="${BASH_REMATCH[1]}"
 }
 _settings_set() {
-  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0 f="$BOX_ENV_FILE" tmp mode lrc=0 what word
+  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0 f="$BOX_ENV_FILE" shown="${BOX_ENV_FILE/#"$HOME"/\~}" tmp mode lrc=0 what word
   _ccrc_ask_names
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -30023,21 +30023,21 @@ _settings_set() {
   case "$lrc" in
     0) _exit_add '_upd_unlock' ;;
     1) _settings_answer busy "another ccrc run holds ~/.ccrc/update.lock; wait for it to finish, then re-run; nothing was written" ;;
-    *) _settings_answer unmeasured "~/.ccrc/update.lock could not be taken or measured; nothing was written" ;;
+    *) _settings_answer unmeasured "the update lock ~/.ccrc/update.lock could not be taken or measured; nothing was written" ;;
   esac
-  [ ! -L "$f" ] || _settings_answer unmeasured "~/.ccrc/ccrc.env is a symlink, and a rename would replace the link with a file; set the key by hand; nothing was written"
+  [ ! -L "$f" ] || _settings_answer unmeasured "the settings file $shown is a symlink, and a rename would replace the link with a file; set the key by hand; nothing was written"
   _ccrc_knob "$key" '' file || _settings_answer unmeasured "${KNOB_WHY:-$key cannot be measured}; nothing was written"
   if [ "$have_expect" = 1 ]; then
     _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings view shows no value for it now (refused or unmeasured), so --expect cannot be compared; nothing was written"
     [ "$SETTINGS_NOW" = "$expect" ] || _settings_answer moved "$key: the box's settings view no longer shows the value --expect names; nothing was written"
   fi
   if [ ! -e "$f" ]; then
-    [ "$unset" = 0 ] || _settings_answer unchanged "$key: ~/.ccrc/ccrc.env does not exist, so no line names it"
+    [ "$unset" = 0 ] || _settings_answer unchanged "$key: $shown does not exist, so no line names it"
   fi
-  { [ -d "${f%/*}" ] || mkdir -p "${f%/*}"; } 2>/dev/null || _settings_answer unmeasured "~/.ccrc could not be made; nothing was written"
+  { [ -d "${f%/*}" ] || mkdir -p "${f%/*}"; } 2>/dev/null || _settings_answer unmeasured "the folder ~/.ccrc could not be made; nothing was written"
   tmp="$f.tmp.$$"
   _tmp_guard "$tmp"
-  what=set; [ "$unset" = 0 ] || what=unset
+  what='set'; [ "$unset" = 0 ] || what='unset'
   if ! { ( umask 077
            if [ -e "$f" ]; then
              LC_ALL=C awk -v k="$key" -v v="$val" -v m="$what" '
@@ -30049,22 +30049,22 @@ _settings_set() {
              printf '%s=%s\n' "$key" "$val"
            fi > "$tmp" ); } 2>/dev/null; then
     rm -f -- "$tmp" 2>/dev/null
-    _settings_answer unmeasured "~/.ccrc/ccrc.env could not be read and rewritten; nothing was written"
+    _settings_answer unmeasured "the settings file $shown could not be read and rewritten; nothing was written"
   fi
   if [ -e "$f" ] && cmp -s -- "$f" "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null
-    _settings_answer unchanged "$key: ~/.ccrc/ccrc.env already says so"
+    _settings_answer unchanged "$key: $shown already says so"
   fi
   mode=600
   if [ -e "$f" ]; then mode="$(_plat_mode "$f" 2>/dev/null)" || mode=600; [[ "$mode" =~ ^[0-7]{1,4}$ ]] || mode=600; fi
   if ! { chmod "$mode" "$tmp" && mv -f -- "$tmp" "$f"; } 2>/dev/null; then
     rm -f -- "$tmp" 2>/dev/null
-    _settings_answer unmeasured "~/.ccrc/ccrc.env could not be replaced; the last good file is unchanged"
+    _settings_answer unmeasured "the settings file $shown could not be replaced; the last good file is unchanged"
   fi
   word=written; [ "$unset" = 0 ] || word=removed
   local when="read the next time its act runs"; [ "$SET_APPLIES" != update ] || when="takes effect at the next ccrc update"
-  if [ "$unset" = 0 ]; then _settings_answer "$word" "$key=$val in ~/.ccrc/ccrc.env ($when)"
-  else _settings_answer "$word" "$key from ~/.ccrc/ccrc.env: the layer below it answers again ($when)"; fi
+  if [ "$unset" = 0 ]; then _settings_answer "$word" "$key=$val in $shown ($when)"
+  else _settings_answer "$word" "$key from $shown: the layer below it answers again ($when)"; fi
 }
 
 cmd_settings() {
