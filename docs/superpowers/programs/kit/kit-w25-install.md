@@ -24,7 +24,7 @@ fetch needs the test box; without it the page says so.
 | D-9956 | The install record (`kit_installs`, schema version 191), its lane and the four doors in `server/src/kit/installRoutes.ts`, with a hand-kept census list `KIT_INSTALL_DOORS`. `kit_packages` gains the origin `install`; an update moves the row's version. |
 | D-9957 | The confirm screen: the fifth Kit part, "Install a package". Trust is a checkbox on Confirm, so trusting and installing are one step-up act. An update of a package a layer already names takes the step-up too. |
 | D-9958 | Wave 19's three carries: the package template source with a failure arm, `GET /api/flows` masked, and the template catalogue built only where a template is named or listed. A flow copied from a package template is masked at the create door. |
-| D-9959 | A pull of an install the operator did not confirm places nothing. The box side of `kit-pull` refuses without the release marker Confirm writes. Decline and expiry drop the box's tar. The sub refuses inside a session, and the classifier, the session hook and the child deny file each refuse `ccrc testbox-admin kit-pull` under every name. |
+| D-9959 | A pull of an install the operator did not confirm places nothing. The box side of `kit-pull` refuses without the release marker Confirm writes. Decline and expiry drop the box's tar. The sub refuses inside a session, and the classifier, the session hook and the child deny file each refuse `ccrc testbox-admin kit-pull` under every name. These are accident guards, not a credential wall: the release marker records the operator's Confirm where the bytes wait, but a session can read the test box token (`~/.ccrc/testbox.token`, the file its own `ccrc test` uses) and speak the box protocol on purpose, so it could send `kit.submit`, `kit.act drop` or `kit.act release` itself. Nothing it places reaches a session without a catalogue row. Follow-up: accept `kit.*` frames only under a credential the agent alone holds. |
 
 D-9960 was reserved for a growth waiver on a hook file. It is unused: the growth check passed without one.
 
@@ -88,12 +88,16 @@ Nothing here is a comment.
 | Server | Fleet box (agent, ccd, ccrc) | Test box | What answers |
 |---|---|---|---|
 | this wave | older | any | The agent did not advertise `testbox-kit`, so the start door's lane gets `no-op`, and the install reads `refused` `fleet-not-ready` ("update the fleet box"). Confirm is never reached. Without `kit-install-v1` in `ccd caps`, Confirm also refuses `fleet-not-ready` before any pull |
-| this wave | this wave | older | The box's frame reader refuses `kit.submit`, and the agent maps a refusal or a close with no `kit.state` to `box-unsupported` ("update the test box") |
+| this wave | this wave | older | The box's frame reader refuses `kit.submit`, and the agent maps a refusal, or a close with the policy code (1008), to `box-unsupported` (any other close or drop is `transport`) ("update the test box") |
 | older | this wave | any | Nothing sends `testbox-kit` or `kit-pull`. The cap line is ignored |
 | this wave | this wave | older (knows `kit.submit`, not `kit.act`) | Cannot happen: the four frames ship together in one box build. Were it to, a release answers `box-unsupported` and Confirm records `delivery-failed`, with nothing placed |
 | this wave | this wave | this wave | as designed |
 
-Update the fleet box first, then the test box, then the server, as `overlord rollout` does.
+Update the fleet box first, then the server, as `overlord rollout` does: it moves those two boxes only and names no test
+box. The test box is moved by its own path: its tool sync (the console's button, or `ccrc-api testbox tools-sync`, which
+`ccrc update` also sends) switches its installed tree to the fleet host's release, and `ccrc testbox-admin apply-release`
+then re-runs that tree's installer. Do that before the first install, since a test box that has not taken this wave's
+build answers `box-unsupported`.
 
 ## 4. Installing the first package, and giving it to workers and reviewers
 
@@ -194,6 +198,13 @@ copy matches byte for byte. That stays open until a real lane is compared.
 - The wave's ledger-PR amendment of the spec's "the existing capture delivery copies it" (D-9954).
 
 Deferred minors a later wave should pick up:
+
+- A source-name clash found only at record time (`recordInstall`'s re-check) comes after the bytes are placed; the lane's
+  own check before Confirm already refuses a clash standing at that time (final review M3, ruled: left as it is).
+- A `lost` pull can still place after a Decline, though no catalogue row is written, so no session gets it (final review M6,
+  ruled: left as it is).
+- Frames `kit.*` are accepted under the test box token, which sessions can read: only an agent-held credential would make the
+  release marker a wall (final review M5).
 
 - The reply reader ignores the agent envelope's `ok` (`readTestboxKitReply`).
 - The 32-hex and 64-hex rules are written in parallel in `shared/kitInstall.ts`, `shared/testbox.ts` and
