@@ -32,7 +32,7 @@ export function useRepoSlugs(active: boolean): RepoSlugs {
 }
 
 /** `owner/repo` of the project's repository, from the project list's measured linking cell; null when none is known (the list
- *  unread, the project unknown, or its repository unmeasured). Read once per project. */
+ *  unread, the project unknown, or its repository unmeasured). The list is read once per mount, once a project is named. */
 export function useRepoSlug(project: string | null): string | null {
   return useRepoSlugs(project !== null).repoOf(project);
 }
