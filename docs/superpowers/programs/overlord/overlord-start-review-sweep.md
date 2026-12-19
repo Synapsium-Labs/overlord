@@ -178,6 +178,10 @@ green: 112 passed (the role card, mail, lane and go-live files) and 240 passed, 
 - The run/session census (ARCH-62) pins the designated-recipient comparison by its text. The comparison moved into
   `isDesignatedRecipient`, so its row's text and reason now name the moved site. Its count is unchanged (one), and no row
   was added.
+- The mutation floors' set for `fixedLineMailOf` named the same comparison by its text, and the pull request's first CI run
+  found it: its mutants F2 to F8 were refused as invalid, their old text gone. They now name the moved text, the recipient
+  test in `isDesignatedRecipient` and its one call in `fixedLineMailOf`: the same seven mutants, every one killed, and the
+  floor unchanged. The local runs had not included the mutation floors suite.
 - `shellcheck-ratchet` was killed by the test slice's memory cap twice (exit 143) and is unmeasured here; shellcheck on the
   hook, this branch against main, reports the same four findings, shifted by the new hunk. The `ccd/ccd` change adds no
   construct.

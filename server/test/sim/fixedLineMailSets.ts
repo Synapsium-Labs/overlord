@@ -214,13 +214,15 @@ const FIXED_LINE_MAIL_OF_SET: MutantSet<EnvelopeModule> = {
   modulePath: L1,
   mutants: [
     { id: 'F1 no row answered generic', old: "if (row === undefined) return 'generic';", new: '' },
-    { id: 'F2 the designatedOnly check dropped', old: 'if (row.designatedOnly && !(', new: 'if (false && !(' },
-    { id: 'F3 every row held to the designation', old: 'if (row.designatedOnly && !(', new: 'if (!(' },
-    { id: 'F4 the designation test negated', old: 'if (row.designatedOnly && !(', new: 'if (row.designatedOnly && (' },
-    { id: 'F5 the wrong session compared', old: 'designated.sessionId === m.toId', new: 'designated.sessionId === m.fromId' },
-    { id: 'F6 any recipient accepted', old: 'designated.sessionId === m.toId', new: 'true' },
-    { id: 'F7 a designated session of any kind taken', old: "designated.kind === 'designated' && designated.sessionId === m.toId", new: "designated.kind !== 'not-designated' || designated.sessionId === m.toId" },
-    { id: 'F8 a held row answered with the row', old: "m.toId)) return 'generic';", new: 'm.toId)) return row;' },
+    // F2 to F8 name the recipient test where it now lives, `isDesignatedRecipient`, and its one call in `fixedLineMailOf`
+    // (Overlord wave 406, task 4): the same seven mutants.
+    { id: 'F2 the designatedOnly check dropped', old: 'if (row.designatedOnly && !isDesignatedRecipient(', new: 'if (false && !isDesignatedRecipient(' },
+    { id: 'F3 every row held to the designation', old: 'if (row.designatedOnly && !isDesignatedRecipient(', new: 'if (!isDesignatedRecipient(' },
+    { id: 'F4 the designation test negated', old: 'if (row.designatedOnly && !isDesignatedRecipient(', new: 'if (row.designatedOnly && isDesignatedRecipient(' },
+    { id: 'F5 the wrong session compared', old: 'isDesignatedRecipient(m.toId', new: 'isDesignatedRecipient(m.fromId' },
+    { id: 'F6 any recipient accepted', old: 'designated.sessionId === toId', new: 'true' },
+    { id: 'F7 a designated session of any kind taken', old: "designated.kind === 'designated' && designated.sessionId === toId", new: "designated.kind !== 'not-designated' || designated.sessionId === toId" },
+    { id: 'F8 a held row answered with the row', old: "isDesignatedRecipient(m.toId, designated)) return 'generic';", new: 'isDesignatedRecipient(m.toId, designated)) return row;' },
     { id: 'F9 a matched row answered generic', old: '  return row;\n}', new: "  return 'generic';\n}" },
     { id: 'F10 the operator message row held to the designation', old: 'matches: isOperatorMessageMail, designatedOnly: false', new: 'matches: isOperatorMessageMail, designatedOnly: true' },
     { id: 'F11 the spot-probe row open to every session', old: 'm.subject === SPOT_PROBE_SUBJECT, designatedOnly: true', new: 'm.subject === SPOT_PROBE_SUBJECT, designatedOnly: false' },
