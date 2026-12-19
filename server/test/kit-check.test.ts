@@ -1067,6 +1067,16 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
     });
   });
 
+  describe('the bounds count each package once it is packed (M1)', () => {
+    it('over-size: a plugin at ./ beside a nested one packs the nested files twice', () => {
+      const big = (n: number): Record<string, F> => Object.fromEntries(Array.from({ length: n }, (_x, i) => [`p/f${i}`, 'x'] as const));
+      const entries = [{ name: 'pkg-a', source: './' }, { name: 'pkg-b', source: './p' }];
+      // 1,200 files under p: once in the tree (fits), twice in the packs (2,400 plus the manifest)
+      expect(refused(checkKitTree(MARKET, COMMIT, marketTree(entries, big(1200)))).refusal).toBe('over-size');
+      expect(accepted(checkKitTree(MARKET, COMMIT, marketTree(entries, big(800)))).packages).toHaveLength(2);
+    });
+  });
+
   describe('a marketplace name beside the manifest\'s (M9)', () => {
     const market = (entryName: string, manifestName: string): KitTree =>
       marketTree([{ name: entryName, source: './p' }], { 'p/.claude-plugin/plugin.json': json({ name: manifestName }), 'p/README.md': 'r' });

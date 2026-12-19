@@ -683,6 +683,11 @@ function decide(source: KitInstallSource, commit: string, tree: KitTree): { buil
     throw new Refuse('no-manifest', 'the marketplace lists no plugin');
   }
   const built = chosen.map((p) => packageAt(tree, entryRoot(p.source, p.name), p.name, sourceName, version, p));
+  // The tar holds each package's whole scope, so a file under two packages' roots (a plugin at ./ beside nested ones) is packed twice:
+  // the pull holds the tar to the same bounds, so the sum of the scopes is bounded here too (M1).
+  const packedBytes = built.reduce((n, b) => n + b.pkg.bytes, 0);
+  const packedFiles = built.reduce((n, b) => n + b.pkg.files, 0);
+  if (packedBytes > KIT_INSTALL_MAX_BYTES || packedFiles > KIT_INSTALL_MAX_FILES) throw new Refuse('over-size', `the packages together hold ${packedFiles} files and ${packedBytes} bytes once each is packed, past ${KIT_INSTALL_MAX_FILES} files or ${KIT_INSTALL_MAX_BYTES} bytes`);
   return { built, sourceName };
 }
 
