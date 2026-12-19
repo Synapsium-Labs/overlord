@@ -5,7 +5,9 @@
 //
 // A line is decided in this order: a read-only key is skipped (S1's F13: a changes body may name one); an `elsewhere` pointer
 // plans "Do it there"; a key set twice is refused (D-9691); a key whose live value the export could not read is refused
-// `unmeasured` (review 5989's F4); a changes body's line whose `from` is not the live value is `moved`; a value holding the
+// `unmeasured` (review 5989's F4), unless the key's writer answers first (settings S6, D-9990: its check's `place` plans
+// "Do it there" and its refusal is the line in the writer's words, and an unread section above still wins); a changes
+// body's line whose `from` is not the live value is `moved`; a value holding the
 // console's mask word is `refused` unless it is the masked live value, which is no change (S1's F17); a change that resolves
 // to the live value plans nothing. Then the class, from the catalogue and the direction, and only then the writer: a key
 // with no writer plans "Do it there" with its class and step-up still shown. A `null` on either side is read by the one
@@ -26,7 +28,13 @@ import { revisedLeaves } from './revision.js';
 
 /** The owner's decider over one resolved change: a refusal, or none; and a warning, which is not a refusal. Declared here, by
  *  the planner that consumes it, and re-exported by the port (`ports.ts`). */
-export interface OwnerCheck { readonly refusal: { readonly word: string; readonly detail: string } | null; readonly warning: string | null }
+export interface OwnerCheck {
+  readonly refusal: { readonly word: string; readonly detail: string } | null;
+  readonly warning: string | null;
+  /** Present, this owner cannot write the key from here and names where a person sets it instead: the line plans "Do it there"
+   *  at that place. An older box agent that predates the settings-write op is the first case. Every other writer omits it. */
+  readonly place?: string;
+}
 
 export interface PlanInput {
   readonly live: SettingsDocument;
@@ -108,6 +116,11 @@ function line(change: ResolvedChange, entry: SettingEntry, verdict: PlanVerdict,
   return WRITTEN_VERDICTS.has(verdict) ? { ...head, from: change.from, to: change.to } : head;
 }
 
+/** "Do it there" for a key its writer says cannot be written from the console, at the place the writer names. */
+function atPlace(change: ResolvedChange, entry: SettingEntry, cls: SettingClass, stepUp: boolean, place: string): PlanLine {
+  return { ...line(change, entry, 'do-it-there', cls, stepUp, `not written from here; set it on ${place}`), place };
+}
+
 /** One change's line, or null when it plans nothing. `repeated` says the body sets this change's path more than once. */
 function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): PlanLine | null {
   const entry = entryFor(change.path);
@@ -135,7 +148,14 @@ function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): 
   const liveV = liveValueAt(input.live, change.path);
   // A live value the export could not read is not a value anything can be measured against: never `moved`, `applies` or
   // `confirm` (review 5989's F4; the port's failure contract keeps `unmeasured` apart from `refused` at the writer).
+  // The writer's own answer comes first (settings S6, D-9990): a box key's check reads the box afresh, and tells a value the
+  // box's own check refuses (a hand repair, call 6658) and an agent that predates the op (Do it there) from an unread one.
   if (isUnreadableMark(liveV)) {
+    const check = input.checks.get(change.path);
+    if (check?.place !== undefined) return atPlace(change, entry, fixedCls, false, check.place);
+    if (check?.refusal) {
+      return line(change, entry, 'refused', fixedCls, false, `${check.refusal.word}: ${check.refusal.detail}`, check.warning);
+    }
     return line(change, entry, 'refused', fixedCls, false, 'unmeasured: the live value could not be read');
   }
   if (!isPaste(input.body) && canon(documentValue(entry, liveV)) !== canon(documentValue(entry, change.from))) {
@@ -163,6 +183,7 @@ function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): 
   }
   const check = input.checks.get(change.path);
   const warning = check?.warning ?? null;
+  if (check?.place !== undefined) return atPlace(change, entry, cls, stepUp, check.place);
   if (check?.refusal) return line(change, entry, 'refused', cls, stepUp, `${check.refusal.word}: ${check.refusal.detail}`, warning);
   if (confirms(cls)) return line(change, entry, 'confirm', cls, stepUp, null, warning);
   const restart = restartOf(entry);
