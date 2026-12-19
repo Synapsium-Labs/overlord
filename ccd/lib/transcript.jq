@@ -198,10 +198,12 @@ def compact_retry_only($last):
             and $tail[2].type == "user" and $tail[2].isMeta != true and $tail[2].message.content == $retry
             and ($tail[-1] | .type == "assistant" and .message.stop_reason == "end_turn"
                  and .isApiErrorMessage != true and (.message.model | startswith("gpt-")))
-            and all($tail[3:-1][];
+            # D-4940: jq 1.6 can catch a label/break inside try. Count exceptions instead.
+            and ([$tail[3:-1][] | select((
               (.type == "assistant" and .message.stop_reason == "tool_use")
               or (.type == "user" and (.message.content | type == "array" and length > 0
-                                       and all(.[]; .type == "tool_result"))))
+                                       and ([.[] | select(.type != "tool_result")] | length == 0)))
+            ) | not)] | length == 0)
         end
     else false end;
 
