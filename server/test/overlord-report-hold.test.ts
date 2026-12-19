@@ -9,7 +9,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { NotifyLog } from '../src/notifylog.js';
 import type { CoordStore } from '../src/coord/store.js';
-import { renderMailNudge, FIXED_LINE_MAIL, fixedLinePushOf, heldDeliveryIdsOf, heldUntilAcked } from '../src/coord/envelope.js';
+import { FIXED_LINE_MAIL, fixedLinePushOf, heldDeliveryIdsOf, heldUntilAcked } from '../src/coord/envelope.js';
 import { mailHoldsSleep } from '../src/sleep.js';
 import { stallMailStuckVerdicts } from '../src/coord/stall.js';
 import type { StallArming, StallSessionInput, StallWorker, TurnMark, TurnMarkRead } from '../src/coord/stall.js';
@@ -109,7 +109,9 @@ describe('a report to the Overlord is held by the mail sweep', () => {
 
 describe('what is not held', () => {
   it('4a. an ordinary peer mail to the same session in the same sweep is typed as today, beside the untouched held report', async () => {
-    const nudge = renderMailNudge(ID);
+    // Overlord wave 406, task 4: the session is the designated Overlord, which has no mail verb, so an ordinary mail types the
+    // Overlord's nudge, naming its inbox door, never the generic one's client commands.
+    const nudge = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
     const { h, coord, w } = await primed([emptyBox, echoedBox(nudge), emptyBox]);
     designate(coord, ID);
     const report = queueReport(coord);
