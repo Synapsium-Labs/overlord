@@ -1739,7 +1739,9 @@ describe.skipIf(!PY)('the parity section, measured per response (D-8618)', () =>
       + done(1, msgItem('msg_fx1', 'Hello')) + completed();
     const changed = created() + done(0, msgItem('msg_fx2', 'Later'))
       + completed({}, { input_transformations: [removed('prefix_mismatch')] });
-    const answers = [first, changed, changed, changed, changed, changed, changed].map((sse) => ({ status: 200, sse }));
+    const retained = created() + done(0, msgItem('msg_fx3', 'Summary')) + completed({}, { input_transformations: [] });
+    const answers = [first, changed, changed, changed, changed, changed, changed, retained, changed]
+      .map((sse) => ({ status: 200, sse }));
     await withBridge(answers, async ({ bridge, lane, up }) => {
       const marker = join(lane.laneDir, 'bridge-prefix-probe');
       writeFileSync(marker, '');
@@ -1756,16 +1758,23 @@ describe.skipIf(!PY)('the parity section, measured per response (D-8618)', () =>
       await send({ ...follow, tools: [READ_TOOL] });
       await send({ ...follow, messages: [{ role: 'user', content: 'different history' }, ...follow.messages.slice(1)] });
       await send(base);
+      const compact = { ...follow, messages: [...follow.messages.slice(0, -1),
+        { role: 'user', content: 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.' }] };
+      await send(compact);
+      await send(compact);
       rmSync(marker);
       await send(follow);
-      expect(up.requests[1].body).toEqual(up.requests[6].body);
+      expect(up.requests[1].body).toEqual(up.requests[8].body);
       await bridge.stop();
       const doc = readStats(lane);
-      for (const reason of ['stable', 'instructions', 'tools', 'history', 'unlinked']) {
+      for (const reason of ['instructions', 'tools', 'history', 'unlinked']) {
         expect(doc.outcomes['prefix-probe:' + reason], reason).toBe(1);
       }
       expect(doc.outcomes).toMatchObject({
-        'prefix-loss:responses': 5, 'prefix-loss:first': 1, 'prefix-loss:repeat': 3,
+        'prefix-probe:stable': 2, 'prefix-control:stable': 1,
+        'prefix-loss:responses': 6, 'prefix-loss:first': 1, 'prefix-loss:repeat': 4,
+        'prefix-replay:compact': 2, 'prefix-replay:compact:affected': 1,
+        'prefix-replay:ordinary': 4, 'prefix-replay:ordinary:affected': 4,
       });
       expect(JSON.stringify(doc)).not.toMatch(/rs_fx9|ENC-PRIVATE|different history/);
     });

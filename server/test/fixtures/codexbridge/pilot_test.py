@@ -79,6 +79,8 @@ class ProbeTest(unittest.TestCase):
         probe.observe(body, [], losses, outcomes.append)
         probe.observe(replay, [], {}, outcomes.append)
         self.assertEqual(outcomes.count("prefix-loss:responses"), 5)
+        self.assertEqual(outcomes.count("prefix-replay:ordinary"), 4)
+        self.assertEqual(outcomes.count("prefix-replay:ordinary:affected"), 4)
         self.assertEqual(outcomes.count("prefix-loss:first"), 2)
         self.assertEqual(outcomes.count("prefix-loss:repeat"), 4)
         for item in (dict(a, id="c"), a):
@@ -105,8 +107,10 @@ class ProbeTest(unittest.TestCase):
         observe([changed, item], [], controls)
         observe([], [changed], {})
         observe([item], [], controls)
-        self.assertEqual(outcomes, ["prefix-control:" + x for x in
-                                    ("stable", "unknown", "unknown", "unknown", "reasoning", "unknown")])
+        replay = "prefix-replay:ordinary"
+        self.assertEqual(outcomes, ["prefix-control:stable", replay, "prefix-control:unknown", replay,
+                                    "prefix-control:unknown", replay, "prefix-control:unknown",
+                                    "prefix-control:reasoning", replay, "prefix-control:unknown", replay])
         self.assertEqual(len(probe._origins), 1)
         self.assertTrue(all(isinstance(d, bytes) and len(d) == 16
                             for key, values in probe._origins.items() for d in (key,) + values))

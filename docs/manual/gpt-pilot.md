@@ -66,6 +66,15 @@ removals of that same item increment the repeat counter until eviction or
 restart. A high repeat count can reflect one old item replayed many times.
 These counters cannot establish how many user turns were affected.
 
+**Replay responses with prefix removals** separates compaction requests
+from ordinary requests using the bridge's compaction marker. Each denominator
+includes only responses with a transformation list whose input carried at
+least one encrypted reasoning item with an ID. Each response with a reported
+prefix removal counts once, even if the removal cannot be linked to an item.
+An empty list counts as an observation without reported removals. A missing
+list supplies no evidence. Compare these groups before attributing losses
+on long summary requests to ordinary tool use.
+
 **Removals with both instructions and tools changed** is a subset of the
 instructions group. Check this overlap before attributing losses to a prompt
 change alone. The viewer omits these rows when no counts are available.

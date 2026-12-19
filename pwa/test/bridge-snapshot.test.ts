@@ -26,6 +26,7 @@ it('separates backend removals from local lookups and weights each token', () =>
   expect(rows['Prefix removals without a matching item']).toBe('4');
   expect(rows['Prefix removals · unknown']).toBeUndefined();
   expect(rows['Probed responses with prefix removals']).toBeUndefined();
+  expect(rows['Replay responses with prefix removals · compaction']).toBeUndefined();
   expect(rows['Reported service tier · priority / default']).toBe('0 / 4');
   expect(rows['Unfinished turns at continuation limit']).toBe(2);
 });
@@ -40,6 +41,17 @@ it('separates affected responses, repeated items and overlapping changes without
   expect(rows['Tracked prefix removals · first / repeat']).toBe('1 / 2');
   expect(rows['Removals with both instructions and tools changed']).toBe('1');
   doc.outcomes['prefix-loss:repeat'] = -1;
+  expect(() => bridgeSummary(JSON.stringify(doc), 'lane-a')).toThrow();
+});
+
+it('compares only replay responses with transformation evidence for each request type', () => {
+  const doc = JSON.parse(snapshot);
+  Object.assign(doc.outcomes, { 'prefix-replay:compact': 2, 'prefix-replay:compact:affected': 1,
+    'prefix-replay:ordinary': 4 });
+  const rows = Object.fromEntries(bridgeSummary(JSON.stringify(doc), 'lane-a'));
+  expect(rows['Replay responses with prefix removals · compaction']).toBe('1 of 2');
+  expect(rows['Replay responses with prefix removals · ordinary']).toBe('0 of 4');
+  doc.outcomes['prefix-replay:ordinary:affected'] = 5;
   expect(() => bridgeSummary(JSON.stringify(doc), 'lane-a')).toThrow();
 });
 

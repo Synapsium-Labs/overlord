@@ -699,7 +699,8 @@ class PrefixProbe:
     def _digest(self, value: object) -> bytes:
         return hashlib.blake2b(backend.encode_body({"v": value}), key=self._salt, digest_size=16).digest()
 
-    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None]) -> None:
+    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None],
+                *, compaction: bool = False) -> None:
         changes = response.get("input_transformations")
         removed = set()
         affected = False
@@ -727,11 +728,13 @@ class PrefixProbe:
                  self._digest([body["tools"], body["tool_choice"], body["parallel_tool_calls"]]))
         history = hashlib.blake2b(key=self._salt, digest_size=16)
         full = history.copy()
+        replayed = False
         for item in items:
             if item is developer:
                 continue
             reasoning = item.get("type") == "reasoning"
             if reasoning and identifiable(item) and isinstance(changes, list):
+                replayed = True
                 token = key(item)
                 reported = item["id"] in removed
                 with self._lock:
@@ -754,6 +757,12 @@ class PrefixProbe:
             if not reasoning:
                 history.update(digest)
             full.update(digest)
+        if replayed:
+            # One observation per response, independent of how many items the history carried.
+            group = "prefix-replay:compact" if compaction else "prefix-replay:ordinary"
+            tally(group)
+            if affected:
+                tally(group + ":affected")
         for _ in removed:
             tally("prefix-probe:unlinked")
         if output and output[0].get("type") == "reasoning" and identifiable(output[0]):
@@ -1432,7 +1441,8 @@ class _Request:
         term = red.finish()
         if self.probe_body is not None and red.diagnostics is not None and isinstance(terminal_response, dict):
             try:
-                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome)
+                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome,
+                                    compaction=turn.compaction)
             except Exception:
                 st.stats.outcome("prefix-probe:error")
         released = red.release()
