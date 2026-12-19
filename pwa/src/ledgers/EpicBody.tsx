@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { Button, TEXT_LINK, TextLink, cn } from '@overlord/ui';
 import type { CheckpointView, EpicView, PlanView, TicketView } from '../../../shared/plan';
-import { pullUrl } from '../../../shared/release-notes';
+import { pullUrl, repoSourceOf } from '../../../shared/release-notes';
 import { docHref } from '../docs/docsLinks';
 import { loadProjects } from '../fleet/useProjectRows';
 import { useTabLink } from '../lib/useTabLink';
@@ -71,8 +71,7 @@ function Evidence({ checkpoint, repo, home }: { checkpoint: CheckpointView; repo
   let href: string | null = null;
   let external = false;
   if ('pr' in e) {
-    const at = repo === null ? -1 : repo.indexOf('/');
-    href = at < 0 ? null : pullUrl({ owner: repo!.slice(0, at), repo: repo!.slice(at + 1) }, e.pr);
+    href = pullUrl(repoSourceOf(repo), e.pr);
     external = true;
   } else if ('itemId' in e) href = itemPath(e.itemId);
   else href = docHref(e.path, home);

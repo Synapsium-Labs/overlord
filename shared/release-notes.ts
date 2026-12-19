@@ -126,3 +126,24 @@ export function pullUrl(source: { owner?: unknown; repo?: unknown } | null | und
   if (!Number.isSafeInteger(pr) || pr <= 0) return null;
   return `https://github.com/${source.owner}/${source.repo}/pull/${pr}`;
 }
+
+/** An `owner/repo` slug split once, for the address builders here: `null` for
+ *  no slug, one with no `/` or more than one, or a part `isReleaseSourceName`
+ *  refuses (so `..` never reaches a URL). */
+export function repoSourceOf(slug: string | null): { owner: string; repo: string } | null {
+  if (slug === null) return null;
+  const parts = slug.split('/');
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts;
+  if (!isReleaseSourceName(owner) || !isReleaseSourceName(repo)) return null;
+  return { owner, repo };
+}
+
+/** The commit page for `sha` in the same source `pullUrl` reads, or `null`
+ *  when the source is unusable or `sha` is not 7 to 40 lowercase hex. Built
+ *  from the matched hash alone. */
+export function commitUrl(source: { owner?: unknown; repo?: unknown } | null | undefined, sha: string): string | null {
+  if (source == null || !isReleaseSourceName(source.owner) || !isReleaseSourceName(source.repo)) return null;
+  if (!/^[0-9a-f]{7,40}$/.test(sha)) return null;
+  return `https://github.com/${source.owner}/${source.repo}/commit/${sha}`;
+}
