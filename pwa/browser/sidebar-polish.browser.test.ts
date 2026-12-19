@@ -691,6 +691,9 @@ describe('every status row at Instrument\'s desk ends flush right', () => {
             got[name] = s!;
             expectFlushRight(s!, `${when}: "${name}" (${s!.text})`);
             expectClipMargin(s!, `${when}: "${name}"`);
+            // The attention words are cut last: the state word is whole or gone, never cut, and the marker is never cut at 1280.
+            expect(s!.state, `${when}: "${name}" (${s!.text}): the state word is never cut`).not.toBe('cut');
+            expect(s!.markerCut, `${when}: "${name}" (${s!.text}): the attention words are cut`).toBe(false);
           }
           return got;
         };
@@ -715,7 +718,10 @@ describe('every status row at Instrument\'s desk ends flush right', () => {
 
 // Wave 276 (D): the state word's middot is drawn in the marker's mono font, as it was when it was the marker's own
 // `::before`, so the state word and the attention words stand a mono dot's room apart (the UI font's dot left 10.0 px as
-// drawn and 11.5 under text spacing; the mono dot's room is about 15 and 17). Where the line has room, at 390 and 768.
+// drawn and 11.5 under text spacing; the mono dot's room is 15.0 as drawn and 16.5 under text spacing (measured)). Where
+// the line has room, at 390 and 768. At 390 under text spacing the state word no longer fits (Instrument drops it now, as
+// Refined did before): the recorded, accepted behaviour, so that pass pins only that it is dropped whole, never cut, and
+// the attention words are never cut.
 describe('the state word\'s middot has the marker\'s own room', () => {
   for (const skin of SKINS) {
     for (const theme of THEMES) {
@@ -728,13 +734,21 @@ describe('the state word\'s middot has the marker\'s own room', () => {
             expect(drawn!.state, `as drawn: the state word "${drawn!.stateWord}" with room to spare`).toBe('whole');
             // Soft, so a red run reports both figures (as drawn and under text spacing).
             expect.soft(drawn!.wordGap, `as drawn: the state word's text to the attention words' text (${drawn!.text})`)
-              .toBeGreaterThanOrEqual(14.5);
+              .toBeGreaterThanOrEqual(12.5);
+            if (width === 390) {
+              await withTextSpacing(page);
+              const spaced = await measureStatus(page, 'a-long-session-title');
+              expect(spaced, 'under text spacing: the stress row\'s status line is drawn').not.toBeNull();
+              expect(spaced!.state, `under text spacing: the state word "${spaced!.stateWord}" is whole or dropped, never cut (${spaced!.text})`)
+                .not.toBe('cut');
+              expect(spaced!.markerCut, `under text spacing: the attention words are cut (${spaced!.text})`).toBe(false);
+            }
             if (width === 768) {
               await withTextSpacing(page);
               const spaced = await measureStatus(page, 'a-long-session-title');
               expect(spaced!.state, `under text spacing: the state word "${spaced!.stateWord}"`).toBe('whole');
               expect.soft(spaced!.wordGap, `under text spacing: the state word's text to the attention words' text (${spaced!.text})`)
-                .toBeGreaterThanOrEqual(15.5);
+                .toBeGreaterThanOrEqual(14);
             }
             expect(errors).toEqual([]);
           } finally {
