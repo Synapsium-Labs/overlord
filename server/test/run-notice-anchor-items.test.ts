@@ -350,6 +350,11 @@ const endedMail = (s: CoordStore, toId: string): { id: number; fromId: string; t
 /** The evidence rows of one notice word. */
 const evidenceFor = (s: CoordStore, notice: string) => evidenceRows(s).filter((r) => r.notice === notice);
 
+/** A run of another programme, opened first and left planned, so the next run's id (2) is not the id its first item gets (1). */
+const earlierRun = (s: CoordStore): void => {
+  expect(s.openRun({ program: 'prog-early', title: 'earlier', project: 'project-a', wave: 1, waveOf: 1, claimedBy: 'coord-early' })).toHaveProperty('id', 1);
+};
+
 const ANSWERS = [
   { notice: 'end-request-withdrawn', verb: 'withdrawn', asker: WORKER, from: 'coordinator',
     answer: (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.withdraw(id), body: { ok: true } },
@@ -407,6 +412,32 @@ describe.each(ANSWERS)('the end request $verb answer ($notice, send-unbound)', (
     expect((await a.answer(r, id)).statusCode).toBe(200);
     expect(evidenceFor(r.coord, a.notice)).toHaveLength(1);
     expect(unboundLines(a.notice)).toEqual([]);
+  });
+
+  // The run's id and its item's id differ here (an earlier run takes run 1, so run 2 carries item 1): a slip that binds or warns
+  // by the ITEM's id where the RUN's belongs passes every case above, where both ids are 1.
+  it('the run id is not the item id, bound: the evidence row names the run', async () => {
+    const r = await answerRig();
+    earlierRun(r.coord);
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    expect(id).not.toBe(run);
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([expect.objectContaining({ runId: run, eventId: newestMove(r.coord, run) })]);
+    expect(unboundLines(a.notice)).toEqual([]);
+  });
+
+  it('the run id is not the item id, unbound: the warn line names the run', async () => {
+    const r = await answerRig();
+    earlierRun(r.coord);
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    expect(id).not.toBe(run);
+    const real = r.coord.runNoticeAnchor.bind(r.coord);
+    vi.spyOn(r.coord, 'runNoticeAnchor').mockImplementation((runId) => otherProgramme(real(runId)));
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+    expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (run-gone)`]);
   });
 
   it.each([false, true])('warns only after the item transaction commits (failure=%s)', async (fail) => {
