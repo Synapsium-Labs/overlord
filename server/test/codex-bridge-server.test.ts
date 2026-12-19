@@ -897,6 +897,34 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     });
   });
 
+  it('requires usable handoff text after Claude Code removes the analysis section', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const analysis = '<analysis>draft</analysis>';
+    const split = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', '<anal')
+      + delta(0, 'msg_fx1', 'ysis>draft</ana') + delta(0, 'msg_fx1', 'lysis>') + completed();
+    const first = created() + done(0, msgItem('msg_a', '<analysis>draft</ana')) + completed({}, { end_turn: false });
+    const answers = [split, textReply(analysis + '\n<summary>  </summary>'), textReply('<summary></summary>'),
+      textReply('<analysis>draft'), first, textReply('lysis><summary>Keep this</summary>'),
+      textReply(analysis + 'Keep this'), textReply(analysis)]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      const streamed = await ask(true);
+      expect(events(streamed).at(-1)).toBe('error');
+      expect(events(streamed)).not.toContain('message_stop');
+      expect((await ask(false)).status).toBe(502);
+      expect((await ask(false)).status).toBe(502);
+      expect((await ask(false)).status).toBe(502);
+      expect(textOf(await ask(true))).toBe(analysis + '<summary>Keep this</summary>');
+      expect((await ask(false)).json?.content[0].text).toBe(analysis + 'Keep this');
+      const ordinary = await call(bridge, '/v1/messages', { body: messages(), headers });
+      expect(textOf(ordinary)).toBe(analysis);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 3);
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:empty': 4, compactionRequests: 2, continuations: 1 });
+    });
+  });
+
   it('the stream:false re-send after a mid-stream error is served', async () => {
     const dropped: ResponsesAnswer = { status: 200, sse: created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'hal') };
     await withBridge([dropped, { status: 200, sse: textReply('hello', { input: 50, output: 3 }) }], async ({ bridge, lane }) => {

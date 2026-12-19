@@ -1040,6 +1040,8 @@ class _Request:
         self.cache_key = req.cache_key
         out.model = req.model
         out.buffered = not req.stream
+        if req.handoff_guided:
+            out.handoff = stream.HandoffText()
         if req.compaction:
             st.stats.outcome("compact-guide:applied" if req.handoff_guided else "compact-guide:unmatched")
         if not req.stream:
@@ -1090,7 +1092,7 @@ class _Request:
                 out.continuation()
                 continue
             break
-        if req.handoff_guided and stop == "end_turn" and not out.has_text:
+        if out.handoff is not None and stop == "end_turn" and not out.handoff.usable:
             # A completed envelope may contain only unfinished output items. Never
             # authorize a context replacement with no text. Preserve explicit stops.
             failure = _local_error(502, errors.API_ERROR, "compaction produced no summary text", retry=False)
