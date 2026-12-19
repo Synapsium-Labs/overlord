@@ -322,8 +322,8 @@ export function itemRefIds(texts: readonly string[]): number[] {
 }
 
 /** The links of a list row's texts, for its Mentions line (D-9979): every link `linkRuns` finds over the PROSE of the texts in the
- *  order given (the title, the why, the sent-back note: `itemProseText`, so code, a fenced block and a writer's link address name
- *  nothing, as on the item page), the words dropped, each address once at the place it is first named, and the row's own item
+ *  order given (the title, the why, the sent-back note: `itemProseText`, so code, a fenced block and a writer's own link name
+ *  nothing: the page keeps the writer's address, the list omits it), the words dropped, each address once at the place it is first named, and the row's own item
  *  left out (its reference, or a console path to it: an item linking itself). `itemHref` and `objects` are `linkRuns`'s, so what
  *  links there links here and what stays words stays words. */
 export function mentionLinks(

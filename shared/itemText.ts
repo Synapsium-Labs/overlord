@@ -112,7 +112,7 @@ function inline(s: string, depth: number, meter: Meter): string {
           else if (s[k] === ')') d--;
           k++;
         }
-        if (d === 0) { out += inline(s.slice(open + 1, m), depth + 1, meter); i = k; continue; }
+        if (d === 0) { out += meter.dropCode ? ' ' : inline(s.slice(open + 1, m), depth + 1, meter); i = k; continue; }
       }
       out += c; i++; continue;
     }
@@ -192,9 +192,11 @@ export function itemPlainText(text: string): string {
 }
 
 /** The text's PROSE as one line (wave 275, I1): `itemPlainText` with its code dropped, an inline code span's content and a fenced
- *  block's inner lines (each leaves a space, so the words around it do not glue), and a link's or image's address dropped as
- *  there, its words kept. It is what the item page draws outside code and outside a writer's link address, so a splitter that
- *  reads it (the list's Mentions line) finds what the page's prose finds. The same scanner, one switch: no second reader. */
+ *  block's inner lines, and a writer's own link or image dropped WHOLE, its words and its address (each leaves a space, so the
+ *  words around it do not glue). A link's words can name another repository's object (`[PR #12](<another repository's pull
+ *  request>)`), so a splitter that reads them would link it into the home one: the list's Mentions line omits a writer's link,
+ *  never links it falsely. Autolinks stay as `itemPlainText` keeps them. What is left is the prose the item page splits. The same
+ *  scanner, one switch: no second reader. */
 export function itemProseText(text: string): string {
   return plainBlocks(text, true, { n: 0, dropCode: true }).join(' ').replace(/\s+/g, ' ').trim();
 }

@@ -943,7 +943,7 @@ describe('the grouped Recently cleared list and item references on a card (D-819
     });
 
     it('code, a fenced block and a writer\'s link address draw no Mentions link; the same words in prose draw one (I1)', () => {
-      const why = 'Pinned `b00b4ab4a0`.\n\n```\nPR #12\n```\n\n[x](#12)';
+      const why = 'Pinned `b00b4ab4a0`.\n\n```\nPR #12\n```\n\n[x](#12) [PR #12](https://github.com/owner-b/repo-b/pull/12)';
       open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [
         itemView({ id: 5, program: 'prog-a', title: 'Check', why }),
         itemView({ id: 6, program: 'prog-a', title: 'Check', why: `${why}\n\nSee PR #12` }),

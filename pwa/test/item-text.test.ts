@@ -101,9 +101,11 @@ describe('itemProseText: the prose of an item text, for the splitter the list dr
     expect(itemProseText('Log:\n```sh\nPR #12 run 7\n```\nthen b00b4ab4a0')).toBe('Log: then b00b4ab4a0');
     expect(itemProseText('~~~\nplain\n~~~')).toBe('');
   });
-  it('a link or an image keeps its words and drops its address', () => {
-    expect(itemProseText('[x](#12) and ![alt](https://example.com/a.png)')).toBe('x and alt');
-    expect(itemProseText('[`code` words](#12)')).toBe('words');
+  it('a link or an image is dropped whole, its words and its address, leaving a space', () => {
+    expect(itemProseText('[x](#12)')).toBe('');
+    expect(itemProseText('a [x](#12) and ![alt](https://example.com/a.png)b')).toBe('a and b');
+    expect(itemProseText('[`code` words](#12)')).toBe('');
+    expect(itemProseText('[PR #12](https://github.com/owner-b/repo-b/pull/12) landed')).toBe('landed');
   });
   it('an autolink keeps its address, as the plain projection does', () => {
     expect(itemProseText('see <https://example.com/a>')).toBe(itemPlainText('see <https://example.com/a>'));

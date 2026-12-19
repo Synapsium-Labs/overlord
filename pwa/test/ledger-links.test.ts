@@ -593,7 +593,11 @@ describe('mentionLinks: every link the texts name, once, in the order first name
       expect(mentionLinks([t], HOME, item, OBJ, 9), t).toEqual([]);
     }
     expect(mentionLinks(['Log `b00b4ab4a0` then PR #12'], HOME, item, OBJ, 9).map((l) => l.text)).toEqual(['PR #12']);
-    expect(mentionLinks(['[PR #12](#99) landed'], HOME, item, OBJ, 9).map((l) => l.text)).toEqual(['PR #12']);
+    // A writer's own link is dropped whole: its words may name another repository's object, so the list omits it, never links it.
+    for (const t of ['[PR #12](#99) landed', '[PR #12](https://github.com/owner-b/repo-b/pull/12) landed']) {
+      expect(mentionLinks([t], HOME, item, OBJ, 9), t).toEqual([]);
+    }
+    expect(mentionLinks(['[PR #12](https://github.com/owner-b/repo-b/pull/12) and PR #13'], HOME, item, OBJ, 9).map((l) => l.text)).toEqual(['PR #13']);
   });
 
   it('a text with no link gives none: wave, call and decision numbers stay words', () => {
