@@ -1313,6 +1313,9 @@ describe('checkKitTree: the entries at a plugin root the check does not know (D-
     const themes = parts(plugin({ 'CLAUDE.md': '# c' }, { themes: './CLAUDE.md' }));
     expect(themes.otherLocations).toEqual(['CLAUDE.md']);
     expect(themes.unknownEntries).toEqual(['CLAUDE.md']);
+    // matched without regard to case, listed under its own name as written
+    expect(parts(plugin({ 'Settings.json': json({ agent: 'x' }) }, { themes: './Settings.json' })).unknownEntries).toEqual(['Settings.json']);
+    expect(parts(plugin({ 'claude.md': '# c', 'CLAUDE.MD': '# d' })).unknownEntries).toEqual(['CLAUDE.MD', 'claude.md']);
     // an ordinary name a named-only key names stays known, as the ruling's "a path the manifest names" says
     expect(parts(plugin({ 'look/t.json': '{}' }, { outputStyles: './look' })).unknownEntries).toEqual([]);
   });

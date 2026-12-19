@@ -353,7 +353,8 @@ const INERT_ROOT_FILES: readonly string[] = ['.gitignore', '.gitattributes'];
 /** The root names Claude Code loads by name from a plugin's root and the check never reads (a root `settings.json` can make Claude
  *  Code run a command and choose an agent; a root `CLAUDE.md`): always listed in `parts.unknownEntries`, whatever a manifest names
  *  and whatever the tables above hold, so a manifest key naming one (`"outputStyles": "./settings.json"`) can never make it known
- *  (D-9980, the security review of fix round 3). */
+ *  (D-9980, the security review of fix round 3). A root entry is matched against them without regard to case (`Settings.json`,
+ *  `claude.md`) and listed under its own name as written; the other known-entry rules keep their case (follow-up kit-check-case-1). */
 const ALWAYS_LISTED_ROOT_NAMES: readonly string[] = ['settings.json', 'CLAUDE.md'];
 /** The manifest keys that may name a path in the package (inline objects name none). */
 const PATH_NAMING_KEYS: readonly string[] = [
@@ -452,7 +453,8 @@ function unknownRootEntries(s: Scope, declared: readonly Record<string, unknown>
     const cut = rel.indexOf('/');
     const name = cut < 0 ? rel : rel.slice(0, cut);
     const known = cut < 0 ? PLUGIN_DEFAULT_FILES.includes(name) : PLUGIN_DEFAULT_DIRS.includes(name) || name === 'flows';
-    if (ALWAYS_LISTED_ROOT_NAMES.includes(name)) { out.push(name); continue; }
+    // Without regard to case (a filesystem that ignores case loads `Settings.json` as settings.json), listed under its own name.
+    if (ALWAYS_LISTED_ROOT_NAMES.some((n) => n.toLowerCase() === name.toLowerCase())) { out.push(name); continue; }
     if (known || named.has(name) || INERT_ROOT_FILES.includes(name) || INERT_ROOT_PREFIXES.some((x) => name.startsWith(x))) continue;
     out.push(name);
   }
