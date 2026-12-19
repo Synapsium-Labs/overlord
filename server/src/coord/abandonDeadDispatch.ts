@@ -51,7 +51,7 @@ import type { RunCcd, WatcherCoordPort } from './ports.js';
 import type { CloseOutcome, SweepCloseGuard } from './close.js';
 import type { DeadCoordinatorStop } from '../deadCoordinator.js';
 import { closeRefusalOf } from './archiveDoor.js';
-import { queueSystemMail } from './rundefsTx.js';
+import { queueSystemMail, warnUnboundNotice } from './rundefsTx.js';
 import { measuredIdentity, readRegistryMeasured } from '../registry.js';
 import { readSwitches } from '../../../shared/switches.js';
 import { RECLAIM_PAUSE_MARKER } from './rundefs.js';
@@ -203,12 +203,14 @@ export async function abandonDeadDispatches(deps: AbandonDeadDispatchDeps): Prom
       let mailed = false;
       try {
         const r = first.run!;
-        queueSystemMail(deps.coord, { program: r.program, wave: r.wave, waveOf: r.waveOf }, {
+        const sent = queueSystemMail(deps.coord, { program: r.program, wave: r.wave, waveOf: r.waveOf }, {
           fromId: 'operator', toId: claimedBy, runId: id, kind: 'status', subject: DISPATCH_ABANDON_SUBJECT,
           body: dispatchAbandonMailBody({
             runId: id, program: r.program, wave: r.wave, project: r.project, startedAt, boundMs, orphaned: first.orphan,
           }),
-        });
+        }, { notice: DISPATCH_ABANDON_SUBJECT, runId: id, want: { recipient: { column: 'claimedBy', id: claimedBy } },
+          mode: 'send-unbound', handle: deps.coord });
+        warnUnboundNotice(DISPATCH_ABANDON_SUBJECT, id, sent);
         mailed = true;
       } catch (err) {
         console.warn(`ccrc-server: dispatch-abandon: run #${id} was abandoned but ${claimedBy} could not be mailed (${err instanceof Error ? err.message : String(err)})`);

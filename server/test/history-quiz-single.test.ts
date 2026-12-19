@@ -462,6 +462,68 @@ describe('Task 4: arms runs step 0b\'s probes first, then the treatment arm alon
     expect(again.refusal).toMatchObject({ word: 'release-moved' });
   });
 
+  // ── wave 401, task 3: the act is held to the release and key the unattended runner counted its pilot on ──────────────
+  describe('wave 401: --pilot-release and --pilot-key-sha256 hold the first pin to what was counted', () => {
+    const pinPath = (w: { out: string }): string => join(w.out, 'quiz', 'arms-release.json');
+    /** The key this tree's act measures, read from the pin of a week run with no binding (the CONTROL). */
+    async function measuredKeySha(): Promise<string> {
+      const w = await week();
+      expect((await run(w.home, w.argv(), FAKE)).refusal).toBeNull();
+      return QP.pilotKeySha256Of(json(pinPath(w)).key) as string;
+    }
+    it('a counted release other than the one this act reads refuses release-moved before the pin, and nothing spawns', async () => {
+      const w = await week();
+      const r = await run(w.home, [...w.argv(), '--pilot-release', 'v0.0.1'], FAKE);
+      expect(r.refusal).toMatchObject({ word: 'release-moved', detail: `this act's pilot was counted on v0.0.1, this node now runs ${STAMP}: nothing was pinned` });
+      expect(existsSync(pinPath(w)), 'nothing was pinned').toBe(false);
+      expect(questionRuns(w.home), 'no arm ran').toEqual([]);
+      expect(existsSync(join(w.out, 'quiz', 'step0b')), 'no pilot ran').toBe(false);
+    });
+    it('a counted key other than the one this act measures refuses release-moved before the pin', async () => {
+      const w = await week();
+      const r = await run(w.home, [...w.argv(), '--pilot-release', STAMP, '--pilot-key-sha256', '0'.repeat(64)], FAKE);
+      expect(r.refusal).toMatchObject({ word: 'release-moved', detail: expect.stringMatching(/^this act's pilot was counted on key 000000000000, this act measured key [0-9a-f]{12}: nothing was pinned$/) });
+      expect(existsSync(pinPath(w))).toBe(false);
+      expect(existsSync(join(w.out, 'quiz', 'step0b'))).toBe(false);
+    });
+    it('the release and key it was counted on: the act pins them and runs', async () => {
+      const sha = await measuredKeySha();
+      const w = await week();
+      const r = await run(w.home, [...w.argv(), '--pilot-release', STAMP, '--pilot-key-sha256', sha], FAKE);
+      expect(r.refusal).toBeNull();
+      expect(json(pinPath(w))).toMatchObject({ ccrc_release: STAMP, round: 0 });
+      expect(QP.pilotKeySha256Of(json(pinPath(w)).key), 'the pin names the counted key').toBe(sha);
+    });
+    it('once a pin stands its own rules govern: a resume is never refused for the flags it carries', async () => {
+      const w = await week({ budget: '100' });   // the arms stop part-way, after the pin
+      expect((await run(w.home, w.argv(), FAKE)).refusal?.word).toBe('budget-exhausted');
+      const before = readFileSync(pinPath(w), 'utf8');
+      const again = await run(w.home, [...w.argv(), '--pilot-release', 'v0.0.1', '--pilot-key-sha256', '0'.repeat(64)], FAKE);
+      expect(again.refusal?.word, 'the resume answers as it would without them').toBe('budget-exhausted');
+      expect(readFileSync(pinPath(w), 'utf8')).toBe(before);
+    });
+    it('a key flag that is not 64 lowercase hex refuses args-invalid', async () => {
+      const w = await week();
+      const r = await run(w.home, [...w.argv(), '--pilot-key-sha256', 'A'.repeat(64)], FAKE);
+      expect(r.refusal).toMatchObject({ word: 'args-invalid', detail: 'pilot-key-sha256 is not 64 lowercase hex' });
+      expect(existsSync(w.out)).toBe(false);
+    });
+    it('countedPilotMovedOf: each flag given must equal this act\'s reading; neither given asks nothing (pure)', () => {
+      const key = { claude_code: 'b1', code_shas: { f: 'a'.repeat(64) }, pilot_shas: { g: 'b'.repeat(64) }, skill_sha256: 'c'.repeat(64) };
+      const sha = QP.pilotKeySha256Of(key) as string;
+      const of = (flags: R, release: string, k: unknown): unknown => QS.countedPilotMovedOf(flags, release, k);
+      expect(of({}, 'v1', key)).toBeNull();
+      expect(of({}, 'v1', null), 'a hand run with no binding asks nothing').toBeNull();
+      expect(of({ 'pilot-release': 'v1' }, 'v1', key)).toBeNull();
+      expect(of({ 'pilot-release': 'v1', 'pilot-key-sha256': sha }, 'v1', key)).toBeNull();
+      expect(of({ 'pilot-key-sha256': sha }, 'v2', key), 'the key alone binds the key alone').toBeNull();
+      expect(of({ 'pilot-release': 'v1' }, 'v2', key)).toMatch(/counted on v1, this node now runs v2/);
+      expect(of({ 'pilot-release': 'v1', 'pilot-key-sha256': sha }, 'v1', { ...key, claude_code: 'b2' })).toMatch(/this act measured key [0-9a-f]{12}/);
+      expect(of({ 'pilot-key-sha256': sha }, 'v1', null), 'an unmeasured key never matches').toMatch(/this act measured no key/);
+      expect(of({ 'pilot-key-sha256': sha }, 'v1', { claude_code: 'b1' }), 'nor does a damaged one').toMatch(/this act measured no key/);
+    });
+  });
+
   it('judge writes its own kind over the one arm: the non-correct answered questions, the run-failed one excluded', async () => {
     const w = await week();
     await run(w.home, w.argv(), FAKE);

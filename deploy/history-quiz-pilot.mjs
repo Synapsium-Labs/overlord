@@ -80,6 +80,13 @@ export function pilotKeyOf(version, code, pilot, skill) {
 export function sameKey(a, b) {
   return pilotKeyValid(a) && pilotKeyValid(b) && canonicalJson(a) === canonicalJson(b);
 }
+/** Wave 401 (task 3): the sha256 of a pilot key's canonical bytes, the one spelling of a counted key on the driver's command line.
+ *  The runner passes it (`arms --pilot-key-sha256`) for a pilot it counted against that key, and the driver compares the key it
+ *  measures with it before its first pin. null for anything that is no pilot key, so a damaged key never names one. Pure.
+ *  @param {unknown} k  @returns {string | null} */
+export function pilotKeySha256Of(k) {
+  return pilotKeyValid(k) ? sha256Hex(canonicalJson(k)) : null;
+}
 
 // ── B1: the skill, staged as a project skill ─────────────────────────────────────────────────────────────────────────
 /** The shipped history skill's folder in the installed tree, and its files, as ccd/install-history-skill.sh installs them

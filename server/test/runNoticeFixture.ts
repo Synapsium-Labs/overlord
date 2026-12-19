@@ -3,12 +3,14 @@
 // evidence readers, and the one wrapper the fault and lane cases share: a `Proxy` over the real store that wraps named members.
 // Neutral names throughout; nothing here reaches a live home.
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { expect } from 'vitest';
 import { mergingAtDetail } from '../../shared/landing.js';
 import { openCoordDb } from '../src/coord/db.js';
 import type { LandingControlRead } from '../src/coord/radar.js';
 import type { LandingAdvance } from '../src/coord/landingEntry.js';
 import { CoordStore } from '../src/coord/store.js';
+import { idleNudgeOpenRunOf } from '../src/coord/coordBallLane.js';
 import { CONTROL_BASE_SHA, CONTROL_HEAD_SHA, CONTROL_NOW, controlRead, landingStoreOver } from './landingFixture.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -24,6 +26,14 @@ export function workingRun(s: CoordStore): number {
   s.dispatchRun({ runId: r.id, sessionId: WORKER, workspace: 'ws-a', branch: 'ws/ws-a', resumed: false, clearedAt: null, items: [] });
   expect(s.advance(r.id, 'working', 'test').ok).toBe(true);
   s.db.prepare('UPDATE runs SET dispatchedAt = 1000 WHERE id = ?').run(r.id);
+  return r.id;
+}
+
+/** A run at `planned`, never moved (no transition row), bound to its session with `setSession` and not at open (M1). */
+export function plannedRun(s: CoordStore, o: { sessionId?: string; claimedBy?: string } = {}): number {
+  const r = s.openRun({ program: 'prog-a', title: 'planned', project: 'project-a', wave: 1, waveOf: 1, claimedBy: o.claimedBy ?? COORD });
+  if (!('id' in r)) throw new Error('fixture: openRun refused');
+  s.setSession(r.id, o.sessionId ?? WORKER);
   return r.id;
 }
 
@@ -48,12 +58,91 @@ export interface EvidenceRow { mailId: number; runId: number; program: string; e
 export const evidenceRows = (s: CoordStore): EvidenceRow[] => s.db.prepare(
   'SELECT mailId, runId, program, eventId, notice FROM admission_wake_mail ORDER BY mailId').all() as unknown as EvidenceRow[];
 
+/** The evidence rows of one mail (zero or one). */
+export const evidenceOf = (s: CoordStore, mailId: number): EvidenceRow[] => evidenceRows(s).filter((r) => r.mailId === mailId);
+
 const countOf = (s: CoordStore, table: string): number => (s.db.prepare(`SELECT count(*) AS c FROM ${table}`).get() as { c: number }).c;
 /** The rows a notice writes, counted: observation rows, mail, deliveries and evidence. */
 export interface Counts { events: number; mails: number; deliveries: number; evidence: number }
 export const countsOf = (s: CoordStore): Counts => ({
   events: countOf(s, 'run_events'), mails: countOf(s, 'mail'), deliveries: countOf(s, 'mail_deliveries'), evidence: countOf(s, 'admission_wake_mail'),
 });
+
+/** Keep a separate active run so the idle-nudge reader has a timestamp even while the noticed run is terminal. */
+export function readerOpenRun(s: CoordStore): void {
+  const r = s.openRun({ program: 'prog-a', title: 'reader', project: 'project-a', wave: 9, waveOf: null, claimedBy: COORD });
+  if (!('id' in r)) throw new Error('fixture: reader run refused');
+  s.setSession(r.id, 'reader-worker');
+  expect(s.advance(r.id, 'dispatched', 'test').ok).toBe(true);
+  expect(s.advance(r.id, 'working', 'test').ok).toBe(true);
+}
+
+/** Readers of run events, sampled without treating mail activity or newly raised items as run events. */
+export const readerSnapshot = (s: CoordStore, runId: number, program = 'prog-a', claimant = COORD) => {
+  const nudge = idleNudgeOpenRunOf(s, claimant);
+  const activity = s.childStaleActivity('reader-a', runId);
+  const history = s.programmeHistory(program);
+  expect(activity).toMatchObject({ ok: true, runAt: expect.any(Number), mailAt: null });
+  expect(history).not.toBeNull();
+  expect(nudge).toMatchObject({ ok: true, lastEventAt: expect.any(Number) });
+  return { events: countsOf(s).events, activity, nudgeAt: nudge === null || !nudge.ok ? nudge : nudge.lastEventAt, history };
+};
+
+/** Compare the anchor-read, mail-insert and evidence-insert portions separately, inside the notice transaction. */
+export function inspectNoticeReaders(real: CoordStore, run: () => number, subject: string | RegExp, inject?: 'dedupe' | 'anchor' | 'after-evidence') {
+  let before: ReturnType<typeof readerSnapshot> | undefined;
+  let checks = 0;
+  let starts = 0;
+  const differences: string[] = [];
+  const pairs: { before: ReturnType<typeof readerSnapshot>; after: ReturnType<typeof readerSnapshot> }[] = [];
+  const compare = (stage: string) => {
+    const next = readerSnapshot(real, run());
+    if (before === undefined || !isDeepStrictEqual(next, before)) differences.push(stage);
+    if (before !== undefined) pairs.push({ before, after: next });
+    before = next;
+  };
+  return {
+    wraps: {
+      hasOutstandingMail: (call: Member, args: unknown[]) => {
+        const match = args[1] === run() && typeof args[3] === 'string' &&
+          (typeof subject === 'string' ? args[3] === subject : subject.test(args[3]));
+        if (match) { before = readerSnapshot(real, run()); starts += 1; }
+        const result = call(...args);
+        if (match) {
+          if (inject === 'dedupe') real.recordRunEvent(run(), 'test', 'reader probe');
+          compare('dedupe');
+        }
+        return result;
+      },
+      runNoticeAnchor: (call: Member, args: unknown[]) => {
+        compare('before-anchor');
+        const result = call(...args);
+        if (inject === 'anchor') real.recordRunEvent(run(), 'test', 'reader probe');
+        compare('anchor');
+        return result;
+      },
+      insertMail: (call: Member, args: unknown[]) => {
+        compare('before-mail');
+        const result = call(...args);
+        compare('mail');
+        return result;
+      },
+      insertRunNoticeMail: (call: Member, args: unknown[]) => {
+        compare('before-evidence');
+        const result = call(...args);
+        if (inject === 'after-evidence') real.recordRunEvent(run(), 'test', 'reader probe');
+        compare('after-evidence');
+        checks += 1;
+        return result;
+      },
+    },
+    checked: () => checks,
+    started: () => starts,
+    finish: () => compare('after-send'),
+    assertUnchanged: () => { for (const pair of pairs) expect(pair.after).toStrictEqual(pair.before); },
+    differences: () => differences,
+  };
+}
 
 /** A run's observation rows with their ids (`runEvents` carries none), oldest first. */
 export const eventsOf = (s: CoordStore, runId: number): { id: number; detail: string }[] => s.db.prepare(
@@ -87,6 +176,13 @@ export function wrapStore(real: CoordStore, wraps: Readonly<Record<string, Wrap>
     },
   });
 }
+
+/** What `runNoticeAnchor` answers. */
+export type AnchorRead = NonNullable<ReturnType<CoordStore['runNoticeAnchor']>>;
+/** A `Proxy` over the real store whose `runNoticeAnchor` answers `rewrite(realAnswer)`: another claimant, worker or
+ *  programme, or `null` for an absent run. The run itself is unchanged. */
+export const wrapAnchor = (real: CoordStore, rewrite: (read: AnchorRead | null) => AnchorRead | null): CoordStore =>
+  wrapStore(real, { runNoticeAnchor: (call, args) => rewrite(call(...args) as AnchorRead | null) });
 
 /** `wrap`, run on the first call only: later calls go straight to the real member. */
 export const once = (wrap: Wrap): Wrap => {
