@@ -336,6 +336,31 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
     });
   });
 
+  it('rejects ambiguous or overflowing inputs in both modes unless the same terminal call repairs them', async () => {
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Optional' };
+    const invalid = ['{"options":{"limit":2,"\\u006cimit":99}}', '{"values":[1e999]}', `{"limit":${'9'.repeat(310)}}`];
+    const valid = '{"options":[{"limit":2},{"limit":3}],"scale":1e-3,"label":"1e999"}';
+    const answers = invalid.flatMap((args) => [false, true].flatMap((repair) => [false, true].map((stream) => ({
+      stream, repair, status: 200, sse: created() + done(0, { ...tool, arguments: args })
+        + completed({}, { output: [{ ...tool, arguments: repair ? valid : args }] }),
+    }))));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      for (const { stream, repair } of answers) {
+        const reply = await call(bridge, '/v1/messages', { body: messages({ stream }) });
+        if (!repair) {
+          expect(reply.status).toBe(502);
+          expect(reply.headers['x-should-retry']).toBe('false');
+          expect(reply.text).not.toMatch(/tool_use|limit|Infinity/);
+        } else if (stream) {
+          expect(reply.frames.find((f) => f.event === 'content_block_delta')?.data.delta.partial_json).toBe(valid);
+        } else expect(reply.json?.content[0].input).toEqual(JSON.parse(valid));
+      }
+      expect(up.requests).toHaveLength(12);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 6);
+      expect(stats.outcomes).toMatchObject({ invalidArguments: 6, recoveredArguments: 6, '5xx': 6 });
+    });
+  });
+
   it('never turns broken arguments into an executable default, but keeps explicit empty objects', async () => {
     const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Optional', arguments: '{"limit":"private' };
     const valid = { ...tool, id: 'fc_b', call_id: 'call_b', arguments: '{}' };

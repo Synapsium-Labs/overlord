@@ -22,7 +22,8 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       open for a completed replacement. An otherwise empty completion with only unfinished tools fails.
 - R8  `function_call` -> `tool_use{id: call_id, name: name_map.get(n, n), input: {}}` and ONE `input_json_delta`
       carrying the arguments verbatim when they parse as a JSON object. For malformed arguments first check
-      the same completed call in terminal output. Unrecovered `''`, invalid JSON or a non-object is skipped,
+      the same completed call in terminal output. Unrecovered `''`, invalid JSON, duplicate object fields,
+      numbers outside the client's finite range or a non-object are skipped,
       counted `invalidArguments` and never substituted with defaults. An emitted `{}` for a tool in
       `tools_required` is counted `emptyArguments`. `custom_tool_call` -> `{"input": <raw>}`.
 - R9  an `incomplete` item not yet released (a call, a message never streamed live) is skipped with a warning; a
@@ -69,6 +70,7 @@ module only through `reasoning` and `output_items` (for the reasoning store and 
 """
 
 import json
+import math
 import re
 import time
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
@@ -210,12 +212,33 @@ def _reject_constant(name: str) -> object:
     raise ValueError("not JSON: " + name)
 
 
+def _unique_fields(pairs: List[Tuple[str, object]]) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate tool argument field")
+    return obj
+
+
+def _finite_number(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError("tool argument outside finite number range")
+    return value
+
+
+def _finite_integer(raw: str) -> int:
+    if len(raw) >= 309:  # shorter decimal integers always fit the client's finite number range
+        _finite_number(raw)
+    return int(raw)
+
+
 def _json_object(raw: object) -> Optional[dict]:
-    """`raw` parsed as a JSON object, else None. NaN and Infinity are not JSON, though Python's parser takes them."""
+    """Reject duplicate fields and numbers that would turn into Infinity in the client or buffered fold."""
     if not isinstance(raw, str):
         return None
     try:
-        parsed = json.loads(raw, parse_constant=_reject_constant)
+        parsed = json.loads(raw, parse_constant=_reject_constant, parse_float=_finite_number,
+                            parse_int=_finite_integer, object_pairs_hook=_unique_fields)
     except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
