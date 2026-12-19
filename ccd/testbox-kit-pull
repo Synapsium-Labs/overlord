@@ -166,7 +166,7 @@ _tba_kit_tree_ok() {   # <tree dir>
   BAD_WHY=""
   # a directory the archive made unreadable is made readable first (the tree is this user's own, a link is not followed), and a walk
   # that fails is a refusal, never an empty pass
-  chmod -R u+rwX -- "$t" 2>/dev/null || :
+  chmod -R -- u+rwX "$t" 2>/dev/null || :
   find "$t" -mindepth 1 -print0 >"$lst" 2>/dev/null || { BAD_WHY="the unpacked tree cannot be walked"; return 1; }
   while IFS= read -r -d '' p; do
     rel="${p#"$t"/}"
@@ -213,7 +213,7 @@ _tba_kit_listing_sha() {   # <tree dir>
   printf '%s' "$out" | _plat_sha256 | cut -d' ' -f1
 }
 
-_tba_kit_clean() { chmod -R u+rwx -- "$1" 2>/dev/null; rm -rf -- "$1"; }
+_tba_kit_clean() { chmod -R -- u+rwx "$1" 2>/dev/null; rm -rf -- "$1"; }
 
 # The pull itself, in the work directory `$1` (made by the caller, which removes it): stream, hash, members, unpack, listing, place.
 # Words: $2 install id, $3 tar sha256, $4 listing sha256, $5 commit.
@@ -295,7 +295,7 @@ _tba_run_kit-pull() {
   work="$store/.work.$$"
   _tba_kit_clean "$work"
   mkdir -m 700 -- "$work" || { _tba_kit_refuse kit-place-failed "$id: no work directory under the store"; return 0; }
-  _exit_add "chmod -R u+rwx -- $(printf '%q' "$work") 2>/dev/null; rm -rf -- $(printf '%q' "$work")"
+  _exit_add "chmod -R -- u+rwx $(printf '%q' "$work") 2>/dev/null; rm -rf -- $(printf '%q' "$work")"
   _tba_kit_pull_body "$work" "$id" "$sum" "$lsum" "$commit" && rc=0 || rc=$?
   _tba_kit_clean "$work"
   return "$rc"

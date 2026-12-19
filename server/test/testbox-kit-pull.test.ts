@@ -8,6 +8,7 @@
 // (`listingLinesOf`, `kitListingText`). A hostile tar is written byte by byte below (a ustar writer), since `tar` itself will not make one.
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { spawnSyncGroup } from './spawnGroup.js';
 import { createHash } from 'node:crypto';
 import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
 import {
@@ -156,7 +157,7 @@ function fixture(o: { noStore?: boolean; connected?: boolean } = {}): Home {
 interface Run { out: string; err: string; rc: number }
 /** Runs the verb's function in a shell that has sourced the verb: `pre` first (a seam), then `_tba_main <words>`. */
 function sh(h: Home, program: string, env: NodeJS.ProcessEnv = {}): Run {
-  const r = spawnSync(BASH, ['-c', program, '_', VERB], { env: { ...h.env, ...env }, encoding: 'utf8', cwd: h.home, timeout: 120_000 });
+  const r = spawnSyncGroup(BASH, ['-c', program, '_', VERB], { env: { ...h.env, ...env }, encoding: 'utf8', cwd: h.home, timeout: 120_000 });
   return { out: r.stdout ?? '', err: r.stderr ?? '', rc: r.status ?? -1 };
 }
 function pullWords(m: { sum: string; lsum: string }, o: { install?: string; commit?: string } = {}): string[] {
@@ -168,7 +169,7 @@ function pull(h: Home, m: { sum: string; lsum: string }, tar: string | null, env
 }
 function run(h: Home, m: { sum: string; lsum: string }, tar: string | null, env: NodeJS.ProcessEnv, o: { pre?: string; words?: string[] }): Run {
   const words = o.words ?? pullWords(m);
-  const r = spawnSync(BASH, ['-c', `${MAIN}${o.pre ?? ''}_tba_main kit-pull "$@"`, '_', VERB, ...words], {
+  const r = spawnSyncGroup(BASH, ['-c', `${MAIN}${o.pre ?? ''}_tba_main kit-pull "$@"`, '_', VERB, ...words], {
     env: { ...h.env, ...(tar === null ? {} : { FAKE_KIT_TAR: tar }), ...env }, encoding: 'utf8', cwd: h.home, timeout: 120_000,
   });
   return { out: r.stdout ?? '', err: r.stderr ?? '', rc: r.status ?? -1 };
@@ -719,10 +720,11 @@ describe.skipIf(!LINUX || process.getuid?.() === 0)('the box side of kit-pull, r
     return { h, root, dir, shims, tar, sum: m.sum };
   }
   const exec = (b: Box, o: { sum?: string; env?: NodeJS.ProcessEnv } = {}): { out: Buffer; rc: number } => {
-    const r = spawnSync(BASH, ['-c', '. "$1" || exit 90; shift; exec sh -c "$TBA_KIT_PULL_SH" sh "$1" "$2" "$3" "$TBA_KIT_READ_SH"', '_', VERB, b.root, ID, o.sum ?? b.sum], {
-      env: { ...b.h.env, PATH: `${b.shims}:${b.h.env['PATH'] ?? ''}`, ...o.env }, cwd: b.h.home, timeout: 60_000,
+    // latin1 maps each byte to one character and back, so the streamed tar comes back byte for byte through the string-only helper.
+    const r = spawnSyncGroup(BASH, ['-c', '. "$1" || exit 90; shift; exec sh -c "$TBA_KIT_PULL_SH" sh "$1" "$2" "$3" "$TBA_KIT_READ_SH"', '_', VERB, b.root, ID, o.sum ?? b.sum], {
+      env: { ...b.h.env, PATH: `${b.shims}:${b.h.env['PATH'] ?? ''}`, ...o.env }, cwd: b.h.home, timeout: 60_000, encoding: 'latin1',
     });
-    return { out: r.stdout, rc: r.status ?? -1 };
+    return { out: Buffer.from(r.stdout ?? '', 'latin1'), rc: r.status ?? -1 };
   };
 
   it('a released install streams the tar, byte for byte', () => {
