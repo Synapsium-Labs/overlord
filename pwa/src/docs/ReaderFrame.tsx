@@ -500,8 +500,8 @@ function ReaderBody(p: ReaderFrameProps & { readonly text: string; readonly onSi
             // so the bridge and the body judge the swap in flight by the same reading.
             if (waiting && inFlight) currentMount.setReading?.(sentReading);
             const rides = readerAnchorRidesSwap({ reading: sentReading, pending: inFlight ? issued : null });
-            // The bridge opens the frame at the anchor's arrival (wave 97, D-9348: an anchor under a heading at the heading) and flashes
-            // it at the ready of the frame that opens, the one a riding swap mounts included.
+            // The bridge opens the frame at the fragment as handed, the one a riding swap mounts included, and the library's opening
+            // lands on the place and marks it (wave 130, D-9950).
             currentMount.openAt?.(decodedOnce(r.id));
             if (!rides) {
               const before = issued;
@@ -805,7 +805,7 @@ function ReaderBody(p: ReaderFrameProps & { readonly text: string; readonly onSi
           result: outcome.result,
           scan: { mermaid: outcome.mermaid },
           images: images.urls,
-          // Decoded once; the bridge opens the frame at its arrival and flashes it at the frame's `ready` (wave 97, D-9348).
+          // Decoded once; the bridge opens the frame at it as handed, and the library's opening lands on the place and marks it (wave 130, D-9950).
           initialHash: handedFragment === null ? null : decodedOnce(handedFragment),
         },
         // The W8a plan's refinement (k) and Task 12: the commit a committed doc was read at, or the head a draft was read over

@@ -3,6 +3,7 @@
 // rows M5.12 and the plan's NDR-C1-T7-N1..N5). Every nested-discovery row goes through the REAL `extractCssRefs`,
 // `loadMockupAssets` and `extendMockupAssetPlan`, never a hand-fed discovery list. Placeholders only.
 import { createHash } from 'node:crypto';
+import { mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DOCS_CLASS_CAP, contentClass, docsApi, type DocPin, type DocsEntry } from '../../shared/docs';
 import { EXPORT_MISSING_SENTENCE } from '../src/docs/docsText';
@@ -1461,16 +1462,13 @@ describe('LIB.2: a listed library written in', () => {
     expect(pageOf(other)).not.toContain('connect-src');
   });
 
-  it('Mermaid: the front module\'s text is pinned, and its length is the derived constant', () => {
-    expect(MOCKUP_MERMAID_FRONT).toBe(
-      "import m from '#mockup/mermaid-build';\n"
-      + "const fill = (o) => { const c = o ?? {}; return { ...c, layout: c.layout ?? 'dagre', state: { ...(c.state ?? {}), layout: c.state?.layout ?? 'dagre' } }; };\n"
-      + 'm.initialize(fill({}));\n'
-      + 'm.startOnLoad = true;\n'
-      + 'const initialize = (o) => m.initialize(fill(o));\n'
-      + "export default new Proxy(m, { get: (t, k) => (k === 'initialize' ? initialize : Reflect.get(t, k)) });\n",
-    );
+  it("Mermaid: the front module is the library's page module for the build's key, its length is the derived constant, and it is plain ASCII with no `<`", () => {
+    expect(MOCKUP_MERMAID_BUILD_KEY).toBe('#mockup/mermaid-build');
+    expect(MOCKUP_MERMAID_FRONT).toBe(mermaidPageModule(MOCKUP_MERMAID_BUILD_KEY));
+    expect(MOCKUP_MERMAID_FRONT).toContain(`'${MOCKUP_MERMAID_BUILD_KEY}'`);
     expect(MOCKUP_MERMAID_FRONT_CHARS).toBe(MOCKUP_MERMAID_FRONT.length);
+    // The two properties the build relies on: the text is plain ASCII, and holds no `<`, so it can never end the element it is written in.
+    expect(MOCKUP_MERMAID_FRONT).toMatch(/^[\x00-\x7f]*$/);
     expect(MOCKUP_MERMAID_FRONT).not.toMatch(/</);
   });
 });

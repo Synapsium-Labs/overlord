@@ -4,17 +4,21 @@
 // leaves behind are measured here and nowhere else.
 //
 // What is asserted, at a desk width (1280) and a phone width (390):
-//  - The reader frame, on the Docs page and in the session drawer: an arrival at a comment anchor under a heading lands on the
-//    heading (the window's top, never above it: D-9348), and the library's flash shows on the heading and goes by itself; a
-//    heading id is flashed where it lands; the scroll does not move while the flash shows; no focus is taken, the address keeps
-//    the fragment as written and no history entry is added. CONTROL: a fragment that names nothing flashes nothing.
+//  - The reader frame, on the Docs page and in the session drawer, where the arrival is the library's own since 1.3.0 (wave 130,
+//    D-9950: the console opens the frame at the fragment as written and sends no jump at ready): an arrival at a comment anchor
+//    under a heading lands on the heading (the window's top, never above it: D-9348), and the library's flash shows on the heading
+//    and goes by itself; a heading id is flashed where it lands; the scroll does not move while the flash shows; no focus is taken,
+//    the address keeps the fragment as written and no history entry is added. CONTROL: a fragment that names nothing flashes nothing.
 //  - The plain view (a browser with no worker, a short document): the place is tinted with the accent tint and the tint goes by
 //    itself; under reduced motion it shows with no fade; print draws none; a same-page link marks the place it scrolls to.
 //  - Desk only: the stored reading place after the flash is the arrival's own (a load with no fragment returns there); reduced
-//    motion in the frame shows no mark (the known limit, D-9347); the page's Back to an arrival's place marks nothing (the
-//    drawer's Previous re-arrives and marks, ruled in review 4954 F2, pinned in jsdom on the screen's arrival path); a same-page link
-//    inside the frame to an anchor flashes the anchor's empty span and leaves its heading above the window (a limit of this wave);
-//    a document above the render gate marks a heading in its part, and an anchor there opens the first part, as before.
+//    motion in the frame shows the mark held still (1.3.0 lifts D-9347's limit) and the arrival still lands; the page's Back to an
+//    arrival's place marks nothing (the drawer's Previous re-arrives and marks, ruled in review 4954 F2, pinned in jsdom on the
+//    screen's arrival path); a same-page link inside the frame to an anchor lands on and flashes its heading, not the anchor's empty
+//    span (1.3.0); a lone anchor in the frame marks the block after it; a document above the render gate marks a heading in its
+//    part, and an anchor there opens the first part, as before.
+//  - At 650 px on the Docs page: an arrival does not hold the phone bar (the console's jump at ready, which showed and held it for
+//    1.6 s, is gone): a scroll down at about 0.4 s hides it at once, as it does for a fragment that names nothing.
 //
 // Names are neutral: the repository is public.
 //
@@ -117,7 +121,7 @@ async function routeDocs(app: OpenedApp): Promise<void> {
   });
 }
 
-type Width = 1280 | 390;
+type Width = 1280 | 390 | 650;
 const WIDTHS: readonly Width[] = [1280, 390];
 
 async function openPage(width: Width, doc: string, fragment: string, o: { noWorker?: boolean; reducedMotion?: boolean } = {}): Promise<OpenedApp> {
@@ -259,15 +263,20 @@ describe('the reader frame on the Docs page', () => {
     }
   }, 180_000);
 
-  it('reduced motion: the frame shows no mark (the known limit, D-9347), and the arrival still lands on the heading', async () => {
+  it('reduced motion: the frame shows the mark held still (1.3.0 lifts D-9347\'s limit), and the arrival still lands on the heading', async () => {
     const app = await openPage(1280, SPEC, 'g-20', { reducedMotion: true });
     try {
       const frame = await readerFrame(app.page, '');
       const samples = await watch(frame, ['goal-20'], 400);
       expect(samples[0]!.top['goal-20']!, 'the heading is at the window\'s top, not above it').toBeGreaterThanOrEqual(0);
       expect(samples[0]!.top['goal-20']!, 'the heading is at the window\'s top: the arrival landed').toBeLessThan(120);
-      const ground = await frame.evaluate(() => getComputedStyle(document.getElementById('goal-20')!).backgroundColor);
-      expect(ground, 'the library\'s sheet stops its flash, which is an animation only').toBe('rgba(0, 0, 0, 0)');
+      expect(flashedAt(samples, 'h2#goal-20').length, 'the heading carries the library\'s flash class while the mark shows').toBeGreaterThan(0);
+      const ground = await frame.evaluate(() => {
+        const h = document.getElementById('goal-20')!;
+        return { flashed: h.classList.contains('flash'), background: getComputedStyle(h).backgroundColor };
+      });
+      expect(ground.flashed, 'still marked at 0.4 s').toBe(true);
+      expect(ground.background, 'the library holds its tint still: the mark shows').not.toBe('rgba(0, 0, 0, 0)');
     } finally {
       await app.ctx.close();
     }
@@ -290,19 +299,71 @@ describe('the reader frame on the Docs page', () => {
     }
   }, 180_000);
 
-  it('a limit of this wave: a same-page link inside the frame to an anchor flashes the anchor\'s empty span, its heading stays above', async () => {
+  it('a same-page link inside the frame to an anchor lands on and flashes its heading, not the anchor\'s empty span (1.3.0)', async () => {
     const app = await openPage(1280, SPEC, 'goal-20');
     try {
       const frame = await readerFrame(app.page, '');
       await watch(frame, [], 2600);
       await frame.locator('p a[href="#g-0"]').first().click();
       const samples = await watch(frame, ['goal-0', 'g-0'], 600);
-      expect(flashedAt(samples, 'span#g-0').length, 'the library flashes the span it jumped to').toBeGreaterThan(0);
-      expect(samples.at(-1)!.top['goal-0']!, 'the heading sits above the window (the library\'s jump; a follow-up)').toBeLessThan(0);
+      expect(flashedAt(samples, 'h2#goal-0').length, 'the library flashes the heading it landed on').toBeGreaterThan(0);
+      expect(flashedAt(samples, 'span#g-0'), 'the anchor\'s empty span is not flashed').toEqual([]);
+      expect(samples.at(-1)!.top['goal-0']!, 'the heading is at the window\'s top, not above it').toBeGreaterThanOrEqual(0);
+      expect(samples.at(-1)!.top['goal-0']!, 'the heading is at the window\'s top').toBeLessThan(120);
     } finally {
       await app.ctx.close();
     }
   }, 180_000);
+
+  it('an arrival at a lone anchor marks the block after it', async () => {
+    const app = await openPage(1280, SPEC, 'lone');
+    try {
+      const frame = await readerFrame(app.page, '');
+      // The block after `<!-- id:lone -->` is the last paragraph of the document.
+      await frame.waitForFunction(() => [...document.querySelectorAll('p.flash')].some((p) => p.textContent === 'The last line.'), undefined, { timeout: 3_000 });
+      const samples = await watch(frame, [], 600);
+      // Measured (1280 x 900): the block lands at about 543 px, not at the window's top, because it is the document's last block and the
+      // scroll has reached the document's end (a block that ends the document cannot be scrolled up to the top). So the pin is that the
+      // block is in the window and the scroll is at the end.
+      const at = await frame.evaluate(() => {
+        const p = [...document.querySelectorAll('p')].find((q) => q.textContent === 'The last line.')!;
+        const s = document.scrollingElement!;
+        return { top: Math.round(p.getBoundingClientRect().top), height: window.innerHeight, atEnd: s.scrollTop + window.innerHeight >= s.scrollHeight - 2 };
+      });
+      expect(at.top, 'the marked block is in the window, not above it').toBeGreaterThanOrEqual(0);
+      expect(at.top, 'the marked block is in the window').toBeLessThan(at.height);
+      expect(at.atEnd, 'the document\'s end stopped the scroll, which is why the block is below the window\'s top').toBe(true);
+      expect(samples[0]!.focus, 'no focus is taken').toBe('body#');
+      expect(app.errors).toEqual([]);
+    } finally {
+      await app.ctx.close();
+    }
+  }, 180_000);
+
+  describe('the phone bar at 650 px', () => {
+    /** After an arrival at `fragment`, a 400 px scroll of the frame at about 0.4 s: whether the reader's bar is hidden within 300 ms. */
+    const barHiddenAfterScroll = async (fragment: string): Promise<boolean> => {
+      const app = await openPage(650, SPEC, fragment);
+      try {
+        const frame = await readerFrame(app.page, '');
+        await frame.waitForTimeout(400);
+        await frame.evaluate(() => document.scrollingElement!.scrollBy({ top: 400, behavior: 'instant' }));
+        try {
+          await frame.waitForFunction(() => document.querySelector('.bar-hidden') !== null, undefined, { timeout: 300 });
+          return true;
+        } catch {
+          return false;
+        }
+      } finally {
+        await app.ctx.close();
+      }
+    };
+
+    it('an arrival does not hold the bar: it hides on the first scroll down, as it does for a fragment that names nothing', async () => {
+      expect(await barHiddenAfterScroll('no-such-place'), 'CONTROL: no arrival, the bar hides').toBe(true);
+      expect(await barHiddenAfterScroll('goal-20'), 'an arrival at a heading id holds nothing').toBe(true);
+    }, 180_000);
+  });
 
   it('above the render gate: a heading in a later part is flashed in that part; an anchor there opens the first part, as before', async () => {
     expect(Buffer.byteLength(LARGE_TEXT)).toBeGreaterThan(DOCS_RENDER_GATE_BYTES);
