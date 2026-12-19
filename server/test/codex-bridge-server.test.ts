@@ -275,28 +275,6 @@ const textOf = (a: Answer): string => a.frames
   .filter((f) => f.event === 'content_block_delta' && f.data.delta.type === 'text_delta').map((f) => f.data.delta.text).join('');
 
 describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge spec §2.4)', () => {
-  it('a text reply streams as an Anthropic message, usage in message_delta only', async () => {
-    const sse = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'Hel') + delta(0, 'msg_fx1', 'lo')
-      + done(0, msgItem('msg_fx1', 'Hello')) + completed({ input: 120, cached: 20, output: 7 });
-    await withBridge([{ status: 200, sse }], async ({ bridge, up }) => {
-      const a = await call(bridge, '/v1/messages?beta=true', { body: messages() });
-      expect(a.status, a.text).toBe(200);
-      expect(String(a.headers['content-type'])).toMatch(/^text\/event-stream/);
-      expect(a.frames[0].event).toBe('message_start');
-      const start = a.frames[0].data.message;
-      expect(start.model).toBe(MODEL);
-      expect(Object.values(start.usage)).toEqual([0, 0, 0, 0]);
-      expect(textOf(a)).toBe('Hello');
-      const md = a.frames.find((f) => f.event === 'message_delta')!.data;
-      expect(md.delta.stop_reason).toBe('end_turn');
-      expect(md.usage).toEqual({ input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 0, output_tokens: 7 });
-      expect(events(a).at(-1)).toBe('message_stop');
-      expect(up.requests).toHaveLength(1);
-      expect(up.requests[0].values.originator).toBe('ccrc');
-      expect(up.requests[0].body).not.toHaveProperty('instructions');
-    });
-  });
-
   it('identical replies in a parent and its subagents retain their own reasoning and phase', async () => {
     const parent = { 'x-claude-code-session-id': 'same-session' };
     const child = { ...parent, 'x-claude-code-agent-id': 'child' };
@@ -322,6 +300,28 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
         body!.input.find((item: Json) => item.type === 'reasoning')?.id,
         body!.input.find((item: Json) => item.role === 'assistant')?.phase,
       ])).toEqual([['rs_main', 'final_answer'], ['rs_agent', 'commentary'], [undefined, undefined]]);
+    });
+  });
+
+  it('a text reply streams as an Anthropic message, usage in message_delta only', async () => {
+    const sse = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'Hel') + delta(0, 'msg_fx1', 'lo')
+      + done(0, msgItem('msg_fx1', 'Hello')) + completed({ input: 120, cached: 20, output: 7 });
+    await withBridge([{ status: 200, sse }], async ({ bridge, up }) => {
+      const a = await call(bridge, '/v1/messages?beta=true', { body: messages() });
+      expect(a.status, a.text).toBe(200);
+      expect(String(a.headers['content-type'])).toMatch(/^text\/event-stream/);
+      expect(a.frames[0].event).toBe('message_start');
+      const start = a.frames[0].data.message;
+      expect(start.model).toBe(MODEL);
+      expect(Object.values(start.usage)).toEqual([0, 0, 0, 0]);
+      expect(textOf(a)).toBe('Hello');
+      const md = a.frames.find((f) => f.event === 'message_delta')!.data;
+      expect(md.delta.stop_reason).toBe('end_turn');
+      expect(md.usage).toEqual({ input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 0, output_tokens: 7 });
+      expect(events(a).at(-1)).toBe('message_stop');
+      expect(up.requests).toHaveLength(1);
+      expect(up.requests[0].values.originator).toBe('ccrc');
+      expect(up.requests[0].body).not.toHaveProperty('instructions');
     });
   });
 
