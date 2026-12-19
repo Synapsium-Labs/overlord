@@ -35,7 +35,18 @@ The spec's D27 rewrite is the coordinator's, on ledger pull request #5327.
 - `pwa/src/ledgers/useRepoSlug.ts` reads the project list once per mount. Two pure functions decide from it: `repoSlugOf` and `measuredSlugsOf`.
   - The item page passes the home repository and the measured slugs to its splitter.
   - The list passes them to `Mentions`.
-- `Mentions` draws every link the splitter finds in a row's title, why and note (`mentionLinks`, pure): each address once, the row's own item left out. External links open in a new tab with no opener. Internal links follow the tab-link rule. The line stays outside the row's button.
+- `Mentions` draws every link the splitter finds in a row's title, why and note (`mentionLinks`, pure): each address once, the row's own item (its reference and its page's address) left out. External links open in a new tab with no opener. Internal links follow the tab-link rule. The line stays outside the row's button.
+- The list splits the row's prose, not its raw Markdown. `shared/itemText.ts`, the one item-text scanner, gains a sibling projection, `itemProseText`, beside `itemPlainText`, whose answers are unchanged:
+  - it drops code (inline spans and fenced blocks) and a writer's own link or image, words and address;
+  - autolinks stay as `itemPlainText` keeps them.
+
+  So a hash in backticks, a log in a fence, or `[x](#12)` links nothing in the list, as on the page. A writer's own link is dropped whole because its words can name another repository's object (`[PR #12](<another repository's pull request>)`).
+- Text that names another repository never opens the home one:
+  - a hash glued on its left to a name (`github.com/owner-b/repo-b@<sha>`, `name@<sha>`) stays words;
+  - a qualified span with a name the address builders refuse (`owner-b/..#12`) is held as words;
+  - an address the splitter refuses (`http://…`, an unrouted path) is searched for item references only, as on main, so `?sha=<hash>` inside it links nothing.
+- The D-9978 guard fails closed: a writer's link is kept only with no reference or an item reference, so a reference kind added later is refused.
+- The 7 to 40 hex rule is written once, in `shared/release-notes.ts`, and the splitter reads it from there.
 
 ## Deviations
 
@@ -76,6 +87,12 @@ Red first means red on the base before the change and green at the tip:
 | M8 | an address not taken first, so its words are searched for references | `ledger-links`, "no reference is found inside one", plus the address cases |
 | M9 | `Mentions` drawn inside the row's button | `waiting-screen`, two cases |
 | M10 | an unmeasured qualified reference resolved against the home repository | `ledger-links`, "qualified, unmeasured" |
+| M11 | the list splits the raw Markdown instead of its prose | `ledger-links`, code, fence and writer's link name nothing |
+| M12 | a hash glued to a name on its left links | `ledger-links`, three glued forms |
+| M13 | a qualified span with a refused name is skipped, not held | `ledger-links`, `owner-b/..#12` |
+| M14 | a refused address is searched for object references | `ledger-links`, "a refused address candidate holds no object reference" |
+
+M11 to M14 come from the whole-branch review's fix wave. All fifteen mutants were run again at its tip, and each went red on its case. For M5 and M5b, which target the guard that wave rewrote, the edit was re-aimed at the new guard first.
 
 ## Left as words, and why
 
@@ -87,6 +104,11 @@ Red first means red on the base before the change and green at the tip:
 
 - Prose such as "run 3 times" or "#1 priority" links. This follows from the ruled grammar, which item references share. The worst case is a run page saying there is no such run, or a pull request page that does not exist.
 - After a deny word, a list keeps every number as words, so in "wave 275 and #7" the `#7` stays words.
+- "review 1", meaning a review round, links to run 1's page, which says there is no such run. "re-run 2" links the same way.
+- The list leaves out a writer's own Markdown link, which the item page keeps. Leaving it out can never be wrong; a link could be.
+- "No repository given" differs by surface. The list still links runs, while an item page shown with no repository information links none. Every route passes the information today, so no screen shows the difference.
+- The project list is read once per mount and never retried. After a failed read, pull request and commit references stay words until the page is opened again. The desktop item route reads the list twice, once for the page and once for its list column, which the plan allows.
+- An address that the splitter refuses, which starts `docs/` and looks like `owner/repo#N`, stays words even when `docs/repo` is a measured repository. This is contrived.
 
 ## Process slip
 
