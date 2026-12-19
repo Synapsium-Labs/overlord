@@ -1723,20 +1723,22 @@ describe('8. the closed scope census', () => {
   it('no new agent request operation, capability word or protocol bump: `readFrom` is the same op with two optional fields', () => {
     expect([FLEET_PROTO, FLEET_PROTO_MIN]).toEqual([1, 1]);
     const proto = read('shared/agent-protocol.ts');
-    // the request ops are a small closed set: twenty-five (the twenty-fifth, `witness`, is the Overlord W1 authority witness exchange,
+    // the request ops are a small closed set: twenty-six (the twenty-sixth, `TestboxKitOpReq`, is Kit wave 25's package fetch and check, D-9975:
+    // its `op` is `typeof TESTBOX_KIT_OP`, not a quoted word, so the op scan below does not meet it and only the union does; the twenty-fifth, `witness`, is the Overlord W1 authority witness exchange,
     // its Task 6; the twenty-fourth, `testbox-capture`, is the build capture
     // runner's op, spec 2026-11-22 §2.5; the twenty-third, `models`, is model classes R3's W4a op, D-8687,
     // declared as two arms of one request type, so the scan below meets its word twice; the twenty-second, `overlord-history`, is the Overlord W1 history
     // op, its PR A; the twentieth, `backup`, is backup health's D-7858; the twenty-first, `testbox-admin`, is the test box connect plan's TC11, D-8166; the eighteenth and nineteenth, `testbox` and `testbox-tools-sync`, are the test box plan's TB9, D-7411; the seventeenth, `pressure`, is the host-pressure read of #1170; the sixteenth, `disk`, is fleet disk retention's DR-2, D-6614; the fifteenth, `account`, is the accounts plan's A8, not
     // delegation's), whatever form a new one is declared in (an interface, or a `type X = { ...; op: 'x' }` alias, which an
-    // interface-shaped parse cannot see), and exactly twenty-five members of the union
+    // interface-shaped parse cannot see), and exactly twenty-six members of the union
     const ops = [...proto.matchAll(/\bop:\s*'([\w-]+)'/g)].map((m) => m[1]!);
     expect(ops, 'every request op the protocol declares').toEqual(['exec', 'read', 'readFrom', 'readB64', 'readdir', 'stat', 'lstat', 'caps', 'writeB64', 'tailOpen',
       'tailClose', 'ptyOpen', 'update', 'token-sync', 'account', 'disk', 'testbox-admin', 'pressure', 'testbox', 'testbox-tools-sync', 'backup',
       'overlord-history', 'models', 'models', 'testbox-capture', 'witness']);
     expect(/export type AgentReq = ([^;]+);/.exec(proto)![1]!.split('|').map((m) => m.trim()), 'the union of requests').toEqual(['ExecReq', 'ReadReq', 'ReadFromReq',
       'ReadB64Req', 'ReaddirReq', 'StatReq', 'LstatReq', 'WriteB64Req', 'TailOpenReq', 'TailCloseReq', 'PtyOpenReq', 'CapsReq', 'UpdateReq', 'TokenSyncReq', 'AccountOpReq', 'DiskReq', 'PressureReq',
-      'TestboxReq', 'TestboxToolsSyncReq', 'TestboxAdminReq', 'BackupReq', 'OverlordHistoryReq', 'ModelsReq', 'TestboxCaptureReq', 'WitnessReq']);
+      'TestboxReq', 'TestboxToolsSyncReq', 'TestboxAdminReq', 'BackupReq', 'OverlordHistoryReq', 'ModelsReq', 'TestboxCaptureReq', 'WitnessReq',
+      'TestboxKitOpReq']);   // D-9975: Kit wave 25's fetch and check, no delegation word
     expect(proto).toMatch(/export interface ReadFromReq \{ t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes\?: number; bytesOnly\?: true \}/);
     expect(proto.match(/\bmaxBytes\b/g)!.length).toBeGreaterThan(0);
     // the ready frame, the advertised words and the agent's op switch carry nothing of the broker's
