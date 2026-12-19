@@ -71,19 +71,19 @@ _tba_kit_plain_tar() {   # <tar file>
   local LC_ALL=C f="$1" hex i=0 b sum=0 want stored
   local -a hdr
   BAD_WHY="not a plain uncompressed tar"
-  hex="$(head -c 6 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+  hex="$(head -c 6 "$f" 2>/dev/null | LC_ALL=C od -An -tx1 | LC_ALL=C tr -d ' \n')"
   case "$hex" in
     1f8b*|1f9d*|425a68*|fd377a585a00|4c5a4950*|5d0000*|28b52ffd*|894c5a4f*) return 1 ;;
   esac
   [ "$(head -c 262 "$f" 2>/dev/null | tail -c 5)" = ustar ] || return 1
   # shellcheck disable=SC2207  # od prints plain numbers, one word each
-  hdr=($(head -c 512 "$f" 2>/dev/null | od -An -v -tu1))
+  hdr=($(head -c 512 "$f" 2>/dev/null | LC_ALL=C od -An -v -tu1))
   [ "${#hdr[@]}" = 512 ] || return 1
   for b in "${hdr[@]}"; do
     if [ "$i" -ge 148 ] && [ "$i" -lt 156 ]; then b=32; fi
     sum=$(( sum + b )); i=$(( i + 1 ))
   done
-  stored="$(head -c 156 "$f" 2>/dev/null | tail -c 8 | tr -d '\0 ')"
+  stored="$(head -c 156 "$f" 2>/dev/null | tail -c 8 | LC_ALL=C tr -d '\0 ')"
   [[ "$stored" =~ ^[0-7]{1,8}$ ]] || return 1
   want=$(( 8#$stored ))
   [ "$sum" = "$want" ] || return 1
@@ -103,7 +103,7 @@ _tba_kit_members_ok() {
   local -A links=()
   BAD_WHY=""
   _tba_kit_plain_tar "$1" || return 1
-  listing="$(tar --numeric-owner --quoting-style=escape -tvf "$1" 2>/dev/null)" || return 2
+  listing="$(LC_ALL=C tar --numeric-owner --quoting-style=escape -tvf "$1" 2>/dev/null)" || return 2
   [ -n "$listing" ] || return 2
   while IFS= read -r line; do
     if ! [[ "$line" =~ $lre ]]; then BAD_WHY="a line tar printed is not one this reads"; return 1; fi
@@ -204,11 +204,11 @@ _tba_kit_tree_ok() {   # <tree dir>
 # of their names, every line ending a newline (`shared/kitInstall.ts#kitListingText`). rc 1 when a tree cannot be walked.
 _tba_kit_listing_sha() {   # <tree dir>
   local LC_ALL=C t="$1" n l out="" names
-  names="$(cd -- "$t" 2>/dev/null && for n in *; do if [ -d "$n" ] && [ ! -L "$n" ]; then printf '%s\n' "$n"; fi; done | sort)" || return 1
+  names="$(cd -- "$t" 2>/dev/null && for n in *; do if [ -d "$n" ] && [ ! -L "$n" ]; then printf '%s\n' "$n"; fi; done | LC_ALL=C sort)" || return 1
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     l="$(_kit_tree_listing "$t/$n")" || return 1
-    [ -z "$l" ] || out="$out$(printf '%s\n' "$l" | awk -v p="$n/" '{ print p $0 }')"$'\n'
+    [ -z "$l" ] || out="$out$(printf '%s\n' "$l" | LC_ALL=C awk -v p="$n/" '{ print p $0 }')"$'\n'
   done <<<"$names"
   printf '%s' "$out" | _plat_sha256 | cut -d' ' -f1
 }
@@ -252,7 +252,7 @@ _tba_kit_pull_body() {
   _tba_kit_plain_tar "$tar" || { _tba_kit_refuse kit-member-refused "$id: $BAD_WHY"; return 0; }
   mkdir -m 700 -- "$tree" || rc=1
   # the unpack keeps a size limit in force (a file may not grow past the check's own bound, S2)
-  [ "$rc" != 0 ] || ( ulimit -S -f $(( TBA_KIT_PULL_MAX_BYTES / 1024 )) 2>/dev/null || exit 1; umask 022; tar -xf "$tar" --no-same-owner --no-same-permissions -C "$tree" ) >/dev/null 2>&1 || rc=1
+  [ "$rc" != 0 ] || ( ulimit -S -f $(( TBA_KIT_PULL_MAX_BYTES / 1024 )) 2>/dev/null || exit 1; umask 022; LC_ALL=C tar -xf "$tar" --no-same-owner --no-same-permissions -C "$tree" ) >/dev/null 2>&1 || rc=1
   [ "$rc" = 0 ] || { _tba_kit_refuse kit-place-failed "$id: tar could not unpack the package"; return 0; }
   _tba_kit_tree_ok "$tree" || { _tba_kit_refuse kit-member-refused "$id: $BAD_WHY"; return 0; }
   got="$(_tba_kit_listing_sha "$tree")" || got=""

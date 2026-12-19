@@ -521,6 +521,17 @@ describe.skipIf(!LINUX)('ccrc testbox-admin kit-pull: the fleet side, against a 
     expect(workDirs(h)).toEqual([]);
   });
 
+  // I1 (final review): the listing hash orders package names in C order whatever locale the agent's environment names. `code@m` and
+  // `code-review@m` collate the other way round under en_US (punctuation is ignored at the first level), so an unpinned external `sort`
+  // would hash another order than `kitListingText`. Skipped, and only then, on a runner without that locale installed.
+  const EN_US = ['en_US.UTF-8', 'en_US.utf8'].find((l) => spawnSync('bash', ['-c', `[ "$(printf 'code-review@m\\ncode@m\\n' | LC_ALL=${l} sort | head -n1)" = 'code@m' ]`]).status === 0);
+  it.skipIf(EN_US === undefined)('I1: names that collate differently under the caller\'s locale hash in C order (LANG=en_US.UTF-8, LC_ALL unset)', () => {
+    const h = fixture();
+    const m = make({ 'code@m': PKG_S, 'code-review@m': PKG_A });
+    const r = pull(h, m, m.tar, { LANG: EN_US as string, LC_ALL: undefined, LC_COLLATE: undefined });
+    expect(json(r)).toMatchObject({ ok: true });
+  });
+
   it('inside a Claude Code session it answers in-session and calls no ssh', () => {
     const h = fixture();
     const m = make(TWO);
