@@ -14,6 +14,7 @@ import { CHAT_SYNC_MAX_BYTES } from '../src/lib/markdownLimits';
 import { parseMarkdown } from '../src/lib/markdownParse';
 import type { MarkdownParser } from '../src/lib/markdownRunner';
 import { guardItemTree } from '../src/lib/remarkItemGuard';
+import { linkRuns } from '../src/ledgers/ledgerLinks';
 import { withSyncHighlight } from './highlightTestStore';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -350,5 +351,78 @@ describe('references link in prose, never inside code', () => {
 
   it('a reference in a title (the inline form) links too', () => {
     expect(draw('Close item 12', { inline: true, links }).querySelector('a')?.textContent).toBe('item 12');
+  });
+});
+
+// Task 3 of wave 275 (D-9978): a writer's own Markdown link or image whose address is a pull request, run or commit reference
+// is its words, not a link; an item reference address stays a link, as before.
+describe('a writer\'s link whose address is a reference stays words (D-9978)', () => {
+  const links = (t: string): readonly TextLinkRun[] =>
+    linkRuns(t, 'project-a', (id) => '/waiting/' + id, { repo: 'owner-a/repo-a', measured: ['owner-a/repo-a'] });
+
+  it('a link to #12 draws no anchor and keeps its words', () => {
+    const box = draw('[see this](#12)', { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('see this');
+  });
+
+  it.each(['b00b4ab4a0', '<owner-a/repo-a#12>'])('a link to %s draws no anchor', (address) => {
+    const box = draw(`[x](${address})`, { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
+  // Regression only: green on the base too. The pipeline encodes the address's space (`run%207`), which no reference reads
+  // as a run, so this link was never drawn; the guard's own case is the stub splitter below.
+  it('a link to <run 7> draws no anchor (green on the base too: the encoded space)', () => {
+    const box = draw('[x](<run 7>)', { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
+  // The narrow guard, pinned with a splitter that reads one address whole: a link run's `ref` kind decides.
+  const stub = (ref: { readonly kind: string; readonly id: number }) => (t: string): readonly TextLinkRun[] =>
+    (t === 'x-item'
+      ? [{ kind: 'link', text: 'x-item', href: '/waiting/12', external: false, ref } as TextLinkRun]
+      : [{ kind: 'text', text: t }]);
+
+  it('Item link kept (stub splitter): an item ref address stays a link to the run\'s href', () => {
+    const anchors = draw('[x](x-item)', { links: stub({ kind: 'item', id: 12 }) }).querySelectorAll('a');
+    expect(anchors.length).toBe(1);
+    expect(anchors[0]?.textContent).toBe('x');
+    expect(anchors[0]?.getAttribute('href')).toBe('/waiting/12');
+  });
+
+  it('Run ref refused (stub splitter): a run ref address is its words', () => {
+    const box = draw('[x](x-item)', { links: stub({ kind: 'run', id: 12 }) });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
+  it('an image whose address is #12 draws its alt text, no image and no anchor', () => {
+    const box = draw('![alt](#12)', { links });
+    expect(box.querySelector('img, a')).toBeNull();
+    expect(box.textContent).toBe('alt');
+  });
+
+  it('a reference in inline code or a fenced block is no anchor', () => {
+    expect(draw('`PR #12` and `b00b4ab4a0`', { links }).querySelector('a')).toBeNull();
+    const box = draw('`PR #12` and `b00b4ab4a0`', { links });
+    expect(box.querySelectorAll('code').length).toBe(2);
+    expect(draw('```\nPR #12 run 7\n```', { links }).querySelector('a')).toBeNull();
+  });
+
+  it('a pull request reference in prose is one outside link', () => {
+    const anchors = draw('Read PR #12 now', { links }).querySelectorAll('a');
+    expect(anchors.length).toBe(1);
+    expect(anchors[0]?.getAttribute('href')).toBe('https://github.com/owner-a/repo-a/pull/12');
+    expect(anchors[0]?.getAttribute('target')).toBe('_blank');
+    expect(anchors[0]?.getAttribute('rel')).toContain('noopener');
+  });
+
+  it('a run reference in prose is one console link', () => {
+    const anchors = draw('Read run 7 now', { links }).querySelectorAll('a');
+    expect(anchors.length).toBe(1);
+    expect(anchors[0]?.getAttribute('href')).toBe('/runs/7');
   });
 });

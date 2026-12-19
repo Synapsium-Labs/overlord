@@ -11,7 +11,18 @@ import type { Element, ElementContent, Root, RootContent } from 'hast';
  *  `href` is a path inside the console. The shape of an item's `LinkRun`. */
 export type TextLinkRun =
   | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'link'; readonly text: string; readonly href: string; readonly external: boolean };
+  | { readonly kind: 'link'; readonly text: string; readonly href: string; readonly external: boolean; readonly ref?: { readonly kind: string } };
+
+/** The reference kinds a writer's own link or image address never keeps (D-9978): `[x](#12)` is its words, not a pull request
+ *  link. A run with no `ref`, or an `item` one, is judged as before. Kinds are named here, not imported (L1 reads no ledgers). */
+const REF_KINDS_REFUSED_AS_ADDRESS: ReadonlySet<string> = new Set(['pull', 'run', 'commit']);
+
+/** The one link a splitter reads a whole address as, or null: not a link, not the whole address, or a refused reference. */
+function wholeLink(runs: readonly TextLinkRun[], address: unknown): Extract<TextLinkRun, { kind: 'link' }> | null {
+  const only = runs.length === 1 ? runs[0]! : null;
+  if (only === null || only.kind !== 'link' || only.text !== address) return null;
+  return only.ref !== undefined && REF_KINDS_REFUSED_AS_ADDRESS.has(only.ref.kind) ? null : only;
+}
 
 /** What splits one prose text into runs. */
 export type TextLinkSplitter = (text: string) => readonly TextLinkRun[];
@@ -33,8 +44,8 @@ type Parent = Root | Element;
 function judgeAnchor<T extends RootContent | ElementContent>(el: Element, split: TextLinkSplitter): T[] {
   const href = el.properties['href'];
   const runs = typeof href === 'string' && href !== '' ? split(href) : [];
-  const only = runs.length === 1 ? runs[0]! : null;
-  if (only !== null && only.kind === 'link' && only.text === href) {
+  const only = wholeLink(runs, href);
+  if (only !== null) {
     const words = wordsOf(el.children);
     // Words that are an address or a path of their own, other than this one, would say one place and open another: the link
     // is drawn as where it opens (fix round 1 of wave 186, A3).
@@ -67,8 +78,8 @@ function judgeImage<T>(el: Element, split: TextLinkSplitter): T[] {
   const src = el.properties['src'];
   const alt = el.properties['alt'];
   const runs = typeof src === 'string' && src !== '' ? split(src) : [];
-  const only = runs.length === 1 ? runs[0]! : null;
-  if (only !== null && only.kind === 'link' && only.text === src) {
+  const only = wholeLink(runs, src);
+  if (only !== null) {
     return [{ ...el, properties: { ...el.properties, src: only.href, [TEXT_LINK_PROP]: only.external ? 'external' : 'internal' } } as T];
   }
   return typeof alt === 'string' && alt !== '' ? [{ type: 'text', value: alt } as T] : [];
