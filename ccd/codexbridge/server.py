@@ -1009,13 +1009,12 @@ class _Request:
         return _json_answer(200, {"input_tokens": n})
 
     # ── the message ──
-    def _message_failure(self, out: stream.AnthropicStream, failure: errors.BridgeError,
-                         compact: bool, continued: int) -> str:
+    def _message_failure(self, out: stream.AnthropicStream, failure: errors.BridgeError, compact: bool) -> str:
         out.error(failure)
         outcome = _count_failure(self.state.stats, out, failure)
         if compact and outcome == "5xx":
-            # A ping commits the stream without generating any summary.
-            started = continued > 0 or (self.pending is not None and self.pending.first_ms is not None)
+            # A ping or an empty continuation can commit the stream without generating any summary.
+            started = out.text_chars > 0
             self.state.stats.outcome("compact-failure:after-output" if started else "compact-failure:before-output")
             if self.compact_stream_failure is not None:
                 self.state.stats.outcome(self.compact_stream_failure)
@@ -1079,7 +1078,7 @@ class _Request:
             if isinstance(result, errors.BridgeError):
                 if result.kind == "overflow":
                     result = overflow_answer(result, req, st.stats, cfg.config_dir, self._guarded())
-                self._message_failure(out, result, req.compaction, continued)
+                self._message_failure(out, result, req.compaction)
                 return
             red, term, reading = result
             store.remember(st.store, red, req.session_id)
@@ -1096,8 +1095,7 @@ class _Request:
                     # A partial answer is never a completed task. Do not replay the whole message.
                     failure = _local_error(502, errors.API_ERROR, "continuation-cap: upstream turn unfinished",
                                            retry=False)
-                    out.error(failure)
-                    _count_failure(st.stats, out, failure)
+                    self._message_failure(out, failure, req.compaction)  # cap already settled the POST above
                     return
                 continued += 1
                 st.stats.outcome("continuations")
@@ -1110,7 +1108,7 @@ class _Request:
             # A completed envelope may contain only unfinished output items. Never
             # authorize a context replacement with no text. Preserve explicit stops.
             failure = _local_error(502, errors.API_ERROR, "compaction produced no summary text", retry=False)
-            if self._message_failure(out, failure, True, continued) == "5xx":
+            if self._message_failure(out, failure, True) == "5xx":
                 st.stats.outcome("compact-guide:empty")
             return
         usage = reducer.anthropic_usage(reducer.Usage(last.input, last.cached, last.cache_write, output_sum))

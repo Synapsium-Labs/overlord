@@ -869,6 +869,29 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     }, { consts: { 'backend.IDLE_TIMEOUT_S': 0.5 } });
   });
 
+  it('counts actual compaction text across continuations including capped turns', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const more = created() + completed({}, { end_turn: false });
+    const started = created() + done(0, msgItem('msg_a', 'draft')) + completed({}, { end_turn: false });
+    const answers = [more, created(), more, more, more, more, started, more, more, more]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      expect(events(await ask(true)).at(-1)).toBe('error');
+      const buffered = await ask(false);
+      expect(buffered.status).toBe(502);
+      expect(buffered.json?.error.message).toContain('continuation-cap');
+      const partial = await ask(true);
+      expect(textOf(partial)).toBe('draft');
+      expect(events(partial).at(-1)).toBe('error');
+      expect(up.requests).toHaveLength(10);
+      await bridge.stop();
+      expect(readStats(lane).outcomes).toMatchObject({ '5xx': 3, 'continuation-cap': 2,
+        'compact-failure:before-output': 2, 'compact-failure:after-output': 1, 'compact-stream:eof': 1 });
+    });
+  });
+
   it('measures guidance coverage and character target without clipping a long streamed handoff', async () => {
     const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
     const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };

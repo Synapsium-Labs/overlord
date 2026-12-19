@@ -30,8 +30,9 @@ counters below overlap. Counting them together would inflate the failure rate.
   `compact-guide:empty` counts rejected empty handoffs. Review the resumed
   task for missing constraints even when the summary fits the target.
 * `compact-failure:before-output` and `compact-failure:after-output` distinguish
-  compaction errors returned as 5xx before and after output or continuation.
-  A ping by itself does not count as output.
+  compaction errors counted as 5xx before and after the first text delta,
+  including failures at the continuation limit. Buffered text counts too.
+  Pings and empty continuations do not count as text.
 * For a failed final stream after an upstream 2xx, `compact-stream:idle`
   indicates the bridge idle bound, `compact-stream:eof` an end without a
   terminal event, `compact-stream:read-error` a reader exception and
