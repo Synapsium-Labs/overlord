@@ -830,7 +830,7 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
   });
 
   it('distinguishes a lost partial summary from a failed start and preserves the summary on retry', async () => {
-    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Summarize the conversation in <summary> tags.';
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
     const partial = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'partial');
     const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
     await withBridge([{ status: 200, sse: partial }, { status: 200, sse: textReply('complete') }], async ({ bridge, lane, up }) => {
@@ -852,7 +852,7 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
   });
 
   it('measures guidance coverage and character target without clipping a long streamed handoff', async () => {
-    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Summarize the conversation in <summary> tags.';
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
     const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
     const exact = '界'.repeat(28000);
     await withBridge([exact, exact + '!'].map((s) => ({ status: 200, sse: textReply(s) })), async ({ bridge, lane }) => {
@@ -869,7 +869,7 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
   });
 
   it('does not settle an empty guided handoff as successful or treat a refusal or limit as a short summary', async () => {
-    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Summarize the conversation in <summary> tags.';
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
     const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
     const incomplete = (reason: string) => created() + done(0, msgItem('msg_a', 'partial')) +
       ev('response.incomplete', { response: { id: 'resp_fx1', status: 'incomplete', usage: usage(),

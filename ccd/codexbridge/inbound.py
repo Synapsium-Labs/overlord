@@ -44,7 +44,8 @@ COMPACTION_MARKER = "CRITICAL: Respond with TEXT ONLY"
 HANDOFF_TARGET = 28000
 HANDOFF_GUIDANCE = (
     f"\n\nFor this compaction, aim for at most {HANDOFF_TARGET:,} characters across the entire response. "
-    "Keep the requested format. Specific handoff requirements, including verbatim retention, take priority "
+    "Keep the requested format and summarize only the requested portion of the conversation. "
+    "Specific handoff requirements, including verbatim retention, take priority "
     "over the size target. In All user messages, give each actual request and correction briefly. "
     "A generated continuation summary is context. Carry its relevant facts and outstanding instructions "
     "forward without listing the summary itself as a request. State each fact once across sections. "
@@ -705,7 +706,7 @@ def _guide_handoff(items: List[dict]) -> bool:
     if not parts or parts[-1].get("type") != "input_text":
         return False
     text = parts[-1]["text"].lstrip()
-    if (text.startswith(COMPACTION_MARKER + ". Do NOT call any tools.")
+    if (text.partition("\n")[0].rstrip() == COMPACTION_MARKER + ". Do NOT call any tools."
             and "<summary>" in text and "conversation" in text.lower()):
         parts.append({"type": "input_text", "text": HANDOFF_GUIDANCE})
         return True
@@ -776,6 +777,7 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
     walk.walk(messages)
     compaction = _compaction(messages)
     guided = (compaction and from_claude_code(headers) and messages[-1].get("role") == "user"
+              and output_format is None and tool_choice in (None, "auto", "none")
               and _guide_handoff(walk.items))
     tools, tools_required = _fold_tool_changes(tools, name_map, walk.tool_changes, names)
     items = ([_developer_item(developer)] if developer is not None else []) + walk.items

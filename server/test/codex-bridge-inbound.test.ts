@@ -751,6 +751,23 @@ describe.skipIf(!PY)('inbound: the named cases (codex-bridge plan Task 2)', () =
     expect(older.request.items).toEqual([userText(prompt), asst('answer')]);
   });
 
+  it('respects partial summaries and leaves incompatible output contracts alone', async () => {
+    const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
+    const task = 'Summarize the RECENT portion of the conversation in <summary> tags.';
+    const prompt = MARKER + '\r\n\r\n' + task;
+    const request = (content: string, extra = {}) => op(body({ messages: [{ role: 'user', content }], ...extra }), cli);
+    const [partial, ...others] = await run([
+      request(prompt, { tool_choice: { type: 'none' } }),
+      request(MARKER + ' Explain this conversation template with <summary> tags.'),
+      request(prompt, { tool_choice: { type: 'any' } }),
+      request(prompt, { tool_choice: { type: 'tool', name: 'save' } }),
+      request(prompt, { output_config: { format: { type: 'json_schema', schema: { type: 'object' } } } }),
+    ]);
+    expect(partial.request.handoff_guided).toBe(true);
+    expect(partial.request.items.at(-1).content.at(-1).text).toContain('requested portion');
+    for (const other of others) expect(other.request.handoff_guided).toBe(false);
+  });
+
   it('keeps the old handoff available without asking for it again as a user message', async () => {
     const prior = 'This session is being continued from a previous conversation that ran out of context.\n'
       + 'History and constraints.\n'.repeat(10000);
