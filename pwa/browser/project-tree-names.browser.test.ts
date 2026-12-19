@@ -67,7 +67,7 @@ describe('the project tree and the project page draw names, not buttons (D-9902)
           };
           const rows = [...document.querySelectorAll('.pt-tree .pt-project > :first-child, .pt-tree .pt-programme > :first-child')].map((r) => box(r).height);
           const chevrons = [...document.querySelectorAll('.pt-tree .pt-chevron')].map((c) => box(c).width);
-          const names = [...document.querySelectorAll('.pt-tree .pt-name')].map(transparent);
+          const names = [...document.querySelectorAll('.pt-tree .pt-name, .pt-tree .pt-coordinator')].map(transparent);
           const titles = [...document.querySelectorAll('.pv-card .pp-card')].map((card) => {
             const title = card.querySelector('.pp-card-title')!;
             const range = document.createRange();

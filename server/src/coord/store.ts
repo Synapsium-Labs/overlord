@@ -53,7 +53,7 @@ import type { LandingJournalPort, LandingJournalSnapshot } from './landingJourna
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
 import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
-import { trackDispatchInTx, productOfProgramme, productRepositoriesOf, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
+import { productOfProgramme, productRepositoriesOf, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
 import type { ProductTrackerLink } from '../../../shared/products.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
@@ -3327,7 +3327,6 @@ export class CoordStore {
     this.db.prepare(
       'INSERT INTO run_events (runId, at, fromState, toState, causedBy, detail) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(runId, now, from, to, causedBy, detail ?? null);
-    if (to === 'dispatched' && causedBy === 'coordinator') trackDispatchInTx(this.db, runId);
     this.settleEndRequests(runId, from, to, causedBy, detail, now);
     planStore.onRunAdvancedInTx(this.db, runId, from, to, now);   // D-8181: the run's ticket and epic follow it, in this transaction
     this.clearAdmissionWait(runId);   // D-6095: any move ends the wait for the cap

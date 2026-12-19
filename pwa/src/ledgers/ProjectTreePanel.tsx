@@ -31,7 +31,7 @@ const PROJECT_NAME = 'pt-name pt-project-name';
 /** A waiting flag ("⚑3"), its tone the blocking rule's. */
 function Flag({ count, blocking }: { count: number | null; blocking: boolean }): ReactNode {
   const flag = flagText(count);
-  return flag === null ? null : <span className="pt-flag" data-tone={blocking ? 'danger' : 'warning'} title={W.waiting(count ?? 0)}>{flag}</span>;
+  return flag === null ? null : <span className="pt-flag" data-tone={blocking ? 'danger' : 'warning'} title={W.waiting(count ?? 0)} aria-label={W.waiting(count ?? 0)}>{count}</span>;
 }
 
 /** The Assign act on an unassigned programme (call P-e): a project, then Assign. */
@@ -100,15 +100,15 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
 
   const actions = (s: FleetSession): ReactNode => (
     <Button variant="ghost" size="fit" className="pt-actions" aria-label={`Actions for ${sessionLabel(s)}`}
-      onClick={() => flows.openActions(s.id)}>···</Button>
+      onClick={() => flows.openActions(s.id)}><Icon name="ellipsis" /></Button>
   );
 
   const line = (s: FleetSession): ReactNode => (
     <li key={s.id} className="pt-session" data-session={s.id} data-selected={s.id === selectedId || undefined}>
-      <BareRow className="pt-open" onClick={() => onOpen(s.id)} title={sessionLabel(s)}>
+      <BareRow className="pt-open" onClick={() => onOpen(s.id)} title={sessionLabel(s) + " · " + rowStateWord(s)} aria-label={sessionLabel(s) + ", " + rowStateWord(s)}>
         <StatusDot status={s.bucket} asleep={hibernatedSince(s) !== null} />
         <span className="truncate">{sessionLabel(s)}</span>
-        <span className="pt-state">{rowStateWord(s)}</span>
+
       </BareRow>
       {actions(s)}
     </li>
@@ -131,20 +131,20 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
             </BareRow>
           ) : <span className="pt-spacer" />}
           {lead ? (
-            <BareRow className="pt-name pt-lead" title={`${p.title} · ${sessionLabel(lead)}`}
+            <BareRow className="pt-coordinator" title={`${p.title} · ${sessionLabel(lead)} · ${summary}`}
               aria-label={`Open ${p.title} coordinator, ${sessionLabel(lead)}, ${summary}`} onClick={() => onOpen(lead.id)}>
               <span className="truncate">{p.title}</span>
-              <span className="pt-summary"><StatusDot status={lead.bucket} asleep={hibernatedSince(lead) !== null} />{summary}</span>
             </BareRow>
           ) : (
-            <a className={cn(GHOST_ANCHOR, 'pt-name pt-lead')} href={href} title={p.title} onClick={inAppClick(href)}>
+            <a className={cn(GHOST_ANCHOR, 'pt-name pt-lead')} href={href} title={p.title + " · " + summary} onClick={inAppClick(href)}>
               <span className="truncate">{p.title}</span>
-              <span className="pt-summary">{summary}</span>
             </a>
           )}
-          <Flag count={p.waiting} blocking={p.blocking} />
-          {lead && <a className={cn(GHOST_ANCHOR, 'pt-overview')} aria-label={`${p.title} overview`} title="Programme overview"
-            href={href} onClick={inAppClick(href)}><Icon name="workflow" /></a>}
+          {!lead && <Flag count={p.waiting} blocking={p.blocking} />}
+          {lead && <a className={cn(GHOST_ANCHOR, 'pt-overview')} aria-label={`${p.title} overview`} title={['Programme overview', summary, p.waiting ? W.waiting(p.waiting) : ''].filter(Boolean).join(' · ')}
+            href={href} onClick={inAppClick(href)}>
+              {p.waiting ? <Flag count={p.waiting} blocking={p.blocking} /> : <StatusDot status={lead.bucket} asleep={hibernatedSince(lead) !== null} />}
+            </a>}
           {lead && actions(lead)}
         </div>
         {g.product === null && products !== null && <AssignControl slug={p.slug} products={products.products} />}
@@ -163,14 +163,14 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
       <section key={g.key} className="pt-project" data-project={g.key} data-blocking={g.blocking || undefined}>
         <div className="tree-row pt-project-head">
           <BareRow className="pt-chevron" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${g.name}`} onClick={() => toggle(key)}>
-            <Icon name={open ? 'chevron-down' : 'chevron-right'} />
+            <Icon name="folder-code" />
           </BareRow>
           {href === null
             ? <span className={PROJECT_NAME}>{g.name}</span>
             : <a className={cn(GHOST_ANCHOR, PROJECT_NAME)} href={href} onClick={inAppClick(href)}>
-              <Icon name="folder-code" />{g.name}
+              <span className="truncate">{g.name}</span>
             </a>}
-          <Flag count={g.waiting} blocking={g.blocking} />
+          {(!open || !g.programmes.some(p => p.waiting)) && <Flag count={g.waiting} blocking={g.blocking} />}
         </div>
         {open && (
           <>
@@ -194,8 +194,8 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
     <>
       <div className="pt-toolbar">
         <strong>Projects</strong>
-        <Button variant="ghost" size="fit" onClick={() => { setError(''); setCreating(true); }}>
-          <Icon name="plus" />New project
+        <Button variant="ghost" size="fit" title="New project" aria-label="New project" onClick={() => { setError(''); setCreating(true); }}>
+          <Icon name="plus" />
         </Button>
         <a className={GHOST_ANCHOR} href="/settings/projects" title="Manage projects" aria-label="Manage projects"
           onClick={inAppClick('/settings/projects')}><Icon name="settings" /></a>
@@ -209,12 +209,14 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
           <Button variant="ghost" disabled={saving} onClick={() => setCreating(false)}>Cancel</Button>
           <Button variant="primary" disabled={saving || !validName} onClick={() => void create()}>Create project</Button>
         </div>}>
-        <label>Project name
-          <TextInput value={name} disabled={saving} onChange={e => setName(e.currentTarget.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void create(); }} />
-        </label>
-        <p className="settings-note">Repositories are tracked automatically when coordinators dispatch work.</p>
-        {error && <p role="alert">{error}</p>}
+        <div className="pt-create">
+          <label>Project name
+            <TextInput value={name} disabled={saving} onChange={e => setName(e.currentTarget.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void create(); }} />
+          </label>
+          <p className="settings-note">Repositories are tracked automatically when coordinators dispatch work.</p>
+          {error && <p role="alert">{error}</p>}
+        </div>
       </Sheet>}
     </>
   );

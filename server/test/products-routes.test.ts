@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { openCoordDb } from '../src/coord/db.js';
 import { registerProductsRoutes } from '../src/coord/productsRoutes.js';
-import { productRepositoriesOf, productsStoreOver, trackDispatchInTx } from '../src/coord/productsStore.js';
+import { productRepositoriesOf, productsStoreOver } from '../src/coord/productsStore.js';
 import { productArgvOf } from '../src/workspaceCreate.js';
 import type { ProductAnswer, ProductsAnswer } from '../../shared/products.js';
 import { mkTmp } from './tmpHelpers.js';
@@ -27,26 +27,22 @@ const post = async (app: FastifyInstance, url: string, payload: unknown) => {
 };
 
 describe('the project doors (Projects P1)', () => {
-  it('discovers only the owning programme’s repository and respects rollback and handover', () => {
+  it('rolls up programme history once per repository, including before assignment and across moves', () => {
     const db = fresh();
     const store = productsStoreOver(db);
-    const a = store.create('alpha', [], 1);
+    const a = store.create('alpha', ['configured'], 1);
     const b = store.create('beta', [], 1);
     if (!a.ok || !b.ok) throw Error('fixture');
-    db.prepare("INSERT INTO programs (slug, title, createdAt, state, product, coordinator) VALUES ('p', 'P', 1, 'active', ?, 'lead')").run(a.product.id);
-    const id = Number(db.prepare("INSERT INTO runs (program, wave, project, state, claimedBy, openedAt) VALUES ('p', 1, 'repo-a', 'dispatched', 'lead', 1)").run().lastInsertRowid);
-    db.exec('BEGIN');
-    trackDispatchInTx(db, id);
-    db.exec('ROLLBACK');
-    expect(productRepositoriesOf(db, a.product.id)).toEqual([]);
-    db.prepare("UPDATE programs SET coordinator = 'next' WHERE slug = 'p'").run();
-    trackDispatchInTx(db, id);
-    expect(productRepositoriesOf(db, a.product.id)).toEqual([]);
-    db.prepare("UPDATE runs SET claimedBy = 'next' WHERE id = ?").run(id);
-    trackDispatchInTx(db, id);
-    trackDispatchInTx(db, id);
-    expect(productRepositoriesOf(db, a.product.id)).toEqual(['repo-a']);
-    expect(productRepositoriesOf(db, b.product.id)).toEqual([]);
+    db.exec("INSERT INTO programs (slug, title, createdAt, state, homeProject) VALUES ('p','P',1,'active','shared'),('q','Q',1,'active','shared')");
+    db.exec("INSERT INTO runs (program, wave, project, state, openedAt, dispatchedAt) VALUES ('p',1,'used','done',1,2),('p',2,'used','done',3,4),('p',3,'planned','open',5,NULL)");
+    expect(store.list().unassigned[0]?.repositories).toEqual(['shared', 'used']);
+    store.assign('p', a.product.id);
+    store.assign('q', a.product.id);
+    expect(store.list().products[0]?.trackedRepositories).toEqual(['shared', 'used']);
+    expect(productRepositoriesOf(db, a.product.id)).toEqual(['configured', 'shared', 'used']);
+    store.assign('p', b.product.id);
+    expect(store.list().products.map(p => p.trackedRepositories)).toEqual([['shared'], ['shared', 'used']]);
+    expect(productRepositoriesOf(db, a.product.id)).toEqual(['configured', 'shared']);
   });
 
   it('checks the current project and open runs before removing only its grouping', async () => {

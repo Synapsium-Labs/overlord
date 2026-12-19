@@ -29,7 +29,7 @@ const product = (id: number, name: string, repositories: string[], programmes: P
 });
 const ANSWER: ProductsAnswer = {
   ok: true,
-  products: [product(1, 'Product A', ['project-a', 'project-b'], [wire('prog-a'), wire('prog-b')]), product(2, 'Product B', ['project-c'], [])],
+  products: [product(1, 'Product A', ['project-a', 'project-b'], [wire('prog-a', {repositories: ['project-a']}), wire('prog-b')]), product(2, 'Product B', ['project-c'], [])],
   unassigned: [wire('prog-c')],
 };
 const SESSIONS = [
@@ -138,6 +138,7 @@ describe('the project page', () => {
     expect(cards.querySelector('[data-programme="prog-a"] .pp-card-facts')?.textContent).toBe('1 waiting on you · coordinator: alive');
     expect(cards.querySelector('[data-programme="prog-b"] .pp-card-facts')?.textContent).toBe('0 waiting on you · coordinator: none');
     expect(within(screen.getByRole('region', { name: 'Other sessions' })).getByRole('link').getAttribute('href')).toBe('/s/lane-c-project-b');
+    expect(document.querySelector('[data-repositories="prog-a"]')?.textContent).toBe('project-a');
     expect(document.querySelector('[data-sources="repositories"]')?.textContent).toBe('project-a, project-b');
     expect(document.querySelector('[data-sources="pool"]')?.textContent).toBe("project-a's");
     expect(screen.getByRole('link', { name: 'Change in Settings › Projects' }).getAttribute('href')).toBe('/settings/projects');
