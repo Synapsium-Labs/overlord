@@ -282,7 +282,7 @@ export type TestboxAdminCode =
   | 'revoked-unpair-failed' | 'tools-home-failed' | 'build-not-on-fleet' | 'build-not-regular' | 'build-too-large'
   | 'build-hash-mismatch' | 'build-copy-failed' | 'build-store-refused'
   | 'kit-tar-absent' | 'kit-hash-mismatch' | 'kit-listing-mismatch' | 'kit-member-refused' | 'kit-store-differs' | 'kit-disk-low'
-  | 'kit-disk-unmeasured' | 'kit-place-failed' | 'kit-not-released' | 'in-session';
+  | 'kit-disk-unmeasured' | 'kit-disk-full' | 'kit-place-failed' | 'kit-not-released' | 'in-session';
 /** Each code in one line that names no value (no address, path, key or setting text), for the card. */
 export const TESTBOX_ADMIN_CODE_SENTENCE: Record<TestboxAdminCode, string> = {
   'busy': 'Another test box act is already running; wait for it to end or cancel it.',
@@ -346,6 +346,7 @@ export const TESTBOX_ADMIN_CODE_SENTENCE: Record<TestboxAdminCode, string> = {
   'kit-store-differs': 'The store already holds this version with other files, from an account\'s plugin folder. Nothing was changed.',
   'kit-disk-low': 'The fleet host has too little free disk space for the package, so Overlord placed nothing more.',
   'kit-disk-unmeasured': 'The fleet host\'s free disk space could not be read, so Overlord placed nothing more.',
+  'kit-disk-full': 'The fleet host ran out of disk space while copying the package, so Overlord placed nothing more.',
   'kit-place-failed': 'The package could not be placed in the store on the fleet host.',
   'kit-not-released': 'The operator has not confirmed this package on the test box, so Overlord delivered nothing.',
   'in-session': 'This act is the operator\'s own and does not run inside a Claude Code session.',

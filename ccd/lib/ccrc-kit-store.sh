@@ -184,9 +184,13 @@ _kit_store_place() {   # <src dir> <name> <version>
   elif ! _kit_store_version_ok "$3"; then _KS_SAID="not staged — version-not-concrete"; rc=1
   elif [ -L "$store" ] || [ ! -d "$store" ]; then _KS_SAID="not staged — store-missing"; rc=1
   elif [ -d "$nd/$3" ] || [ -L "$nd/$3" ]; then
-    if [ -d "$nd/$3" ] && [ ! -L "$nd/$3" ] && list=$(_kit_tree_listing "$src") && [ -f "$nd/.$3.list" ] && [ -f "$nd/.$3.sha256" ] \
-      && [ "$list" = "$(cat -- "$nd/.$3.list" 2>/dev/null)" ] && digest=$(_kit_tree_digest "$src") && [ "$digest" = "$(cat -- "$nd/.$3.sha256" 2>/dev/null)" ]; then
-      _KS_SAID=kept
+    # A source whose listing or digest cannot be read is UNMEASURED (`copy-unreadable`, the word of the new-version arm), never a
+    # measured difference (`store-differs`); only a version directory that is a link, or sidecars that differ or are absent, differ.
+    if [ -d "$nd/$3" ] && [ ! -L "$nd/$3" ]; then
+      if ! list=$(_kit_tree_listing "$src") || ! digest=$(_kit_tree_digest "$src"); then _KS_SAID="not staged — copy-unreadable"; rc=1
+      elif [ -f "$nd/.$3.list" ] && [ -f "$nd/.$3.sha256" ] && [ "$list" = "$(cat -- "$nd/.$3.list" 2>/dev/null)" ] \
+        && [ "$digest" = "$(cat -- "$nd/.$3.sha256" 2>/dev/null)" ]; then _KS_SAID=kept
+      else _KS_SAID="not staged — store-differs"; rc=1; fi
     else _KS_SAID="not staged — store-differs"; rc=1; fi
   elif ! digest=$(_kit_tree_digest "$src"); then _KS_SAID="not staged — copy-unreadable"; rc=1
   else

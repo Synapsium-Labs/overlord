@@ -622,6 +622,31 @@ describe.skipIf(!LINUX)('ccrc testbox-admin kit-pull: the fleet side, against a 
     expect(readdirSync(h.store)).toEqual([]);
   });
 
+  // F5 (review 6417): the HOST-side stream cap (`ulimit -S -f` before the ssh stream) is pinned by a stream that is over the cap and
+  // would pass the hash and every later check. The seam: `_tba_ssh` is wrapped to lift the cap variable once the stream has ended, so the
+  // unpack's own limit (which reads the same variable) is far above the tar; the hash, members, unpack and listing are all honest.
+  // With the stream's ulimit line deleted this pull answers ok; with it, the stream itself dies (SIGXFSZ, exit 153) and says so.
+  it('F5: a stream past the host-side cap is stopped by the stream\'s own limit, though the tar would pass every later check', () => {
+    const h = fixture();
+    const big = make({ 'pkg-a@market-a': { files: { 'big.bin': 'x'.repeat(40_000) } } });
+    const lift = 'eval "_tba_ssh_orig() $(declare -f _tba_ssh | tail -n +2)"; _tba_ssh() { _tba_ssh_orig "$@"; local c=$?; TBA_KIT_PULL_MAX_BYTES=1073741824; return $c; }; ';
+    const r = pull(h, big, big.tar, {}, { pre: `TBA_KIT_PULL_MAX_BYTES=8192; ${lift}` });
+    expect(json(r)).toEqual({ ok: false, code: 'kit-place-failed' });
+    expect(readFileSync(h.lg, 'utf8')).toContain(`kit-pull: refused kit-place-failed (${ID}: the box: unsaid (exit 153))`);
+    expect(workDirs(h)).toEqual([]);
+    expect(readdirSync(h.store)).toEqual([]);
+  });
+
+  it('M3: a copy the store cannot finish is kit-disk-full, with nothing placed and no work directory left', () => {
+    const h = fixture();
+    const m = make({ 'pkg-a@market-a': PKG_A });
+    const bad = mkTmp('kit-pull-cp-');
+    writeFileSync(join(bad, 'cp'), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+    expect(json(pull(h, m, m.tar, { PATH: `${bad}:${h.env['PATH']}` }))).toEqual({ ok: false, code: 'kit-disk-full' });
+    expect(workDirs(h)).toEqual([]);
+    expect(readdirSync(join(h.store, 'pkg-a@market-a'))).toEqual([]);
+  });
+
   it('a work area a killed run left is swept, and a live pid\'s is left alone', () => {
     const h = fixture();
     mkdirSync(join(h.store, '.work.999999'), { recursive: true });

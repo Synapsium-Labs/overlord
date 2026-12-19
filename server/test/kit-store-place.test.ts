@@ -134,6 +134,18 @@ describe('_kit_store_place', () => {
     expect(hashTree(r.store)).toEqual(before);
   });
 
+  it('M2: a present version whose source cannot be listed or digested is `copy-unreadable` (unmeasured), never store-differs', () => {
+    const r = rig();
+    const src = tree(r, FILES);
+    expect(place(r, src, NAME, V).said).toBe('staged');
+    const before = hashTree(r.store);
+    const broken = place(r, src, NAME, V, [stubDir({ df: dfAvail(999_999_999), find: '#!/bin/bash\nexit 1\n' })]);
+    expect(broken).toEqual({ rc: 1, said: `not staged ${DASH} copy-unreadable`, err: '' });
+    expect(hashTree(r.store)).toEqual(before);
+    // the same version, read again with a working source, is still kept
+    expect(place(r, src, NAME, V).said).toBe('kept');
+  });
+
   it('a version whose sidecars are missing reads store-differs, never `kept`', () => {
     const r = rig();
     expect(place(r, tree(r, FILES), NAME, V).said).toBe('staged');
