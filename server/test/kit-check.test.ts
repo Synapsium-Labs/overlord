@@ -1306,6 +1306,16 @@ describe('checkKitTree: the entries at a plugin root the check does not know (D-
     expect(p.lspServers).toEqual(['lang-a']);
     expect(p.unknownEntries).toEqual(['stray']);
   });
+  it('a manifest key naming a root settings.json or CLAUDE.md never makes it known: both are always listed', () => {
+    const styles = parts(plugin({ 'settings.json': json({ agent: 'x' }) }, { outputStyles: './settings.json' }));
+    expect(styles.otherLocations).toEqual(['settings.json']);
+    expect(styles.unknownEntries).toEqual(['settings.json']);
+    const themes = parts(plugin({ 'CLAUDE.md': '# c' }, { themes: './CLAUDE.md' }));
+    expect(themes.otherLocations).toEqual(['CLAUDE.md']);
+    expect(themes.unknownEntries).toEqual(['CLAUDE.md']);
+    // an ordinary name a named-only key names stays known, as the ruling's "a path the manifest names" says
+    expect(parts(plugin({ 'look/t.json': '{}' }, { outputStyles: './look' })).unknownEntries).toEqual([]);
+  });
   it('a root entry whose name the screen cannot show is refused unholdable, as any other part name is', () => {
     const r = refused(checkKitTree(REPO, COMMIT, plugin({ 'a\u200bb.txt': 'x' })));
     expect(r.refusal).toBe('unholdable');

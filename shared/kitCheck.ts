@@ -350,6 +350,11 @@ const DEFAULT_MONITORS = 'monitors/monitors.json';
  *  an entry it misses (a root `settings.json`, which Claude Code loads) is shown and fails closed rather than passing unread. */
 const INERT_ROOT_PREFIXES: readonly string[] = ['README', 'LICENSE', 'LICENCE', 'CHANGELOG', 'NOTICE'];
 const INERT_ROOT_FILES: readonly string[] = ['.gitignore', '.gitattributes'];
+/** The root names Claude Code loads by name from a plugin's root and the check never reads (a root `settings.json` can make Claude
+ *  Code run a command and choose an agent; a root `CLAUDE.md`): always listed in `parts.unknownEntries`, whatever a manifest names
+ *  and whatever the tables above hold, so a manifest key naming one (`"outputStyles": "./settings.json"`) can never make it known
+ *  (D-9980, the security review of fix round 3). */
+const ALWAYS_LISTED_ROOT_NAMES: readonly string[] = ['settings.json', 'CLAUDE.md'];
 /** The manifest keys that may name a path in the package (inline objects name none). */
 const PATH_NAMING_KEYS: readonly string[] = [
   'skills', 'agents', 'commands', 'outputStyles', 'workflows', 'themes', 'hooks', 'mcpServers', 'lspServers', 'monitors',
@@ -429,7 +434,8 @@ function scriptsOf(s: Scope): string[] {
   return sortedUnique(out);
 }
 
-/** The plugin root's entries the check does not know (D-9980), by name, a folder without its trailing slash: neither a default
+/** The plugin root's entries the check does not know (D-9980), by name, a folder without its trailing slash: every name of
+ *  `ALWAYS_LISTED_ROOT_NAMES`, and any other entry that is neither a default
  *  location (a directory of `PLUGIN_DEFAULT_DIRS` or `flows`, a file of `PLUGIN_DEFAULT_FILES`), nor the first segment of a path a
  *  manifest key names (resolved as the check resolves it), nor an inert name. Run after every key has been read, so a path a key
  *  names has already passed `resolveRel`. The tree reader never walks `.git` (`agent/src/testbox/kitFetch.ts#KIT_WALK_EXCLUDE`),
@@ -446,6 +452,7 @@ function unknownRootEntries(s: Scope, declared: readonly Record<string, unknown>
     const cut = rel.indexOf('/');
     const name = cut < 0 ? rel : rel.slice(0, cut);
     const known = cut < 0 ? PLUGIN_DEFAULT_FILES.includes(name) : PLUGIN_DEFAULT_DIRS.includes(name) || name === 'flows';
+    if (ALWAYS_LISTED_ROOT_NAMES.includes(name)) { out.push(name); continue; }
     if (known || named.has(name) || INERT_ROOT_FILES.includes(name) || INERT_ROOT_PREFIXES.some((x) => name.startsWith(x))) continue;
     out.push(name);
   }

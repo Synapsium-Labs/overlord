@@ -211,8 +211,8 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
   });
   describe('D-9980: an entry at the plugin root the check does not know, as the real check lists it', () => {
     /** The stored catalogue parts of a plugin `pkg-a` whose tree is the manifest and `extra` (a file's text is its content). */
-    const storedOf = (extra: Record<string, string>): { stored: unknown; hookCapable: boolean } => {
-      const files: Record<string, string> = { '.claude-plugin/plugin.json': '{"name":"pkg-a"}', ...extra };
+    const storedOf = (extra: Record<string, string>, manifest = '{"name":"pkg-a"}'): { stored: unknown; hookCapable: boolean } => {
+      const files: Record<string, string> = { '.claude-plugin/plugin.json': manifest, ...extra };
       const r = checkKitTree(SOURCE, COMMIT, {
         entries: Object.entries(files).map(([p, t]) => ({ path: p, kind: 'file' as const, bytes: t.length, exec: false, target: null })),
         texts: new Map(Object.entries(files)),
@@ -234,6 +234,12 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
       ['3. a root CLAUDE.md', { 'CLAUDE.md': '# c' }],
     ])('%s: stored unmeasured, which mayCarryHook fails closed on', (_n, extra) => {
       expect(storedOf(extra)).toEqual({ stored: 'unmeasured', hookCapable: true });
+    });
+    it.each([
+      ['outputStyles', '{"name":"pkg-a","outputStyles":"./settings.json"}', { 'settings.json': '{"agent":"x"}' }],
+      ['themes', '{"name":"pkg-a","themes":"./CLAUDE.md"}', { 'CLAUDE.md': '# c' }],
+    ])('a manifest whose %s names a root file Claude Code loads by name: still stored unmeasured', (_k, manifest, extra) => {
+      expect(storedOf(extra, manifest)).toEqual({ stored: 'unmeasured', hookCapable: true });
     });
     it.each([
       ['4. a root README.md and LICENSE', { 'README.md': 'r', LICENSE: 'l' }],

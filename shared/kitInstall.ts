@@ -171,7 +171,8 @@ export interface KitCheckedParts {
   otherLocations: string[];
   /** The entries at the plugin's root the check does not know (sorted, de-duplicated; a folder by its name, no trailing slash):
    *  none of the default locations, `flows/`, a path a manifest names, or an inert name (`README*`, `LICENSE*`, `LICENCE*`,
-   *  `CHANGELOG*`, `NOTICE*`, `.gitignore`, `.gitattributes`). A root `settings.json` is one. The confirm screen lists them and
+   *  `CHANGELOG*`, `NOTICE*`, `.gitignore`, `.gitattributes`). A root `settings.json` or `CLAUDE.md` is always one, whatever a
+   *  manifest names (`shared/kitCheck.ts#ALWAYS_LISTED_ROOT_NAMES`). The confirm screen lists them and
    *  warns, and the catalogue row is stored unmeasured (D-9980). Always empty for a wrapped skill folder. */
   unknownEntries: string[];
 }
