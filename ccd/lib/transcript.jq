@@ -261,10 +261,10 @@ def compact_nudge_only($last):
           | ($t[3] | compact_stamp) as $cmd
           | ($t[5] | compact_stamp) as $wake
           | ($t[0] | compact_stamp) as $boundary
-          | ($t[-1] | compact_stamp) as $end
+          | ($t[-1] | compact_stamp) as $reply
           | ($cmd >= ($last | tonumber) and $cmd <= ($last | tonumber) + 15)
             and $boundary >= $cmd and $wake >= $boundary and $wake <= $boundary + 120
-            and $end >= $wake and $end <= $wake + 120
+            and $reply >= $wake and $reply <= $wake + 120
             and ($t[0].sessionId | type == "string" and length > 0)
             and ([$t[] | select(.sessionId != $t[0].sessionId)] | length == 0)
             and $t[0].type == "system" and $t[0].compactMetadata.trigger == "manual"
