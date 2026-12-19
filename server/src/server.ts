@@ -2862,7 +2862,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // Kit wave 15 PR A: every Flows write asks the account gate first (`flows/routes.ts`'s header).
   // Kit wave 19: Publish, the default and a move ask the kit store whether it can serve a flow's packages (`needs-packages`).
   registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db),
-    packageTemplateFiles: packageTemplateSourceOf(() => deps.coord?.db) });
+    packageTemplateFiles: packageTemplateSourceOf(() => deps.coord?.db), masker: deps.masker ?? SHAPE_ONLY_MASKER });
   // Comments on a document section's reader doors (spec 2026-11-30 §5, §6): the destination read (SC1), the send and the list
   // (SC2), behind the account gate, over the Docs index the server reads itself, the committed whole read, the store file's
   // functions (its one writer's transaction among them), bound here to the open store's handle, since binding is the

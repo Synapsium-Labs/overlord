@@ -2,6 +2,7 @@
 // failure arm, so a source that cannot be read never reads as "no packages", and the catalogue is built only where a template is
 // named or listed. A real `CoordStore` on a fixture coord.db; neutral names only.
 import { afterEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { gateActorOf } from '../src/accounts/audit.js';
@@ -9,7 +10,7 @@ import type { AccountGate } from '../src/accounts/gate.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { registerFlowsRoutes } from '../src/flows/routes.js';
-import type { PackageTemplateRead } from '../src/flows/templates.js';
+import { FLOW_TEMPLATES, type PackageTemplateRead } from '../src/flows/templates.js';
 import { packageTemplateSourceOf } from '../src/kit/templateSource.js';
 import { skeletonFlowDoc, type FlowsListAnswer } from '../../shared/flows.js';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
@@ -110,6 +111,29 @@ describe('the package template source', () => {
     expect(asked).toBe(0);
     await app.inject({ method: 'PUT', url: '/api/flows/templates/hidden', payload: { template: 'ccrc', hidden: true } });
     expect(asked).toBe(1);
+    await app.close();
+  });
+
+  // S5: a package's text is a third party's, and a flow's own reads answer byte for byte, so the copy is masked as it is stored.
+  // The credential is assembled at run time, as secret-mask.test.ts does, so no file holds a whole shape.
+  it('a flow copied from a package template holds no raw secret in its detail or version reads', async () => {
+    const SECRET = ['sk', 'ant', 'oat01', Array.from({ length: 4 }, (_, i) => createHash('sha256').update(`s5:${i}`).digest('base64url')).join('').slice(0, 95)].join('-');
+    const { app, coord } = await rig();
+    addPackage(coord, 'v1');
+    const doc = FLOW_TEMPLATES[0]!.doc;
+    addTemplate(coord, 'v1', 'flows/flow-a.json', JSON.stringify({ ...doc, blocks: doc.blocks.map((b, i) => (i === 0 ? { ...b, prompt: `rotate ${SECRET} now` } : b)) }));
+    const res = await app.inject({ method: 'POST', url: '/api/flows', payload: { template: `${PKG}:flow-a` } });
+    expect(res.statusCode, res.body).toBe(200);
+    const id = (res.json() as { id: number }).id;
+    const stored = coord.readFlow(id);
+    if (!stored.ok || stored.value === null || !stored.value.draft.ok) throw new Error('the copy did not store');
+    expect(coord.publishFlow(id, stored.value.draft.doc, 2)).toMatchObject({ ok: true });
+    const detail = await app.inject({ method: 'GET', url: `/api/flows/${id}` });
+    const version = await app.inject({ method: 'GET', url: `/api/flows/${id}/versions/1` });
+    for (const body of [detail.body, version.body]) {
+      expect(body).toContain('rotate ');
+      for (let i = 0; i + 8 <= SECRET.length; i++) expect(body.includes(SECRET.slice(i, i + 8)), body.slice(0, 200)).toBe(false);
+    }
     await app.close();
   });
 });

@@ -30,7 +30,8 @@ export function flowIdOf(raw: unknown): number | null {
 /** `POST /api/flows`: an empty flow (the wave skeleton), a copy of a template, or an imported file's document (§14.1), under
  *  the operator's title. An import becomes a draft, never a version, and only one that keeps the rules: the operator has
  *  read its prompts before it is sent, and publishing stays their act. */
-export function decideCreate(body: unknown, readCatalogue: () => CatalogueRead): { ok: true; doc: FlowDoc; source: FlowSource | null } | DoorRefusal {
+export function decideCreate(body: unknown, readCatalogue: () => CatalogueRead):
+  { ok: true; doc: FlowDoc; source: FlowSource | null; fromPackage: boolean } | DoorRefusal {
   const b = isObj(body) ? body : {};
   const title = b.title === undefined ? undefined : typeof b.title === 'string' ? b.title.trim() : null;
   if (title === null || (title !== undefined && (title === '' || title.length > FLOW_LIMITS.title))) {
@@ -42,9 +43,9 @@ export function decideCreate(body: unknown, readCatalogue: () => CatalogueRead):
     if (!parsed.ok) return { ok: false, refusal: 'bad-request', detail: parsed.reason };
     const problems = validateFlow(parsed.doc);
     if (problems.length > 0) return { ok: false, refusal: 'conflict', detail: 'the file breaks the flow rules', problems };
-    return { ok: true, doc: { ...parsed.doc, title: title ?? parsed.doc.title }, source: null };
+    return { ok: true, doc: { ...parsed.doc, title: title ?? parsed.doc.title }, source: null, fromPackage: false };
   }
-  if (b.template === undefined) return { ok: true, doc: skeletonFlowDoc(title ?? 'New flow'), source: null };
+  if (b.template === undefined) return { ok: true, doc: skeletonFlowDoc(title ?? 'New flow'), source: null, fromPackage: false };
   if (typeof b.template !== 'string') return { ok: false, refusal: 'bad-request', detail: 'template' };
   if (b.version !== undefined && !(typeof b.version === 'number' && Number.isSafeInteger(b.version))) {
     return { ok: false, refusal: 'bad-request', detail: 'version' };
@@ -54,7 +55,9 @@ export function decideCreate(body: unknown, readCatalogue: () => CatalogueRead):
   if (read.kind === 'unreadable') return { ok: false, refusal: 'template-source-unreadable', detail: read.detail };
   const t = findTemplate(read.catalogue, b.template, b.version as number | undefined);
   if (!t) return { ok: false, refusal: 'not-found', detail: 'no such template' };
-  return { ok: true, doc: { ...structuredClone(t.doc), title: title ?? `${t.title} (my copy)` }, source: { template: t.id, version: t.version } };
+  return { ok: true, doc: { ...structuredClone(t.doc), title: title ?? `${t.title} (my copy)` }, source: { template: t.id, version: t.version },
+    // Kit W25 (S5): a package's text is a third party's; the door masks the copy where it enters the operator's flow.
+    fromPackage: t.package !== undefined };
 }
 
 /** `PUT /api/flows/:id/draft`: any document of the right shape. A draft may break the rules; it answers its problems. */

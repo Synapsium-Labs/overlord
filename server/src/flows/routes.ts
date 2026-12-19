@@ -23,6 +23,7 @@ import type {
 } from '../../../shared/flows.js';
 import type { FlowDefaultNeedsView, FlowNeedsView } from '../../../shared/kit.js';
 import type { AccountGate } from '../accounts/gate.js';
+import { SHAPE_ONLY_MASKER, type SecretMasker } from '../accounts/mask.js';
 import { refuseRoute } from '../refuse.js';
 import type { CoordStore } from '../coord/store.js';
 import {
@@ -46,6 +47,8 @@ export interface FlowsRouteOpts {
    *  each request, and only where a template is named or listed. It answers its failure (`unreadable`), which refuses
    *  `template-source-unreadable`, never an empty list. Absent (a rig with no kit): the catalogue is `ccrc@1` alone. */
   packageTemplateFiles?: () => PackageTemplateRead;
+  /** The one egress masker (`server.ts`'s `deps.masker`); absent, the shape-only masker the answer hook falls back to. */
+  masker?: Pick<SecretMasker, 'maskDeep'>;
 }
 
 /** One published version's document, or why it cannot be had, each reason its own answer: a failed read is `unavailable`, a version
@@ -300,7 +303,10 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
     const d = decideCreate(req.body, catalogue);
     if (!d.ok) return refuse(reply, d);
-    return { ok: true, id: opts.coord.createFlow(d.doc, d.source, now()) };
+    // Kit W25 (S5): a copy of a package's template carries third-party text, and the flow's own reads answer byte for byte for the
+    // editor, so the copy is masked HERE, once, by the one masker the answer hook uses, before it is stored.
+    const doc = d.fromPackage ? (opts.masker ?? SHAPE_ONLY_MASKER).maskDeep(d.doc) : d.doc;
+    return { ok: true, id: opts.coord.createFlow(doc, d.source, now()) };
   });
 
   app.put('/api/flows/:id/draft', async (req, reply) => {
