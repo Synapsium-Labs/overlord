@@ -14,7 +14,8 @@ import { CHAT_SYNC_MAX_BYTES } from '../src/lib/markdownLimits';
 import { parseMarkdown } from '../src/lib/markdownParse';
 import type { MarkdownParser } from '../src/lib/markdownRunner';
 import { guardItemTree } from '../src/lib/remarkItemGuard';
-import { linkRuns } from '../src/ledgers/ledgerLinks';
+import { linkRuns, mentionLinks } from '../src/ledgers/ledgerLinks';
+import { runPath } from '../src/lib/routes';
 import { withSyncHighlight } from './highlightTestStore';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -449,5 +450,47 @@ describe('a writer\'s link whose address is a reference stays words (D-9978)', (
     const anchors = draw('Read run 7 now', { links }).querySelectorAll('a');
     expect(anchors.length).toBe(1);
     expect(anchors[0]?.getAttribute('href')).toBe('/runs/7');
+  });
+});
+
+// D-10010 (fix round 2, F2 of review 6476): the page judges each text node in the context of the item's whole prose, as the
+// list's Mentions line does, so emphasis or a paragraph break never changes what a reference opens. Each string is drawn on the
+// page and read by the list with the same splitter; the two link the same objects. D-10009's strings are pinned here on both
+// surfaces too, and a span the prose drops (inline code, a writer's own link) before a reference holds it as a name would.
+describe('the page and the list judge a reference in the same context (D-10009, D-10010)', () => {
+  const OBJ = { repo: 'owner-a/repo-a', measured: ['owner-a/repo-a', 'owner-c/repo-c'] };
+  const itemHref = (id: number): string => '/waiting/' + id;
+  const links = (t: string): readonly TextLinkRun[] => linkRuns(t, 'project-a', itemHref, OBJ);
+  /** The objects the page's own anchors open, each once, in order; a writer's own link to `KEPT` is left out. */
+  const KEPT = 'https://github.com/owner-b/repo-b';
+  const pageHrefs = (md: string): string[] =>
+    [...new Set([...draw(md, { links }).querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '').filter((h) => h !== KEPT))];
+  const listHrefs = (md: string): string[] => mentionLinks([md], 'project-a', itemHref, OBJ, 999).map((l) => l.href);
+  const PULL = (n: number): string => `https://github.com/owner-a/repo-a/pull/${n}`;
+
+  it.each([
+    ['owner-b/repo-b **#12**', []], ['owner-b/repo-b *PR 12*', []], ['see owner-b/repo-b\n\n#12 merged', []],
+    ['see github.com/owner-b/repo-b #12', []], ['owner-b/repo-b: #12', []], ['owner-b/repo-b (#12)', []],
+    ['owner-b/repo-b, PR 12', []], ['see shared/api.ts. PR #12 lands it', []],
+    ['`owner-b/repo-b` #12', []], [`[owner-b/repo-b](${KEPT}) #12`, []], ['the fix:\n\n```\nlog\n```\n\nPR #12', [PULL(12)]],
+    ['waits on runs 5\n\nand 6', [runPath(5), runPath(6)]], ['run **7** passed', [runPath(7)]],
+    ['item **5** and PR #6', ['/waiting/5', PULL(6)]], ['PRs 12\n\nand 13', [PULL(12), PULL(13)]],
+    ['owner-b/repo-b and PR 12', [PULL(12)]],
+  ] as const)('%s', (md, want) => {
+    expect(listHrefs(md), 'list').toEqual(want);
+    expect(pageHrefs(md), 'page').toEqual(want);
+  });
+
+  it('a reference cut by emphasis is drawn as its pieces, each opening the one object, spaces left as words', () => {
+    const anchors = [...draw('run **7** passed', { links }).querySelectorAll('a')];
+    expect(anchors.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['run', runPath(7)], ['7', runPath(7)]]);
+    expect(draw('run **7** passed', { links }).textContent).toBe('run 7 passed');
+  });
+
+  it('the address of a repository links, the reference after it is words', () => {
+    const md = 'see https://github.com/owner-b/repo-b #12';
+    expect(pageHrefs(md)).toEqual([]);
+    expect([...draw(md, { links }).querySelectorAll('a')].map((a) => a.textContent)).toEqual(['https://github.com/owner-b/repo-b']);
+    expect(listHrefs(md)).toEqual([KEPT]);
   });
 });

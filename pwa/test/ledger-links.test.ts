@@ -443,6 +443,48 @@ describe('object references in item text (D-9977)', () => {
     expect(links(obj('owner-b/repo-b run 7')).map((r) => r.text)).toEqual(['run 7']);
   });
 
+  // D-10009 (named-before, fix round 2, F1 of review 6476): a repository name, or text that ends in one (an address, a path),
+  // then only spacing or punctuation, then a pull request or commit reference: the reference is words. One rule in place of
+  // the spellings D-10004 listed; the reference is read by its owners' own expressions, and its list goes with it.
+  it.each([
+    'see github.com/owner-b/repo-b #12', 'owner-b/repo-b: #12', 'owner-b/repo-b (#12)', 'owner-b/repo-b, PR 12',
+    'owner-c/repo-c: PR #12', 'see owner-b/repo-b @b00b4ab4a0', 'owner-b/repo-b - PRs 12 and 13',
+    'a.owner-b/repo-b #12', 'owner-b/repo-b pr 12', 'owner-b/repo-b Pull Request 12', 'in shared/api.ts, PR #12 follows',
+    'See shared/api.ts. PR #12 lands it', 'Edited shared/api.ts.\nPR #12 follows',
+  ])('a name and only spacing or punctuation before a reference keep it words: %s', (t) => {
+    const runs = obj(t);
+    expect(links(runs), t).toEqual([]);
+    expect(joined(runs)).toBe(t);
+  });
+
+  it('an address of a repository before a reference: the address links, the reference is words', () => {
+    for (const t of ['see https://github.com/owner-b/repo-b #12', 'see https://github.com/owner-b/repo-b/ (PR 12)']) {
+      const runs = obj(t);
+      expect(links(runs).map((r) => r.ref?.kind ?? 'address'), t).toEqual(['address']);
+      expect(joined(runs)).toBe(t);
+    }
+  });
+
+  it('a word between the name and the reference ends the name\'s hold: "owner-b/repo-b and PR 12"', () => {
+    expect(links(obj('owner-b/repo-b and PR 12')).map((r) => r.text)).toEqual(['PR 12']);
+    expect(links(obj('in shared/api.ts we merged PR #12')).map((r) => r.text)).toEqual(['PR #12']);
+  });
+
+  // F4 of review 6476: one case for each grammar part a mutant removed with every guard green (X2a, X2b, X2c, X3a).
+  it.each([
+    ['PR #12 & #13', ['PR #12', '#13']], ['PR #12 or #13', ['PR #12', '#13']], ['PR #12, and #13', ['PR #12', '#13']],
+    ['PRS 12 and 13', ['PRS 12', '13']], ['RUNS 5 and 6', ['RUNS 5', '6']],
+  ] as const)('every separator and casing of a list links each number: %s', (t, want) => {
+    expect(links(obj(t)).map((r) => r.text)).toEqual(want);
+  });
+
+  // F5 of review 6476, the stated limits of D-10003 and of the number rule (Known edges in the task note).
+  it('limits: two counts after a plural head read as a list; a colon after a head is no head; an unsafe first number drops', () => {
+    expect(links(obj('it runs 10 and 12 tests')).map((r) => r.text)).toEqual(['runs 10', '12']);
+    expect(links(obj('PRs: 12 and 13'))).toEqual([]);
+    expect(links(obj('runs 9999999999999999 and 7'))).toEqual([]);
+  });
+
   it('a qualified reference is found whatever follows and ahead of the owner it could be mistaken for', () => {
     expect(objectRefsIn('x owner-b/repo-b#12, owner-c/repo-c@b00b4ab4a0.').map((r) => [r.text, r.ref])).toEqual([
       ['owner-b/repo-b#12', { kind: 'pull', id: 12, repo: 'owner-b/repo-b' }],
