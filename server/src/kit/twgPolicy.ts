@@ -221,6 +221,25 @@ function checkedAbsolute(label: string, p: string): string {
   return p;
 }
 
+/** The system's `env` program: every run of the binary goes through it, with `-i` and `-C` (plan Point 2, ruling A1). */
+export const TWG_ENV_PROGRAM = '/usr/bin/env';
+
+/** The one exec form of every run of the binary, the runner's, the sign-in pty's and staging's alike: the system's `env`
+ *  program with `-i` (the binary's environment is exactly `env`'s seven names, whatever the spawner adds: `node-pty` always
+ *  adds `PWD` and `TERM`), `-C` the call directory (its working directory), each name as one `NAME=value` word, then the
+ *  binary and the argv `twgArgvOf` built. No shell. `binary` and `callDir` are checked as `twgEnvOf` checks its paths. */
+export function twgExecOf(binary: string, env: Readonly<Record<TwgEnvName, string>>, callDir: string, argv: readonly string[]):
+  { file: typeof TWG_ENV_PROGRAM; argv: string[] } {
+  const b = checkedAbsolute('the binary', binary);
+  const c = checkedAbsolute('the call directory', callDir);
+  const names = TWG_ENV_NAMES.map((k) => {
+    const v = env[k];
+    if (typeof v !== 'string' || v.includes('\u0000')) throw new Error(`twgExecOf: ${k} is not a value`);
+    return `${k}=${v}`;
+  });
+  return { file: TWG_ENV_PROGRAM, argv: ['-i', '-C', c, ...names, b, ...argv] };
+}
+
 /** The call's environment, built from nothing: exactly the seven names (ruling A1). Both arguments are built by the caller, so
  *  a malformed one is a programming error and throws. */
 export function twgEnvOf(slot: string, callDir: string): Readonly<Record<TwgEnvName, string>> {

@@ -8,7 +8,7 @@ import {
   TWG_SERVER_ARGS, type TwgInputType, type TwgOp, type TwgOpName, type TwgServerAct,
 } from '../../shared/twgManifest.js';
 import { FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
-import { twgArgvOf, twgCallOf, twgEnvOf, twgGrantOf, twgHelpOf, type TwgCall } from '../src/kit/twgPolicy.js';
+import { twgArgvOf, twgCallOf, twgEnvOf, twgExecOf, twgGrantOf, twgHelpOf, type TwgCall } from '../src/kit/twgPolicy.js';
 
 const op = (name: TwgOpName): TwgOp => TWG_OPS[name] as TwgOp;
 const refusedWith = (argv: unknown, word: string): void => {
@@ -306,6 +306,23 @@ describe('twgHelpOf', () => {
     for (const h of [twgHelpOf(null), ...TWG_OP_NAMES.map((n) => twgHelpOf(n))]) {
       expect(h).not.toMatch(/sign|log ?in|log ?out|server|path|doctor|auth|upgrade|bitbucket|--help|\/|~/i);
     }
+  });
+});
+
+describe('twgExecOf', () => {
+  const ENV = twgEnvOf('/srv/fixture/slot', '/srv/fixture/slot/tmp/call-1');
+  it('runs the binary through env -i -C, with exactly the seven names and then the argv', () => {
+    const x = twgExecOf('/srv/fixture/slot/bin/1.5.0/twg', ENV, '/srv/fixture/slot/tmp/call-1', ['jira', 'project', 'list']);
+    expect(x.file).toBe('/usr/bin/env');
+    expect(x.argv.slice(0, 3)).toEqual(['-i', '-C', '/srv/fixture/slot/tmp/call-1']);
+    const names = x.argv.slice(3, 10);
+    expect(names.map((w) => w.slice(0, w.indexOf('='))).sort()).toEqual([...TWG_ENV_NAMES].sort());
+    expect(x.argv.slice(10)).toEqual(['/srv/fixture/slot/bin/1.5.0/twg', 'jira', 'project', 'list']);
+  });
+  it('throws on a relative binary or call directory, and on a NUL in a value', () => {
+    expect(() => twgExecOf('twg', ENV, '/srv/fixture/slot/tmp/call-1', [])).toThrow();
+    expect(() => twgExecOf('/srv/fixture/twg', ENV, 'tmp/call-1', [])).toThrow();
+    expect(() => twgExecOf('/srv/fixture/twg', { ...ENV, LANG: 'C\u0000' }, '/srv/fixture/slot/tmp/call-1', [])).toThrow();
   });
 });
 
