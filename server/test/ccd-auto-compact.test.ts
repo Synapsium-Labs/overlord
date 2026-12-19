@@ -726,6 +726,28 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
     expect(reason()).toBeNull();
   });
 
+  it.each(['auto', 'manual', 'missing-summary', 'visible-message', 'different-session', 'unlinked', 'new-work'])(
+    'a client compaction inside the injected GPT retry requires a matching generated handoff (%s)', (variant) => {
+      const at = NOW() - COOLDOWN_PAST;
+      seed(); sessionJson('idle', 600);
+      h.sh(`_reg_set ${ID} lastcompact ${at}`);
+      const rows = retryRows(at).map((line) => ({ ...JSON.parse(line), sessionId: 'fixture' }));
+      rows[1].uuid = 'failed';
+      rows[2].parentUuid = variant === 'unlinked' ? 'other' : 'failed';
+      const boundary = { type: 'system', subtype: 'compact_boundary', sessionId: 'fixture',
+        compactMetadata: { trigger: variant === 'manual' ? 'manual' : 'auto' } };
+      const summary = { type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: variant !== 'visible-message',
+        sessionId: variant === 'different-session' ? 'other' : 'fixture', message: { content: 'Generated handoff' } };
+      rows.splice(3, 0, boundary, ...(variant === 'missing-summary' ? [] : [summary]));
+      if (variant === 'new-work') rows.splice(5, 0, JSON.parse(turn(at + 990, 'user')));
+      transcript(rows.map((row) => JSON.stringify(row)));
+      tick(MODEST);
+      if (variant === 'auto') {
+        expect(sendKeys()).toEqual([]);
+        expect(reason()).toBe('compact-retry-only');
+      } else expect(sendKeys().join('\n')).toContain('/compact');
+    });
+
   it.each(['wrong-parent', 'new-prompt', 'other-command', 'native', 'not-done', 'old', 'damaged', 'mixed-result',
     'different-mail', 'already-compacted', 'success', 'meta', 'late-command', 'other-reply'])(
     'an idle GPT recovery requires positive evidence (%s)', (variant) => {

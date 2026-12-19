@@ -169,6 +169,19 @@ def turn_ts:
    | .[:19] | try (strptime("%Y-%m-%dT%H:%M:%S") | mktime) catch empty];
 def last_turn_ts: split("\n") | map(turn_ts[]) | max // empty;
 
+# Claude Code may auto-compact immediately on receiving the injected retry.
+# Only skip that exact boundary + transcript-only summary pair. A manual
+# command, another user message, or an ambiguous session must still count.
+def compact_retry_body:
+  if .[3].type == "system" and .[3].subtype == "compact_boundary"
+     and .[3].compactMetadata.trigger == "auto"
+     and .[4].type == "user" and .[4].isCompactSummary == true
+     and .[4].isVisibleInTranscriptOnly == true
+     and (.[1].uuid | type == "string" and length > 0) and .[2].parentUuid == .[1].uuid
+     and (.[0].sessionId | type == "string" and length > 0)
+     and (.[0].sessionId as $sid | [.[] | select(.sessionId != $sid)] | length == 0)
+  then .[5:-1] else .[3:-1] end;
+
 # A failed proactive /compact can itself trigger a provider retry. That retry
 # can take longer than the cooldown, so counting its reply as fresh work
 # immediately starts the same cycle again. Match only the exact injected line
@@ -199,7 +212,7 @@ def compact_retry_only($last):
             and ($tail[-1] | .type == "assistant" and .message.stop_reason == "end_turn"
                  and .isApiErrorMessage != true and (.message.model | startswith("gpt-")))
             # D-4940: jq 1.6 can catch a label/break inside try. Count exceptions instead.
-            and ([$tail[3:-1][] | select((
+            and ([$tail | compact_retry_body | .[] | select((
               (.type == "assistant" and .message.stop_reason == "tool_use")
               or (.type == "user" and (.message.content | type == "array" and length > 0
                                        and ([.[] | select(.type != "tool_result")] | length == 0)))
