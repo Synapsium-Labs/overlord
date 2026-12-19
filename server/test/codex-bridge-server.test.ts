@@ -358,6 +358,24 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
     });
   });
 
+  it('rejects a tool without a usable identity instead of returning an empty success or unnamed call', async () => {
+    const tool = { type: 'function_call', call_id: 'call_a', name: 'Read', arguments: '{"path":"private"}' };
+    const answers = [{ ...tool, call_id: ' ' }, { ...tool, name: null }].map((item) => ({
+      status: 200, sse: created() + done(0, item) + completed(),
+    }));
+    await withBridge(answers, async ({ bridge, up, lane }) => {
+      for (let i = 0; i < answers.length; i++) {
+        const answer = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+        expect(answer.status).toBe(502);
+        expect(answer.headers['x-should-retry']).toBe('false');
+        expect(answer.text).not.toMatch(/private|tool_use|end_turn/);
+      }
+      expect(up.requests).toHaveLength(2);
+      const stats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 2);
+      expect(stats.outcomes.invalidToolIdentity).toBe(2);
+    });
+  });
+
   it('rejects a completed response containing only a failed tool instead of issuing that call or claiming success', async () => {
     const tool = { type: 'custom_tool_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'failed', input: 'private-body' };
     const sse = created() + done(0, tool) + completed({}, { output: [tool] });

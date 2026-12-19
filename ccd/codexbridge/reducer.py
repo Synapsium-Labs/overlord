@@ -103,6 +103,7 @@ W_DUPLICATE_CALL = "a repeated call_id was dropped"
 W_FILLED = "an item was filled from the final output"
 W_UNFINISHED = "an unfinished item was skipped"
 W_NO_CALL_ID = "a tool call with no call_id was skipped"
+W_NO_TOOL_NAME = "a tool call with no name was skipped"
 W_NOT_OBJECT = "a finished item that is not an object was skipped"
 
 UNREADABLE_REASONING = "reasoning-without-encrypted-content"
@@ -484,16 +485,19 @@ class Reducer:
 
     def _tool(self, item: dict) -> None:
         call_id = item.get("call_id")
-        if not isinstance(call_id, str) or not call_id:
-            self._warn(W_NO_CALL_ID)
+        upstream = item.get("name")
+        missing_id = not isinstance(call_id, str) or not call_id.strip()
+        if missing_id or not isinstance(upstream, str) or not upstream.strip():
+            self._warn(W_NO_CALL_ID if missing_id else W_NO_TOOL_NAME)
+            self.counts["invalidToolIdentity"] = self.counts.get("invalidToolIdentity", 0) + 1
+            self._unkeyed = []
             return
         if call_id in self._call_ids:
             self._warn(W_DUPLICATE_CALL)
             self.counts["duplicateToolCall"] = self.counts.get("duplicateToolCall", 0) + 1
+            self._unkeyed = []
             return
         self._call_ids.add(call_id)
-        upstream = item.get("name")
-        upstream = upstream if isinstance(upstream, str) else ""
         if item.get("type") == "custom_tool_call":
             raw = item.get("input")
             if not isinstance(raw, str):
@@ -567,19 +571,25 @@ class Reducer:
             self._seen.add(pos)
             self._finished[pos] = it
             self._held[pos] = it
-        for oi in sorted(self._held):  # R6: the terminal releases every held item, past any gap
+        for oi in sorted(self._held.keys() | self._pending_tools):  # R6: release past gaps in output order
             if self._live is not None and self._live["oi"] != oi:
                 self._close_live(None)
+            if oi in self._pending_tools:
+                # A skipped tool still separates its reasoning from the next parallel call.
+                self._close_live(None)
+                self._unkeyed = []
+                self._warn(W_UNFINISHED)
+                continue
             self._cursor = oi
             self._release(oi, self._held.pop(oi))
         self._cursor += 1
         self._close_live(None)
-        for _ in self._pending_tools:
-            self._warn(W_UNFINISHED)
         end_turn = resp.get("end_turn")
-        if self.counts["invalidArguments"] and not self.emitted_tool_use and not self.refusal and kind == "completed":
-            self._fail(errors.BridgeError(502, errors.API_ERROR, "no valid tool arguments in the response",
-                                          dict(errors.NO_RETRY)), resp, "failed", None)
+        invalid = self.counts["invalidArguments"] or self.counts.get("invalidToolIdentity")
+        if invalid and not self.emitted_tool_use and not self.refusal and kind == "completed":
+            message = ("no valid tool arguments in the response" if self.counts["invalidArguments"]
+                       else "no identifiable tool call in the response")
+            self._fail(errors.BridgeError(502, errors.API_ERROR, message, dict(errors.NO_RETRY)), resp, "failed", None)
             return
         if self._pending_tools and not self._released_any and kind == "completed" and end_turn is not False:
             self._fail(errors.BridgeError(502, errors.API_ERROR, "no completed tool call in the response",

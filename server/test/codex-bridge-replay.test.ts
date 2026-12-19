@@ -376,6 +376,24 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
     expect(fold(reply.events as Ev[])).toEqual([{ type: 'tool_use', id: 'call_b', name: 'Read', input: {}, json: '{}' }]);
   });
 
+  it('does not attach reasoning from skipped calls to the next parallel tool', async () => {
+    const at = (output_index: number, item: object) => ({ type: 'response.output_item.done', output_index, item });
+    const call = { type: 'function_call', name: 'Read', call_id: 'call_a', arguments: '{}' };
+    const end = { type: 'response.completed', response: { id: 'resp_fx1', output: [] } };
+    const skipped = [{ ...call, call_id: '' }, { ...call, call_id: 'call_bad', name: ' ' },
+      { ...call, call_id: 'call_bad', status: 'incomplete' }, call];
+    const results = await run(skipped.map((item) => inline([
+      at(0, call), at(1, { type: 'reasoning', id: 'rs_a', encrypted_content: 'ENC-A', summary: [] }),
+      at(2, item), at(3, { type: 'reasoning', id: 'rs_b', encrypted_content: 'ENC-B', summary: [] }),
+      at(4, { ...call, call_id: 'call_b' }), end,
+    ])));
+    for (const reply of results) {
+      expect(reply.reasoning[0].key).toBeNull();
+      expect(reply.reasoning[1].key).toEqual(['call', 'call_b']);
+      expect(fold(reply.events as Ev[]).map((b) => b.type === 'tool_use' && b.id)).toEqual(['call_a', 'call_b']);
+    }
+  });
+
   it('a call with no call_id is skipped, and arguments that are not strict JSON are invalid', async () => {
     const [line] = await run([inline([
       { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', id: 'fc_fx0', name: 'probe_tool', arguments: '{}' } },
@@ -385,7 +403,7 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
     check(line.events as Ev[]);
     expect(line.events).toEqual([]);
     expect(line.terminal.error).toMatchObject({ status: 502 });
-    expect(line.counted.counts).toEqual({ invalidArguments: 1 });
+    expect(line.counted.counts).toEqual({ invalidToolIdentity: 1, invalidArguments: 1 });
     expect(line.warnings).toEqual(['a tool call with no call_id was skipped']);
   });
 
