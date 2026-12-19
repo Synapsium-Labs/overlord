@@ -87,7 +87,8 @@ it as they treat the generic nudge. Every other recipient's text, under any desi
 
 The Overlord's fixtures were changed deliberately in a commit of their own, before the code: seven cases in
 `overlord-timer-line-lane`, `fixed-line-mail` (through `sim/fixedLineMailSets.ts`) and `mail-prompt-forms` that typed an
-ordinary mail to the designated session.
+ordinary mail to the designated session. The full run of the `overlord*` suites found an eighth, case 4a of
+`overlord-report-hold`, which a second fixture-only commit changes the same way.
 
 ## Red-first runs
 
@@ -98,6 +99,7 @@ All through `ccrc test --`, vitest `--maxWorkers=2`.
 | 3 | the new role-card cases against main's `ccd/session-hook.sh` | 2 failed, 15 passed: a fresh start and a resume got the coordinator's line |
 | 1 (F3) | the count assertion against main's `ccd/ccd` (`ccd-kit-roles`, `-t F3`) | 1 failed (the Overlord shadow record), 2 passed |
 | 4 | the fixture commit and the new cases against main's `envelope.ts` | 9 failed, 53 passed: the seven moved fixtures and two new cases |
+| 4 | `overlord-report-hold` with the code but not its fixture | 1 failed (case 4a), found by the full `overlord*` run |
 | 2 | the three new cases pin behaviour wave 405 shipped, so they pass on main; each goes red under its mutant (M5 to M7) | |
 | 1 (F2) | the rig's probe pins a fixture; it goes red under M8 | |
 
