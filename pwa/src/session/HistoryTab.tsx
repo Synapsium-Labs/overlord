@@ -161,13 +161,15 @@ export function HistoryTab({ id, open, onClose }: {
   // in view (review fix round 1, F8), and when everything fits nothing scrolls at all. Setting a scroll position moves
   // no focus, so the sheet's own focus holds.
   //
-  // The sheet's portal mounts its content one pass after the opening commit, so on a reopen (the tab stays mounted with
-  // the last history while the sheet is closed) this effect's first run on `[open, result]` finds no scroller, and
-  // nothing would run it again until a new read lands. The scroller element is therefore a dependency: its mount runs
-  // the opening scroll on every opening, a reopen too, and a landing read runs it again to the new end (wave 274). The
-  // scroller is drawn only with a result, so no `result` test is needed. The `open` guard keeps a closing sheet's
-  // scroller still during its exit motion. The mark is read after the write, so it agrees with the position, and a
-  // scroller mounted at its top (nothing to scroll) carries no mark under the title (wave 269, fix round 1, F1).
+  // The sheet mounts its content after the opening commit (on a reopen, its presence a pass later and its portal a pass
+  // after that), so on a reopen (the tab stays mounted with the last history while the sheet is closed) this effect's
+  // first run on `[open, result]` finds no scroller, and nothing would run it again until a new read lands. The
+  // scroller element is therefore a dependency: its mount runs the opening scroll on every opening, a reopen too, and a
+  // landing read runs it again to the new end (wave 274). The scroller is drawn only with a result, so no `result` test
+  // is needed. The `open` guard keeps a closing sheet's scroller still during its exit motion, and `open` turning true
+  // on a scroller still held (a reopen before that motion ends) takes it to its end. The mark is read after the write,
+  // open or not, so it agrees with the position, and a scroller mounted at its top (nothing to scroll) carries no mark
+  // under the title (wave 269, fix round 1, F1).
   useLayoutEffect(() => {
     if (scroller === null) return;
     if (open) scroller.scrollTop = scroller.scrollHeight;
