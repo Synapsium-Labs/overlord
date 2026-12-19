@@ -133,7 +133,9 @@ html.desktop-overlay,
   box-shadow: var(--elev-card);
 }
 .desktop-overlay .companion-task[data-ask='true'] { border-inline-start-color: var(--status-attention); }
-.desktop-overlay .companion-task > svg { opacity: 0; }
-.desktop-overlay .companion-task:is(:hover, :focus-visible) > svg { opacity: 1; }
+@media (hover: hover) {
+  .desktop-overlay .companion-task > svg { opacity: 0; }
+  .desktop-overlay .companion-task:is(:hover, :focus-visible) > svg { opacity: 1; }
+}
 .desktop-overlay .companion-copy strong { font-size: var(--fs-base); }
 .desktop-overlay .companion-copy { gap: 0; line-height: 1.35; }
