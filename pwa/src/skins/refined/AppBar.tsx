@@ -1,6 +1,6 @@
 // Refined's app bar at laptop and wide (W2 Task S4b, D-5471; spec §5.3, Shell, laptop and wide rows), inside the
 // frame's `<header>`. Left to right on its line: the wordmark; the tabs, the console's desk places (`deskPlacesFor`: Projects and
-// the Throne Room while its door is drawn; no fleet place while D25 stands, the sessions are in the column beside every page),
+// the Throne Room while its door is drawn; Coordinators when available),
 // then the Machinery ▾ menu (`MachineryMenu`, programme console C6: Runs, Inbox, Flows, Archive, Accounts and Docs); the bell,
 // search and Settings (pushed to the line's right edge); `+ New session`. Under the line the header holds the lanes row, the
 // full accounts strip (T2c, D-6329): every lane's card, one instance, since the bar mounts only at the desk.
@@ -16,11 +16,12 @@
 import type { ReactNode } from 'react';
 import { Button, CountBadge, Door, Icon, Lockup } from '@overlord/ui';
 import { commandDoor } from '../../command/door';
-import { FaceMark } from '../../face/FaceMark';
+import { DeskCompanion } from '../../face/DeskCompanion';
+import { useDirectoryAvailable } from '../../fleet/coordinatorDirectory';
 import { AccountsStrip } from '../../fleet/AccountsStrip';
 import { badgePrint, placeBadge, useNavBadges } from '../../fleet/navBadges';
 import { WaitingBell } from '../../fleet/WaitingBell';
-import { deskPlacesFor, FLEET_PLACE, MACHINERY_WORD, PROJECTS_PLACE, type Place } from '../../lib/places';
+import { DIRECTORY_TITLE, deskPlacesFor, FLEET_PLACE, MACHINERY_WORD, PROJECTS_PLACE, type Place } from '../../lib/places';
 import { MachineryMenu } from '../Machinery';
 import { PlaceDoor } from '../DoorLink';
 import { useLocation } from '../../lib/router';
@@ -31,7 +32,7 @@ import { useConsentHome, useDesignationState, useOverlordShown } from '../../sto
 const TAB_CLASS = 'ref-tab font-ui text-ui font-medium aria-[current=page]:text-ink-primary';
 
 function Tab({ place, here, count, word }: { place: Place; here: boolean; count: number; word: string }): ReactNode {
-  const shown = ROUTES.find((r) => r.id === place.id)!.title;
+  const shown = place.id === FLEET_PLACE ? DIRECTORY_TITLE : ROUTES.find((r) => r.id === place.id)!.title;
   const id = place.id;
   return (
     // A place's door (`PlaceDoor`): its "Go to" command, or a link where the Docs tab rule opens a new tab (desktop polish
@@ -59,12 +60,12 @@ export function AppBar(): ReactNode {
   const top = topRouteOf(path)?.id ?? null;
   const here = top === FLEET_PLACE || top === PROJECTS_PLACE ? top : (matchRoute(path)?.route.id ?? null);
   const badges = useNavBadges();
-  const places = deskPlacesFor(useOverlordShown(), useDesignationState(), useConsentHome());
+  const places = deskPlacesFor(useOverlordShown(), useDesignationState(), useConsentHome(), useDirectoryAvailable());
   return (
     <>
       <div className="ref-bar">
         {/* The lockup L1: the live face left of the word, one mark (the rebrand to Overlord, design §2.2). */}
-        <Lockup face={<FaceMark />} className="ref-bar-mark" />
+        <Lockup face={<DeskCompanion />} className="ref-bar-mark" />
         <nav aria-label="Primary" className="ref-tabs">
           {places.map((place) => (
             <Tab key={place.id} place={place} here={here === place.id} {...placeBadge(place.id, badges)} />

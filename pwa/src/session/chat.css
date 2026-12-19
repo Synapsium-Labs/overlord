@@ -495,7 +495,7 @@ button.metachip:active {
   margin-block: -3px;
   margin-inline-end: -3px;
   border: 1px solid var(--edge-subtle);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-lg);
 }
 .chat-head .keycap:disabled {
   color: var(--ink-disabled);
@@ -542,7 +542,7 @@ button.metachip:active {
   .chat-head .keycap-word {
     display: inline;
     white-space: nowrap;
-    font: var(--weight-medium) var(--fs-2xs) / 1 var(--family-mono);
+    font: var(--weight-medium) var(--fs-sm) / 1 var(--family-ui);
   }
   .chat-head .keycap--term,
   .chat-head .keycap--overview {
@@ -784,8 +784,8 @@ button.metachip:active {
   justify-self: end;
   max-width: 85%;
   background: var(--bg-raised);
-  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
-  padding: 10px 14px;
+  border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
+  padding: var(--sp-3) var(--sp-4);
   font-size: var(--fs-base);
   line-height: var(--lh-normal);
   color: var(--ink-primary);
@@ -1105,10 +1105,11 @@ button.metachip:active {
   background: var(--bg-raised);
   border: 1px solid var(--edge-subtle);
   border-radius: var(--r-xl);
-  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
   transition: border-color var(--dur-fast) var(--curve-swift);
 }
 .inputbar:focus-within {
+  box-shadow: 0 0 0 var(--sp-1) color-mix(in srgb, var(--accent) 10%, transparent);
   border-color: var(--accent);
   /* Invisible in normal colours; forced colours draw it, where the accent border is overridden and the field itself
      draws no ring, so the composer keeps a focus cue there (review 1473 A5). */
@@ -2370,6 +2371,8 @@ button.metachip:active {
    floor drops to none and the question's to one line, which keeps the header, a line of the question, the tab row and the
    first option whole. */
 @media (height < 700px) {
+  .chat[data-ask-inline] .inputbar { padding-block: var(--sp-1); }
+  .ask-inline { padding-block: var(--sp-2); }
   .chat[data-ask-inline] > .chat-body {
     min-height: 0;
   }

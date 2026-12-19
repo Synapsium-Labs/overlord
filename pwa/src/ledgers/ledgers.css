@@ -44,7 +44,7 @@
   .wl > .wl-head { min-height: var(--head-h); margin-block-end: calc(var(--sp-2) - var(--sp-3)); }
   .wi { width: 100%; margin-inline: var(--page-margin-inline); }
 }
-.wl .wl-title { font: var(--weight-medium) var(--fs-base) / var(--lh-tight) var(--family-mono); color: var(--ink-primary); }
+.wl .wl-title { font: var(--weight-semibold) var(--fs-page) / var(--lh-tight) var(--family-ui); letter-spacing: var(--ls-tight); color: var(--ink-primary); }
 .wl .wl-note { font-size: var(--fs-meta); color: var(--ink-secondary); overflow-wrap: anywhere; }
 
 /* The summary line. */
@@ -74,6 +74,16 @@
   font: inherit; text-align: left; cursor: pointer; min-width: 0;
 }
 .wl-rail-btn[aria-pressed='true'] { background: var(--bg-surface); color: var(--ink-primary); border-color: var(--edge-subtle); }
+@media (max-width: 760px) {
+  .wl-rail { flex-direction: row; overflow-x: auto; scroll-padding-inline: var(--sp-2); }
+  .wl-rail-btn {
+    flex: none;
+    width: auto;
+    max-width: 90%;
+    font-size: var(--fs-sm);
+    outline-offset: -2px;
+  }
+}
 .wl-rail-btn .wl-rail-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .wl-rail-btn .wl-rail-n { margin-left: auto; font-family: var(--family-mono); font-size: var(--fs-xs); }
 .wl-rail-btn[data-hue='cyan'] { --pg: var(--prog-cyan); }
@@ -82,8 +92,8 @@
 .wl-rail-btn[data-hue='blue'] { --pg: var(--prog-blue); }
 .wl-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--pg, var(--ink-tertiary)); }
 
-.wl-groups { display: grid; gap: var(--sp-3); min-width: 0; }
-.wl-group { display: grid; gap: var(--sp-1); min-width: 0; --pg: var(--edge-strong); }
+.wl-groups { display: grid; gap: var(--sp-5); min-width: 0; }
+.wl-group { display: grid; gap: var(--sp-2); min-width: 0; --pg: var(--edge-strong); }
 .wl-group[data-hue='cyan'] { --pg: var(--prog-cyan); }
 .wl-group[data-hue='violet'] { --pg: var(--prog-violet); }
 .wl-group[data-hue='magenta'] { --pg: var(--prog-magenta); }
@@ -95,9 +105,9 @@
 @media (pointer: coarse) {
   .wl-gspec, .pv-spec, .wi-spec { display: inline-flex; align-items: center; min-height: var(--tap-min); }
 }
-.wl .wl-gtitle { font-weight: var(--weight-medium); font-size: var(--fs-base); color: var(--ink-primary); overflow-wrap: anywhere; }
+.wl .wl-gtitle { font-weight: var(--weight-semibold); font-size: var(--fs-base); color: var(--ink-primary); overflow-wrap: anywhere; }
 .wl .wl-gwave { font-family: var(--family-mono); font-size: var(--fs-xs); color: var(--ink-secondary); }
-.wl-items { display: grid; gap: var(--sp-1); list-style: none; margin: 0; padding: 0; }
+.wl-items { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
 
 /* D-8123: `.wl-limit` is the row of a session on a usage limit with no account to take it (`LimitWaitRow`). It wears the item row's
    shape and tokens through the same rules, under a class of its own (a class worn by a design-system component, `BareRow`'s
@@ -107,16 +117,17 @@
 .wl-limit,
 .wl-capitem {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; width: 100%;
-  min-height: var(--row-h); padding: var(--sp-2); text-align: left; font: inherit; cursor: pointer;
+  min-height: var(--row-h); padding: var(--sp-3) var(--sp-4); text-align: left; font: inherit; cursor: pointer;
   background: var(--bg-surface); color: var(--ink-primary);
-  border: 1px solid var(--edge-subtle); border-left: 4px solid var(--pg, var(--edge-strong)); border-radius: var(--r-md);
+  border: 1px solid var(--edge-subtle); border-left: 2px solid var(--pg, var(--edge-strong)); border-radius: var(--r-lg);
 }
-.wl-item[data-needed='blocking'][data-state='open'], .wl-capitem[data-needed='blocking'][data-state='open'] { box-shadow: inset 0 0 0 1px var(--status-attention); }
+.wl-item[data-needed='blocking'][data-state='open'], .wl-capitem[data-needed='blocking'][data-state='open'] { border-top-color: var(--status-attention); }
 .wl-item[data-state='checking'], .wl-capitem[data-state='checking'] { background: var(--bg-surface); }
 .wl-item .wl-kind,
 .wl-capitem .wl-kind,
 .wl-limit .wl-kind {
-  font: var(--weight-medium) var(--fs-2xs) / 1.6 var(--family-mono); padding: 0 var(--sp-1); border-radius: var(--r-sm);
+  justify-self: start;
+  font: var(--weight-medium) var(--fs-xs) / 1.6 var(--family-ui); padding: 0 var(--sp-2); border-radius: var(--r-md);
   background: var(--bg-raised); color: var(--ink-secondary); white-space: nowrap;
 }
 /* D-8194: an item's number, quiet under its kind chip from 521 up (the chip's column stays narrow), beside it on a narrow row,
@@ -129,10 +140,10 @@
 .wl-limit .wl-main { display: grid; gap: 2px; min-width: 0; }
 .wl-item .wl-what,
 .wl-capitem .wl-what,
-.wl-limit .wl-what { font-weight: var(--weight-medium); overflow-wrap: anywhere; color: var(--ink-primary); }
+.wl-limit .wl-what { font-weight: var(--weight-semibold); overflow-wrap: anywhere; color: var(--ink-primary); }
 .wl-item .wl-why,
 .wl-capitem .wl-why,
-.wl-limit .wl-why { font-size: var(--fs-meta); color: var(--ink-secondary); overflow-wrap: anywhere; }
+.wl-limit .wl-why { font-size: var(--fs-sm); color: var(--ink-secondary); overflow-wrap: anywhere; }
 .wl-item .wl-bounce, .wl-capitem .wl-bounce { font-size: var(--fs-meta); color: var(--ink-primary); border-left: 2px solid var(--status-dead); padding-left: var(--sp-2); overflow-wrap: anywhere; }
 /* The class a row reached you with (the ask list), in the row's quiet type; an O7 or O8 row's proof under it. Each coloured rule
    names the box it sits in, so the contrast audit measures it on that box's ground; a cleared row's label keeps the row's colour. */
@@ -149,7 +160,7 @@
   .wl-limit { grid-template-columns: minmax(0, 1fr); }
   .wl-item .wl-meta,
   .wl-capitem .wl-meta,
-  .wl-limit .wl-meta { justify-items: start; }
+  .wl-limit .wl-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
   .wl-item .wl-tag { flex-direction: row; align-items: center; gap: var(--sp-2); }
 }
 /* The controls take a row of their own under the row's three columns and wrap at every width, so nothing scrolls sideways. The
@@ -254,14 +265,14 @@
 /* The card's one column is `minmax(0, 1fr)`, never the implicit `auto` track: an `auto` track is as wide as its widest child's
    min-content, so one run that cannot break (a How step of ids joined by slashes and commas) set it wider than the card, and
    every child, the Why text with it, was laid out past the card's edge, under the side panel (Task C32, D-8585). */
-.wi-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-3); min-width: 0; background: var(--bg-surface); color: var(--ink-primary); border: 1px solid var(--edge-subtle); border-radius: var(--r-md); }
+.wi-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-4); min-width: 0; background: var(--bg-surface); color: var(--ink-primary); border: 1px solid var(--edge-subtle); border-radius: var(--r-md); }
 .wi-card .wi-tag { justify-self: start; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .wi-card .wi-kind {
   justify-self: start; font: var(--weight-medium) var(--fs-2xs) / 1.6 var(--family-mono); padding: 0 var(--sp-1); border-radius: var(--r-sm);
   background: var(--bg-raised); color: var(--ink-secondary); white-space: nowrap;
 }
-.wi-card .wi-what { margin: 0; font: var(--weight-medium) var(--fs-md) / var(--lh-tight) var(--family-ui); color: var(--ink-primary); overflow-wrap: anywhere; }
-.wi-card .wi-h { margin: 0; font-size: var(--fs-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.wi-card .wi-what { margin: 0; font: var(--weight-semibold) var(--fs-lg) / var(--lh-tight) var(--family-ui); color: var(--ink-primary); overflow-wrap: anywhere; }
+.wi-card .wi-h { margin: 0; font-size: var(--fs-sm); color: var(--ink-secondary); font-weight: var(--weight-semibold); }
 .wi-card .wi-text { margin: 0; color: var(--ink-primary); overflow-wrap: anywhere; }
 /* The How steps are numbered (the preflight's `list-style: none` had taken the numbers off in both skins). A step is a block of
    Markdown, so the gap between steps is the prose's own. */
@@ -440,7 +451,7 @@
 .pv-head .pv-name { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .pv-head .pv-ico { font-size: var(--fs-base); color: var(--pg-ink); }
 .pv-head .pv-ico svg { width: 1em; height: 1em; }
-.pv-head .pv-title { margin: 0; font: var(--weight-medium) var(--fs-base) / var(--lh-tight) var(--family-mono); color: var(--ink-primary); overflow-wrap: anywhere; }
+.pv-head .pv-title { margin: 0; font: var(--weight-semibold) var(--fs-lg) / var(--lh-tight) var(--family-ui); color: var(--ink-primary); overflow-wrap: anywhere; }
 .pv-head .pv-sub { font-family: var(--family-mono); font-size: var(--fs-xs); color: var(--ink-secondary); overflow-wrap: anywhere; }
 .pv-two { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: var(--sp-3); align-items: start; min-width: 0; }
 @media (max-width: 900px) { .pv-two { grid-template-columns: minmax(0, 1fr); } }
@@ -472,7 +483,7 @@
   display: grid; gap: var(--sp-2); padding: var(--sp-3); min-width: 0; background: var(--bg-surface); color: var(--ink-primary);
   border: 1px solid var(--edge-subtle); border-radius: var(--r-md);
 }
-.pv-card .pv-h { margin: 0; font-size: var(--fs-xs); letter-spacing: 0.06em; text-transform: uppercase; font-weight: var(--weight-medium); color: var(--ink-secondary); }
+.pv-card .pv-h { margin: 0; font-size: var(--fs-md); font-weight: var(--weight-semibold); color: var(--ink-secondary); }
 .pv-card .pv-none { margin: 0; color: var(--ink-primary); overflow-wrap: anywhere; }
 /* The Goals page's link to the one Waiting on you list, filtered to the programme (PL11, D-7986): a ghost control at its own
    width, never stretched across the card. */
@@ -720,7 +731,7 @@
    (`SidePanelList.tsx`), the project page (`ProjectScreen.tsx`), the landing (`ProjectsLandingRoute.tsx`), the portfolio bar
    (`PortfolioBar.tsx`) and the picker's groups (`ProgrammeHeader.tsx`). Every rule that sets a colour sits under a rule that
    gives its ground, so the contrast gate measures it. */
-.pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); background: var(--bg-surface); color: var(--ink-primary); }
+.pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); border-radius: var(--r-lg); background: var(--bg-surface); color: var(--ink-primary); }
 .pt-tree .pt-project { border-bottom: 1px solid var(--edge-subtle); padding-bottom: var(--sp-2); }
 /* `tree-row`, never `pt-row` (D-9902): Tailwind reads `pt-row` in the source as padding-top: var(--row-h) and emits it. */
 .pt-tree .tree-row { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-min); padding-right: var(--sp-2); }
@@ -729,7 +740,22 @@
   color: var(--ink-secondary);
 }
 .pt-tree .pt-name { justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding-inline: var(--sp-1); }
-.pt-tree .pt-project-name { font-weight: var(--weight-semibold); }
+.pt-tree .pt-project-name { font-weight: var(--weight-semibold); font-size: var(--fs-base); gap: var(--sp-2); }
+.pt-tree .pt-project:last-child { border-bottom: none; }
+.pt-tree .pt-name { flex: 1; min-width: 0; }
+.pt-tree .pt-flag { margin-inline-start: auto; }
+.pt-tree .pt-programme > .tree-row .pt-name { font-weight: var(--weight-semibold); font-size: var(--fs-sm); }
+.pt-tree .pt-runs { margin-inline-start: auto; }
+.pt-tree .pt-sessions {
+  border-inline-start: 1px solid var(--edge-subtle);
+  margin-inline-start: calc(var(--tap-min) / 2);
+}
+.pt-tree .pt-fold-toggle { display: flex; align-items: center; gap: var(--sp-2); }
+.pt-tree .pt-chevron, .pt-tree .pt-fold-toggle { border-radius: var(--r-md); }
+@media (hover: hover) {
+  .pt-tree .tree-row:hover .pt-name { text-decoration: underline; text-underline-offset: .2em; }
+}
+
 .pt-tree .pt-flag { font-family: var(--family-mono); font-size: var(--fs-meta); color: var(--status-attention-text); }
 .pt-tree .pt-flag[data-tone='danger'] { color: var(--status-dead-text); }
 .pt-tree .pt-runs { font-size: var(--fs-meta); color: var(--ink-secondary); white-space: nowrap; }
@@ -737,13 +763,34 @@
   margin: 0; padding-left: calc(var(--tap-min) + var(--sp-2)); font-size: var(--fs-meta); color: var(--ink-secondary);
 }
 .pt-tree .pt-also { padding-left: var(--sp-4); }
-.pt-tree .pt-programmes, .pt-tree .pt-sessions { list-style: none; margin: 0; padding: 0 0 0 var(--sp-4); }
+.pt-tree .pt-programmes, .pt-tree .pt-sessions { list-style: none; padding: 0; }
+.pt-tree .pt-programmes { margin: 0 0 0 var(--sp-2); }
+.pt-tree .pt-sessions { padding-inline-start: var(--sp-1); }
 .pt-tree .pt-fold-toggle { min-height: var(--tap-min); padding-left: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
 .pt-tree .pt-assign { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-left: calc(var(--tap-min) + var(--sp-2)); }
 .pt-tree .pt-said { font-size: var(--fs-meta); color: var(--ink-secondary); }
-.panel-view { display: flex; gap: var(--sp-1); padding: 0 var(--sp-2) var(--sp-2); }
+.panel-view {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+}
+.panel-view:has(> :nth-child(3)) { grid-template-columns: 1fr 1.2fr 1.5fr; }
+.panel-view [data-panel-view] {
+  padding-inline: var(--sp-1);
+  border-color: transparent;
+  border-radius: var(--r-md);
+  font-size: var(--fs-sm);
+}
+@media (min-width: 900px) and (pointer: fine) {
+  .panel-view [data-panel-view] { min-height: var(--row-h); }
+}
 .pp-cards, .pp-sessions, .pp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.pv-card .pp-card { border: 1px solid var(--edge-subtle); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
+.pv-card .pp-card { border-inline-start: 2px solid var(--edge-subtle); padding-inline: var(--sp-3); }
+.pv-card .pp-cards { gap: var(--sp-4); }
+.pv-card .pp-card .pp-card-facts { font-size: var(--fs-sm); margin: 0; }
 .pv-card .pp-card[data-blocking] { border-color: var(--status-dead); }
 .pv-card .pp-card-title { font-weight: var(--weight-semibold); padding-inline: 0; }
 .pv-card .pp-card-goal { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-secondary); }
@@ -755,7 +802,7 @@
 .pt-tree .pt-name, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
 .pv-card .pp-card-title, .pv-card .pp-session-name { width: fit-content; max-width: 100%; padding-inline: 0; }
 /* The side panel's chosen view reads at a glance, as the Work map's segments do. */
-.panel-view [aria-pressed='true'] { background: var(--accent-tint); border-color: var(--accent); color: var(--ink-primary); font-weight: var(--weight-medium); }
+.panel-view [aria-pressed='true'] { background: var(--bg-surface); border-color: var(--edge-subtle); color: var(--ink-primary); font-weight: var(--weight-semibold); }
 .pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); color: var(--ink-secondary); }
 .pv-card .pp-sources { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: 0; }
 .pv-card .pp-sources dt { color: var(--ink-secondary); }

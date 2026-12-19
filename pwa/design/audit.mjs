@@ -617,6 +617,7 @@ export const GROUNDS = {
  *  host of a descendant. It used to be consulted only on the first of those,
  *  which was invisible while the other two routes did not exist. */
 export const SELF_GROUNDED_EXEMPT = {
+  'html.desktop-overlay, .desktop-overlay body': 'The native overlay canvas has no text of its own and shows the desktop through empty space. Task rows, messages and the close control each paint their own opaque ground.',
   '.chat-head .keycap:disabled': 'WCAG 1.4.3 exempts inactive controls; --ink-disabled is documented sub-AA in tokens.css',
   '.send-btn:disabled': 'WCAG 1.4.3 exempts inactive controls',
   // R89 S1: a failed bubble's Retry while the desk's inline ask card is held; --ink-disabled on the message column's page ground.

@@ -193,7 +193,7 @@ describe("Refined's phone header is one row of finger-sized doors, and `+ New` c
           if (lefts.size !== 2) out.push(`the cards sit in ${lefts.size} columns`);
           const fab = document.querySelector<HTMLElement>('.ref-fab')!.getBoundingClientRect();
           if (fab.height < 43.5) out.push(`+ New is ${Math.round(fab.height)} tall`);
-          if (window.innerHeight - fab.bottom < inset + 8) out.push(`+ New sits on the home indicator (${window.innerHeight - fab.bottom} px clear of the edge, inset ${inset})`);
+          if (window.innerHeight - fab.bottom < inset) out.push(`+ New sits on the home indicator (${window.innerHeight - fab.bottom} px clear of the edge, inset ${inset})`);
           if (document.documentElement.scrollWidth > window.innerWidth + 0.5) out.push('the page scrolls sideways');
           return out;
         }, HOME_INDICATOR);
@@ -205,6 +205,8 @@ describe("Refined's phone header is one row of finger-sized doors, and `+ New` c
           const cards = [...document.querySelectorAll<HTMLElement>('.proj-card')];
           const last = cards.at(-1)!.getBoundingClientRect();
           const fab = document.querySelector<HTMLElement>('.ref-fab')!.getBoundingClientRect();
+          const bar = document.querySelector<HTMLElement>('.shell-phone-nav')!.getBoundingClientRect();
+          if (fab.top < bar.top || fab.bottom > bar.bottom) return 'New must stay inside the navigation band';
           return last.bottom > fab.top + 0.5 && last.right > fab.left ? `the last card runs under + New (${last.bottom} > ${fab.top})` : null;
         });
         expect(covered).toBeNull();
