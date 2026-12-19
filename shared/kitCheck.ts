@@ -9,7 +9,7 @@ import {
   KIT_CHECK_LIMITS, KIT_PATH_RE, KIT_PLUGIN_NAME_RE, KIT_TEMPLATE_PATH_RE, isShowableName,
   type KitCheckedPackage, type KitCheckedParts, type KitFetchRefusal, type KitInstallSource,
 } from './kitInstall.js';
-import { utf8Bytes } from './utf8.js';
+import { utf8Bytes, utf8CodePointBytes } from './utf8.js';
 
 /** An install may hold at most this many bytes of regular files, and this many files (regular files and links), in the tree. */
 export const KIT_INSTALL_MAX_BYTES = 64 * 1024 * 1024;
@@ -214,9 +214,26 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
   return sortedUnique(out);
 }
 
+/** The fewest bytes of the file a carried text can stand for, so a text the cut left short is never taken as the whole file.
+ *  The raw text is counted (a byte-order mark is three bytes of the file), in UTF-8, except that a U+FFFD counts as one byte:
+ *  the box decodes the 4 KiB head as UTF-8 and writes U+FFFD for an invalid byte or for a sequence the cut split (one to three
+ *  bytes), so its three-byte count could cover a file longer than the head. The odd case errs closed: a whole file holding a
+ *  real U+FFFD (three bytes) whose frontmatter closes on its last line with no line break after it reads as cut, and is refused.
+ *  A lone surrogate, which no decoder writes, counts as one byte too. Called by `frontmatterEvents` alone, so it covers both of
+ *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
+function carriedBytesAtLeast(raw: string): number {
+  let n = 0;
+  for (const ch of raw) {
+    const c = ch.codePointAt(0)!;
+    n += c === 0xfffd || (c >= 0xd800 && c <= 0xdfff) ? 1 : utf8CodePointBytes(c);
+  }
+  return n;
+}
+
 /** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
  *  a root `SKILL.md`, every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
- *  first 4 KiB of the file; a file whose text is absent, whose frontmatter opens and does not close within it, whose YAML
+ *  first 4 KiB of the file; a file whose text is absent, whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
+ *  does not count), whose YAML
  *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
   const out: string[] = [];
@@ -239,8 +256,11 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
       continue;
     }
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
-    // Never closed within the carried text: nothing can be said of its hooks (padding past the cut must not hide one).
-    if (end < 0) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
+    // Never closed within the carried text: nothing can be said of its hooks (padding past the cut must not hide one). When the
+    // file holds more bytes than the text carried, a close on the last carried line may be the head of a longer line (`---xyz`),
+    // so it counts as not closed; a close a line break follows in the text is a whole line and counts (D-9954, fix round 6).
+    const cut = e.bytes > carriedBytesAtLeast(raw);
+    if (end < 0 || (cut && end === lines.length - 1)) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
     const fm = lines.slice(1, end);
     refuseUnreadYaml(fm, path);
     fm.forEach((line, at) => {

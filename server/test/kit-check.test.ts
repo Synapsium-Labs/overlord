@@ -522,6 +522,47 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       // a text with no frontmatter at all is fine
       expect(parts(plugin({ 'skills/skill-a/SKILL.md': '# no frontmatter', 'agents/helper.md': 'plain' })).hookEvents).toEqual([]);
     });
+    // D-9954 (fix round 6, H): the box carries the first 4 KiB of a `.md`, so when the file is longer than the text carried, a
+    // close on the last carried line may be the head of a longer line (`---xyz`): it counts as not closed.
+    const HEAD = '---\nname: skill-a\nhooks:\n  Stop:\n    - x: 1\ndescription: ';
+    const cutAtClose = (tail: string): string => `${HEAD}${'x'.repeat(4096 - HEAD.length - tail.length)}${tail}`;
+    it('manifest-unreadable: a 4096-character text ending in \\n--- whose file is longer (the reviewer\'s shape)', () => {
+      const text = cutAtClose('\n---');
+      expect(text.length).toBe(4096);
+      expect(unreadable(plugin({ 'skills/skill-a/SKILL.md': { text, bytes: 4300 } }))).toMatch(/does not close within the text carried/);
+    });
+    it('still reads that text when the file is no longer than the text carried (control)', () => {
+      const text = cutAtClose('\n---');
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': { text, bytes: text.length } })).hookEvents).toEqual(['Stop']);
+      // A close a line break follows in the carried text is a whole line, however long the file.
+      expect(parts(plugin({ 'skills/skill-a/SKILL.md': { text: cutAtClose('\n---\n'), bytes: 4300 } })).hookEvents).toEqual(['Stop']);
+    });
+    it.each([
+      ['an agent', (f: F) => plugin({ 'agents/helper.md': f }), REPO],
+      ['a command', (f: F) => plugin({ 'commands/run.md': f }), REPO],
+      ['a nested skill', (f: F) => plugin({ 'skills/cat/skill-b/SKILL.md': f }), REPO],
+      ['a skill at a path the skills key names', (f: F) => plugin({ 'extra/s1/SKILL.md': f }, manifest({ skills: './extra' })), REPO],
+      ['an agent at a path the agents key names', (f: F) => plugin({ 'team/lead.md': f }, manifest({ agents: './team' })), REPO],
+      ['a command at a path the commands key names', (f: F) => plugin({ 'cmds/go.md': f }, manifest({ commands: './cmds' })), REPO],
+      ['a root SKILL.md', (f: F) => plugin({ 'SKILL.md': f }), REPO],
+      ['a wrapped skill (buildWrapped)', (f: F) => tree({ 'skills/skill-a/SKILL.md': f }), { ...REPO, path: 'skills/skill-a' }],
+    ] as [string, (f: F) => KitTree, KitInstallSource][])('the same rule on %s: refused when cut at the close, read when whole', (_n, at, source) => {
+      const text = cutAtClose('\n---');
+      expect(unreadable(at({ text, bytes: 4300 }), source)).toMatch(/does not close within the text carried/);
+      expect(parts(at({ text, bytes: text.length }), source).hookEvents).toEqual(['Stop']);
+    });
+    it('counts the carried text in UTF-8 bytes, the byte-order mark included, and a U+FFFD as one byte (fail closed)', () => {
+      // A two-byte character and a leading mark: whole when the file holds exactly those bytes.
+      const wide = `\uFEFF${cutAtClose('é\n---')}`;
+      expect(parts(plugin({ 'agents/helper.md': { text: wide, bytes: Buffer.byteLength(wide, 'utf8') } })).hookEvents).toEqual(['Stop']);
+      expect(unreadable(plugin({ 'agents/helper.md': { text: wide, bytes: Buffer.byteLength(wide, 'utf8') + 1 } }))).toMatch(/does not close/);
+      // A U+FFFD is what the box's decoder writes for a sequence the cut split or an invalid byte (one byte or more), so it counts
+      // as one: two of them and a file one byte longer than the text's length is cut, though their three-byte count would cover it.
+      const replaced = cutAtClose('\uFFFD\uFFFD\n---');
+      expect(Buffer.byteLength(replaced, 'utf8')).toBeGreaterThan(replaced.length + 1);
+      expect(unreadable(plugin({ 'agents/helper.md': { text: replaced, bytes: replaced.length + 1 } }))).toMatch(/does not close/);
+      expect(parts(plugin({ 'agents/helper.md': { text: replaced, bytes: replaced.length } })).hookEvents).toEqual(['Stop']);
+    });
     // C: the whitelist
     it.each([
       ['an escaped quoted key', '"h\\u006foks":\n  Stop: []'],
