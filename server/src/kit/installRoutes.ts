@@ -7,8 +7,9 @@
 //
 // THE GATES. Every door asks the account gate (`accounts/gate.ts`) first, with `cap: null`, so each refuses `auth-off` while
 // sign-in is dark and `unauthenticated` without a session. Confirm asks it a second time with the step-up only when
-// `installActOf` says so (the body trusts the source, or a layer already names one of the install's packages), once the install
-// has been read. None consults the box token and none is EXEMPT: a session never installs a package.
+// `installActOf` says so, once the install has been read: three arms (plan Decision 6, D-9972), the body trusts the source, a layer
+// already names one of the install's packages, or a programme's flow already draws on one (the flow arm, which fails closed on a
+// flow it cannot read). None consults the box token and none is EXEMPT: a session never installs a package.
 //
 // DECIDE IN L1, ACT HERE. `installActOf` decides, the writers in `kitStore.ts` keep their guards, and `installLane.ts` runs the box
 // and the delivery. A refusal sends nothing to the box: no release, no pull and no drop leave on one. The boot settle runs where

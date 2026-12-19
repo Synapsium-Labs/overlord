@@ -71,7 +71,9 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
     const refused = (refusal: KitFetchRefusal, detail: string | null = null, kept = false) => ({ outcome: { kind: 'refused' as const, refusal, detail }, kept });
     if (!r.ok) {
       if (r.reason === 'no-op') return refused('fleet-not-ready');
-      // An older box's check the strict reader refuses reaches here as `box-unsupported`: it has already packed and kept the tar.
+      // `box-unsupported` has two causes. An older box's check the strict reader refuses: the box has packed and kept the tar. And a 1008
+      // close on `kit.submit` (a box that does not know the frame, Mixed versions row 3): the box kept NOTHING, so the drop that follows
+      // reaches a box with nothing to drop (logged, harmless). The lane cannot tell the two apart here, and the drop is safe for both.
       if (r.reason === 'box-unsupported') return refused('box-unsupported', null, true);
       return refused('fetch-failed', r.reason === 'timeout' ? 'the test box did not answer in time' : 'the test box could not be reached');
     }
