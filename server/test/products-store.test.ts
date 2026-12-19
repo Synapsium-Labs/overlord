@@ -1,6 +1,6 @@
 // Projects P1 (plan `docs/superpowers/plans/2026-12-16-projects-p1.md`, Task 2): the products store, the one writer of
 // `products`, `product_repositories` and `programs.product` after the seed. Neutral names only.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished } from 'vitest';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openCoordDb } from '../src/coord/db.js';
@@ -12,7 +12,11 @@ import { mintInTx } from '../src/coord/programmeLifecycleStore.js';
 import { tx } from '../src/coord/tx.js';
 import { mkTmp } from './tmpHelpers.js';
 
-const fresh = (): DatabaseSync => openCoordDb(path.join(mkTmp('ccrc-products-store-'), '.ccrc', 'coord.db'));
+const fresh = (): DatabaseSync => {
+  const db = openCoordDb(path.join(mkTmp('ccrc-products-store-'), '.ccrc', 'coord.db'));
+  onTestFinished(() => db.close());
+  return db;
+};
 const prog = (db: DatabaseSync, slug: string, home: string | null, state = 'active', placeholder: string | null = null): void => {
   db.prepare('INSERT INTO programs (slug, title, createdAt, state, homeProject, placeholder) VALUES (?, ?, 1000, ?, ?, ?)')
     .run(slug, `Title ${slug}`, state, home, placeholder);
