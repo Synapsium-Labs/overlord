@@ -26,7 +26,7 @@ import type { CoordStore } from '../src/coord/store.js';
 import type { GenRow } from '../src/continuity/continuityStore.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { STATE_DEADLINE_S } from '../../shared/continuity.js';
-import { GEN } from './overlordConsentRig.js';
+import { GEN, OPERATOR } from './overlordConsentRig.js';
 import { NEW_ID, OLD_ID, T0, bindOld, closeRigs, passRig, send, type PassRig } from './overlordStartPassRig.js';
 import { BUILD, FIXTURE_OWN_LISTS, heldReport } from './sim/sandboxSets.js';
 import { fakeTime } from './fakeTime.js';
@@ -396,6 +396,82 @@ describe('what the go-live leaves as it was (wave 405)', () => {
     // Nothing waits on a bound body: with no card read, its deadline degrades it, as before.
     await lanePass(r, T0 + 30_000 + CARDED_MS + 1_000, { ids: [OLD_ID] });
     expect(genOf(r.g, OLD_ID)).toMatchObject({ state: 'degraded' });
+  });
+});
+
+/** The session's newest generation, both walks' columns. */
+function walksOf(g: PassRig, id = NEW_ID): { state: string; shadowState: string | null; walk: string | null; enteredAt: number;
+  deadlineAt: number | null; shadowDeadlineAt: number | null; renudged: number } {
+  return g.r.db.prepare('SELECT state, shadowState, walk, enteredAt, deadlineAt, shadowDeadlineAt, renudged FROM continuity_generations '
+    + 'WHERE sessionId = ? ORDER BY id DESC LIMIT 1').get(id) as never;
+}
+
+describe('the wave 405 review\'s rulings (Overlord wave 406)', () => {
+  it('F1: a rebind\'s pending body is held too: no re-nudge and no deadline until its go-live, which restarts the clock and types the line', async () => {
+    const r = await rig();
+    bindOld(r.g.r);
+    expect(r.g.r.coord.rebindPending({ sessionId: NEW_ID, deadlineAt: T0 + 300_000, actor: OPERATOR, at: T0 })).toEqual({ ok: true, changed: true });
+    // The rebind door's create binds the attempt to the body's generation, as the start pass does for a designate.
+    expect(r.g.r.coord.bindPendingGeneration(NEW_ID, GEN, T0)).toMatchObject({ ok: true });
+    expect(r.g.r.coord.designationRead()).toMatchObject({ kind: 'designated', sessionId: OLD_ID, row: { pending: { kind: 'rebind', sessionId: NEW_ID } } });
+    expect(r.g.r.coord.insertSnapshot({ id: 'snap-1', sessionId: NEW_ID, at: T0, facts: '{}', hash: HASH }).ok).toBe(true);
+    const startAt = T0 + 1_000;
+    const start = reportStart(r.g, startAt);
+    expect((await lanePass(r, T0 + 30_000)).minted).toBe(1);
+    expect(r.pane.typed).toEqual([{ at: T0 + 30_000, id: NEW_ID, prompt: PROMPT, standing: 'pending' }]);
+    endTurn(r);
+    // Past the nudge point and past the mint's 45 s, the attempt still pending: nothing fed, nothing typed, nothing degraded.
+    await lanePass(r, T0 + 60_000);
+    await lanePass(r, T0 + 90_000);
+    expect(genOf(r.g)).toMatchObject({ state: 'carded', renudged: 0 });
+    expect(r.pane.typed).toHaveLength(1);
+    reportLoads(r.g, startAt, T0 + 95_000);
+    expect(await settleAt(r, start, T0 + 95_000)).toBe('go-live');
+    expect(boundTo(r.g.r.coord, NEW_ID)).toBe(true);
+    const liveAt = T0 + 95_000;
+    expect(genOf(r.g)).toMatchObject({ state: 'carded', enteredAt: liveAt, deadlineAt: liveAt + CARDED_MS, renudged: 0 });
+    expect(boundLines(r.pane)).toEqual([{ at: liveAt, id: NEW_ID, prompt: PROMPT, standing: 'bound' }]);
+  });
+
+  it('F2: a pass that cannot read the designation at or after the carded deadline feeds it: the pending body degrades (fail-open, by ruling), and the go-live leaves it so', async () => {
+    const r = await created();
+    const startAt = T0 + 1_000;
+    const start = reportStart(r.g, startAt);
+    await lanePass(r, T0 + 30_000);
+    endTurn(r);
+    const blind = new Proxy(r.g.r.coord, {
+      get: (target, key) => key === 'designationRead' ? () => { throw new Error('the designation could not be read'); }
+        : (typeof Reflect.get(target, key) === 'function' ? (Reflect.get(target, key) as (...a: unknown[]) => unknown).bind(target) : Reflect.get(target, key)),
+    });
+    // The mint's deadline is T0 + 30 s + 45 s; this pass is past it and holds nothing.
+    await lanePass(r, T0 + 30_000 + CARDED_MS, { coord: blind });
+    expect(genOf(r.g)).toMatchObject({ state: 'degraded' });
+    reportLoads(r.g, startAt, T0 + 80_000);
+    expect(await settleAt(r, start, T0 + 80_000)).toBe('go-live');
+    expect(genOf(r.g)).toMatchObject({ state: 'degraded' });
+    expect(boundLines(r.pane)).toEqual([]);
+  });
+
+  it('F4: on a shadow walk the go-live restarts the shadow column\'s carded clock and types nothing', async () => {
+    const r = await created();
+    const startAt = T0 + 1_000;
+    const start = reportStart(r.g, startAt);
+    const mintAt = T0 + 30_000;
+    expect(r.g.r.coord.mintGeneration({ identity: NEW_ID, sessionId: NEW_ID, role: 'overlord', term: 1, rowIncarnation: GEN, startId: start,
+      startReportedAt: startAt, resumed: false, model: null, lane: 'lane-a', host: null, outcome: 'renewed', mono: 1, proc: 'p1', now: mintAt },
+    null, false)).toMatchObject({ ok: true });
+    expect(walksOf(r.g)).toMatchObject({ state: 'active', shadowState: 'carded', walk: 'shadow', deadlineAt: null, shadowDeadlineAt: mintAt + CARDED_MS });
+    const base = portOf(r);
+    const answers: unknown[] = [];
+    const port: SandboxSettlePort = { ...base, goLive: (id, gen, at) => { const x = base.goLive(id, gen, at); answers.push(x); return x; } };
+    reportLoads(r.g, startAt, T0 + 60_500);
+    expect(await settleAt(r, start, T0 + 60_500, port)).toBe('go-live');
+    expect(answers).toEqual([expect.objectContaining({ ok: true, recarded: 'shadow' })]);
+    const liveAt = T0 + 60_500;
+    expect(walksOf(r.g)).toEqual({ state: 'active', shadowState: 'carded', walk: 'shadow', enteredAt: liveAt, deadlineAt: null,
+      shadowDeadlineAt: liveAt + CARDED_MS, renudged: 0 });
+    expect(r.pane.typed).toEqual([]);
+    expect(r.pane.refused).toEqual([]);
   });
 });
 
