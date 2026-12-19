@@ -731,7 +731,7 @@
    (`SidePanelList.tsx`), the project page (`ProjectScreen.tsx`), the landing (`ProjectsLandingRoute.tsx`), the portfolio bar
    (`PortfolioBar.tsx`) and the picker's groups (`ProgrammeHeader.tsx`). Every rule that sets a colour sits under a rule that
    gives its ground, so the contrast gate measures it. */
-.fleet-list.pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); background: transparent; color: var(--ink-primary); }
+.fleet-list.pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); color: var(--ink-primary); }
 /* `tree-row`, never `pt-row` (D-9902): Tailwind reads `pt-row` in the source as padding-top: var(--row-h) and emits it. */
 .pt-tree .tree-row { display: flex; align-items: center; gap: 0; min-height: var(--tap-min); padding-right: var(--sp-2); }
 .pt-tree .pt-chevron {
