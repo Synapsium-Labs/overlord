@@ -84,7 +84,9 @@ reopen one, and it is the same before and after.
 fade, and both ends in view, on a first open and on every reopen path. The status and error steps read as for the long
 journal. Nothing scrolls, marks or fades where everything fits.
 
-Every one of the 256 readings (16 journal and view runs of 16 steps) has body overflow 0. Pictures of the run are kept in
+The table shows 15 rows for the run's 16 steps: the "never answers" reading taken at once is the same as the one taken
+after 3 s, so the two share a row. Every one of the 256 readings (16 journal and view runs of 16 steps) has body
+overflow 0. Pictures of the run are kept in
 the session's temp root and are not committed.
 
 ## The same-object reread is not reachable
@@ -165,8 +167,8 @@ reported by the wrapper) and re-run, green; neither is a test result.
 - The sheet's exit motion is not read. The `open` guard keeps a closing sheet's scroller still, and the jsdom case
   `a closing timeline is not moved` pins it (M79), but in jsdom the closing content is detached in the commit where
   `open` turns false, so no case sees a scroller sliding away in a real browser.
-- A reread that lands with the same rows adds one more write to the same end (a new result object always re-runs the
-  effect), which moves nothing where the timeline is already at its end.
+- By reading the code, not measured: a reread that lands with the same rows adds one more write to the same end (a new
+  result object always re-runs the effect), which moves nothing where the timeline is already at its end.
 
 ## Deviations found
 
