@@ -98,6 +98,11 @@ describe('the code-running and named locations (D-9970), and the manifest\'s own
     );
     expect(INSTALL_WORDS.settingsLine).toContain('run a command and choose an agent');
     expect(unreadLineOf(pkgOf({ unknownEntries: ['assets'] }))).not.toContain('settings.json');
+    // Fix round 6, F4: the check lists the entry through its case and Unicode fold, as written, so the words match through the same fold
+    for (const name of ['Settings.json', 'SETTINGS.JSON', '\u017Fettings.json']) {
+      expect(unreadLineOf(pkgOf({ unknownEntries: [name] })), name).toContain(INSTALL_WORDS.settingsLine);
+    }
+    expect(unreadLineOf(pkgOf({ unknownEntries: ['settings.jsonc'] }))).not.toContain(INSTALL_WORDS.settingsLine);
     // both lists: the unread keys' sentence first, then the entries'
     expect(unreadLineOf(pkgOf({ unreadKeys: ['widgets'], unknownEntries: ['CLAUDE.md'] }))).toBe(
       'This package declares parts the check does not read: widgets. They may run code in every session that has the package. '

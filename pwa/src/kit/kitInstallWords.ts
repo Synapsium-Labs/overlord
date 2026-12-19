@@ -7,6 +7,7 @@ import {
   KIT_DELIVERY_REFUSAL_SENTENCE, KIT_FETCH_REFUSAL_SENTENCE, KIT_INSTALL_STATE_MAP, isKitDeliveryRefusal, isKitFetchRefusal, readKitCheck,
   readKitInstallSource, type KitCheckedPackage, type KitInstallSource, type KitInstallView,
 } from '../../../shared/kitInstall';
+import { rootNameFold } from '../../../shared/kitCheck';
 import type { KitInstallRefusal } from '../../../shared/refusal';
 import { ApiError } from '../lib/apiError';
 import { isRecord } from '../lib/wire';
@@ -206,7 +207,8 @@ export function unreadLineOf(p: KitCheckedPackage): string | null {
   if (unreadKeys.length > 0) said.push(`This package declares parts the check does not read: ${unreadKeys.join(', ')}. They may run code in every session that has the package.`);
   if (unknownEntries.length > 0) {
     said.push(`This package holds entries at its root the check does not read: ${unknownEntries.join(', ')}. They may run code in every session that has the package, or hide a hook.`);
-    if (unknownEntries.includes('settings.json')) said.push(INSTALL_WORDS.settingsLine);
+    // The check lists an always-listed name as written, matched through its fold (`Settings.json`), so it is picked out here through the same fold.
+    if (unknownEntries.some((n) => rootNameFold(n) === rootNameFold('settings.json'))) said.push(INSTALL_WORDS.settingsLine);
   }
   if (outputStyles.length > 0) said.push(`This package holds output styles: ${outputStyles.join(', ')}. ${INSTALL_WORDS.outputStylesLine}`);
   return said.length === 0 ? null : said.join(' ');
