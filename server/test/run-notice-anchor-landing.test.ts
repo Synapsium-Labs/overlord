@@ -329,6 +329,22 @@ describe('the landing door notices bind in send-unbound mode', () => {
     expect(inTxAtWarn).toEqual([false]);   // the transaction had committed when the line went out
   });
 
+  it('a warn that throws escapes after the commit: the withdrawal stands and the landing line is not fenced', () => {
+    const real = landingStore();
+    landingMerging(real, 'coord-a');
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => { throw new Error('log sink broke'); });
+    const drifted = wrapStore(real, { runNoticeAnchor: (call, args) => {
+      const r = call(...args) as AnchorRead | null;
+      return r === null ? r : { ...r, claimedBy: 'coord-z' };
+    } }, 'unbound');
+    // At the tip the log runs after the transaction, so its throw escapes the call (nothing answers `landing-db-commit`).
+    expect(() => drifted.writeLandingAuthority(withdrawCmd(7, pinnedAtOf(real, 7)), 9000)).toThrow('log sink broke');
+    expect(mail(real)).toHaveLength(1);
+    expect((real as unknown as { landingFence: unknown }).landingFence).toBeNull();
+    const read = real.readLanding(LP);
+    expect(read).toMatchObject({ ok: true });
+  });
+
   it('a replay of the withdrawal queues no mail and writes no evidence', () => {
     const s = landingStore();
     landingMerging(s, 'coord-a');
