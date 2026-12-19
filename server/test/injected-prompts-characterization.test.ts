@@ -8,7 +8,7 @@
  * two prompt constants importable through a re-export).
  */
 import { describe, expect, it } from 'vitest';
-import { renderMailNudge } from '../src/coord/envelope.js';
+import { mailNudgeOf, renderMailNudge } from '../src/coord/envelope.js';
 import { clearSender } from '../src/inject/send.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { Tmux, type Runner } from '../src/exec.js';
@@ -38,6 +38,17 @@ describe('the server types these texts, byte for byte', () => {
     expect(n).toContain('Then act on each message');
     expect(n).toContain('an ack alone answers nothing.');
     expect(n.indexOf('mail ack')).toBeLessThan(n.indexOf('Then act on each message'));
+  });
+
+  // Overlord wave 406, task 4: the lane chooses the nudge by the recipient's role. The designated Overlord, which has no mail verb,
+  // gets its own line; every other recipient, under any designation, the generic nudge above, byte for byte.
+  it('the Overlord\'s mail nudge, whole, and every other recipient\'s is the generic one', () => {
+    const designated = { kind: 'designated', sessionId: 'lane-o-project-a' } as const;
+    expect(mailNudgeOf('lane-o-project-a', { fromId: 'lane-b-project-a', subject: 'hi', body: 'b' }, designated, 0).line).toBe(
+      'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.');
+    for (const d of [designated, { kind: 'not-designated' } as const, { kind: 'unmeasured' } as const]) {
+      expect(mailNudgeOf(ID, { fromId: 'lane-b-project-a', subject: 'hi', body: 'b' }, d, 0).line).toBe(renderMailNudge(ID));
+    }
   });
 
   it('the mail nudge\'s fixed head, and the id lands after the 24-character echo needle', () => {

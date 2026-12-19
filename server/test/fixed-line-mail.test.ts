@@ -96,3 +96,34 @@ describe('mailNudgeOf and resumeRuleOf over the table', () => {
     expect(resumeRuleOf({ line: renderMailNudge(OVERLORD), operatorMessageId: null }, null)).toEqual({ resumeIfOwn: true });
   });
 });
+
+// Overlord wave 406, task 4: the Overlord has no mail verb (its tools are `Agent`, `Skill` and the door's), so a mail the table has
+// no row for types it a line naming its inbox door; every other recipient keeps the generic nudge byte for byte.
+describe('the Overlord\'s mail nudge, chosen by the recipient\'s role (Overlord wave 406)', () => {
+  const plain = { fromId: OTHER, subject: 'hi', body: 'b', toId: OVERLORD };
+  it('a plain mail to the designated session types the Overlord\'s line: its inbox door, no client command, the same head', () => {
+    const n = mailNudgeOf(OVERLORD, plain, designated, NOW);
+    expect(n).toStrictEqual({ line: envelope.renderOverlordMailNudge(), operatorMessageId: null });
+    expect(n.line).toContain('your inbox door');
+    expect(n.line).not.toContain('ccrc-api');
+    expect(n.line).not.toContain(OVERLORD);
+    expect(n.line.slice(0, 24)).toBe(renderMailNudge(OVERLORD).slice(0, 24));
+    // a mail whose row was not found types it too, and it keeps the generic nudge's prefix resume (it names no id)
+    expect(mailNudgeOf(OVERLORD, null, designated, NOW).line).toBe(n.line);
+    expect(resumeRuleOf(n, null)).toEqual({ resumeIfOwn: true });
+  });
+
+  it('every other recipient keeps the generic nudge: another session, none designated, an unmeasured designation', () => {
+    expect(mailNudgeOf(OTHER, { ...plain, toId: OTHER }, designated, NOW)).toStrictEqual({ line: renderMailNudge(OTHER), operatorMessageId: null });
+    expect(mailNudgeOf(OVERLORD, plain, { kind: 'not-designated' }, NOW)).toStrictEqual({ line: renderMailNudge(OVERLORD), operatorMessageId: null });
+    expect(mailNudgeOf(OVERLORD, plain, { kind: 'unmeasured' }, NOW)).toStrictEqual({ line: renderMailNudge(OVERLORD), operatorMessageId: null });
+    expect(mailNudgeOf(OVERLORD, plain)).toStrictEqual({ line: renderMailNudge(OVERLORD), operatorMessageId: null });
+  });
+
+  it('the table\'s rows and the nudge ask one test of who the Overlord is', () => {
+    expect(envelope.isDesignatedRecipient(OVERLORD, designated)).toBe(true);
+    expect(envelope.isDesignatedRecipient(OTHER, designated)).toBe(false);
+    expect(envelope.isDesignatedRecipient(OVERLORD, { kind: 'not-designated' })).toBe(false);
+    expect(envelope.isDesignatedRecipient(OVERLORD, { kind: 'unmeasured' })).toBe(false);
+  });
+});
