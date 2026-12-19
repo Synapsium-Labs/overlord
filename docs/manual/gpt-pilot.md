@@ -133,6 +133,19 @@ opaque IDs and keep the underlying inputs and evidence private.
 {"tasks":["fixture-1"],"slots":1,"environment":"env-1","models":{"claude":"native-fixture","gpt":"lane-fixture"}}
 ```
 
+For time-sensitive tasks, optionally add `"deadlinesMs":{"fixture-1":180000}`
+to the plan before collecting either arm. Tasks omitted from this map have
+no time gate. Measure `wallMs` from the same start event to the required
+outcome or observation cutoff on both arms. For a renewal handover, start
+at entry into the checkpointed state and measure until the server receives
+the note. Include delivery, compaction and retries. A later chat reply
+cannot establish when the note arrived. Verify acceptance separately.
+
+As in the renewal feed, the limit is exclusive. Reaching it counts as
+`late` and fails the task even if the eventual answer is correct. External
+blockers remain excluded from this count. The raw result and response
+grade are unchanged. The scorer never changes a running session's deadline.
+
 Supply one row per arm per task in each zero-based slot. These two synthetic
 rows illustrate a passing test accompanied by an unsupported claim.
 

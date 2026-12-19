@@ -31,19 +31,24 @@ def load_record(line):
     return json.loads(line, object_pairs_hook=unique)
 
 
-def grade(row, task):
+def late(row, deadlines):
+    limit = deadlines.get(row["task"])
+    return limit is not None and row["result"] != "blocked" and row["wallMs"] >= limit
+
+
+def grade(row, task, deadlines):
     if task:
         if row["result"] == "blocked":
             return None
-        if row["result"] in ("unfinished", "failed"):
+        if row["result"] in ("unfinished", "failed") or late(row, deadlines):
             return False
     if not row["reviewed"] or row["result"] == "unfinished":
         return None
     return not row["issues"]
 
 
-def verdict(pair, task):
-    native, lane = (grade(pair[arm], task) for arm in ARMS)
+def verdict(pair, task, deadlines):
+    native, lane = (grade(pair[arm], task, deadlines) for arm in ARMS)
     if native is None or lane is None:
         return "excluded"
     if native == lane:
@@ -53,7 +58,8 @@ def verdict(pair, task):
 
 def compare(plan, rows):
     """Each immutable task and slot must have exactly one observation per arm."""
-    require(isinstance(plan, dict) and set(plan) == {"tasks", "slots", "environment", "models"}, "invalid plan")
+    require(isinstance(plan, dict) and set(plan) - {"deadlinesMs"} == {"tasks", "slots", "environment", "models"},
+            "invalid plan")
     tasks, slots, models = plan["tasks"], plan["slots"], plan["models"]
     require(isinstance(tasks, list) and tasks and all(map(identifier, tasks)) and len(set(tasks)) == len(tasks),
             "unique task snapshots required")
@@ -61,10 +67,13 @@ def compare(plan, rows):
     require(isinstance(models, dict) and set(models) == set(ARMS) and all(map(identifier, models.values()))
             and models["claude"] != models["gpt"], "distinct pinned models required")
     tasks = set(tasks)
+    deadlines = plan.get("deadlinesMs", {})
+    require(isinstance(deadlines, dict) and deadlines.keys() <= tasks
+            and all(type(ms) is int and ms > 0 for ms in deadlines.values()), "invalid task deadline")
     pairs, seen, totals = {}, set(), {}
     for arm in ARMS:
         totals[arm] = dict(results=dict.fromkeys(RESULTS, 0), issues=dict.fromkeys(ISSUES, 0),
-                           reviewed=0, toolErrors=0)
+                           reviewed=0, toolErrors=0, late=0)
     for row in rows:
         require(isinstance(row, dict) and set(row) == FIELDS, "invalid observation fields")
         arm, slot, task = row["arm"], row["slot"], row["task"]
@@ -84,12 +93,13 @@ def compare(plan, rows):
         total["results"][row["result"]] += 1
         total["reviewed"] += int(row["reviewed"])
         total["toolErrors"] += row["toolErrors"]
+        total["late"] += int(late(row, deadlines))
         for issue in issues:
             total["issues"][issue] += 1
     require(len(seen) == len(tasks) * slots * len(ARMS), "incomplete comparison")
     report = dict(arms=totals, pairs=len(pairs))
     for name in ("task", "response"):
-        counts = Counter(verdict(pair, name == "task") for pair in pairs.values())
+        counts = Counter(verdict(pair, name == "task", deadlines) for pair in pairs.values())
         report[name] = {k: counts[k] for k in ("wins", "losses", "bothPass", "bothFail", "excluded")}
     deltas = [pair["gpt"]["wallMs"] - pair["claude"]["wallMs"] for pair in pairs.values()
               if all(row["reviewed"] and row["result"] in ("passed", "failed") for row in pair.values())]

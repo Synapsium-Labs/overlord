@@ -33,6 +33,33 @@ class ClaudeComparisonTest(unittest.TestCase):
         self.assertEqual(result["wall"], dict(pairs=1, medianDeltaMs=50))
         self.assertNotIn("private", str(result))
 
+    def test_checkpoint_deadline_is_exclusive_and_separate_from_answer_quality(self):
+        plan = dict(self.plan, deadlinesMs={"private-snapshot": 180000})
+        for row, ms in zip(self.rows, (179999, 180000, 180001, 2756000)):
+            row["wallMs"] = ms
+        report = compare(plan, self.rows)
+        self.assertEqual(report["task"], dict(wins=0, losses=1, bothFail=1, bothPass=0, excluded=0))
+        self.assertEqual(report["response"]["bothPass"], 2)
+        self.assertEqual(report["arms"]["gpt"]["late"], 2)
+        self.assertEqual(report["arms"]["claude"]["late"], 1)
+        self.assertNotIn("private", str(report))
+        self.rows[1].update(reviewed=False)
+        self.rows[3].update(result="blocked")
+        report = compare(plan, self.rows)
+        self.assertEqual(report["task"]["losses"], 1)
+        self.assertEqual(report["task"]["excluded"], 1)
+        self.assertEqual(report["arms"]["gpt"]["late"], 1)
+
+    def test_deadlines_are_pinned_to_known_tasks(self):
+        key = self.plan["tasks"][0]
+        for invalid in (None, [], {"foreign": 1}, {key: 0}, {key: True}, {key: 0.5}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                compare(dict(self.plan, deadlinesMs=invalid), self.rows)
+        more = [dict(row, task="untimed", run="new-" + row["run"]) for row in self.rows]
+        report = compare(dict(self.plan, tasks=[key, "untimed"], deadlinesMs={key: 1}), self.rows + more)
+        self.assertEqual(report["task"]["bothPass"], 2)
+        self.assertEqual(report["task"]["bothFail"], 2)
+
     def test_no_answer_and_unreviewed(self):
         self.rows[0].update(result="unfinished", reviewed=False)
         self.rows[3].update(reviewed=False)
