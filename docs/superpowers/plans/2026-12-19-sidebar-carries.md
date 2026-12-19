@@ -21,11 +21,13 @@ figures are in the task note (Task 6).
 
 ## Global Constraints
 
-- Scope is the findings that reproduce, as ruled: A, B, C2, C3, D (mono dot), E (Shift+Tab and the name, ruling (a)),
-  F (all six), G (the jsdom header and the timer comment only). C1 is closed as measured, and H as designed, with no change.
+- Scope is the findings that reproduce, as ruled: A, B, C2, C3, D (mono dot; withdrawn under D-10000), E (Shift+Tab and
+  the name, ruling (a)), F (all six), G (the jsdom header and the timer comment only). C1 is closed as measured, and H as
+  designed, with no change.
 - Keep what waves 227 and later settled: the status line is one row; the attention words are cut last; the Class
   chooser's keyboard contract (Enter/Space open on the choice in force, arrows move it, Escape closes, Tab moves on,
-  Shift+Tab returns to the trigger); the contrast gate passes, and its uncovered count (193) does not rise.
+  Shift+Tab returns to the trigger); the contrast gate passes, and its uncovered count (181, measured at `b00b4ab4a0`;
+  the brief's bound was 193) does not rise.
 - No new route, server field, store, polling, colour token or package.
 - Fixtures: made-up values only, neutral names (`project-a`, `lane-a`).
 - Every test and typecheck runs as `ccrc test -- <command>` from inside `pwa/`, vitest with `--maxWorkers=2`, in the
@@ -44,7 +46,7 @@ figures are in the task note (Task 6).
 1. A longer state word (`with coordinator`, `hibernated · 6h`) on a no-context row at Instrument's desk: it must drop
    whole and leave the attention words flush right. Covered by Task 1's rule being state-agnostic, and Task 1's case uses
    the 13h 59m row, whose marker is the longest one measured.
-2. The mono dot widens the line by 5 px. The Instrument desk main checkout at "3h 1m" goes from 216 to 221 of 223 px and
+2. Withdrawn with D under D-10000: the dot stays in the UI font, so the line does not widen. As planned: the mono dot widens the line by 5 px. The Instrument desk main checkout at "3h 1m" goes from 216 to 221 of 223 px and
    must still draw its state word whole. Task 3 measures it, and Task 1's 1280 whole-word pin fails if it no longer fits.
 3. Shift+Tab with the LAST choice (Haiku) in force must not loop to the first choice either. Task 4's case runs
    Shift+Tab with Automatic in force and Tab with Haiku in force.
@@ -58,7 +60,8 @@ figures are in the task note (Task 6).
 ## Files
 
 - Modify `pwa/src/skins/instrument/instrument.css`: A (the desk rule for every row's status line).
-- Modify `pwa/src/fleet/fleet.css`: D (the state word's middot in the mono font), and the comment above it.
+- Modify `pwa/src/fleet/fleet.css`: the comment above the state word's middot. D (the middot in the mono font) was
+  withdrawn under D-10000, so the rule itself is unchanged.
 - Modify `pwa/src/fleet/ClassChooser.tsx`: E (Shift+Tab focuses the trigger first; the panel is labelled by its trigger).
 - Modify `pwa/design/audit.mjs`: C2 and C3 (the middot's `INHERITED_GROUNDS` entry). No live claim held it at
   measurement, and the coordinator's rule (a peer packet to its holder before the edit) applies if one appears by go.
@@ -132,6 +135,10 @@ which is how the ruling "deleting the flex-end … must go red" is met.
 
 ### Task 2: The middot's audit ground names the page and the selected tint (C2, C3)
 
+> Departed under D-10007 (fix round 1): the gate reads an entry's `under` as one paint stack, not as three alternative
+> grounds, so the entry gates one ground, the selected row's tint, the worst of the three for this ink. The card and the
+> page are carried by the token contract's pairs, and a measured case holds the tint as the worst.
+
 **Files:**
 - Modify: `pwa/design/audit.mjs` (the `INHERITED_GROUNDS` entry keyed
   `'.sess-body > .sess-meta:not(.sess-meta--context) > .sess-state:not(:last-child)::after'`)
@@ -153,12 +160,15 @@ in every palette by `design/contrast-check.mjs`'s `SELECTED_ROW_INKS`, `--ink-te
 `fleet-css.test.ts`, where the achromatic group is gone.
 - [ ] **Step 4: Run it and the gate, and see them pass**: the same command, then `node design/contrast-check.mjs | tail -1`.
 Expected PASS and `ALL <n> PASS`, with <n> = 15444 + 24 (the rule measured on two more grounds in 12 palettes; record
-the real figure). The uncovered census stays at 193.
+the real figure). The uncovered census stays where it is (181 at `b00b4ab4a0`).
 - [ ] **Step 5: Commit** (`… the state word's middot measured on the page and the selected tint (wave 276, C)`).
 - [ ] **Step 6: Mutants**: the middot's `color` set to `var(--edge-strong)` (drawn below its measured contrast) →
 `contrast-check.mjs` FAIL lines and `contrast.test.ts` red; `'var(--bg-page)'` removed from `under` → the Step 1 case red.
 
 ### Task 3: The middot in the marker's mono font (D, ruling (a))
+
+> Withdrawn under D-10000: the mono dot broke `instrument-desk`'s settled two-line row at 1600. The steps below are the
+> plan as written; none of them shipped.
 
 **Files:**
 - Modify: `pwa/src/fleet/fleet.css` (the rule `.sess-body > .sess-meta:not(.sess-meta--context) > .sess-state:not(:last-child)::after`
@@ -236,8 +246,9 @@ say why both changed: the panel reads its trigger's "Class: <choice>", so a read
   4. Wherever `stateDot` is checked: `dotPaint.visible` is true and `dotPaint.contrast` ≥ 4.5.
   5. `clipMargin` is 12 in every view (fleet.css's `.sess-meta` value), so a missing or unparsed margin fails.
   6. The whole state word at 1280: Task 1's `MAIN` pin (`'whole'`, with `stateDot` `"·"` and a visible dot) is the
-     1280 pin. Its comment says the stress row cannot fit whole at either skin's desk (216 px line; Refined's column is
-     185 px).
+     1280 pin. Its comment says what the desk measures (departed under D-10008): the stress row does not fit whole at
+     Refined's desk (the column is 185 px), and at Instrument's it fits only while its stall reads "3h", so the pin is
+     `MAIN`'s (216 of the line's 223 px).
 - [ ] **Step 2: G.** Replace the chooser case's comment "The library gives focus back to the trigger in a zero-delay
 timer…" with one that says this was read in `@radix-ui/react-focus-scope` 1.3.1's source (its unmount restores focus
 in a `setTimeout`), not measured, and that the case waits for it either way. Rewrite the jsdom file's header so it says
@@ -276,8 +287,10 @@ send the `wave-done` fingerprint.
 ## Deviations found
 
 - **D-9998** (`gate-total-unchanged`): Task 2 expected the contrast gate's total to rise by 24 pairs. It stays at 15444,
-  because the gate prints one line per rule per palette over the rule's listed grounds, taking the worst. The middot's
-  12 lines now read all three grounds, and the worst is 4.52. A planning error; the cure is unaffected.
+  because the gate measures one pair per rule per palette: it reads an entry's `under` as one paint stack, the first
+  ground opaque and each later one composited over it, so the three opaque grounds the entry listed collapsed to the
+  last, the selected row's tint. The middot's 12 lines measured the tint alone (worst 4.52, GRUVBOX-DARK); the card and
+  the page were never measured by this entry (fix round 1, D-10007). A planning error; the cure is unaffected.
 - **D-9999** (`floor-mutant`): Task 5's floor mutant ("min-h-row" dropped from the chooser's Instrument class) could not
   go red under a floor check, because the button falls back to its 44 px tap minimum. Its replacement, the desk New
   project door's `--row-h` minimum deleted, stayed green too, because the head row's flex line stretches the door to the
@@ -289,3 +302,14 @@ send the `wave-done` fingerprint.
   dot stays in the UI font, and the gap case and its floors went with it.
 - **D-10001** (`haiku-by-space`): the keyboard case reaches Haiku by focusing the last choice and pressing Space. A
   native radio group ignores End, and ArrowUp depends on which choice is in force.
+- **D-10007** (`middot-one-ground`): Task 2 asked the gate to measure the middot on three grounds (the project card, the
+  page and the selected row's tint). The auditor has no alternatives: `under` is one paint stack, so the entry gates one
+  ground, the tint, which is the worst of the three for this ink in every palette. The card and the page ride the token
+  contract's pairs (`ink-tertiary` on surface and on page), and the tint also rides `SELECTED_ROW_INKS`.
+  `contrast.test.ts` measures, with the auditor's own ratio over every palette, that the tint stays the lowest of the
+  three and that the entry's ground is the tint. A mechanism for alternative grounds is not this wave's; the coordinator
+  carries it to closeout triage (fix round 1, call 6813).
+- **D-10008** (`stress-row-comment`): Task 5 step 1 item 6 asked for a comment that the stress row cannot fit whole at
+  either skin's desk (216 px line). Measured, it does not fit at Refined's desk (the column is 185 px), but at
+  Instrument's it fits while its stall reads "3h" and drops at "3h 1m"; 216 px is `MAIN`'s line, not the stress row's.
+  The comment says what the desk measures, and the 1280 pin is `MAIN`'s (fix round 1, call 6813).
