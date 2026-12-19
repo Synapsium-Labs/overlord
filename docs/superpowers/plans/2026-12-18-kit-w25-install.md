@@ -677,8 +677,8 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   `settings.json` and `CLAUDE.md` are always listed, whatever a manifest names** (`ALWAYS_LISTED_ROOT_NAMES`), compared
   through one fold (`rootNameFold`: NFKC, upper, lower), so a case or Unicode variant such as `ſettings.json` is listed too;
   Claude Code loads the plugin's own `settings.json`, which can make it run a command and choose an agent, so the screen adds a
-  sentence about it when the exact name `settings.json` is listed (a variant is listed under its own name with the general
-  warning only). The rule does not apply to a wrapped skill folder (`buildWrapped` sets `[]`: nothing sits at a plugin root of
+  sentence about it when `settings.json` or a variant of it is listed, matched through the same fold (fix round 6, F4; the
+  variant is listed under its own name). The rule does not apply to a wrapped skill folder (`buildWrapped` sets `[]`: nothing sits at a plugin root of
   a package the box packs under `skills/<skill>/`) and no `.git` entry reaches it (`readKitTree` never walks it). A marketplace
   repository's root is a plugin root only for a `./` source. Kept as measured, not defects: a `scripts/` folder is listed too
   (the row is unmeasured through its scripts already), and a `./` marketplace plugin lists its sibling plugins' folders and is
