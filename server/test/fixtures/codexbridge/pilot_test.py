@@ -7,6 +7,72 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path[:0] = [str(ROOT / "deploy"), str(ROOT / "ccd")]
 from codexbridge import server
 from gpt_pilot import plan, report
+from gpt_quality import compare, load_record
+
+
+class ClaudeComparisonTest(unittest.TestCase):
+    def setUp(self):
+        self.plan = dict(tasks=["private-snapshot"], slots=2, environment="private-client-and-tools",
+                         models={"claude": "native-fixture", "gpt": "lane-fixture"})
+        self.rows = [
+            dict(task=self.plan["tasks"][0], slot=slot, environment=self.plan["environment"],
+                 arm=arm, model=model, run=arm + str(slot), result="passed", reviewed=True,
+                 issues=[], wallMs=wall, toolErrors=0)
+            for slot, wall in enumerate((500, 900)) for arm, model in self.plan["models"].items()
+        ]
+
+    def test_quality_and_completion_are_distinct(self):
+        self.rows[1].update(issues=["unsupported", "constraints"], wallMs=550, toolErrors=1)
+        self.rows[2].update(result="blocked")
+        result = compare(self.plan, reversed(self.rows))
+        self.assertEqual(result["response"], dict(wins=0, losses=1, bothPass=1, bothFail=0, excluded=0))
+        self.assertEqual(result["task"], dict(wins=0, losses=1, bothPass=0, bothFail=0, excluded=1))
+        self.assertEqual(result["arms"]["gpt"]["issues"]["unsupported"], 1)
+        self.assertEqual(result["arms"]["claude"]["results"]["blocked"], 1)
+        self.assertEqual(result["arms"]["gpt"]["toolErrors"], 1)
+        self.assertEqual(result["wall"], dict(pairs=1, medianDeltaMs=50))
+        self.assertNotIn("private", str(result))
+
+    def test_no_answer_and_unreviewed(self):
+        self.rows[0].update(result="unfinished", reviewed=False)
+        self.rows[3].update(reviewed=False)
+        result = compare(self.plan, self.rows)
+        self.assertEqual(result["task"]["wins"], 1)
+        self.assertEqual(result["task"]["excluded"], 1)
+        self.assertEqual(result["response"]["excluded"], 2)
+        self.assertEqual(result["wall"], dict(pairs=0, medianDeltaMs=None))
+
+    def test_match_by_task_and_slot_and_keep_failed_checks(self):
+        self.rows[0].update(result="failed", issues=["incorrect"])
+        self.rows[1].update(result="failed", issues=["incomplete"])
+        second = [dict(row, task="other", run="other-" + row["run"], result="passed", issues=[])
+                  for row in self.rows]
+        second[2].update(issues=["recovery"])
+        second[3].update(wallMs=800)
+        schedule = dict(self.plan, tasks=self.plan["tasks"] + ["other"])
+        result = compare(schedule, self.rows[::2] + second + self.rows[1::2])
+        self.assertEqual(result["task"], dict(wins=1, losses=0, bothPass=2, bothFail=1, excluded=0))
+        self.assertEqual(result["pairs"], 4)
+        self.assertEqual(result["wall"], dict(pairs=4, medianDeltaMs=0))
+        for change in (dict(tasks=[]), dict(tasks=["a", "a"]), dict(slots=False), dict(models={"gpt": "one"}),
+                       dict(models={"gpt": "same", "claude": "same"}), dict(environment="")):
+            with self.subTest(fields=change), self.assertRaises(ValueError):
+                compare(dict(self.plan, **change), self.rows)
+
+    def test_reject_mismatched_or_missing_evidence(self):
+        with self.assertRaisesRegex(ValueError, "duplicate JSON field"):
+            load_record('{"result":"failed","result":"passed"}')
+        with self.assertRaisesRegex(ValueError, "duplicate or invalid run"):
+            compare(self.plan, [dict(self.rows[0], run=self.rows[1]["run"])] + self.rows[1:])
+        for change in (dict(task="other"), dict(model="other"), dict(arm="unexpected"), dict(environment="other"),
+                       dict(slot=False), dict(wallMs=-1), dict(toolErrors=False),
+                       dict(issues=["free text"]), dict(issues=["repetition", "repetition"]),
+                       dict(reviewed=False, issues=["unsupported"]), dict(result="unverified"), dict(prompt="private")):
+            with self.subTest(fields=change), self.assertRaises(ValueError):
+                compare(self.plan, [dict(self.rows[0], **change)] + self.rows[1:])
+        for rows in (self.rows[:-2], self.rows + self.rows[:1], self.rows[1:]):
+            with self.assertRaises(ValueError):
+                compare(self.plan, rows)
 
 
 class Fake:

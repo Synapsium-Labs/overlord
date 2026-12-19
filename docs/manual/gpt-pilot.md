@@ -110,3 +110,54 @@ the small supervised pilot on an existing lane with a separate native sign-in,
 fresh worktrees, source restricted to server/src and agent/src, and session
 and time filtering of shared traffic. A full evaluation requires isolation
 under section 3.4. This offline tool expects prefiltered exports.
+
+## Comparing responses with native Claude
+
+The pilot above uses native Codex as arm A. For a separate product comparison
+against native Claude, run `python3 deploy/gpt_quality.py plan.json grades.jsonl`
+on independently graded observations. This reads local files and launches no
+clients. It grants no approval to make live requests.
+
+Pin the actual models in the plan. Use a separate plan for each lane and
+model combination. An immutable task ID identifies a prompt, repository
+snapshot and acceptance checks. The environment ID identifies the shared
+Claude Code build, tools, permissions, effort policy and time budget. Use
+opaque IDs and keep the underlying inputs and evidence private.
+
+```json
+{"tasks":["fixture-1"],"slots":1,"environment":"env-1","models":{"claude":"native-fixture","gpt":"lane-fixture"}}
+```
+
+Supply one row per arm per task in each zero-based slot. These two synthetic
+rows illustrate a passing test accompanied by an unsupported claim.
+
+```jsonl
+{"task":"fixture-1","slot":0,"environment":"env-1","arm":"claude","model":"native-fixture","run":"a","result":"passed","reviewed":true,"issues":[],"wallMs":500,"toolErrors":0}
+{"task":"fixture-1","slot":0,"environment":"env-1","arm":"gpt","model":"lane-fixture","run":"b","result":"passed","reviewed":true,"issues":["unsupported"],"wallMs":550,"toolErrors":0}
+```
+
+Check the served model and environment against source evidence before grading.
+The scorer checks declared identities and schedule completeness. It cannot
+authenticate the observations. Use unique run IDs and measured elapsed
+milliseconds and tool error counts, including recovery attempts. Do not
+substitute zero for missing data.
+
+Have a reviewer blind to the arm compare the request and final answer with
+the tool results, diff, tests and review evidence. Mark each material issue
+once using `incorrect`, `incomplete`, `unsupported`, `constraints`,
+`repetition` or `recovery`. Use `reviewed: false` with an empty list if
+the response cannot be assessed. Keep private text out of the grade file.
+
+The report counts wins and losses from the GPT perspective and separates
+both-pass and both-fail pairs. A response passes when independently reviewed
+with no material issues. An unreviewed or unfinished response excludes that
+pair from the response comparison. Task acceptance also requires passing
+the agreed checks. A failed check or unfinished run fails the task even
+when there is no answer to review. A project blocker outside the model's
+control excludes the task pair while leaving an accurate blocker report
+eligible for response review.
+
+The wall-time figure is the median of GPT minus Claude elapsed milliseconds
+across reviewed pairs with completed checks, including failures. A positive
+number means GPT took longer. Inspect exclusions and per-arm totals alongside
+the paired counts. These descriptive results cannot establish parity alone.
