@@ -200,6 +200,18 @@ describe('shared/spawn.mjs#boundedStdinSpawn against a stub host (D-7057)', () =
     expect(await p).toEqual({ kind: 'exited', code: 0, stdout: '{"ok":true}' });
   });
 
+  // Kit wave 23 (plan 2026-12-19-kit-w23-twg-arm.md Decision 6), characterization first: without `maxStderrBytes` the kernel
+  // drains stderr and drops it, so no wrapper's answer changes when the option is added.
+  it('stderr is drained and dropped: the answer carries no stderr field', async () => {
+    const p = run();
+    child.stderr.write('PROSE-on-stderr');
+    child.stdout.write('{"ok":true}');
+    child.emit('close', 0, null);
+    const answer = await p;
+    expect(answer).toEqual({ kind: 'exited', code: 0, stdout: '{"ok":true}' });
+    expect(Object.keys(answer).sort()).toEqual(['code', 'kind', 'stdout']);
+  });
+
   it('no stdin is an empty stdin, then EOF', async () => {
     const got = stdinBytes();
     const p = run(null);
