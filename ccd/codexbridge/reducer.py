@@ -17,7 +17,9 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       there, or a live message with any other unfinished status (`in_progress`), is skipped like any other, and the
       terminal closes the live block with what was sent.
 - R6  items are released in `output_index` order; a gap holds the later items until the terminal.
-- R7  a repeated `output_index` is dropped.
+- R7  a repeated finished `output_index` is dropped. A call ID can be released only once per response,
+      even across positions and tool types. A done event with an unfinished tool leaves its position
+      open for a completed replacement. An otherwise empty completion with only unfinished tools fails.
 - R8  `function_call` -> `tool_use{id: call_id, name: name_map.get(n, n), input: {}}` and ONE `input_json_delta`
       carrying the arguments verbatim when they parse as a JSON object; `''`, invalid JSON or a non-object is `{}`,
       counted `invalidArguments` (the raw text is never counted or kept); an emitted `{}` for a tool in
@@ -80,7 +82,7 @@ INCOMPLETE_CONTINUE = frozenset({"interrupted"})
 KNOWN_INCOMPLETE = frozenset(INCOMPLETE_STOP) | INCOMPLETE_CONTINUE
 
 # The item types that become blocks or reasoning records; every other finished item is R12's.
-TOOL_ITEMS = frozenset({"function_call", "custom_tool_call"})
+TOOL_ITEMS = ("function_call", "custom_tool_call")  # malformed item types need not be hashable
 
 # The event types read for nothing (R4): known, so never counted as drift.
 IGNORED_EVENTS = frozenset({
@@ -96,6 +98,7 @@ IGNORED_EVENTS = frozenset({
 })
 
 W_REPEAT = "a repeated output_index was dropped"
+W_DUPLICATE_CALL = "a repeated call_id was dropped"
 W_FILLED = "an item was filled from the final output"
 W_UNFINISHED = "an unfinished item was skipped"
 W_NO_CALL_ID = "a tool call with no call_id was skipped"
@@ -249,6 +252,8 @@ class Reducer:
         self._cursor = 0  # every output_index below it is released or skipped
         self._held = {}  # type: Dict[int, dict]  (finished items waiting for the cursor)
         self._seen = set()  # type: set  (every output_index that got a finished item)
+        self._pending_tools = set()  # type: set  (positions awaiting a finished tool)
+        self._call_ids = set()  # type: set  (released calls, in output order)
         self._finished = {}  # type: Dict[int, dict]
         self._added = {}  # type: Dict[str, int]  (item id -> output_index, from output_item.added)
         self._live = None  # type: Optional[dict]  ({"oi", "block", "sent"})
@@ -391,6 +396,12 @@ class Reducer:
         if oi in self._seen or oi < self._cursor:  # R7
             self._warn(W_REPEAT)
             return
+        if item.get("type") in TOOL_ITEMS and item.get("status") not in (None, "completed"):
+            # A done envelope does not make partial arguments safe to execute.
+            # Leave a gap so a subsequent done or the terminal can supply them.
+            self._pending_tools.add(oi)
+            return
+        self._pending_tools.discard(oi)
         self._seen.add(oi)
         self._finished[oi] = item
         self._held[oi] = item
@@ -468,13 +479,15 @@ class Reducer:
                 self.phases[text] = phase
 
     def _tool(self, item: dict) -> None:
-        if item.get("status") == "incomplete":  # R9
-            self._warn(W_UNFINISHED)
-            return
         call_id = item.get("call_id")
         if not isinstance(call_id, str) or not call_id:
             self._warn(W_NO_CALL_ID)
             return
+        if call_id in self._call_ids:
+            self._warn(W_DUPLICATE_CALL)
+            self.counts["duplicateToolCall"] = self.counts.get("duplicateToolCall", 0) + 1
+            return
+        self._call_ids.add(call_id)
         upstream = item.get("name")
         upstream = upstream if isinstance(upstream, str) else ""
         if item.get("type") == "custom_tool_call":
@@ -526,8 +539,12 @@ class Reducer:
             live = (status == "incomplete" and it.get("type") == "message" and self._live is not None
                     and self._live["oi"] == pos)
             if status not in (None, "completed") and not live:  # R9's incomplete live message only, never a call
-                self._warn(W_UNFINISHED)
+                if it.get("type") in TOOL_ITEMS:
+                    self._pending_tools.add(pos)
+                else:
+                    self._warn(W_UNFINISHED)
                 continue
+            self._pending_tools.discard(pos)
             self._warn(W_FILLED)
             self._seen.add(pos)
             self._finished[pos] = it
@@ -539,7 +556,13 @@ class Reducer:
             self._release(oi, self._held.pop(oi))
         self._cursor += 1
         self._close_live(None)
+        for _ in self._pending_tools:
+            self._warn(W_UNFINISHED)
         end_turn = resp.get("end_turn")
+        if self._pending_tools and not self._released_any and kind == "completed" and end_turn is not False:
+            self._fail(errors.BridgeError(502, errors.API_ERROR, "no completed tool call in the response",
+                                          dict(errors.NO_RETRY)), resp, "failed", None)
+            return
         self.terminal = Terminal(kind, reason, None, _usage(resp), end_turn if isinstance(end_turn, bool) else None)
 
     def _fail(self, err: errors.BridgeError, response: object, kind: str, reason: Optional[str]) -> None:

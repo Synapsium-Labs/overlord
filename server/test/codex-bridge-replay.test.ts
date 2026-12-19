@@ -324,6 +324,26 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
     expect(line.counted.counts).toEqual({});
   });
 
+  it('keeps an unfinished slot open for a corrected done item and releases one call in slot order', async () => {
+    const tool = { type: 'function_call', id: 'fc_1', name: 'probe_tool', call_id: 'call_1', arguments: '{"key":"final"}' };
+    const pending = { ...tool, status: 'in_progress', arguments: '{"key":"partial"}' };
+    const repeat = { ...tool, id: 'fc_2', arguments: '{"key":"repeat"}' };
+    const at = (index: number, item: object) => ({ type: 'response.output_item.done', output_index: index, item });
+    const end = { type: 'response.completed', response: { id: 'resp_fx1', output: [] } };
+    const [corrected, pendingOnly] = await run([
+      inline([at(0, pending), at(1, repeat), at(0, tool), end]),
+      inline([at(0, pending), end]),
+    ]);
+    check(corrected.events as Ev[]);
+    expect(fold(corrected.events as Ev[])).toEqual([
+      { type: 'tool_use', id: 'call_1', name: 'probe_tool', input: { key: 'final' }, json: tool.arguments },
+    ]);
+    expect(corrected.counted.counts).toEqual({ duplicateToolCall: 1 });
+    expect(corrected.warnings).toEqual(['a repeated call_id was dropped']);
+    expect(pendingOnly.events).toEqual([]);
+    expect(pendingOnly.terminal.error).toMatchObject({ status: 502 });
+  });
+
   it('a call with no call_id is skipped, and arguments that are not strict JSON are invalid', async () => {
     const [line] = await run([inline([
       { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', id: 'fc_fx0', name: 'probe_tool', arguments: '{}' } },

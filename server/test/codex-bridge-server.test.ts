@@ -297,6 +297,39 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
     });
   });
 
+  it('uses the completed tool input once per call ID even across slots, preserving distinct parallel calls', async () => {
+    const pending = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'in_progress', arguments: '{"file_path":"partial"}' };
+    const final = { ...pending, status: 'completed', arguments: '{"file_path":"final"}' };
+    const second = { ...final, id: 'fc_b', call_id: 'call_b' };
+    const duplicate = { type: 'custom_tool_call', id: 'fc_c', call_id: 'call_a', name: 'Read', input: 'duplicate' };
+    const sse = created() + done(0, pending) + done(1, second)
+      + completed({}, { output: [final, second, duplicate] });
+    await withBridge([{ status: 200, sse }, { status: 200, sse }], async ({ bridge, lane }) => {
+      const streamed = await call(bridge, '/v1/messages', { body: messages() });
+      const starts = streamed.frames.filter((f) => f.event === 'content_block_start');
+      expect(starts.map((f) => f.data.content_block.id)).toEqual(['call_a', 'call_b']);
+      const deltas = streamed.frames.filter((f) => f.event === 'content_block_delta');
+      expect(deltas.map((f) => f.data.delta.partial_json)).toEqual([final.arguments, final.arguments]);
+      const buffered = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+      expect(buffered.json?.content).toEqual(['call_a', 'call_b'].map((id) =>
+        ({ type: 'tool_use', name: 'Read', id, input: { file_path: 'final' } })));
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 2);
+      expect(stats.outcomes.duplicateToolCall).toBe(2);
+    });
+  });
+
+  it('rejects a completed response containing only a failed tool instead of issuing that call or claiming success', async () => {
+    const tool = { type: 'custom_tool_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'failed', input: 'private-body' };
+    const sse = created() + done(0, tool) + completed({}, { output: [tool] });
+    await withBridge([{ status: 200, sse }], async ({ bridge, up }) => {
+      const answer = await call(bridge, '/v1/messages', { body: messages({ stream: false }), headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+      expect(answer.status).toBe(502);
+      expect(answer.headers['x-should-retry']).toBe('false');
+      expect(answer.text).not.toMatch(/private-body|tool_use|end_turn/);
+      expect(up.requests).toHaveLength(1);
+    });
+  });
+
   it('a tool round trip: two parallel calls with full inputs, then their results replayed with the reasoning', async () => {
     const first = created()
       + done(0, { type: 'reasoning', id: 'rs_fx1', summary: [], encrypted_content: 'ENC-1' })
