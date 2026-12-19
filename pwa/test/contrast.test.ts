@@ -1341,6 +1341,17 @@ describe('every stylesheet under src/ is audited', () => {
     expect(INHERITED_GROUNDS['.code-block-lang']?.under).toEqual(['var(--well-bar-bg)']);
   });
 
+  it("grounds the state word's middot on every ground the rows sit on (wave 276, C2 and C3)", () => {
+    // Refined's rows sit on the project card, Instrument's on the page (every
+    // view, phones included), and a selected row at a desk on the accent tint.
+    // The entry names all three, and its reason names the gate's selected-row
+    // table, not the achromatic group that is gone.
+    const MIDDOT = '.sess-body > .sess-meta:not(.sess-meta--context) > .sess-state:not(:last-child)::after';
+    expect(INHERITED_GROUNDS[MIDDOT]?.under).toEqual(['var(--bg-surface)', 'var(--bg-page)', 'var(--accent-tint)']);
+    expect(INHERITED_GROUNDS[MIDDOT]?.why).toContain('SELECTED_ROW_INKS');
+    expect(INHERITED_GROUNDS[MIDDOT]?.why).not.toContain('achromatic');
+  });
+
   it('clears its floor on every pair, in both themes', () => {
     expect(report.measured.filter((m) => !m.ok).map((m) => `${m.label} ${m.ratio.toFixed(2)}`)).toEqual([]);
   });
