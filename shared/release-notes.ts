@@ -122,9 +122,17 @@ export function isReleaseSourceName(v: unknown): v is string {
  *  older server sends none — or `pr` is not a positive integer. Built from
  *  the number alone: nothing from a release body reaches the URL. */
 export function pullUrl(source: { owner?: unknown; repo?: unknown } | null | undefined, pr: number): string | null {
-  if (source == null || !isReleaseSourceName(source.owner) || !isReleaseSourceName(source.repo)) return null;
+  const base = codeHostBase(source);
+  if (base === null) return null;
   if (!Number.isSafeInteger(pr) || pr <= 0) return null;
-  return `https://github.com/${source.owner}/${source.repo}/pull/${pr}`;
+  return `${base}/pull/${pr}`;
+}
+
+/** The one decision on whether a release source is usable: its repository's
+ *  page address, or `null` when either name is refused. */
+function codeHostBase(source: { owner?: unknown; repo?: unknown } | null | undefined): string | null {
+  if (source == null || !isReleaseSourceName(source.owner) || !isReleaseSourceName(source.repo)) return null;
+  return `https://github.com/${source.owner}/${source.repo}`;
 }
 
 /** An `owner/repo` slug split once, for the address builders here: `null` for
@@ -143,7 +151,8 @@ export function repoSourceOf(slug: string | null): { owner: string; repo: string
  *  when the source is unusable or `sha` is not 7 to 40 lowercase hex. Built
  *  from the matched hash alone. */
 export function commitUrl(source: { owner?: unknown; repo?: unknown } | null | undefined, sha: string): string | null {
-  if (source == null || !isReleaseSourceName(source.owner) || !isReleaseSourceName(source.repo)) return null;
+  const base = codeHostBase(source);
+  if (base === null) return null;
   if (!/^[0-9a-f]{7,40}$/.test(sha)) return null;
-  return `https://github.com/${source.owner}/${source.repo}/commit/${sha}`;
+  return `${base}/commit/${sha}`;
 }

@@ -6,7 +6,7 @@ describe('repoSourceOf', () => {
   it('splits owner/repo once', () => {
     expect(repoSourceOf('owner-a/repo-a')).toEqual({ owner: 'owner-a', repo: 'repo-a' });
   });
-  it.each([[null], ['repo-a'], ['a/b/c'], ['/repo-a'], ['owner-a/'], ['owner-a/..'], ['../repo-a'], ['owner a/repo-a']])(
+  it.each([[null], [''], ['repo-a'], ['a/b/c'], ['/repo-a'], ['owner-a/'], ['owner-a/..'], ['../repo-a'], ['owner a/repo-a']])(
     'refuses %j',
     (slug) => {
       expect(repoSourceOf(slug as string | null)).toBeNull();
