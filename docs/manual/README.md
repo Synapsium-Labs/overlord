@@ -3646,6 +3646,10 @@ boundary has come for a while — the shape of a session wedged in Claude Code's
 records a send as `auto-compact <id>: ctx N% >= T%`, and every refusal past the cheap gates at most once per
 30 minutes per session as `compact-skip <id>: <reason>` — `pane-narrow`, `no-ctx-segment` (the status line carried
 no context reading), `post-swap` and `no-turns-since-compact` among them.
+On GPT, `compact-retry-only` means a failed proactive compaction triggered a
+provider retry and the only subsequent turn was that recovery. The supervisor
+waits for fresh work before sending another `/compact`. Manual compaction,
+the client’s own automatic compaction and normal provider retries still work.
 `touch ~/.cc-sessions/autocompact-disabled` stops it fleet-wide; while it stands, Settings › Automation › Overrides in
 force names it (D-8382).
 

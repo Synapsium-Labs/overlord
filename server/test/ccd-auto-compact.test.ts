@@ -37,6 +37,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { renderProviderRetryLine } from '../../shared/provider-retry.js';
 import { makeCcdHarness, type CcdHarness, WIDE_PANE, BOUNDED, ccdSource } from './ccdWsHelpers.js';
 
 let h: CcdHarness;
@@ -698,6 +699,57 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
     return p;
   };
   const NOW = (): number => Math.floor(Date.now() / 1000);
+
+  const retryRows = (at: number) => [
+    { type: 'user', uuid: 'cmd', timestamp: ISO(at + 1), message: { content: '<command-name>/compact</command-name>' } },
+    { type: 'system', subtype: 'local_command', parentUuid: 'cmd', timestamp: ISO(at + 901),
+      commandRun: { command: 'compact' }, commandOutcome: { kind: 'failed' } },
+    { type: 'user', timestamp: ISO(at + 970), message: { content: renderProviderRetryLine() } },
+    { type: 'assistant', timestamp: ISO(at + 1000), message: { model: 'gpt-fixture', stop_reason: 'tool_use' } },
+    { type: 'user', timestamp: ISO(at + 1001), message: { content: [{ type: 'tool_result', content: 'ok' }] } },
+    { type: 'assistant', timestamp: ISO(at + 1220), message: { model: 'gpt-fixture', stop_reason: 'end_turn' } },
+  ].map((row) => JSON.stringify(row));
+
+  it('an idle GPT recovery alone does not trigger another proactive compaction', () => {
+    const at = NOW() - COOLDOWN_PAST;
+    seed(); sessionJson('idle', 600);
+    h.sh(`_reg_set ${ID} lastcompact ${at}`);
+    const recovery = retryRows(at);
+    transcript(recovery);
+    tick(MODEST);
+    expect(sendKeys()).toEqual([]);
+    expect(reason()).toBe('compact-retry-only');
+    expect(h.reg(ID, 'lastcompact')).toBe(String(at));
+    transcript([...recovery, turn(at + 1300, 'user')]);
+    tick(MODEST);
+    expect(sendKeys().join('\n')).toContain('/compact');
+    expect(reason()).toBeNull();
+  });
+
+  it.each(['wrong-parent', 'new-prompt', 'other-command', 'native', 'not-done', 'old', 'damaged', 'mixed-result',
+    'different-mail', 'already-compacted', 'success', 'meta', 'late-command', 'other-reply'])(
+    'an idle GPT recovery requires positive evidence (%s)', (variant) => {
+      const at = NOW() - COOLDOWN_PAST;
+      seed(); sessionJson('idle', 600);
+      h.sh(`_reg_set ${ID} lastcompact ${at}`);
+      const rows = retryRows(variant === 'old' ? at - 300 : at);
+      if (variant === 'wrong-parent') rows[1] = rows[1]!.replace('cmd', 'other');
+      if (variant === 'other-command') rows[1] = rows[1]!.replace('compact', 'other');
+      if (variant === 'different-mail') rows[2] = rows[2]!.replace('stopped.', 'stopped. More work.');
+      if (variant === 'already-compacted') rows.splice(4, 0, JSON.stringify({ type: 'system', subtype: 'compact_boundary' }));
+      if (variant === 'success') rows[1] = rows[1]!.replace('failed', 'completed');
+      if (variant === 'meta') rows[2] = JSON.stringify({ ...JSON.parse(rows[2]!), isMeta: true });
+      if (variant === 'late-command') rows[0] = rows[0]!.replace(ISO(at + 1), ISO(at + 16));
+      if (variant === 'other-reply') rows[3] = rows[3]!.replace('tool_use', 'end_turn');
+      if (variant === 'new-prompt') rows.splice(2, 0, turn(at + 950, 'user'));
+      if (variant === 'native') rows[5] = rows[5]!.replace('gpt-fixture', 'claude-fixture');
+      if (variant === 'not-done') rows.pop();
+      if (variant === 'damaged') rows.push('{');
+      if (variant === 'mixed-result') rows[4] = rows[4]!.replace(']}', ',{"type":"text","text":"new"}]}');
+      transcript(rows);
+      tick(MODEST);
+      expect(sendKeys().join('\n')).toContain('/compact');
+    });
 
   it('CONTROL: the same session with a real turn AFTER the compaction still compacts', () => {
     // The positive control this whole describe rests on. Every refusal below is
