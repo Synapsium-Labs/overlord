@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path[:0] = [str(ROOT / "deploy"), str(ROOT / "ccd")]
 from codexbridge import server
-from gpt_pilot import plan, report
+from gpt_pilot import measure, plan, report
 from gpt_quality import compare, load_record
 
 
@@ -160,6 +160,23 @@ class PilotTest(unittest.TestCase):
                              inputTokens=100, cachedTokens=50, outputTokens=5, served="same", effort="high")
             self.runs.append(dict(session=job["session"], model=job["model"], events=[event], passed=True,
                                   reviewed=True, wallMs=10, weeklyPoints=0.5, compactions=0, toolErrors=0))
+
+    def test_every_bridge_message_must_finish(self):
+        job = next(j for j in self.jobs if j["arm"] == "B")
+        run = next(r for r in self.runs if r["session"] == job["session"])
+        ok = run["events"][0]
+        retry = dict(ok, outcome="absorbed", inputTokens=None, replay={"text-hit": 2})
+        other = dict(ok, message=8)
+        for events in ([dict(ok, post=1)], [retry, other], [ok, dict(ok, post=1)],
+                       [retry, dict(ok, post=2)], [dict(ok, post=False)], [dict(ok, message=0)],
+                       [retry, dict(ok, post=1, replay={"text-hit": 2})]):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                measure(job, dict(run, events=events))
+        # Different messages can interleave and use nonconsecutive IDs on a shared bridge.
+        totals = measure(job, dict(run, events=[retry, other, dict(ok, post=1)]))
+        self.assertEqual(totals["accepted"], 1)
+        self.assertEqual(totals["unmeasured"], 1)
+        self.assertEqual(totals["text-hit"], 2)
 
     def test_pairs(self):
         result = report(self.jobs, reversed(self.runs))

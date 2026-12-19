@@ -83,7 +83,7 @@ def measure(job, run):
     require(type(run["passed"]) is bool and type(run["reviewed"]) is bool, "external grade required")
     totals = Counter(runs=1, wallMs=number(run["wallMs"]), weeklyPoints=number(run["weeklyPoints"]),
                      toolErrors=tokens(run["toolErrors"]), compactions=tokens(run["compactions"]))
-    seen = set()
+    next_post = {}  # One sequence per message. None closes it, even when other messages interleave.
     finished = False
     failed = False
     for row in run["events"]:
@@ -98,17 +98,24 @@ def measure(job, run):
         else:
             require(row["v"] == 1 and row["session"] == job["session"] and row["model"] == job["model"],
                     "foreign bridge record")
-            key = (row["message"], row["post"])
-            require(key not in seen, "duplicate bridge answer")
-            seen.add(key)
+            message, post = tokens(row["message"]), tokens(row["post"])
+            require(message > 0 and post == next_post.get(message, 0), "invalid bridge answer sequence")
             outcome = row["outcome"]
             if outcome in ("absorbed", "fallback", "refresh-after-401", "continuations"):
+                next_post[message] = post + 1
                 totals["retries" if outcome != "continuations" else "continuations"] += 1
-            elif outcome != "2xx":
-                failed = True
+            else:
+                next_post[message] = None
+                if outcome != "2xx":
+                    failed = True
             if outcome == "continuation-cap":
                 totals["unfinished"] += 1
             finished = outcome == "2xx"
+            # The first POST owns replay counts even if its failure supplied no usage.
+            replay = row.get("replay", {})
+            require(isinstance(replay, dict) and (post == 0 or not replay), "invalid bridge replay counts")
+            for name in ("text-hit", "call-hit", "text-empty", "text-absent", "call-absent"):
+                totals[name] += tokens(replay.get(name, 0))
             if row["inputTokens"] is None and outcome not in ("continuations", "2xx"):
                 totals["unmeasured"] += 1
                 continue
@@ -116,12 +123,9 @@ def measure(job, run):
             if row["served"] != "same" or row["effort"] != job["effort"]:
                 totals["unverified"] += 1
             inp, cached, out = (tokens(row[k]) for k in ("inputTokens", "cachedTokens", "outputTokens"))
-            replay = row.get("replay", {})
-            for name in ("text-hit", "call-hit", "text-empty", "text-absent", "call-absent"):
-                totals[name] += tokens(replay.get(name, 0))
         require(cached <= inp, "cached exceeds input")
         totals.update(input=inp, cached=cached, output=out, measured=1)
-    require(finished or failed, "truncated run")
+    require((finished or failed) and all(post is None for post in next_post.values()), "truncated run")
     totals["passed"] = int(finished and not failed and run["passed"])
     totals["accepted"] = int(totals["passed"] and run["reviewed"])
     return totals

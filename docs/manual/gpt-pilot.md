@@ -102,6 +102,11 @@ bridge request rows from the opt-in request record. Keep exports private.
 Never enter zero for an unknown measurement. The report counts wins and
 losses against A within each slot and charges rejected runs to the arm’s
 total cost. Missing usage and unverified lane settings limit interpretation.
+Within each bridge message the first POST must be numbered zero, subsequent
+POSTs must be consecutive and the sequence must finish. Different messages
+can interleave. Replay counts belong to the first POST even if it failed
+before usage was available. Entirely absent messages cannot be detected
+from a filtered export alone.
 
 The report is descriptive. It cannot certify parity. For live runs follow the
 [approved evaluation design](../superpowers/specs/2026-11-13-gpt-lane-parity-eval-design.md),
