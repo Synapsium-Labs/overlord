@@ -691,7 +691,7 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
     }
     case 'update': {
       // Design 2026-09-20 §10. One of the FOUR wire-triggered spawn classes outside the
-      // exec whitelist (agent/CLAUDE.md; the others are `token-sync`'s, `account`'s, `testbox`'s and `testbox-kit`'s).`validateReq` has already refused a tag
+      // exec whitelist (agent/CLAUDE.md; the others are `token-sync`'s, `account`'s, `testbox`'s and `testbox-kit`'s). `validateReq` has already refused a tag
       // that fails `isReleaseTag` and a kind outside `RequestKind`, so this body
       // never sees an unvalidated argument. `updateSpawnArgv` checks both AGAIN
       // and throws on a caller bug, so an edit that lets one through reaches

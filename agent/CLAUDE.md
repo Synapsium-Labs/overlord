@@ -74,7 +74,7 @@ get wrong when editing `src/whitelist.ts`.
 - `ptyOpen` only ever spawns `tmux attach -t =cc-<sessionId>:` (exact — `tmuxTarget`, D-3525) with `sessionId` sanitized to `[A-Za-z0-9_-]+` —
   never an arbitrary command.
 - The **`update` op** (design 2026-09-20 §10) is one of the SIX wire-triggered spawn classes outside the exec whitelist
-  (the others are `token-sync`, `account`, `testbox`, `testbox-kit`, `testbox-admin` and `models`, below). It spawns
+  (the others are `token-sync`, `account`, `testbox`, `testbox-admin` and `models`, below). It spawns
   exactly one of two argv templates — `$HOME/.local/bin/ccrc update|rollback --to <tag> --detach --from pwa`, built by
   `updateLauncherPath` + `updateSpawnArgv` (`shared/agent-protocol.ts`), `tag` the only variable token — validated by
   `isReleaseTag` in `validateReq` BEFORE any case body runs (`bad-tag`/`bad-kind`, never `bad-request`, which from this
