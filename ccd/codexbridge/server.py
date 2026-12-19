@@ -440,6 +440,17 @@ def _count_failure(st: stats.Stats, out: stream.AnthropicStream, e: errors.Bridg
     return word
 
 
+def _compact_stream_failure(timed_out: bool, terminal_seen: bool, end: Optional[str], elapsed_s: float) -> str:
+    """Fixed labels only. The observed 15-minute cluster is a timing band, not a timeout policy."""
+    if timed_out:
+        cause = "idle"
+    elif terminal_seen:
+        cause = "terminal-error"
+    else:
+        cause = "read-error" if end == "error" else "eof"
+    return "compact-stream:" + cause + (":near-900s" if 870 <= elapsed_s <= 930 else "")
+
+
 def _bounded_class(e: BaseException) -> str:
     name = _CLASS_RE.sub("_", type(e).__name__)[:64]
     return name or "Exception"
@@ -905,6 +916,7 @@ class _Request:
         # D-8619: the POST whose row is not yet written, this message's number (taken at its first POST) and POST
         # count, and what every row of the message carries: the bounded session, the subagent flag, the replay tally
         self.pending = None  # type: Optional[reqrecord.Answer]
+        self.compact_stream_failure = None  # type: Optional[str]
         self.message = None  # type: Optional[int]
         self.posts = 0
         self.session = None  # type: Optional[str]
@@ -1005,6 +1017,8 @@ class _Request:
             # A ping commits the stream without generating any summary.
             started = continued > 0 or (self.pending is not None and self.pending.first_ms is not None)
             self.state.stats.outcome("compact-failure:after-output" if started else "compact-failure:before-output")
+            if self.compact_stream_failure is not None:
+                self.state.stats.outcome(self.compact_stream_failure)
         self.settle(outcome)
         return outcome
 
@@ -1132,6 +1146,7 @@ class _Request:
             self.first_post = ans.posted
         self.posts += 1
         self.pending = ans
+        self.compact_stream_failure = None  # an absorbed attempt must not label its retry
         return ans
 
     def settle(self, outcome: str) -> None:
@@ -1438,6 +1453,8 @@ class _Request:
                 st.stats.outcome("feed-half-full")
             self._observe(turn, red, ans, first_at, end_at, reasoning_at)  # every return, the errors too (D-8618)
         term = red.finish()
+        if turn.compaction and (timed_out or term.error is not None):
+            self.compact_stream_failure = _compact_stream_failure(timed_out, end_at is not None, end, now - ans.posted)
         if self.probe_body is not None and red.diagnostics is not None and isinstance(terminal_response, dict):
             try:
                 st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome)

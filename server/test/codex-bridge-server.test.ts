@@ -851,6 +851,24 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     });
   });
 
+  it('distinguishes a compact stream ending early from an explicit failure or the bridge idle bound', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const partial = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'visible');
+    const answers = [partial, partial + failed('server_error'), { chunks: [partial], holdOpenMs: 3000 }, partial]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane }) => {
+      for (let i = 0; i < answers.length; i++) {
+        const reply = await call(bridge, '/v1/messages', { body: i === 3 ? messages() : messages({ text }),
+          headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+        expect(events(reply).at(-1)).toBe('error');
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 4);
+      expect(stats.outcomes).toMatchObject({ 'compact-failure:after-output': 3, 'compact-stream:eof': 1,
+        'compact-stream:terminal-error': 1, 'compact-stream:idle': 1 });
+      expect(Object.keys(stats.outcomes).filter((key) => key.startsWith('compact-stream:'))).toHaveLength(3);
+    }, { consts: { 'backend.IDLE_TIMEOUT_S': 0.5 } });
+  });
+
   it('measures guidance coverage and character target without clipping a long streamed handoff', async () => {
     const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
     const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
