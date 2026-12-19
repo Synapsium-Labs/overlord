@@ -503,6 +503,9 @@ export const FLOW_DOOR_REFUSALS = {
   // Kit W24 (kit-flow-budget-1): a version whose packages alone make a kit route over the launch limit. CHOSEN, not measured, as
   // `needs-packages`': 409, a state of the store that is not this caller's to change.
   'flow-too-large': 409,
+  // Kit W25 (wave 19's carry): a door that names a flow template met a package template source it could not read. CHOSEN, not
+  // measured: 503, a store that could not be read, as `store-unreadable`'s; the list and the doors never read it as "no packages".
+  'template-source-unreadable': 503,
 } as const;
 export type FlowDoorRefusal = keyof typeof FLOW_DOOR_REFUSALS;
 

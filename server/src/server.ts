@@ -108,6 +108,7 @@ import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
 import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
+import { packageTemplateSourceOf } from './kit/templateSource.js';
 import { kitArmReadFor } from './kit/kitArmRead.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
@@ -378,6 +379,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/history',
   // The operator's projects (Projects P1): programme titles a coordinator wrote.
   '/api/products',
+  // The Flows list (Kit W25): the templates it lists now include a package's own `flows/<stem>.json` text, a third party's.
+  '/api/flows',
   // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
   '/api/programmes/:slug/mail',
   // A Keryx ticket for the drawer (programme console C7): its title, description, status and comments are a third party's text.
@@ -2858,7 +2861,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerFaceRoutes(app, { coord: deps.coord, list: () => readPrivateNameList(deps.operatorModel, deps.cfg.ccrcDir) });
   // Kit wave 15 PR A: every Flows write asks the account gate first (`flows/routes.ts`'s header).
   // Kit wave 19: Publish, the default and a move ask the kit store whether it can serve a flow's packages (`needs-packages`).
-  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db) });
+  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db),
+    packageTemplateFiles: packageTemplateSourceOf(() => deps.coord?.db) });
   // Comments on a document section's reader doors (spec 2026-11-30 §5, §6): the destination read (SC1), the send and the list
   // (SC2), behind the account gate, over the Docs index the server reads itself, the committed whole read, the store file's
   // functions (its one writer's transaction among them), bound here to the open store's handle, since binding is the
