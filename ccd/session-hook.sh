@@ -5995,7 +5995,8 @@ fi
 # and also refuses an expansion where the verb word would stand (`sizing $X`); setup is an `account` row (every session).
 # The settings row, `ccrc settings set or apply` (`SETV`, `SETANY`, the operator's writes of the box's ccrc.env), is a `verb` row
 # as sizing's, with the same expansion arm (`settings $X`, `settings --from $R`: a safe-direction over-refusal of a read with
-# a variable operand); bare `settings`, its flags (`--json`, `--write`, `--from timer`) and `settings export` only read and stay open.
+# a variable operand); bare `settings` and its flags (`--json`, `--from timer`, and `--write`, which records
+# ~/.ccrc/box-settings.json and never ccrc.env) stay open, and so does `settings export` (S6's read; this build answers not yet).
 # The cut is at a newline, `;`, `|`, `(`, `)`, a backtick, an `&` outside a redirection and a `find` action word (` -exec `,
 # ` -execdir `, ` -ok `, ` -okdir `); the lead takes up to four redirection words (`RREDIR`: `>/tmp/log`, `> out`, `2>&1`),
 # `elif` and `until` as keywords, and `eval`, `coproc` and `doas` are wrappers (`RWRAP`; the setup script's row, `SETUPRUN`,
@@ -6104,8 +6105,10 @@ fi
 # THE SETTINGS ROW (settings S5) CARRIES THESE RESIDUALS, MEASURED ON IT (the classifier and this hook's deny mode, run on concrete
 # commands), not copied from sizing's. Each class is allowed in BOTH copies unless said. (a) `ssh host 'ccrc settings set K V'`,
 # `ssh -t`, `runuser -u x`, `chroot`, `nsenter`, `setpriv`, `unbuffer`, `taskset`, `busybox sh -c "…"`, `parallel ::: "…"`, `builtin`,
-# `flock`, `strace`, `script -c`, `su -c`, `sudo -u x` and `env -u X` run the verb and are allowed (over `ssh` and `runuser` the
-# verb's own in-session refusal reads `CLAUDECODE` and the `cc-*` pane, which a remote side does not carry); `systemd-run --user …` and
+# `flock`, `strace`, `script -c`, `su -c`, `sudo -u x` and `env -u X` run the verb and are allowed (over `ssh` the verb's own
+# in-session refusal finds neither `CLAUDECODE` nor the `cc-*` pane, which a remote side does not carry; `runuser -u x` without
+# `--login` resets only HOME, SHELL, USER and LOGNAME, so `CLAUDECODE` still reaches the verb, which refuses there by itself,
+# review 6418 F7); `systemd-run --user …` and
 # `tmux send-keys "…" Enter` are refused by the classifier's session-unit and tmux rows, which this arm does not read, so here they are
 # allowed. (b) Nine assignments (eight are refused), 33 flags before or after `settings` (32 are read), five wrappers (four are
 # refused), a fed shell given an operand (`| bash /dev/stdin`), an ANSI-C escape in the program's or verb's word

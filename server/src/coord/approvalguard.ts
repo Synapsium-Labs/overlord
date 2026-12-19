@@ -460,8 +460,10 @@ const runsAccountOp = (t: string): boolean => /account-op/.test(t) && t.replace(
  *  MEASURED on it, not copied from sizing's: the classifier and the hook's deny mode were run on concrete commands, and each
  *  class below is allowed in BOTH copies unless said. (a) `ssh host 'ccrc settings set K V'`, `ssh -t`, `runuser -u x`, `chroot`,
  *  `nsenter`, `setpriv`, `unbuffer`, `taskset`, `busybox sh -c "…"`, `parallel ::: "…"`, `builtin`, `flock`, `strace`, `script -c`,
- *  `su -c`, `sudo -u x` and `env -u X` run the verb and are allowed (over `ssh` and `runuser` the verb's own in-session refusal,
- *  `_ccrc_operator_only`, reads `CLAUDECODE` and the `cc-*` pane, which a remote side does not carry); `systemd-run --user …` and
+ *  `su -c`, `sudo -u x` and `env -u X` run the verb and are allowed (over `ssh` the verb's own in-session refusal,
+ *  `_ccrc_operator_only`, finds neither `CLAUDECODE` nor the `cc-*` pane, which a remote side does not carry; `runuser -u x`
+ *  without `--login` resets only HOME, SHELL, USER and LOGNAME, so `CLAUDECODE` still reaches the verb, which refuses there by
+ *  itself, review 6418 F7); `systemd-run --user …` and
  *  `tmux send-keys "…" Enter` are refused by the classifier's session-unit and tmux rows, not by this one, and the hook's deny mode,
  *  which reads neither, allows them. (b) Nine assignments (eight are refused), 33 flags before or after `settings` (32 are read),
  *  five wrappers (four are refused), a fed shell given an operand (`… | bash /dev/stdin`, `bash /dev/stdin <<< '…'`), an ANSI-C
@@ -628,8 +630,9 @@ const SETUP_VERB_RUN = new RegExp(RUN_LEAD + RUN_WRAP + RUN_CCRC + String.raw`se
 const SIZING_VERB_RUN = new RegExp(RUN_LEAD + RUN_WRAP + RUN_CCRC + String.raw`sizing\s+${RUN_FLAGS}(?:apply(?![\w-])|\$)`);
 const SIZING_SCRIPT_RUN = new RegExp(RUN_LEAD + RUN_WRAP + String.raw`(?:(?:source|\.)\s+(?:--\s+)?)?(?:\S*/)?ccrc-sizing\s+${RUN_FLAGS}(?:apply(?![\w-])|\$)`);
 /** `ccrc settings set` and `ccrc settings apply` (settings S5), the operator's writes of the box's ccrc.env, read at the command
- *  position beside the sizing row; bare `ccrc settings`, its flags (`--json`, `--write`, `--from timer`) and `settings export` only read
- *  and stay open. The `\$` arm is sizing's: an expansion where the verb word would stand is refused, because a variable could
+ *  position beside the sizing row; bare `ccrc settings` and its flags (`--json`, `--from timer`, and `--write`, which records
+ *  ~/.ccrc/box-settings.json and never ccrc.env) stay open, and so does `settings export` (S6's read; this build answers not yet). The
+ *  `\$` arm is sizing's: an expansion where the verb word would stand is refused, because a variable could
  *  hide it, which also refuses `ccrc settings $X` and `ccrc settings --from $R`, a read with a variable operand (a safe-direction
  *  over-refusal, kept for a simple row). The verb lives in `ccd/ccrc` itself, so there is no settings script row: `bash ccd/ccrc
  *  settings set …` is the same row (`RUN_WRAP`, and `RUN_CCRC`'s optional path prefix). The hook's `SETV` and `SETANY` are the twins. */
