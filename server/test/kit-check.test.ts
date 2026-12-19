@@ -563,6 +563,39 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       expect(unreadable(plugin({ 'agents/helper.md': { text: replaced, bytes: replaced.length + 1 } }))).toMatch(/does not close/);
       expect(parts(plugin({ 'agents/helper.md': { text: replaced, bytes: replaced.length } })).hookEvents).toEqual(['Stop']);
     });
+    it('counts a lone surrogate as one byte, so a text holding two is cut when the file is one byte longer than that count', () => {
+      // Each would be three bytes as a code point; counted so, the two would cover a file the text does not reach.
+      const lone = cutAtClose('\uDC00\uD800\n---');   // a low then a high surrogate: two lone ones, no pair
+      expect([...lone].length).toBe(lone.length);
+      expect(unreadable(plugin({ 'agents/helper.md': { text: lone, bytes: lone.length + 1 } }))).toMatch(/does not close/);
+      expect(parts(plugin({ 'agents/helper.md': { text: lone, bytes: lone.length } })).hookEvents).toEqual(['Stop']);
+    });
+    // D-9954 (fix round 7, F1): the box decodes a carrier's head as UTF-8, so a carrier in UTF-16 reads as NUL-separated text whose
+    // `---` does not match. It is refused, never skipped as having no frontmatter.
+    const HOOKED = skillWith('hooks:\n  Stop:\n    - x: 1');
+    const utf16le = Buffer.from(HOOKED, 'utf16le');
+    const ENCODED: [string, Buffer][] = [
+      ['UTF-16 LE with a byte-order mark', Buffer.concat([Buffer.from([0xff, 0xfe]), utf16le])],
+      ['UTF-16 LE with no mark', utf16le],
+      ['UTF-16 BE with no mark', Buffer.from(utf16le).swap16()],
+    ];
+    it.each(ENCODED.flatMap(([enc, buf]) => [
+      [`a skill in ${enc}`, buf, (f: F) => plugin({ 'skills/skill-a/SKILL.md': f }), REPO],
+      [`an agent in ${enc}`, buf, (f: F) => plugin({ 'agents/helper.md': f }), REPO],
+      [`a command in ${enc}`, buf, (f: F) => plugin({ 'commands/run.md': f }), REPO],
+      [`a wrapped skill (buildWrapped) in ${enc}`, buf, (f: F) => tree({ 'skills/skill-a/SKILL.md': f }), { ...REPO, path: 'skills/skill-a' }],
+    ]) as [string, Buffer, (f: F) => KitTree, KitInstallSource][])('manifest-unreadable: %s, as the box decodes it', (_n, buf, at, source) => {
+      const text = buf.toString('utf8');
+      expect(text.startsWith('---')).toBe(false);
+      expect(unreadable(at({ text, bytes: buf.length }), source)).toMatch(/holds a NUL, so it is not UTF-8 text this check reads/);
+    });
+    it('still reads a UTF-8 carrier that starts with the byte-order mark, and skips a clean one with no frontmatter', () => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        const marked = `\uFEFF${HOOKED}`;
+        expect(parts(plugin({ [path]: { text: marked, bytes: Buffer.byteLength(marked, 'utf8') } })).hookEvents).toEqual(['Stop']);
+        expect(parts(plugin({ [path]: '# a title\nplain words, no frontmatter\n' })).hookEvents).toEqual([]);
+      }
+    });
     // C: the whitelist
     it.each([
       ['an escaped quoted key', '"h\\u006foks":\n  Stop: []'],

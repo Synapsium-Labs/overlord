@@ -218,8 +218,9 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
  *  The raw text is counted (a byte-order mark is three bytes of the file), in UTF-8, except that a U+FFFD counts as one byte:
  *  the box decodes the 4 KiB head as UTF-8 and writes U+FFFD for an invalid byte or for a sequence the cut split (one to three
  *  bytes), so its three-byte count could cover a file longer than the head. The odd case errs closed: a whole file holding a
- *  real U+FFFD (three bytes) whose frontmatter closes on its last line with no line break after it reads as cut, and is refused.
- *  A lone surrogate, which no decoder writes, counts as one byte too. Called by `frontmatterEvents` alone, so it covers both of
+ *  real U+FFFD (three bytes) or any invalid sequence (one U+FFFD for up to three bytes) whose frontmatter closes on its last line
+ *  with no line break after it reads as cut, and is refused. A lone surrogate, which no decoder writes, counts as one byte too,
+ *  so no text a tree holds is ever counted past the bytes it can stand for. Called by `frontmatterEvents` alone, so it covers both of
  *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
 function carriedBytesAtLeast(raw: string): number {
   let n = 0;
@@ -232,7 +233,7 @@ function carriedBytesAtLeast(raw: string): number {
 
 /** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
  *  a root `SKILL.md`, every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
- *  first 4 KiB of the file; a file whose text is absent, whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
+ *  first 4 KiB of the file; a file whose text is absent or holds a NUL (not UTF-8 text), whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
  *  does not count), whose YAML
  *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
@@ -243,6 +244,11 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     if (e.kind === 'link') throw unreadable(`${path} is a link`);
     const raw = tree.texts.get(path);
     if (raw === undefined) throw unreadable(`${path} could not be read`);
+    // The box decodes the head as UTF-8. A carrier in another encoding (UTF-16 or UTF-32, with a mark or without) then reads as
+    // text whose ASCII is NUL-separated, so its `---` would not match and it would be skipped as having no frontmatter, though a
+    // reader that decodes it could load its hooks. A text holding a NUL is not one this check reads: refuse it, never skip it
+    // (D-9954, fix round 7).
+    if (raw.includes('\0')) throw unreadable(`${path} holds a NUL, so it is not UTF-8 text this check reads`);
     // A byte-order mark is no part of the text; a line break this check does not split on (a lone CR, NEL, LS, PS) is one to some
     // YAML loaders, so a text holding one could hide a key from the lines read here. The one `\r` that may end the text is the
     // first half of a CRLF pair that the 4 KiB cut split, so it is not a lone CR.
