@@ -53,6 +53,8 @@ const COMMENT_ONLY = 'named only in a comment or a test title';
 /** The files under the test roots that name README.md and read no README of this repository. */
 const NOT_A_READER: Readonly<Record<string, string>> = {
   'agent/test/fileops.test.ts': FIXTURE_REPO,
+  'agent/test/testbox-kit-fetch.test.ts': FIXTURE_REPO,
+  'agent/test/testbox-kit-op.test.ts': PATH_DATA,
   'pwa/test/docs-export.test.tsx': LINK_FIXTURE,
   'pwa/test/docs-links.test.tsx': LINK_FIXTURE,
   'pwa/test/docs-titles.test.tsx': LINK_FIXTURE,
@@ -107,6 +109,7 @@ const NOT_A_READER: Readonly<Record<string, string>> = {
   'server/test/fleetstate.test.ts': PATH_DATA,
   'server/test/growth-check.test.ts': FIXTURE_REPO,
   'server/test/history-parser.test.ts': PATH_DATA,
+  'server/test/kit-check.test.ts': PATH_DATA,
   'server/test/linear-fixtures.test.ts': OTHER_README,
   'server/test/linear-ops.test.ts': OTHER_README,
   'server/test/linear.test.ts': OTHER_README,
@@ -116,6 +119,7 @@ const NOT_A_READER: Readonly<Record<string, string>> = {
   'server/test/release-stable.test.ts': FIXTURE_REPO,
   // It leaves the root README.md out of a `git grep` of prose; the manual is under docs/, which the same grep leaves out.
   'server/test/single-definition/late-census.test.ts': PATH_DATA,
+  'server/test/testbox-kit-pull.test.ts': FIXTURE_REPO,
   'server/test/testbox-transport.test.ts': FIXTURE_REPO,
   // It checks that its tree walk listed the root README.md (still tracked, as the front page), and names README.md
   // otherwise only in its header comments; it reads no README's text.

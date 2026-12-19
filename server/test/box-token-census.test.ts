@@ -2213,9 +2213,11 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
       '- **Box token gates every coordination WRITE**', '\n- **');
     // The console sign-in doors (Kit W5) share the `/api/kit` prefix and are named in the same bullet: their own describe
     // below holds `KIT_OAUTH_DOORS` to `kit/oauthRoutes.ts`, so the union here is of two sets each checked against its file.
+    // The package install doors (Kit W25) join the union the same way, held to `kit/installRoutes.ts` by their own describe.
     const oauthDoors = registrationsIn(KIT_OAUTH_SRC).map((r) => r.key);
+    const installDoors = registrationsIn(KIT_INSTALL_SRC).map((r) => r.key);
     expect(bullet.match(/`(?:GET|POST|PUT|PATCH|DELETE) \/api\/kit(?:[\/][^`]+)?`/g)?.sort())
-      .toEqual([...REGISTERED, ...oauthDoors].map((key) => `\`${key}\``).sort());
+      .toEqual([...REGISTERED, ...oauthDoors, ...installDoors].map((key) => `\`${key}\``).sort());
   });
   /** The other kit file that consults the box token by design: the credential gateway's two doors (Kit W4), box-token lanes
    *  counted in `GATEWAY_LANES` above, not operator Kit doors. It may hold those two lanes and nothing else. */
@@ -2346,9 +2348,8 @@ describe('the package install doors: four session-only doors, no box token (Kit 
     }
   });
 
-  // enabled with the CLAUDE.md sentence, after its claim is released. When it is enabled, the kit-doors case above (the bullet's
-  // `/api/kit` doors equal the union of two sets) takes this file's doors into its union, and the bullet names this file and set.
-  it.skip("CLAUDE.md's box-token bullet names every install door by method and path, and the file and the census by name", () => {
+  // The kit-doors case above holds the bullet's `/api/kit` doors to the union with this file's; this one holds the file and set names.
+  it("CLAUDE.md's box-token bullet names every install door by method and path, and the file and the census by name", () => {
     const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
       '- **Box token gates every coordination WRITE**', '\n- **');
     for (const k of KIT_INSTALL_DOORS) expect(bullet, k).toContain(`\`${k}\``);
