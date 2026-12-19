@@ -141,7 +141,8 @@ describe('readTwgBinary', () => {
     mkdirSync(path.dirname(bin), { recursive: true, mode: 0o700 });
     symlinkSync(real, bin);
     const r = await readTwgBinary(slot, pinFor(BYTES));
-    expect(r.kind).toBe('unmeasured');
+    // The reason word too: a link is refused as a link, not only by the not-a-file check behind it (mutant X5).
+    expect(r).toEqual({ kind: 'unmeasured', why: 'symlink' });
   });
 
   it('answers unmeasured for a directory', async () => {

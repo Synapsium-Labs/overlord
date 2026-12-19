@@ -37,6 +37,23 @@ This run, 6455, is PR A (the server and the console). PR B (test box) and PR C (
   kernel instead (`twgHostOf`). `unproven` and `forwarded` mean "the agent is not on this box's addresses", never a proof of
   another host.
 
+## Mutants
+
+Measured on 2026-12-19 on the committed tree (0558d01494). Each mutant was applied with the edit tool, its suites run through
+`ccrc test`, and the original restored before the next. 43 mutants: 42 planned, plus S1b. 42 killed and one equivalent.
+- Killed: the parse (file options, path prefixes, heads outside the table, empty text), the grant (hand write, role), the exec
+  form (`-i`), the environment (an eighth name), the outcome classes (AUTH_REQUIRED against AUTH_INVALID), the projection
+  (`remediation` kept), the mask, the device prompt (origin, extra query, a differing code), `twgRunAnswerOf`, `twgCheckOf`,
+  the verdict (grant, tool, parse word), the budget (`run` spending), the door (its own lane, help from the manifest, its own
+  ring), the placement (redirect off origin, SHA-256, streamed cap, platform), the binary check (write bit), the slot
+  (loose mode), the runner (call directory removed, busy, invalidate), the sign-in (cancel stops the group; `n` sent once),
+  the arm (manifest id, unmeasured host, unpassed staging), the doors (step-up, the pre-check), and the spawner's stderr cap.
+- X5 (the binary check's symbolic-link line) survived the first pass, because the not-a-file check behind it also refuses a
+  link. The test now asserts the reason word, and the mutant is killed (1 failed of 42).
+- Equivalent: S1. The `n` guard's `!nSent` is redundant behind the early return for a sent `n`. Removing both (S1b) is killed.
+- `if (false && fileOptions.includes(flag))` was mutant P1, applied for one run and restored. The invariant the background
+  security review suggested, that no manifest input flag is a file option, is already pinned by `twg-vocab.test.ts`.
+
 ## Slips
 
 - Two tree edits went around the file tools: this run's own edit of `continuity-generations-store.test.ts`' pinned lane
