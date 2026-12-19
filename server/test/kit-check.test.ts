@@ -6,7 +6,7 @@ import {
   type KitTree, type KitTreeEntry,
 } from '../../shared/kitCheck.js';
 import { LINK_TARGET_CASES } from './kitLinkTargets.js';
-import { KIT_CHECK_LIMITS, readKitCheck, type KitInstallSource } from '../../shared/kitInstall.js';
+import { KIT_CHECK_LIMITS, isShowableName, readKitCheck, type KitInstallSource } from '../../shared/kitInstall.js';
 
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 const VERSION = 'abcdef012345';
@@ -1096,6 +1096,38 @@ describe('checkKitTree: the plugin default locations (D-9970)', () => {
       for (const bad of ['a\u200Bb', 'run\u202Egnp.sh', 'a\u2066b', 'a\ufeffb', 'a\u0007b', 'a\u0085b', 'a\u2028b', 'a\u2029b', 'a\u115Fb', 'a\u1160b', 'a\u3164b', 'a\uFFA0b', 'a\u2800b']) {
         expect(mk(bad), JSON.stringify(bad)).toBeNull();
       }
+    });
+  });
+
+  describe('names that only look like something (D-9957, security review)', () => {
+    it.each([
+      ['a combining grapheme joiner', 'scripts/a\u034Fb.sh'],
+      ['a Khmer inherent vowel', 'scripts/a\u17B4b.sh'],
+      ['a Mongolian free variation selector', 'scripts/a\u180Bb.sh'],
+      ['a variation selector on a letter', 'scripts/a\uFE00b.sh'],
+      ['a variation selector supplement', 'scripts/a\u{E0100}b.sh'],
+      ['a tag character', 'scripts/a\u{E0041}b.sh'],
+      ['an unassigned code point', 'scripts/a\u0378b.sh'],
+      ['a private-use code point', 'scripts/a\uE000b.sh'],
+      ['a lone surrogate', 'scripts/a\uD800b.sh'],
+    ])('unholdable: %s', (_n, path) => {
+      expect(refused(checkKitTree(REPO, COMMIT, plugin({ [path]: 'x' }))).refusal).toBe('unholdable');
+    });
+    it('a name with no visible base character is unshowable; an emoji with its presentation selector and ordinary names are not', () => {
+      for (const bad of ['\u0301', ' \u0301', '\u00A0', ' ', '\u0301\u0302 \u2003', 'e\u0301\u034F']) expect(isShowableName(bad), JSON.stringify(bad)).toBe(false);
+      for (const ok of ['e\u0301', 'caf\u00E9', '\u65E5\u672C', '\uD55C\uAE00', '\u{1F600}', '\u2764\uFE0F', 'a\u00A0b', 'a b']) expect(isShowableName(ok), JSON.stringify(ok)).toBe(true);
+    });
+    it('the reader refuses those names too', () => {
+      const good = accepted(checkKitTree(REPO, COMMIT, plugin({ 'scripts/run.sh': 'x' })));
+      const mk = (name: string) => readKitCheck({
+        commit: COMMIT, source: { name: good.sourceName, location: 'owner-a/repo-a' },
+        packages: [{ ...good.packages[0]!, parts: { ...good.packages[0]!.parts, scripts: [name] } }],
+        tarSha256: 'b'.repeat(64), tarBytes: 1, listing: '', listingSha256: 'c'.repeat(64),
+      });
+      for (const bad of ['a\u034Fb', 'a\u180Bb', 'a\uFE00b', 'a\u{E0100}b', 'a\u{E0041}b', 'a\u0378b', 'a\uE000b', 'a\uD800b', '\u0301', '\u00A0\u0301']) {
+        expect(mk(bad), JSON.stringify(bad)).toBeNull();
+      }
+      for (const ok of ['a\u00A0b', '\u2764\uFE0F.sh', 'e\u0301.sh', '\u{1F600}.sh']) expect(mk(ok), JSON.stringify(ok)).not.toBeNull();
     });
   });
 

@@ -228,8 +228,17 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
  *  (Cf: zero-width characters, bidi overrides and isolates), no line or paragraph separator (Zl, Zp) and none of the invisible
  *  fillers (U+115F, U+1160, U+3164, U+FFA0, U+2800), which show blank or reverse what is around them (D-9957, M10). Ordinary
  *  non-ASCII letters, digits, marks and emoji stay. */
-const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\u2800]/u;
-export const isShowableName = (v: string): boolean => !UNSHOWABLE.test(v);
+const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Cn}\p{Co}\p{Cs}\u115F\u1160\u3164\uFFA0\u2800]/u;
+/** Also unshowable: a name with no visible base character (only marks, spaces and separators). One exception to the
+ *  default-ignorable rule, chosen deliberately: U+FE0F directly after an emoji-class character (`Extended_Pictographic`) is an
+ *  emoji presentation selector, common and visible, so it stays; a selector anywhere else (and U+FE0E, and every other
+ *  variation selector) is refused. A keycap or ZWJ emoji sequence is refused (U+200D is Cf). */
+const NO_BASE = /^[\p{M}\p{Z}]*$/u;
+const EMOJI_PRESENTATION = /(\p{Extended_Pictographic})\uFE0F/gu;
+export const isShowableName = (v: string): boolean => {
+  const w = v.replace(EMOJI_PRESENTATION, '$1');
+  return !UNSHOWABLE.test(w) && !NO_BASE.test(w);
+};
 
 const isNat = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
 const oneLine = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && isShowableName(v);
