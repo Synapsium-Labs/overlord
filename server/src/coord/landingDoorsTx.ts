@@ -55,13 +55,17 @@ export function landingAppendParses(text: string, record: LandingJournalRecord, 
 /** The withdrawal's notices (D-9050), inside the authority writer's transaction: each built notice through
  *  `queueRunlessNoticeTx` (subject `<word>:#<pr>:<64 hex of the identity>`, kind `status`, from `operator`), and one outcome
  *  per recipient of the decision, in its order: the entry's, then each direct dependant's. A `duplicate` cannot happen (the
- *  identity carries the record's unique seq), so it throws, and the store rolls the write back and classifies the phase. */
+ *  identity carries the record's unique seq), so it throws, and the store rolls the write back and classifies the phase.
+ *  A notice with a run is passed a send-unbound binding to its entry's run, and a run-less one none. */
 export function queueLandingDoorNoticesTx(coord: WatcherCoordPort,
   m: Extract<Extract<LandingMutationDecision, { ok: true }>['mutation'], { kind: 'withdraw' }>, notices: LandingWithdrawNotice[]): LandingNoticeOutcome[] {
   const queued = new Map<string, LandingNoticeOutcome>();
   for (const n of notices) {
     const subject = `${n.word}:#${n.pr}:${createHash('sha256').update(n.identity).digest('hex')}`;
-    const q = queueRunlessNoticeTx(coord, { toId: n.toId, kind: 'status', subject, body: n.body });
+    const notice = { toId: n.toId, kind: 'status' as const, subject, body: n.body };
+    // The decision is the pure function's (`runId` is null for a creation-record recipient); this only passes it on.
+    const q = n.runId === null ? queueRunlessNoticeTx(coord, notice)
+      : queueRunlessNoticeTx(coord, notice, { notice: n.word, runId: n.runId, want: { recipient: { column: 'claimedBy', id: n.toId } }, mode: 'send-unbound', handle: coord });
     if (!q.queued) throw new Error(`landing: a withdrawal notice answered ${q.why}`);
     queued.set(`${n.word} ${n.entryId}`, { word: n.word, entryId: n.entryId, kind: 'queued', toId: n.toId, mailId: q.mailId, deliveryId: q.deliveryId });
   }

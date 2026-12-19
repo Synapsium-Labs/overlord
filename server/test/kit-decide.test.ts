@@ -233,6 +233,21 @@ describe('layerRefusalOf (Kit W1 A8: what a layer write may name, decided before
     expect(layerRefusalOf(layer('role', 'overlord', ['ccrc-linear']), st)).toBeNull();
     expect(layerRefusalOf(layer('role', 'worker', ['ccrc-linear', 'pkg-z@market-a']), st)).toEqual({ word: 'unknown-package', packages: ['pkg-z@market-a'] });
   });
+  it('refuses a package recorded at a version that is not concrete, naming it (Kit W24, D-9905); keeping one is carrying it', () => {
+    const sv = store([pkg('pkg-a@market-a', '1.0.0'), pkg('pkg-m@market-a', 'unknown'), pkg('pkg-n@market-a', 'main')]);
+    expect(layerRefusalOf(layer('role', 'worker', ['pkg-a@market-a', 'pkg-n@market-a', 'pkg-m@market-a']), sv))
+      .toEqual({ word: 'version-not-concrete', packages: ['pkg-m@market-a', 'pkg-n@market-a'] });
+    expect(layerRefusalOf(layer('project', 'project-a', ['pkg-m@market-a']), sv)).toEqual({ word: 'version-not-concrete', packages: ['pkg-m@market-a'] });
+    expect(layerRefusalOf(layer('role', 'worker', ['pkg-a@market-a']), sv)).toBeNull();
+  });
+  it('the order is unknown-package, then version-not-concrete, then overlord-hook', () => {
+    const sv = store([pkg('pkg-m@market-a', 'unknown', { parts: { skills: [], agents: [], mcpServers: [], hookEvents: ['Stop'] } })]);
+    expect(layerRefusalOf(layer('role', 'overlord', ['pkg-m@market-a', 'pkg-z@market-a']), sv)).toEqual({ word: 'unknown-package', packages: ['pkg-z@market-a'] });
+    expect(layerRefusalOf(layer('role', 'overlord', ['pkg-m@market-a']), sv)).toEqual({ word: 'version-not-concrete', packages: ['pkg-m@market-a'] });
+  });
+  it('a gateway service package carries no store version and is not asked one', () => {
+    expect(layerRefusalOf(layer('role', 'worker', ['ccrc-linear']), store([]))).toBeNull();
+  });
   it('refuses a package with a hook in the Overlord role layer alone (spec §10)', () => {
     expect(layerRefusalOf(layer('role', 'overlord', ['pkg-a@market-a', 'pkg-h@market-a']), st))
       .toEqual({ word: 'overlord-hook', packages: ['pkg-h@market-a'] });

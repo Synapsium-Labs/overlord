@@ -74,6 +74,34 @@ describe('every wire word has a sentence', () => {
     for (const word of Object.keys(KIT_DOOR_REFUSALS)) expect(Object.hasOwn(DOOR_REFUSAL_WORDS, word), word).toBe(true);
   });
 
+  // Kit W24: the two words a layer write adds read in plain sentences, with no wire word in them.
+  it('the layer write\'s two store words read in sentences, and doorWordText draws them', () => {
+    expect(DOOR_REFUSAL_WORDS['version-not-concrete']).toContain('not concrete');
+    expect(DOOR_REFUSAL_WORDS['kit-store']).toContain('package store');
+    for (const word of ['version-not-concrete', 'kit-store']) {
+      expect(doorWordText(word), word).toBe(DOOR_REFUSAL_WORDS[word as 'kit-store']);
+      expect(doorWordText(word), word).not.toContain(word);
+    }
+  });
+
+  // Final review I1: an update cannot fix a package recorded at a version that is not concrete (the seed runs once), so the
+  // sentence says what works, and the refusal names the packages the body carries.
+  it('a version-not-concrete refusal tells the operator to remove the package, never to update, and names the packages', () => {
+    const sentence = DOOR_REFUSAL_WORDS['version-not-concrete'];
+    expect(sentence).toContain('Remove it from this layer');
+    expect(sentence).not.toMatch(/updat/i);
+    const one = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['pkg-a@src-a'] }));
+    expect(one).toBe(`${sentence} Package: pkg-a@src-a.`);
+    const two = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['pkg-a@src-a', 'pkg-b@src-a'] }));
+    expect(two).toBe(`${sentence} Packages: pkg-a@src-a, pkg-b@src-a.`);
+    const many = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'] }));
+    expect(many).toBe(`${sentence} Packages: p1, p2, p3, p4, p5, and 2 more.`);
+    // No packages, or a non-string in the list, adds nothing; another word never draws a package line.
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete' }))).toBe(sentence);
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: [7, null] }))).toBe(sentence);
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'unknown-package', packages: ['pkg-a@src-a'] }))).toBe(DOOR_REFUSAL_WORDS['unknown-package']);
+  });
+
   // M5: no raw wire word: a source's kind and a drift row's unmeasured role go through words.
   it('each source kind has a label that is not the wire word, and the unmeasured role reads in words', () => {
     expect(Object.keys(SOURCE_KIND_LABEL).sort()).toEqual([...KIT_SOURCE_KINDS].sort());
@@ -364,6 +392,30 @@ describe('the answers are read whole or not at all', () => {
     expect(doorWordText('role-layers-exist')).not.toMatch(/clear/i);
     expect(doorWordText('role-layers-exist')).toContain('cannot remove a stored layer');
   });
+  // Kit W24: the two reasons the package store adds to the left-out list.
+  it('the two package-store reasons read in words, never as the wire word', () => {
+    const lines = seedLeftOutLines([{ name: 'pkg-a@market-a', reason: 'version-not-concrete' }, { name: 'pkg-b@market-a', reason: 'not-staged' }],
+      [pkg({ name: 'pkg-b@market-a', source: 'market-a' })]);
+    expect(lines).toEqual([
+      'pkg-a@market-a: its version is not a concrete version.',
+      "pkg-b@market-a: it is not in the fleet box's package store yet: run overlord update on the fleet box.",
+    ]);
+    for (const l of lines) expect(l).not.toMatch(/version-not-concrete|not-staged/);
+  });
+  it('a preview that lists the two new reasons reads, and an unknown reason still does not', () => {
+    const plan = { homesRead: 3, homesUnread: [], packages: [], sources: [], roleLayers: [], majority: [] };
+    const leftOut = [{ name: 'pkg-a', reason: 'version-not-concrete' }, { name: 'pkg-b', reason: 'not-staged' }, { name: 'pkg-c', reason: 'untrusted-source' }];
+    const preview = { ok: true, seeded: false, plan: { ...plan, leftOut }, expect: { homesRead: 3, homesUnread: 0, digest: 'a'.repeat(64) }, roleLayersHeld: [] };
+    const got = seedAnswerOf(preview);
+    expect(got?.seeded === false && got.plan.leftOut).toEqual(leftOut);
+    expect(seedAnswerOf({ ...preview, plan: { ...plan, leftOut: [{ name: 'pkg-a', reason: 'who-knows' }] } })).toBeNull();
+  });
+  it('the unmeasured package store refuses the seed in words that name the fleet box', () => {
+    expect(readKitSeed(409, { ok: false, error: 'store-unmeasured' })).toEqual({ kind: 'refused', word: 'store-unmeasured' });
+    expect(doorWordText('store-unmeasured')).toContain('package store');
+    expect(doorWordText('store-unmeasured')).not.toContain('store-unmeasured');
+  });
+
   // M8: the preview's own `packages[].source === ''` decides, not a copy of the seed's key rule.
   it('a package whose preview source is empty says it names no marketplace; one with a source never does, whatever its key looks like', () => {
     const q = pkg({ name: 'pkg-q', source: '' });

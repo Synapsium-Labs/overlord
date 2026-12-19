@@ -50,7 +50,7 @@ import { delegationAdoptViewOf } from './delegation-adopt-switch.js';
 import {
   DISPATCH_ABANDON_ENTRY, decideDispatchAbandon, decideDispatchAbandonWrite, dispatchAbandonFeedLine, dispatchAbandonUnreadable,
 } from './dispatchAbandonDecide.js';
-import { decideLaneArmBody, laneArmRowViewOf } from './laneArm.js';
+import { decideLaneArmBody, laneArmRowViewOf, type LaneArmKitRead } from './laneArm.js';
 import { LANE_ARM_DEGRADED, laneArmVerdictOf, writeLaneArm } from './laneArmAnswer.js';
 import {
   RUN_CLOSE_ENTRIES, decideRunClose, decideRunCloseHeld, decideRunCloseWrite, runCloseFeedLine, type RunCloseLive, type RunCloseWriteDecision,
@@ -501,8 +501,12 @@ function workersCapWriter(deps: CoordSettingActDeps): SettingWriter {
 /** The Shadow lanes rows' writer: one for every `retiring.lanes.<row>`, the lane its path's last segment. It never supplies the
  *  confirm key, so `live` is refused `confirm-required` from its check, whatever the facts. */
 function laneArmWriter(deps: CoordSettingActDeps): SettingWriter {
+  // Kit W24: the writer never measures the fleet box's package store. Its check runs under the coordination serialiser (the Apply
+  // re-plan), where a ccd call must not run, and a Live line is refused here anyway (it never supplies the confirm key), so a Kit
+  // launch row's Live line reads `not-asked`, refused as unreadable: the operator sets that row from the card, which asks.
+  const kit: LaneArmKitRead = { kind: 'not-asked' };
   const verdictOf = (lane: LaneArmLane, choice: LaneArmChoice, row: LaneArmRowView) =>
-    laneArmVerdictOf(deps.coord, { lane, choice }, row, deps.signedIn());
+    laneArmVerdictOf(deps.coord, { lane, choice }, row, deps.signedIn(), kit);
   return {
     check: (c) => safeCheck(async () => {
       const b = decideLaneArmBody({ lane: laneOfPath(c.path), choice: valueOf(c.to) });

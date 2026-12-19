@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp } from './tmpHelpers.js';
 import { isGitRedirectVar } from './scrub-git-env.mjs';
 import { classifyChange, layoutViolations } from '../../.github/ci/ledger-guard.mjs';
@@ -128,7 +128,7 @@ describe('ledger-guard CLI', () => {
     const d = fixture();
     put(d, 'docs/superpowers/programs/x.md', '| row | done |\n'); commit(d, 'edit ledger');
     const shallow = mkTmp('ledger-guard-shallow-');
-    git(shallow, 'clone', '-q', '--depth', '1', `file://${d}`, 'c');
+    git(shallow, 'clone', '-q', '--depth', '1', pathToFileURL(d).href, 'c');
     const c = path.join(shallow, 'c');
     git(c, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     const r = run(c, 'feat/thing');
@@ -161,7 +161,7 @@ describe('ledger-guard CLI', () => {
 });
 
 // D-8719: the layout arm. The repo's review judge (format F1) refuses a NEW file under the specs or plans directory that
-// is not a dated spec, its promise-ids file or a dated plan directly in that directory; the guard mirrors it in-repo.
+// is not a dated spec, its promise-ids file or a dated plan or slice directly in that directory; the guard mirrors it in-repo.
 const SPEC_OK = 'docs/superpowers/specs/2026-03-03-a-thing-design.md';
 const IDS_OK = 'docs/superpowers/specs/2026-03-03-a-thing-design.promise-ids.json';
 const PLAN_OK = 'docs/superpowers/plans/2026-03-03-a-thing.md';
@@ -212,6 +212,19 @@ describe('ledger-guard CLI: the layout arm (D-8719)', () => {
       `docs/superpowers/specs/2026-03-03-${slug(40)}-design.md`,
       `docs/superpowers/specs/2026-03-03-${slug(40)}-design.promise-ids.json`,
     ]).code).toBe(0);
+  });
+
+  it('accepts a dated Promise slice with two independently bounded slugs', () => {
+    const plan = 'docs/superpowers/plans/2026-12-18-';
+    const added = (name: string) => layoutViolations(['A\t' + plan + name]);
+    expect(added('provider-endpoints--validation.delta.md')).toEqual([]);
+    expect(added(`${slug(40)}--${slug(40)}.delta.md`)).toEqual([]);
+    for (const bad of [
+      `${slug(41)}--a.delta.md`, `a--${slug(41)}.delta.md`, 'a--.delta.md',
+      'a--b.md', 'a--b--c.delta.md', 'a--b.delta.json', 'a/b--c.delta.md',
+    ]) {
+      expect(added(bad), bad).toHaveLength(1);
+    }
   });
 
   it('(L5) a double-hyphen slug fails, in a plan and in a spec', () => {
@@ -286,7 +299,7 @@ describe('the ledger guard job in ci.yml (D-6926: armed)', () => {
   // Read the job's own block so a mode set elsewhere in the workflow cannot satisfy the pin.
   const CI = path.resolve(path.dirname(GUARD), '..', 'workflows', 'ci.yml');
   const job = (): string => {
-    const text = readFileSync(CI, 'utf8');
+    const text = readFileSync(CI, 'utf8').replace(/\r\n/g, '\n');
     const start = text.indexOf('\n  ledger-guard:\n');
     expect(start).toBeGreaterThan(-1);
     const rest = text.slice(start + 1);

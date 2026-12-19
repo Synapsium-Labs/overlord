@@ -74,6 +74,33 @@ function movedPaths(held: SettingsDocument, live: SettingsDocument): string[] {
 
 const confirms = (cls: SettingClass): boolean => cls === 'widening' || cls === 'spend';
 
+/** Whether the live document holds the unreadable mark at any ANCESTOR of `path` (a section, one account, one project, one
+ *  box): nothing below it can be measured, so the line is refused `unmeasured`, never `moved` or `applies` (settings S4,
+ *  review 6005's F2, D-9896). Every dot is a candidate boundary, since a key may hold a dot (`liveValueAt` reads such keys). */
+function ancestorUnreadable(live: SettingsDocument, path: string): boolean {
+  for (let i = path.indexOf('.'); i !== -1; i = path.indexOf('.', i + 1)) {
+    if (isUnreadableMark(liveValueAt(live, path.slice(0, i)))) return true;
+  }
+  return false;
+}
+
+/** The sections whose instances are added on a page of their own, never by the file: an account or a project the live
+ *  document does not hold plans "Do it there" with these words and place (settings S4, Task 2; D-9896). */
+const ADD_INSTANCE: Readonly<Partial<Record<SettingEntry['section'], { readonly why: string; readonly place: string }>>> = {
+  accounts: { why: 'not in the live document: add it in Accounts', place: 'the Accounts screen' },
+  projects: { why: 'not in the live document: Add project', place: 'Add project' },
+};
+
+/** The add words when `path` names an account or a project the live document does not hold, else null. */
+function missingInstance(live: SettingsDocument, entry: SettingEntry, path: string): { readonly why: string; readonly place: string } | null {
+  const add = ADD_INSTANCE[entry.section];
+  const m = /<(?:id|name)>/.exec(entry.path);
+  if (add === undefined || m === null) return null;
+  const suffix = entry.path.slice(m.index + m[0].length);
+  if (!path.endsWith(suffix)) return null;
+  return liveValueAt(live, path.slice(0, path.length - suffix.length)) === undefined ? add : null;
+}
+
 /** A line. Only a verdict Apply writes carries the change's `from` and `to` (F2). */
 function line(change: ResolvedChange, entry: SettingEntry, verdict: PlanVerdict, cls: SettingClass, stepUp: boolean,
   why: string | null, warning: string | null = null): PlanLine {
@@ -98,6 +125,13 @@ function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): 
   if (repeated) {
     return line(change, entry, 'refused', fixedCls, false, 'repeated-key: this key is set more than once; keep one');
   }
+  // A mark on an ancestor first (review 6005's F2): an unread section is not an absent account or project.
+  if (ancestorUnreadable(input.live, change.path)) {
+    return line(change, entry, 'refused', fixedCls, false, 'unmeasured: a section above this key could not be read');
+  }
+  // An account or a project the live document does not hold is added on its own page, never by the file, and never removed.
+  const missing = missingInstance(input.live, entry, change.path);
+  if (missing !== null) return { ...line(change, entry, 'do-it-there', fixedCls, false, missing.why), place: missing.place };
   const liveV = liveValueAt(input.live, change.path);
   // A live value the export could not read is not a value anything can be measured against: never `moved`, `applies` or
   // `confirm` (review 5989's F4; the port's failure contract keeps `unmeasured` apart from `refused` at the writer).

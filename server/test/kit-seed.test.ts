@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
-import type { CensusHome, CensusLine, CensusPart, CensusPartState, CensusPlugin, KitPackageParts } from '../../shared/kit.js';
+import type { CensusHome, CensusLine, CensusPart, CensusPartState, CensusPlugin, KitPackageParts, PackageStoreState } from '../../shared/kit.js';
 import { compareVersions, HOME_PLUGIN_PARTS, homePartsMeasured, seedExpectationMatches, seedExpectationOf, seedOf, type SeedPlan } from '../src/kit/seedOf.js';
 
 const EMPTY: KitPackageParts = { skills: [], agents: [], mcpServers: [], hookEvents: [] };
@@ -11,7 +11,15 @@ const home = (account: string, over: Partial<CensusHome> = {}): CensusHome => ({
   skills: [], agents: [], mcpServers: [], hooks: [], ...over,
 });
 const unreadable = (account: string): CensusHome => home(account, { state: 'unreadable', detail: 'unreadable' });
-const census = (...homes: CensusHome[]): CensusLine => ({ v: 1, verb: 'kit-homes', ok: true, homes });
+/** A store that holds every `name@version` any home installs: the default, so a case that is not about staging keeps its meaning. */
+const holdingAll = (homes: readonly CensusHome[]): PackageStoreState => {
+  const byName = new Map<string, Set<string>>();
+  for (const h of homes) for (const p of h.installedPlugins) byName.set(p.key, (byName.get(p.key) ?? new Set<string>()).add(p.version));
+  return { state: 'read', packages: [...byName.entries()].map(([name, versions]) => ({ name, versions: [...versions] })) };
+};
+const censusWith = (packageStore: PackageStoreState | undefined, ...homes: CensusHome[]): CensusLine =>
+  ({ v: 1, verb: 'kit-homes', ok: true, homes, ...(packageStore === undefined ? {} : { packageStore }) });
+const census = (...homes: CensusHome[]): CensusLine => censusWith(holdingAll(homes), ...homes);
 const market = { name: 'market-a', kind: 'github' as const, location: 'org/market-a' };
 const plan = (c: CensusLine): SeedPlan => {
   const p = seedOf(c);
@@ -255,6 +263,137 @@ describe('seedOf', () => {
   it('zero read homes is refused, with or without unreadable homes', () => {
     expect(seedOf(census())).toEqual({ kind: 'refused', refusal: 'no-homes-read' });
     expect(seedOf(census(unreadable('acct-a'), unreadable('acct-b')))).toEqual({ kind: 'refused', refusal: 'no-homes-read' });
+  });
+
+  // Kit W24 (D-9905): the seed records a concrete version only, and layers carry only what the package store holds.
+  describe('the package store (Kit W24)', () => {
+    const enabledIn3 = (key: string, version: string): CensusHome[] => ['acct-a', 'acct-b', 'acct-c'].map((a) =>
+      home(a, { installedPlugins: [plugin(key, version)], enabledPlugins: { [key]: true }, marketplaces: [market] }));
+    const stored = (...packages: { name: string; versions: string[] }[]): PackageStoreState => ({ state: 'read', packages });
+
+    it('a package whose chosen version is not concrete is not recorded and is listed version-not-concrete when a majority enables it', () => {
+      for (const v of ['unknown', 'main', 'latest', '', 'v1', '1.0.0 beta']) {
+        const homes = enabledIn3('pkg-a@market-a', v);
+        const p = plan(censusWith(holdingAll(homes), ...homes));
+        expect(p.packages, v).toEqual([]);
+        expect(p.majority, v).toEqual([]);
+        expect(p.leftOut, v).toEqual([{ name: 'pkg-a@market-a', reason: 'version-not-concrete' }]);
+        for (const l of p.roleLayers) expect(l.packages, v).toEqual([]);
+      }
+    });
+
+    it('a package with a non-concrete version that no majority enables is not recorded and not listed', () => {
+      const p = plan(census(home('acct-a', { installedPlugins: [plugin('pkg-a@market-a', 'unknown')], marketplaces: [market] })));
+      expect(p.packages).toEqual([]);
+      expect(p.leftOut).toEqual([]);
+    });
+
+    it('a concrete version (number, pre-release, build, commit sha) is recorded', () => {
+      for (const v of ['1', '1.2.3', '1.0.0-beta.1', '1.0.0+build', 'abcdef0', '0123456789abcdef0123456789abcdef01234567']) {
+        const homes = enabledIn3('pkg-a@market-a', v);
+        const p = plan(censusWith(holdingAll(homes), ...homes));
+        expect(p.packages.map((x) => x.version), v).toEqual([v]);
+        expect(p.majority, v).toEqual(['pkg-a@market-a']);
+        expect(p.leftOut, v).toEqual([]);
+      }
+    });
+
+    it('the chosen version decides: a non-concrete word below a concrete version does not unrecord the package', () => {
+      const homes = [...enabledIn3('pkg-a@market-a', '1.0.0').slice(0, 2), home('acct-c', { installedPlugins: [plugin('pkg-a@market-a', 'unknown')], enabledPlugins: { 'pkg-a@market-a': true }, marketplaces: [market] })];
+      const p = plan(censusWith(holdingAll(homes), ...homes));
+      expect(p.packages.map((x) => x.version)).toEqual(['1.0.0']);
+      expect(p.leftOut).toEqual([]);
+    });
+
+    // Final review M4: a non-concrete version never contests a concrete one, whatever the string order and the home order.
+    it('a concrete version is recorded when another home holds a non-concrete one, whichever home is read first', () => {
+      for (const [concrete, other] of [['1.2.3', 'unknown'], ['0123abc', 'unknown'], ['1.2.3-beta.1', 'main'], ['0123abc', 'zzz']] as const) {
+        for (const order of [[concrete, other], [other, concrete]] as const) {
+          const homes = order.map((v, i) => home(`acct-${'ab'[i]}`, { installedPlugins: [plugin('pkg-a@market-a', v)], enabledPlugins: { 'pkg-a@market-a': true }, marketplaces: [market] }));
+          const p = plan(censusWith(holdingAll(homes), ...homes));
+          expect(p.packages.map((x) => x.version), `${concrete} vs ${other}, ${order.join(',')}`).toEqual([concrete]);
+          expect(p.leftOut, `${concrete} vs ${other}`).toEqual([]);
+        }
+      }
+    });
+
+    it('with no concrete version in any home the non-concrete one is kept as the sighting, so the package is listed version-not-concrete', () => {
+      const homes = ['unknown', 'main'].map((v, i) => home(`acct-${'ab'[i]}`, { installedPlugins: [plugin('pkg-a@market-a', v)], enabledPlugins: { 'pkg-a@market-a': true }, marketplaces: [market] }));
+      const p = plan(censusWith(holdingAll(homes), ...homes));
+      expect(p.packages).toEqual([]);
+      expect(p.leftOut).toEqual([{ name: 'pkg-a@market-a', reason: 'version-not-concrete' }]);
+    });
+
+    it('a non-concrete package of an untrusted source is listed once, as version-not-concrete', () => {
+      const homes = ['acct-a', 'acct-b'].map((a) => home(a, { installedPlugins: [plugin('pkg-z@market-z', 'latest')], enabledPlugins: { 'pkg-z@market-z': true } }));
+      const p = plan(censusWith(holdingAll(homes), ...homes));
+      expect(p.leftOut).toEqual([{ name: 'pkg-z@market-z', reason: 'version-not-concrete' }]);
+      expect(p.packages).toEqual([]);
+      expect(p.sources).toEqual([]);
+    });
+
+    it('a trusted majority package the store does not hold at that version is recorded, listed not-staged and in no layer', () => {
+      const both = enabledIn3('pkg-a@market-a', '1.0.0').map((h) => ({ ...h, installedPlugins: [...h.installedPlugins, plugin('pkg-b@market-a', '2.0.0')], enabledPlugins: { ...h.enabledPlugins, 'pkg-b@market-a': true } }));
+      const p = plan(censusWith(stored({ name: 'pkg-a@market-a', versions: ['1.0.0'] }, { name: 'pkg-b@market-a', versions: ['1.9.0'] }), ...both));
+      expect(p.packages.map((x) => x.name)).toEqual(['pkg-a@market-a', 'pkg-b@market-a']);
+      expect(p.majority).toEqual(['pkg-a@market-a']);
+      expect(p.leftOut).toEqual([{ name: 'pkg-b@market-a', reason: 'not-staged' }]);
+      for (const l of p.roleLayers) expect(l.packages.includes('pkg-b@market-a')).toBe(false);
+    });
+
+    it('a package the store does not list at all is not-staged', () => {
+      const homes = enabledIn3('pkg-a@market-a', '1.0.0');
+      const p = plan(censusWith(stored(), ...homes));
+      expect(p.leftOut).toEqual([{ name: 'pkg-a@market-a', reason: 'not-staged' }]);
+      expect(p.packages).toHaveLength(1);
+      expect(p.majority).toEqual([]);
+    });
+
+    it('an absent store holds nothing: every trusted majority package is not-staged, and the seed still succeeds', () => {
+      const homes = enabledIn3('pkg-a@market-a', '1.0.0');
+      const p = plan(censusWith({ state: 'absent' }, ...homes));
+      expect(p.leftOut).toEqual([{ name: 'pkg-a@market-a', reason: 'not-staged' }]);
+      expect(p.majority).toEqual([]);
+      expect(p.packages).toHaveLength(1);
+      for (const l of p.roleLayers) expect(l.packages).toEqual([]);
+    });
+
+    it('an untrusted-source package that is also unstaged is listed once, as untrusted-source', () => {
+      const homes = ['acct-a', 'acct-b'].map((a) => home(a, { installedPlugins: [plugin('pkg-z@market-z')], enabledPlugins: { 'pkg-z@market-z': true } }));
+      const p = plan(censusWith({ state: 'absent' }, ...homes));
+      expect(p.leftOut).toEqual([{ name: 'pkg-z@market-z', reason: 'untrusted-source' }]);
+    });
+
+    it('leftOut is sorted by name across the three reasons', () => {
+      const mk = (a: string): CensusHome => home(a, {
+        installedPlugins: [plugin('pkg-c@market-a', 'main'), plugin('pkg-b@market-a'), plugin('pkg-a@market-z')],
+        enabledPlugins: { 'pkg-c@market-a': true, 'pkg-b@market-a': true, 'pkg-a@market-z': true }, marketplaces: [market] });
+      const p = plan(censusWith(stored(), mk('acct-a'), mk('acct-b')));
+      expect(p.leftOut).toEqual([
+        { name: 'pkg-a@market-z', reason: 'untrusted-source' }, { name: 'pkg-b@market-a', reason: 'not-staged' }, { name: 'pkg-c@market-a', reason: 'version-not-concrete' },
+      ]);
+    });
+
+    it('a census with no store field is unmeasured and refused store-unmeasured', () => {
+      const homes = enabledIn3('pkg-a@market-a', '1.0.0');
+      expect(seedOf(censusWith(undefined, ...homes))).toEqual({ kind: 'refused', refusal: 'store-unmeasured' });
+    });
+
+    it('an unreadable store is refused store-unreadable, never read as an empty or absent one', () => {
+      const homes = enabledIn3('pkg-a@market-a', '1.0.0');
+      expect(seedOf(censusWith({ state: 'unreadable', detail: 'x' }, ...homes))).toEqual({ kind: 'refused', refusal: 'store-unreadable' });
+    });
+
+    it('no readable home is refused no-homes-read before the store is looked at', () => {
+      expect(seedOf(censusWith(undefined, unreadable('acct-a')))).toEqual({ kind: 'refused', refusal: 'no-homes-read' });
+    });
+
+    it('the not-staged listing moves the digest through the layers: the same census with a staged package differs', () => {
+      const homes = enabledIn3('pkg-a@market-a', '1.0.0');
+      const staged = plan(censusWith(holdingAll(homes), ...homes));
+      const unstaged = plan(censusWith({ state: 'absent' }, ...homes));
+      expect(seedExpectationOf(staged).digest).not.toBe(seedExpectationOf(unstaged).digest);
+    });
   });
 
   describe('a read home whose plugin parts did not read is unmeasured, never an empty home', () => {

@@ -14,7 +14,7 @@ import { FLEET_ROLE_NAMES } from '../../../shared/fleetRoles';
 import { GATEWAY_SERVICE_PACKAGES, isGatewayServicePackage } from '../../../shared/gateway';
 import { KIT_GATEWAY_OAUTH_LANE } from '../../../shared/lane-arm';
 import {
-  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveDriftFlowView, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftFlowView, type KitFlowLayerRow, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
+  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, SEED_LEFT_OUT_REASONS, reviveDriftFlowView, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftFlowView, type KitFlowLayerRow, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
   type KitLaunchView, type KitLaunchWord, type KitPackage, type KitPackageParts, type KitPinCheck, type KitPinView, type KitRefusal, type KitSeedAnswer, type KitSource, type KitSourceKind,
   type GatewayRecordRow, type GatewayRecordView, type KitStoreAnswer, type SeedExpectation, type SeedPlan, type KitServicesAnswer, type SignInService,
 } from '../../../shared/kit';
@@ -140,6 +140,9 @@ export const DOOR_REFUSAL_WORDS: Readonly<Record<KitDoorRefusal | GateWord, stri
   'seed-first': 'Role layers come from the seed. Apply the seed first, then change a role layer.',
   'role-layers-exist': 'Role layers are already stored, so the seed does not run over them. This console cannot remove a stored layer.',
   'no-homes-read': 'No account home could be read, so there is nothing to seed from.',
+  'store-unmeasured': "The fleet box did not report its package store, so the seed cannot tell staged packages from unstaged ones. Update the fleet box.",
+  'version-not-concrete': "A package in this layer is recorded at a version that is not concrete, so no staged copy can match it. Remove it from this layer, then save.",
+  'kit-store': "A package you added is not in the fleet box's package store, and a live launch row would compose it. Stage it with an update on the fleet box, then try again.",
   'store-unavailable': 'This server has no coordination store for the kit.',
   'store-unreadable': 'The kit store could not be read.',
   'census-unreadable': 'The fleet box could not read the account homes.',
@@ -172,10 +175,25 @@ export function doorWordText(word: string | null): string {
   return word !== null && Object.hasOwn(words, word) ? words[word]! : KIT_WORDS.refusedGeneric;
 }
 
-/** A write's refusal in words: the sentence of the word its `ApiError` carries, or the generic one for a body with none and a
- *  failure that is no refusal. */
+/** The packages a `version-not-concrete` refusal names, drawn beside its sentence: the body's `packages` strings, at most
+ *  `NAMED_PACKAGES_SHOWN` of them, the rest counted. Empty for any other word or a body with none. */
+const NAMED_PACKAGES_SHOWN = 5;
+function namedPackagesLine(word: string | null, body: unknown): string {
+  if (word !== 'version-not-concrete' || !isRecord(body)) return '';
+  const raw = body['packages'];
+  const names = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string' && n !== '') : [];
+  if (names.length === 0) return '';
+  const shown = names.slice(0, NAMED_PACKAGES_SHOWN).join(', ');
+  const more = names.length > NAMED_PACKAGES_SHOWN ? `, and ${names.length - NAMED_PACKAGES_SHOWN} more` : '';
+  return ` ${names.length === 1 ? 'Package' : 'Packages'}: ${shown}${more}.`;
+}
+
+/** A write's refusal in words: the sentence of the word its `ApiError` carries (a `version-not-concrete` one with the packages it
+ *  names), or the generic one for a body with none and a failure that is no refusal. */
 export function kitRefusalText(err: unknown): string {
-  return doorWordText(err instanceof ApiError ? bodyWordOf(err.body) : null);
+  const body = err instanceof ApiError ? err.body : null;
+  const word = bodyWordOf(body);
+  return `${doorWordText(word)}${namedPackagesLine(word, body)}`;
 }
 
 // ─── Drift ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -449,9 +467,14 @@ export function hookWarningOf(p: KitPackage): string | null {
 
 // ─── Seed ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const LEFT_OUT_REASON: Readonly<Record<SeedPlan['leftOut'][number]['reason'], string>> = { 'untrusted-source': 'its source is not trusted yet' };
+const LEFT_OUT_REASON: Readonly<Record<SeedPlan['leftOut'][number]['reason'], string>> = {
+  'untrusted-source': 'its source is not trusted yet',
+  'version-not-concrete': 'its version is not a concrete version',
+  'not-staged': "it is not in the fleet box's package store yet: run overlord update on the fleet box",
+};
 
-/** One line per package the majority rule would have layered but whose source is untrusted. */
+/** One line per package the majority rule would have layered but did not: its source is untrusted, its version is not
+ *  concrete, or the fleet box's package store does not hold it yet. */
 export function seedLeftOutLines(leftOut: SeedPlan['leftOut'], packages: SeedPlan['packages']): string[] {
   // The preview's own word: a package whose `source` is empty names no marketplace (the seed decided that; this console does not parse a key).
   const namesNone = (name: string): boolean => packages.find((p) => p.name === name)?.source === '';
@@ -702,7 +725,9 @@ function planOf(v: unknown): SeedPlan | null {
   const packages = listOf(v['packages'], packageOf);
   const sources = listOf(v['sources'], sourceOf);
   const roleLayers = listOf(v['roleLayers'], layerOf);
-  const leftOut = listOf(v['leftOut'], (x): SeedPlan['leftOut'][number] | null => (isRecord(x) && isStr(x['name']) && x['reason'] === 'untrusted-source' ? { name: x['name'], reason: 'untrusted-source' } : null));
+  // An older server sends `untrusted-source` only; a reason this console has no words for reads the whole preview as unreadable.
+  const leftOut = listOf(v['leftOut'], (x): SeedPlan['leftOut'][number] | null =>
+    (isRecord(x) && isStr(x['name']) && isOneOf(SEED_LEFT_OUT_REASONS, x['reason']) ? { name: x['name'], reason: x['reason'] } : null));
   if (packages === null || sources === null || roleLayers === null || leftOut === null) return null;
   return { homesRead: v['homesRead'], homesUnread: v['homesUnread'], packages, sources, roleLayers, majority: v['majority'], leftOut };
 }

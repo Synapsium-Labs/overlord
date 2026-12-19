@@ -17,7 +17,7 @@ import { askNotifyAt } from '../askwindow.js';
 import type { NotifyLog } from '../notifylog.js';
 import { notifyEach } from '../notice.js';
 import { askGraceSeconds } from '../askwindow.js';
-import { insertSystemMailTx } from './rundefsTx.js';
+import { sendRunNoticeTx, warnUnboundNotice } from './rundefsTx.js';
 import { MAIL_BODY_MAX_BYTES, MAIL_SUBJECT_MAX_BYTES, isRunState } from '../../../shared/api.js';
 import { ITEM_TITLE_MAX, closeRefusedAction, isCloseRefusedAction, itemRunName, type ItemDoors } from '../../../shared/ledgers.js';
 import type { CloseOutcome } from './close.js';
@@ -207,13 +207,18 @@ export function routeRefusals(
           const mailTo = route.kind === 'tell-and-hold' ? r.claimant : null;
           // The held item is on no list the coordinator reads, so the notice that tells it names the item: its id is the only
           // way to withdraw it inside the hold. It goes in the item's own transaction, as an end request's does.
+          // `send-unbound`: a changed recipient or an unwitnessed run still mails, and the log says so after the raise.
+          let sent = null as { queued: boolean } | null;
           raised.push(coord.raiseItemWithMail(input, now, 'ccrc', (itemId) => {
             if (mailTo === null) return null;
             const mail = closeRefusedAskMail({ itemId, runId: r.run.id, runName: nameOf(coord, r.run.id),
               why: MAIL_WHY[r.reason], graceSeconds: askGraceSeconds() });
-            return insertSystemMailTx(coord, null, { fromId: 'operator', toId: mailTo, runId: null, kind: 'status',
+            sent = sendRunNoticeTx(coord, { notice: 'close-refused-ask', runId: r.run.id, want: { recipient: { column: 'claimedBy', id: mailTo } },
+              mode: 'send-unbound', handle: coord }, null, { fromId: 'operator', toId: mailTo, runId: null, kind: 'status',
               subject: mail.subject, body: mail.body, wake: 'never' });
+            return sent;
           }, deps.itemReach?.(input)));
+          if (sent !== null) warnUnboundNotice('close-refused-ask', r.run.id, sent);
           if (mailTo !== null) { told.push(r.run.id); toldInItem = true; }
         }
       }

@@ -2021,6 +2021,9 @@ export const FLEET_BOX_CLASSES: Readonly<Record<string, string>> = {
   "jq_regex": "PASS",
   // Kit W3 PR B: PASS at every stage: the installed ccd has the launch census, and a fresh box has no live kit launch.
   "kit-launch": "PASS",
+  // Kit W24: PASS at every stage, re-measured from both box-token cases' own failing diff: the install creates the kit
+  // package store, and a fresh box holds no package version, which the check reads as a store holding none.
+  "kit-store": "PASS",
   "land-probe": "SKIP",
   "linger": "PASS",
   "memory": "PASS",

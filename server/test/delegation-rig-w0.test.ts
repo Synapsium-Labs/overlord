@@ -1626,7 +1626,8 @@ describe('the Kit W3 role scenarios and the hand run (Task 6)', () => {
     expect(args.slice(0, 5)).toEqual(['--dangerously-skip-permissions', '--debug-file', '@RIG_ROOT@/logs/claude-debug.txt', '--settings', '@RIG_ROOT@/kit-w3-overlord-settings.json']);
     expect(args.filter((a) => a === '--setting-sources' || a === '--settings')).toHaveLength(2);
     expect(args).not.toContain('project,local');
-    expect(args.slice(at + p.flags.length)).toEqual(['--mcp-config', '@RIG_ROOT@/kit-w3-door-mcp.json', '--plugin-dir', '@RIG_KIT_CCRC@', '--plugin-dir', '@RIG_HOME@/.ccrc/kit/pkg-a/1.0.0']);
+    // A row that keeps its own sources mounts no ccrc package directory (Overlord wave 402), so only the pinned package's follows.
+    expect(args.slice(at + p.flags.length)).toEqual(['--mcp-config', '@RIG_ROOT@/kit-w3-door-mcp.json', '--plugin-dir', '@RIG_HOME@/.ccrc/kit/pkg-a/1.0.0']);
     expect(s.kitLiveSettings).toBeUndefined();
     expect(s.launch.env).toEqual(p.env);
     // The row's plugin keep-off rides the launch's one --settings file (wave 394 F5).

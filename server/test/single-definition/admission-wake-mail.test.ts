@@ -14,9 +14,10 @@
 // `bindRunNoticeMailTx(`) only: a destructured bare call of the method, a bracket or optional call, a method reference and a
 // `.bind` are not seen, and neither is a call of the helper through an alias.
 import { describe, it, expect } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ALL, ccrcRoot, rel } from './helpers.js';
+import { ts } from '../scan/parse.js';
+import { ALL, ccrcRoot, rel, stallCode } from './helpers.js';
 import { sqlWrites } from './sqlStatements.js';
 import { mkTmp } from '../tmpHelpers.js';
 
@@ -118,5 +119,145 @@ describe('admission_wake_mail: the notice helper is called by the producers\' tr
   it('the source files under server/src, agent/src and shared that call it are exactly the producers\' transactions', () => {
     const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
     expect(helperCallersOf(files)).toEqual(HELPER_CALLERS);
+  });
+});
+
+const ANCHOR_CALLERS = ['server/src/coord/endRequest.ts', 'server/src/coord/reviewRelease.ts',
+  'server/src/coord/runCloseRefusals.ts', 'server/src/coord/rundefsTx.ts'];
+
+const anchorCallersOf = (fs: readonly string[]): string[] => fs.filter((f) => {
+  const text = readFileSync(f, 'utf8');
+  return text.includes('sendRunNoticeTx') && functionCallers(text, 'sendRunNoticeTx').length > 0;
+}).map((f) => rel(f)).sort();
+
+/** Name each function owner; only queueSystemMail's transaction callback inherits its outer owner. */
+const functionCallers = (text: string, called: string): string[] => {
+  const source = ts.createSourceFile('source.ts', text, ts.ScriptTarget.Latest, true);
+  const names = new Set<string>();
+  const directTransaction = (node: ts.ArrowFunction | ts.FunctionExpression): boolean => {
+    const call = node.parent;
+    if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || call.expression.text !== 'tx' || call.arguments[1] !== node) return false;
+    const ret = call.parent;
+    if (!ts.isReturnStatement(ret) || !ts.isBlock(ret.parent) || !ts.isFunctionDeclaration(ret.parent.parent)) return false;
+    const fn = ret.parent.parent;
+    if (fn.name?.text !== 'queueSystemMail' || fn.parent !== source || fn.body !== ret.parent) return false;
+    return fn.body.statements.filter((s) => ts.isReturnStatement(s) && s.expression && ts.isCallExpression(s.expression) &&
+      ts.isIdentifier(s.expression.expression) && s.expression.expression.text === 'tx').length === 1;
+  };
+  const visit = (node: ts.Node, owner = '(module)', container = ''): void => {
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) container = node.name?.text ?? '(anonymous class)';
+    if (ts.isFunctionDeclaration(node)) {
+      const name = node.name?.text ?? '(anonymous)';
+      owner = owner === '(module)' ? name : `${owner}.${name}`;
+    }
+    else if (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) {
+      const name = node.name && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) ? node.name.text : '(computed)';
+      owner = container ? `${container}.${name}` : name;
+    } else if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      const parent = node.parent;
+      if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) owner = owner === '(module)' ? parent.name.text : `${owner}.${parent.name.text}`;
+      else if (ts.isPropertyAssignment(parent) && ts.isIdentifier(parent.name)) owner = owner === '(module)' ? parent.name.text : `${owner}.${parent.name.text}`;
+      else if (!(owner === 'queueSystemMail' && directTransaction(node))) {
+        owner = '(anonymous)';
+      }
+    }
+    if (ts.isCallExpression(node)) {
+      const target = node.expression;
+      if ((ts.isIdentifier(target) && target.text === called) ||
+          (ts.isPropertyAccessExpression(target) && target.name.text === called)) names.add(owner);
+    }
+    ts.forEachChild(node, (child) => visit(child, owner, container));
+  };
+  visit(source);
+  return [...names].sort();
+};
+
+describe('run notice anchor caller census', () => {
+  it('CONTROL: finds calls but not definitions, comments or quoted names', () => {
+    const d = mkTmp('ccrc-anchor-callers-');
+    const calls = path.join(d, 'calls.ts');
+    const quiet = path.join(d, 'quiet.ts');
+    const generic = path.join(d, 'generic.ts');
+    writeFileSync(calls, 'export function producer() { sendRunNoticeTx(); }\n');
+    writeFileSync(generic, "export const f = () => sendRunNoticeTx<'hold'>(coord, binding, null, mail);\n");
+    writeFileSync(quiet, '// sendRunNoticeTx()\nexport function sendRunNoticeTx<T>() {}\nconst name = "sendRunNoticeTx";\n');
+    expect(anchorCallersOf([calls, generic, quiet]).map((p) => path.basename(p))).toEqual(['calls.ts', 'generic.ts']);
+    expect(functionCallers('function one() { x.insertRunNoticeMail(); } function two() {}', 'insertRunNoticeMail')).toEqual(['one']);
+    expect(functionCallers('function one() { sendRunNoticeTx(); } function sendRunNoticeTx() {}', 'sendRunNoticeTx')).toEqual(['one']);
+    const extra = 'const arrow = () => x.insertRunNoticeMail(); const expr = function () { x.insertRunNoticeMail(); }; class C { method() { x.insertRunNoticeMail(); } } x.insertRunNoticeMail();';
+    expect(functionCallers(extra, 'insertRunNoticeMail')).toEqual(['(module)', 'C.method', 'arrow', 'expr']);
+    expect(functionCallers(extra.replaceAll('x.insertRunNoticeMail()', 'sendRunNoticeTx()'), 'sendRunNoticeTx'))
+      .toEqual(['(module)', 'C.method', 'arrow', 'expr']);
+    expect(functionCallers('function queueSystemMail() { return tx(db, () => sendRunNoticeTx()); }', 'sendRunNoticeTx')).toEqual(['queueSystemMail']);
+    expect(functionCallers('function queueSystemMail() { return tx(db, () => { sendRunNoticeTx(); tx(db, () => sendRunNoticeTx()); }); }', 'sendRunNoticeTx'))
+      .toEqual(['(anonymous)', 'queueSystemMail']);
+    expect(functionCallers('function queueSystemMail() { tx(db, () => sendRunNoticeTx()); return tx(db, () => sendRunNoticeTx()); }', 'sendRunNoticeTx'))
+      .toEqual(['(anonymous)', 'queueSystemMail']);
+    expect(functionCallers('function queueSystemMail() { return tx(db, () => sendRunNoticeTx()); return tx(db, () => sendRunNoticeTx()); }', 'sendRunNoticeTx'))
+      .toEqual(['(anonymous)']);
+    expect(functionCallers('function allowed() { run(() => x.insertRunNoticeMail()); }', 'insertRunNoticeMail')).toEqual(['(anonymous)']);
+    expect(functionCallers('function allowed() { const extra = () => x.insertRunNoticeMail(); }', 'insertRunNoticeMail')).toEqual(['allowed.extra']);
+  });
+
+  it('names exactly the anchor caller files in code-unit order', () => {
+    expect(ANCHOR_CALLERS).toEqual([...ANCHOR_CALLERS].sort());
+    expect(anchorCallersOf(ALL.filter((f) => !rel(f).startsWith('pwa/')))).toEqual(ANCHOR_CALLERS);
+    expect(ANCHOR_CALLERS).not.toEqual(HELPER_CALLERS);
+  });
+
+  it('limits writer and anchor calls within the transaction helper to their two functions', () => {
+    const text = readFileSync(path.join(ccrcRoot, CALLER), 'utf8');
+    expect(functionCallers(text, 'insertRunNoticeMail')).toEqual(['bindRunNoticeMailTx', 'sendRunNoticeTx']);
+    expect(functionCallers(text, 'sendRunNoticeTx')).toEqual(['queueRunlessNoticeTx', 'queueSystemMail']);
+  });
+});
+
+// THE UNBOUND REASON WORD HAS ONE SPELLING (run notice provenance remaining, Task 2, S4). `'no-witness'` is quoted in `stall.ts`
+// (`NO_WITNESS`) and nowhere else in the run notice files, and `UNBOUND_REASONS` derives the two write misses from
+// `STALL_WRITE_MISSES` rather than respelling them. SCOPE: the run notice files only; a file outside it (the Overlord's authority
+// witness) is not read.
+const NOTICE_SCOPE = ['stall.ts', 'rundefs.ts', 'rundefsTx.ts', 'store.ts', 'landing.ts', 'landingWrites.ts', 'landingDoorsTx.ts',
+  'landingControlTx.ts', 'admissionWakeTx.ts', 'turnReportTx.ts', 'briefwatch.ts', 'dispatch.ts', 'close.ts', 'abandonDeadDispatch.ts',
+  'childReclaimStale.ts', 'endRequest.ts', 'reviewRelease.ts', 'runCloseRefusals.ts', 'routes.ts', 'ledgersRoutes.ts']
+  .map((n) => path.join(ccrcRoot, 'server', 'src', 'coord', n)).concat(path.join(ccrcRoot, 'server', 'src', 'watch.ts'));
+const quotesWord = (f: string, word: string): boolean => new RegExp(`['"\`]${word}['"\`]`).test(stallCode(f));
+const quotersOf = (files: readonly string[], word: string): string[] => files.filter((f) => quotesWord(f, word)).map((f) => path.basename(f));
+
+describe('run notice provenance: the unbound reason words are spelled once', () => {
+  it("CONTROL: a producer file that quotes 'no-witness' is named; a file that does not is not", () => {
+    const d = mkTmp('ccrc-no-witness-control-');
+    const producer = path.join(d, 'producer.ts');
+    const clean = path.join(d, 'clean.ts');
+    writeFileSync(producer, "export const w = 'no-witness';\n");
+    writeFileSync(clean, "import { NO_WITNESS } from './stall.js';\nexport const w = NO_WITNESS;\n");
+    expect(quotersOf([producer, clean], 'no-witness')).toEqual(['producer.ts']);
+  });
+
+  it("'no-witness' is quoted only in stall.ts among the run notice files", () => {
+    expect(NOTICE_SCOPE.filter((f) => !existsSync(f))).toEqual([]);
+    expect(quotersOf(NOTICE_SCOPE, 'no-witness')).toEqual(['stall.ts']);
+  });
+
+  it("the Overlord's authority witness quotes 'no-witness' too, and is legitimately different: outside the scope, never read", () => {
+    const other = path.join(ccrcRoot, 'server', 'src', 'coord', 'overlordAuthorityWitness.ts');
+    expect(quotesWord(other, 'no-witness')).toBe(true);
+    expect(NOTICE_SCOPE).not.toContain(other);
+  });
+
+  const initialiser = (text: string): string => /export const UNBOUND_REASONS\b[^;]*;/s.exec(text)?.[0] ?? '';
+  const respells = (text: string): boolean => {
+    const i = initialiser(text);
+    return /STALL_WRITE_MISSES/.test(i) && /NO_WITNESS/.test(i) && !/['"`](run-gone|recipient-changed)['"`]/.test(i);
+  };
+
+  it('CONTROL: an initialiser that respells the misses is refused; the derived one is admitted', () => {
+    expect(respells("export const UNBOUND_REASONS = ['run-gone', 'recipient-changed', NO_WITNESS] as const;")).toBe(false);
+    expect(respells('export const UNBOUND_REASONS = [...STALL_WRITE_MISSES.filter((w) => w !== 1), NO_WITNESS] as const;')).toBe(true);
+  });
+
+  it("stall.ts's UNBOUND_REASONS names STALL_WRITE_MISSES and NO_WITNESS and quotes neither miss", () => {
+    const text = stallCode(path.join(ccrcRoot, 'server', 'src', 'coord', 'stall.ts'));
+    expect(initialiser(text)).not.toBe('');
+    expect(respells(text)).toBe(true);
   });
 });

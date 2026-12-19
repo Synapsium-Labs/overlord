@@ -26,7 +26,7 @@
 //
 // - Per layout (X2 P5.1, spec 2026-11-18 section 6): the reader's other four layouts each have a srcdoc budget row per skin beside the
 //   default's (`reader srcdoc budget, <skin>, <layout> layout: …`), over THAT layout's own BASE (`layoutBaseChars`: the default's BASE
-//   plus what the layout's enhance bundle, stylesheet and CSP add at the 1.2.0 pin), and an opt-in paired timing run per layout
+//   plus what the layout's enhance bundle, stylesheet and CSP add at the library's pin), and an opt-in paired timing run per layout
 //   (`reader paired timing per layout`, `CCRC_MEASURE=1` with `CCRC_PAIRED_READER_MODE_ONLY_DIST` as the layout's BASE).
 //
 // Neutral names only (`project-a`, `lane-a`, `ws-<n>`); the fixture is deterministic (`fleetFixture`).
@@ -522,8 +522,11 @@ describe('measurement — C6 Step 0/4', () => {
     + ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'].map((n, i) => `## The ${n} section\n\n`
       + Array.from({ length: 7 }, (_, j) => `Paragraph ${i * 7 + j + 1} of the body, long enough to wrap on a phone's width.`).join('\n\n')).join('\n\n')
     + '\n';
-  // Both skins at Task 1's commit, rebuilt with the corrected 1.2.0 candidate.
-  const BASE_SRCDOC_CHARS = 840_371;
+  // Both skins at Task 1's commit, rebuilt with the corrected 1.2.0 candidate: 840 371. Library 1.3.0 (native Docs reader wave 130) adds
+  // its own frame assets' growth and nothing else: the bootstrap 54, the default enhance bundle 1 670 and the reader stylesheet 10 432,
+  // 12 156 in all (the library's `frameDocument` over one document grows by exactly that sum; its CSP and guard are unchanged), so
+  // 840 371 + 12 156. The growth budget below is the console's own (the faces and the appearance) and does not move.
+  const BASE_SRCDOC_CHARS = 852_527;
   const MAX_SRCDOC_GROWTH = 191_736;
 
   /** `layout`: the device's layout, stored under the library's prefs key before the page's first script (X2 P5.1, `reader/layoutPref.ts`);
@@ -590,7 +593,7 @@ describe('measurement — C6 Step 0/4', () => {
   // with no hosted appearance, no console faces) is the default's BASE plus what that layout's two texts and its CSP add over the
   // default's. The library's own frame builder (`frameDocument`, `frameCsp`) is asked for both over the same one-paragraph document and
   // nonce, with the layout's texts as the console loads them (`layoutAssets`) and none of the console's faces: the difference is the
-  // layout's share of the BASE at 1.2.0, and the measured BASE for `default` (above) carries the rest. The hosted candidate of a layout then
+  // layout's share of the BASE at the pin, and the measured BASE for `default` (above) carries the rest. The hosted candidate of a layout then
   // owes the same growth budget over it as the default does (`MAX_SRCDOC_GROWTH`: the two faces and the appearance in the seed).
   // A paired run (below) with a built BASE for the layout checks this derivation by its own srcdoc size control.
   const LAYOUT_DOC: RenderInput = { result: { outcome: 'rendered', html: '<h1 id="t">T</h1><p>x</p>', meta: { title: 'T', frontList: null } } };
@@ -700,7 +703,7 @@ describe('measurement — C6 Step 0/4', () => {
 
   // The same paired method for each other layout (X2 P5.1; the file's header says how the default's is run). The layout's BASE here is the
   // mode-only candidate (`CCRC_PAIRED_READER_MODE_ONLY_DIST`): the same library bytes and the layouts, with the hosted decision forced
-  // false, so it is the 1.2.0 frame in that layout with no hosted appearance. (`CCRC_PAIRED_READER_BASE_DIST` is the build before layouts,
+  // false, so it is the pinned library's frame in that layout with no hosted appearance. (`CCRC_PAIRED_READER_BASE_DIST` is the build before layouts,
   // which reads every layout as the default, and cannot be a layout's BASE.) Each layout and skin opens as the default's paired run does:
   // two BASE/BASE controls around the BASE/hosted comparison, 20 pairs each, the lead flipped on the second round; the verdict is
   // `readerPairedVerdict`'s for the hosted arm (the difference at most 30 ms). Controls on size: the BASE's srcdoc is exactly the derived
