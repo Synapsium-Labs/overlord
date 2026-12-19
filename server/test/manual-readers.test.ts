@@ -110,6 +110,7 @@ const NOT_A_READER: Readonly<Record<string, string>> = {
   'server/test/growth-check.test.ts': FIXTURE_REPO,
   'server/test/history-parser.test.ts': PATH_DATA,
   'server/test/kit-check.test.ts': PATH_DATA,
+  'server/test/kit-install-store.test.ts': PATH_DATA,
   'server/test/linear-fixtures.test.ts': OTHER_README,
   'server/test/linear-ops.test.ts': OTHER_README,
   'server/test/linear.test.ts': OTHER_README,
