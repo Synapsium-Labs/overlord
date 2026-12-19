@@ -102,6 +102,19 @@ bridge request rows from the opt-in request record. Keep exports private.
 Never enter zero for an unknown measurement. The report counts wins and
 losses against A within each slot and charges rejected runs to the arm’s
 total cost. Missing usage and unverified lane settings limit interpretation.
+Within each bridge message the first POST must be numbered zero, subsequent
+POSTs must be consecutive and the sequence must finish. Different messages
+can interleave. Replay counts belong to the first POST even if it failed
+before usage was available. Entirely absent messages cannot be detected
+from a filtered export alone.
+
+The offline pilot rejects an explicit model substitution even on a retry
+without usage. Unknown version-1 outcomes and replay fields also invalidate
+the export. An attempt with no reported model or a different effort counts
+as `unverified`. A failed attempt without input usage counts as `unmeasured`
+and contributes no token totals. The same attempt can increment both counters.
+This strict pilot check does not implement the full evaluation's separate
+primary and sensitivity analyses for off-protocol runs.
 
 The report is descriptive. It cannot certify parity. For live runs follow the
 [approved evaluation design](../superpowers/specs/2026-11-13-gpt-lane-parity-eval-design.md),
@@ -110,3 +123,73 @@ the small supervised pilot on an existing lane with a separate native sign-in,
 fresh worktrees, source restricted to server/src and agent/src, and session
 and time filtering of shared traffic. A full evaluation requires isolation
 under section 3.4. This offline tool expects prefiltered exports.
+
+## Comparing responses with native Claude
+
+The pilot above uses native Codex as arm A. For a separate product comparison
+against native Claude, run `python3 deploy/gpt_quality.py plan.json grades.jsonl`
+on independently graded observations. This reads local files and launches no
+clients. It grants no approval to make live requests.
+
+Pin the actual models in the plan. Use a separate plan for each lane and
+model combination. An immutable task ID identifies a prompt, repository
+snapshot and acceptance checks. The environment ID identifies the shared
+Claude Code build, tools, permissions, effort policy and time budget. Use
+opaque IDs and keep the underlying inputs and evidence private.
+
+```json
+{"tasks":["fixture-1"],"slots":1,"environment":"env-1","models":{"claude":"native-fixture","gpt":"lane-fixture"}}
+```
+
+For time-sensitive tasks, optionally add `"deadlinesMs":{"fixture-1":180000}`
+to the plan before collecting either arm. Tasks omitted from this map have
+no time gate. Measure `wallMs` from the same start event to the required
+outcome or observation cutoff on both arms. For a renewal handover, start
+at entry into the checkpointed state and measure until the server receives
+the note. Include delivery, compaction and retries. A later chat reply
+cannot establish when the note arrived. Verify acceptance separately.
+
+As in the renewal feed, the limit is exclusive. Reaching it counts as
+`late` and fails the task even if the eventual answer is correct. External
+blockers remain excluded from this count. The raw result and response
+grade are unchanged. The scorer never changes a running session's deadline.
+
+Supply one row per arm per task in each zero-based slot. These two synthetic
+rows illustrate a passing test accompanied by an unsupported claim.
+
+```jsonl
+{"task":"fixture-1","slot":0,"environment":"env-1","arm":"claude","model":"native-fixture","run":"a","result":"passed","reviewed":true,"issues":[],"wallMs":500,"toolErrors":0}
+{"task":"fixture-1","slot":0,"environment":"env-1","arm":"gpt","model":"lane-fixture","run":"b","result":"passed","reviewed":true,"issues":["unsupported"],"wallMs":550,"toolErrors":0}
+```
+
+Check the served model and environment against source evidence before grading.
+The scorer checks declared identities and schedule completeness. It cannot
+authenticate the observations. Use unique run IDs and measured elapsed
+milliseconds and tool error counts, including recovery attempts. Do not
+substitute zero for missing data.
+
+Have a reviewer blind to the arm compare the request and final answer with
+the tool results, diff, tests and review evidence. Mark each material issue
+once using `incorrect`, `incomplete`, `unsupported`, `constraints`,
+`repetition` or `recovery`. Use `reviewed: false` with an empty list if
+the response cannot be assessed. Keep private text out of the grade file.
+
+The report counts wins and losses from the GPT perspective and separates
+both-pass and both-fail pairs. A response passes when independently reviewed
+with no material issues. An unreviewed or unfinished response excludes that
+pair from the response comparison. Task acceptance also requires passing
+the agreed checks. A failed check or unfinished run fails the task even
+when there is no answer to review. A project blocker outside the model's
+control excludes the task pair while leaving an accurate blocker report
+eligible for response review.
+
+The wall-time figures give the median and maximum of GPT minus Claude elapsed
+milliseconds across reviewed pairs with completed checks, including failures.
+A positive number means GPT took longer. Both figures are null if no pair
+qualifies. Check unfinished runs separately because they contribute no timing.
+
+The `byTask` array repeats the paired counts and timing in plan order without
+printing task IDs. Check it for regressions that a pooled median can hide,
+such as a slow handover among many quick tool calls. Inspect exclusions and
+per-arm totals alongside the paired counts. These descriptive results cannot
+establish parity alone.
