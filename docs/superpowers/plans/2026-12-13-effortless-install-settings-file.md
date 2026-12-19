@@ -896,7 +896,9 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   does not answer composes as `{"unreadable":true}`. Each round trip runs outside the coordination serialiser. Tests: an
   Apply of a box key followed by a re-read shows the new value, and a paste of that answer is not refused `stale`; an
   export taken right after a box write, pasted back unchanged, plans no line and refuses nothing.
-- [ ] **Task 3: the box writer.** The writer's `check` asks `show` fresh, never the five-minute file. Its `write` runs
+- [ ] **Task 3: the box writer.** The writer's `check` asks `show` fresh, never the five-minute file. `show` runs with
+  `{HOME, PATH, LANG}` only, so it reads the file layer, the view `_settings_file_json` gives (`ccrc.env`, else the sized
+  file, else the default), which the verb's `--expect` compares (D-9962). Its `write` runs
   `set` with `expect` set to the change's `from` (`unset` for a resolved `{clear:true}`), then asks `show` again for
   the answer. `restart` comes from
   `restartOf`: `update` reads "takes effect at the next update". It registers every `boxes.<node>.*` and
@@ -907,12 +909,17 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   - `ccrc settings apply <file> --box-only` is operator only: it calls `_ccrc_operator_only` (S5's guards), then the one
     box-settings write function, `_settings_box_apply <file> [<box>]`, which S9's install step calls too (the
     `_sizing_write` precedent). That function runs the built catalogue's `checkDocumentText`, `changesOf` and
-    `resolveChange` with the private Node on the placed tree's `server/dist/shared/` modules, against this box's own
-    `ccrc settings --json`. A file with no `revision` is refused `revision-missing` before any change, and the message
+    `resolveChange` with the private Node on the placed tree's `server/dist/shared/` modules, against this box's file
+    layer, `_settings_file_json` (the bare view read with `KNOB_FILE_ONLY=1`: the operator's shell may carry a `CCRC_*`
+    variable, and each `--expect` is compared with the file layer, D-9962; review 6428's F7). A file with no `revision`
+    is refused `revision-missing` before any change, and the message
     says to take the file from an export, or Check it in the console, first. It picks this box's entry by G18's rule,
     runs `settings set` for that entry's box keys (each `--expect` the value it just read), and writes the rest as a
     `SettingsChanges` file to apply in the console. The box compares no whole-document revision: it holds none, and each
     key is guarded by its `--expect`.
+  - Check (the console's and `--box-only`'s) reports a box key whose value the view calls `refused` as needing a hand
+    repair, and writes nothing for it: `--expect` cannot compare a refused value (D-9962, the coordinator's call 6658), so
+    the line says to set it with the plain form, `ccrc settings set <KEY> <VALUE>`, on the box's own terminal.
 
   Tests: export prints a document the checker accepts; `--box-only` writes only the selected entry's keys; two entries
   of the same role refuse, naming both; a file with no `revision` is refused and writes nothing.
@@ -1532,27 +1539,38 @@ writes its file, and the pinned list moves with it.
     `KNOB_FILE_ONLY=1` (`_settings_file_json`), so `ccrc.env`, else the layers below it (the sized file, the built-in
     default), never the process environment. The write rewrites the file, so its compare reads the same layer: a hand
     edit of `ccrc.env` answers `moved` for the six `updates`-family keys too, which the bare view reads environment first
-    (the coordinator's call 6623 on review 6418's F2). A layer that reads unmeasured for the key answers `unmeasured`.
-    The op passes a change's `from`, which is the document's value, so a key the file does not name is compared against
-    its sized or built-in value. S6's Check reads the same file layer;
+    (the coordinator's call 6623 on review 6418's F2). A layer that shows the key `refused` or `unmeasured` answers
+    `unmeasured`. A refused value stays uncomparable, because comparing its raw text would put that text on the wire, and
+    it may be a secret pasted into a non-secret key; the plain form on the box's terminal (`ccrc settings set <KEY>
+    <VALUE>`, no `--expect`) is its repair (the coordinator's call 6658 on review 6428's F3). The op passes a change's
+    `from`, which is the document's value, so a key the file does not name is compared against its sized or built-in
+    value. S6's Check reads the same file layer;
   - the write measures the key in `ccrc.env` alone (`_settings_measured`), before it and again from the temp file before
     the rename: a line of the sized file it cannot read refuses no write, and a key that does not read back as the value
     written (an appended line a backslash or an open quote above it would swallow) answers `unmeasured` with the file
-    unchanged (review 6418's F1 and F4);
+    unchanged (review 6418's F1 and F4). A line the rewrite would replace or drop that ends in a backslash, with a line
+    after it, answers `unmeasured` with the file unchanged, since systemd reads that next line as part of it and the
+    rewrite would bring it to life (review 6428's F1); so does a `ccrc.env` with no write bit for its owner when a write
+    would replace it (F5);
   - the answer is one line on stdout, `<word>: <sentence>`, because the op reads stdout only. `written`, `removed` and
     `unchanged` exit 0; `not-settable`, `bad-value`, `moved`, `busy` and `unmeasured` exit 1; a usage refusal exits 2 on
-    stderr. A value equal to the file's line answers `unchanged` and rewrites nothing;
+    stderr. A byte-equal file answers `unchanged` and rewrites nothing; a rewrite that only normalises the file (a final
+    newline added, a quoted value made plain) answers `written` (the coordinator's call 6659 on review 6428's F2).
+    `removed` says the layer below answers again, or, when that layer cannot be measured for the key, that the view will
+    read the key unmeasured (review 6428's F4);
   - a value passes the box settings view's envelope (`_set_fits`) as well as the table's own check, so the line reads back
     whole;
   - `settings export` and `settings apply` are dispatched on the first argument and refused "not in this build of ccrc
     yet" until S6 builds them; `--from console` with no `set`, and `settings set … --from timer`, are refused;
   - the guards' expansion arm, sizing's, refuses `ccrc settings --from $R`, a read with a variable operand (a safe-direction
     over-refusal). `--from timer` written out stays open.
-- **D-9963** (S5, the growth waiver). `ccd/ccrc` grows +123 net code lines, measured armed against the merge-base:
-  +110 for the verb's functions beside `cmd_settings` and its dispatch, +7 for the usage text, and +6 in fix round 1
+- **D-9963** (S5, the growth waiver). `ccd/ccrc` grows +127 net code lines, measured armed against the merge-base:
+  +110 for the verb's functions beside `cmd_settings` and its dispatch, +7 for the usage text, +6 in fix round 1
   (review 6418): `_settings_file_json` and `_settings_measured`, one line each, and the five lines of the read-back
-  before the rename, less one line where the answer word is set beside the act's name. The waiver was 117 at the wave's
-  hand-off and is raised to 123 for those six lines. The waiver is `server/test/growth-waivers/D-9963-ccd-ccrc.json`.
+  before the rename, less one line where the answer word is set beside the act's name, and +4 in fix round 2 (review
+  6428): the awk's backslash rule (F1), the line that keeps the layer below's refusal and the unset sentence's own arm
+  (F4), and the read-only refusal (F5). The waiver was 117 at the wave's hand-off, 123 after fix round 1, and is raised
+  to 127 for fix round 2's four lines. The waiver is `server/test/growth-waivers/D-9963-ccd-ccrc.json`.
 
 ## Where things stand
 

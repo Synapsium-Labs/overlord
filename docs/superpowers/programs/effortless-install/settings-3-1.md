@@ -8,7 +8,7 @@ from the wave.
 
 | Task | Files | State |
 |---|---|---|
-| 1. The verb | `ccd/ccrc` (`_settings_settable`, `_settings_answer`, `_settings_usage`, `_settings_file_json` and `_settings_measured` (fix round 1), `_settings_now`, `_settings_set`, and a three-arm dispatch at the top of `cmd_settings`; the usage text), `server/test/ccrc-settings-set.test.ts` (new) | Done, red first (17 of 19; fix round 1's five new cases, 3 of 5 red first and 2 proved by mutants) |
+| 1. The verb | `ccd/ccrc` (`_settings_settable`, `_settings_answer`, `_settings_usage`, `_settings_file_json` and `_settings_measured` (fix round 1), `_settings_now`, `_settings_set`, and a three-arm dispatch at the top of `cmd_settings`; the usage text), `server/test/ccrc-settings-set.test.ts` (new) | Done, red first (17 of 19; fix round 1's five new cases, 3 of 5 red first and 2 proved by mutants; fix round 2's three new cases and one widened, each red without its fix, by mutants V12 to V14) |
 | 2. The guards | `server/src/coord/approvalguard.ts` (one `FORBIDDEN_PATTERNS` row), `ccd/session-hook.sh` (one `fmatch` row, its literal gate, one `xmatch` twin), `shared/api.ts` (`childDenyRules`), `ccd/install-session-hooks.sh` (its bash twin), the guard corpus and four test files | Done |
 | 3. SAFETY | `CLAUDE.md` (one bullet after the sizing-apply bullet), `docs/manual/README.md` ("Changing a box's settings", after "Seeing a box's settings": the manual has no verb list, so the paragraph is the verb's entry) | Done |
 
@@ -32,7 +32,10 @@ yet" until S6 builds them (D-9962).
   `ccrc.env.tmp.<pid>` guarded by `_tmp_guard`, an `awk` rewrite that replaces the key's first line in place (the comment
   above it kept, later duplicates dropped) or appends one, the file's mode kept (0600 for a new file), then `mv -f`. A
   symlinked `ccrc.env` or an unreadable one answers `unmeasured`. `--unset` removes only the key's lines. No path writes
-  `testbox.env` (D-9654).
+  `testbox.env` (D-9654). Fix round 2: a line the `awk` would replace or drop that ends in a backslash, with a line after
+  it, makes it exit 3, and the verb answers `unmeasured` with the file unchanged (F1: systemd reads that next line as part
+  of it, so the rewrite would bring it to life); a file with no write bit for its owner answers `unmeasured` when a write
+  would replace it (F5); `unchanged` means a byte-equal file (F2, the coordinator's call 6659).
 - **The write is measured in `ccrc.env` alone, before and after** (fix round 1, F1 and F4). `_settings_measured <file>
   <KEY>` asks the one reader (`_ccrc_knob`, file mode) and takes a refusal as the file's only when `KNOB_REFUSER` names
   that file, so a line of `sized.env` it cannot decide (an empty value, an open quote) refuses no write. The temp file is
@@ -42,9 +45,13 @@ yet" until S6 builds them (D-9962).
 - **`--expect` compares the file layer** (fix round 1, F2, the coordinator's call 6623). `_settings_file_json` reads the
   box's own view (`ccrc settings --json`) with `KNOB_FILE_ONLY=1` in a subshell, so every key reads `ccrc.env`, else
   `sized.env`, else its default, never the process environment. `_settings_now` picks the key's value out of it. A
-  different value answers `moved`, a layer that reads unmeasured for the key answers `unmeasured`, and both write
-  nothing. A hand edit of `ccrc.env` now answers `moved` for the six `updates`-family keys too, which the bare view reads
-  environment first.
+  different value answers `moved`, a layer that shows the key `refused` or `unmeasured` answers `unmeasured`, and both
+  write nothing. A hand edit of `ccrc.env` now answers `moved` for the six `updates`-family keys too, which the bare view
+  reads environment first. A refused value stays uncomparable (the coordinator's call 6658 on review 6428's F3: its raw
+  text may be a secret pasted into a non-secret key), and the sentence names the plain form on a terminal as its repair.
+- **`--unset` says what the view will answer** (fix round 2, F4). When the layer below cannot be measured for the key
+  (the read-back's `KNOB_REFUSER` names `sized.env`), `removed` says the view will read the key unmeasured until that is
+  fixed, never that the layer below answers again.
 - **Operator only, one door for the console.** The plain form calls `_ccrc_operator_only` (a Claude Code session, no
   terminal, a `cc-*` pane). `--from console` is refused without `--expect` (D-9652), keeps both session refusals
   (`_ccrc_session_refuse`) and skips only the terminal test. `--from console` is accepted after `set` only; `settings
@@ -65,6 +72,12 @@ a 0640 file stays 0640; a symlinked `ccrc.env` refused, the link and its target 
 `sized.env` line refusing no write or unset of `ccrc.env`, while an `--expect` over them answers `unmeasured` (red first);
 and, for each of the six `updates`-family `value` keys (taken from `BOX_SETTING_SPECS`), an environment value different
 from the file's answering `moved` for `--expect <the environment's>` and `written` for `--expect <the file's>` (red first).
+Fix round 2 added three and widened one: the reviewer's fixture (`CCRC_BACKUP_KEEP=3\`, a swallowed
+`CCRC_VERSIONS_KEEP=7`, a later `CCRC_BACKUP_KEEP=5`) refused `unmeasured` for set and `--unset`, plain and console, with
+the file and its inode unchanged (V12); a 0400 `ccrc.env` refused `unmeasured` with the file, inode and mode unchanged,
+while the same value still answers `unchanged` (V13); a refused value (`abc`) that `--expect` cannot compare, never echoed,
+then repaired by the plain form; and the `sized.env` case widened to an unreadable (0000) file, with `--unset`, plain and
+console, saying the view will read the key unmeasured (V14).
 
 ## The guards
 
@@ -100,8 +113,15 @@ unless said. Both comment blocks carry the full list.
 
 - **Wrappers the reading does not know, and remote runs:** `ssh host '…'`, `runuser`, `chroot`, `nsenter`, `setpriv`,
   `unbuffer`, `taskset`, `busybox sh -c`, `parallel`, `builtin`, `flock`, `strace`, `script -c`, `su -c`, `sudo -u x`,
-  `env -u X`. `systemd-run --user …` and `tmux send-keys …` are refused by the classifier's session-unit and tmux rows,
-  not this one, and allowed by the hook's deny mode.
+  `env -u X`, and (fix round 2, F6 c) `chrt`, `bwrap`, `unshare` and `at now <<< '…'`. `systemd-run --user …` and
+  `tmux send-keys …` are refused by the classifier's session-unit and tmux rows, not this one, and allowed by the hook's
+  deny mode. Fix round 2 (F6 d) added `overlord` to the session-unit row's tail, in the classifier and the hook's class
+  mode (its two copies), so `systemd-run --user overlord …` is refused for every verb on it, `sizing apply` and
+  `overlord-api` included; corpus rows under both names. `overlord test -- systemd-run …` stays open (the tail comes
+  before the head there).
+- **Expansion bash does before the verb runs** (fix round 2, F6 a and b): brace expansion (`{ccrc,} settings set K V`,
+  `ccrc settings {set,} K V`) and a verb word `xargs` supplies (`echo set K V | xargs ccrc settings`); `xargs ccrc settings
+  set` is refused. Measured open in the classifier and the hook's class and deny modes.
 - **Bounds:** nine assignments, 33 flags before or after `settings`, five wrappers (one fewer of each is refused).
 - **Escapes and indirection:** a fed shell given an operand (`| bash /dev/stdin`), an ANSI-C escape in a word, `trap`,
   `alias`, a backtick in the verb's slot, an assembled string, a script file, another interpreter (`perl -e`, a
@@ -129,9 +149,10 @@ unless said. Both comment blocks carry the full list.
 ## Mutation table
 
 Each mutant was applied with the file-edit tools, the named suite run, and the change reverted (`git diff` empty
-afterwards). V1 to V11 ran `ccrc-settings-set.test.ts`; (a) and (b) ran `approvalguard.test.ts`; (c) to (f) ran
-`session-hook-approval-deny.test.ts`; (g) to (i) ran `ccd-spawn-child-settings.test.ts`, `install-session-hooks.test.ts`
-and `rebrand-command-names.test.ts`. V7 to V11 are fix round 1's; (a), (b) and (d) were measured again in fix round 1,
+afterwards). V1 to V14 ran `ccrc-settings-set.test.ts`; (a), (b) and (j) ran `approvalguard.test.ts`; (c) to (f) and
+(k) ran `session-hook-approval-deny.test.ts`; (g) to (i) ran `ccd-spawn-child-settings.test.ts`, `install-session-hooks.test.ts`
+and `rebrand-command-names.test.ts`. V12 to V14, (j) and (k) are fix round 2's (V12 to V14 applied together, each
+reaching a separate case: 3 of 27 red, each for its own reason); V7 to V11 are fix round 1's; (a), (b) and (d) were measured again in fix round 1,
 with its three new `overlord` corpus rows; (c) and (e) were measured at `0b9e8cc768`, before them (their two cases stay
 red; the mismatch counts in brackets are that commit's).
 
@@ -148,6 +169,9 @@ red; the mismatch counts in brackets are that commit's).
 | V9 | the read-back before the rename skipped (`if false`) | "a line the line above would swallow … does not read back" | 1 |
 | V10 | `_settings_measured` without its `KNOB_REFUSER` arm (every refusal is the file's) | "a sized.env line the reader cannot decide refuses no write" | 1 |
 | V11 | `_settings_file_json` without `KNOB_FILE_ONLY=1` (the view environment first) | "--expect compares the file layer, never the process environment" | 1 |
+| V12 | the `awk`'s `c { j = 1 }` deleted (no exit 3 for a backslash line) | "a line it would replace or drop that ends in a backslash … no other key comes to life" (answered `written`) | 1 |
+| V13 | the read-only refusal deleted | "a ccrc.env with no write bit for its owner is refused unmeasured" (answered `written`) | 1 |
+| V14 | the line that keeps the layer below's refusal deleted | "a sized.env line the reader cannot decide …" (the old "answers again" sentence) | 1 |
 | (a) | the classifier row deleted | 25 corpus rows, the settings forbidden case, the one-row case and the linearity case | 28 |
 | (b) | the classifier row `ccrc` only | 11 `overlord` corpus rows, the forbidden case and the one-row case | 13 |
 | (c) | the hook's `fmatch` row deleted | "the hook copy answers forbidden exactly when the classifier does" and the deny-mode corpus case (22 mismatches each) | 2 |
@@ -157,6 +181,8 @@ red; the mismatch counts in brackets are that commit's).
 | (g) | `'settings set'` removed from `childDenyRules` | the `CHILD_DENY_RULES` pin and the route-composed-settings case, the four deny-file iteration cases, the both-names twin case | 7 |
 | (h) | `'settings apply'` removed from `childDenyRules` | the same seven cases | 7 |
 | (i) | the bash twin missing `'settings apply'` | the four deny-file iteration cases and the route-composed-settings case | 5 |
+| (j) | the session-unit row's tail without `overlord`, in both copies (fix round 2's state before the fix) | `approvalguard.test.ts`: the four `overlord` systemd-run corpus rows and the both-names forbidden case; the `ccrc` twins stay green | 5 |
+| (k) | the same, in the hook's copy only | "the hook copy answers forbidden exactly when the classifier does" (four mismatches, the `overlord` rows) | 1 |
 
 ## Deviations
 
@@ -166,11 +192,15 @@ red; the mismatch counts in brackets are that commit's).
   (the verb's measure, `_settings_measured`'s `_ccrc_knob "$2"`, is a fifth reasoned variable-name call) and
   `server/test/raw-spawn-census.test.ts` (`flock`, which runs the verb in the busy case, is a runner).
 - **D-9962:** the verb's contract (`--expect` compared with the file layer, never the process environment, as fix round
-  1 ruled; the measure of `ccrc.env` alone before the write and on the read-back; the stdout answer line; the envelope;
-  export and apply refused until S6) and the guards' refusal of `ccrc settings --from $R`.
-- **D-9963:** the growth waiver, `ccd/ccrc` +123 (`server/test/growth-waivers/D-9963-ccd-ccrc.json`): +117 at the
+  1 ruled, and a `refused` value uncomparable, as fix round 2's call 6658 ruled; the measure of `ccrc.env` alone before
+  the write and on the read-back; the backslash-line and read-only refusals; `unchanged` for a byte-equal file only, call
+  6659; the `--unset` sentence over a layer below that cannot be measured; the stdout answer line; the envelope; export
+  and apply refused until S6) and the guards' refusal of `ccrc settings --from $R`.
+- **D-9963:** the growth waiver, `ccd/ccrc` +127 (`server/test/growth-waivers/D-9963-ccd-ccrc.json`): +117 at the
   wave's hand-off, +6 in fix round 1 (`_settings_file_json`, `_settings_measured` and the read-back's five lines, less one
-  line merged). Measured armed, `GROWTH_CHECK=1`, at the fix round's commit.
+  line merged), +4 in fix round 2 (the backslash rule, the layer-below line and its sentence's arm, the read-only
+  refusal). Measured armed, `GROWTH_CHECK=1`, at the fix round's commit. The waiver's reason was corrected in fix round 2
+  (F8): it said +117 in its opening and still called `_settings_now` the value the box's own view resolves.
 
 ## The `ccd/ccrc` claim
 
@@ -189,7 +219,11 @@ second merges `main`.
   settings --json`" through it, and picks a key's value as `_settings_now` does. The op's `show` sub runs `ccrc settings
   --json` with `{HOME, PATH, LANG}` only, so no setting reaches it from the environment and it reads the same layer; a
   `show` that ever runs with a wider environment must go through `_settings_file_json`, or a hand edit of `ccrc.env`
-  would read as unmoved for the six `updates`-family keys.
+  would read as unmoved for the six `updates`-family keys. Fix round 2 (F7) wrote this into the plan's S6 Task 3 (the
+  writer's `check`) and Task 4 (`_settings_box_apply` reads `_settings_file_json`).
+- **A refused box value needs a hand repair** (the coordinator's call 6658): `--expect` cannot compare it, so Check
+  reports such a key as needing the plain form on the box's terminal and writes nothing for it (one line in the plan's S6
+  Task 4).
 - `settings export` and `settings apply` are already dispatched in `cmd_settings` and already guarded; S6 replaces the
   refusal with their bodies. `settings apply --box-only` calls `_ccrc_operator_only`.
 - On `main`, the whole hook program in deny mode is slow on a long line of `ccrc ` and flag words holding `$` (the Task 2
@@ -250,4 +284,40 @@ the coordinator's own (`deny-quote-cost-1` is carried in the programme ledger, n
   export` is open once S6 lands and this build answers not yet (CLAUDE.md, the guards' comments, this note); the
   manual's "keeps every other line" now says later lines naming the key are dropped.
 - **Growth:** `ccd/ccrc` +123 against the merge-base, so D-9963's waiver rises from 117 to 123 (the plan's line and the
+  waiver's reason say why).
+
+## Fix round 2 (review 6428, mail 67856)
+
+Review run 6428 read the branch at `91e575efca` and found eight points; the coordinator ruled F1 to F8 this wave's
+(F2 and F3 by its calls 6659 and 6658), F9 the coordinator's ledger PR's.
+
+- **F1 (important):** a write or `--unset` could bring another key's line to life: with `CCRC_BACKUP_KEEP=3\`, a
+  swallowed `CCRC_VERSIONS_KEEP=7` and a later `CCRC_BACKUP_KEEP=5`, the rewrite dropped the backslash line's carry and
+  `CCRC_VERSIONS_KEEP=7` became live, answering `written` or `removed`. The `awk` now exits 3 when a line it replaces or
+  drops ends in a backslash and a line follows it, and the verb answers `unmeasured` with the file unchanged. Measured
+  first: the reader refuses a key any of whose values an open quote carries across lines, and a key line a backslash line
+  above swallows, so the backslash at the end of the key's own line is the one shape that reached the write; the rule
+  counts no backslash parity, because the reader does not either (`3\\` swallows the next key in its view too). The
+  reviewer's fixture is tested for set and `--unset`, plain and console (V12). The header and the manual name the refusal.
+- **F2 (call 6659):** `unchanged` means a byte-equal file. The `cmp` test stays; D-9962, the header and the manual say
+  "a byte-equal file", and that a rewrite which only normalises answers `written`.
+- **F3 (call 6658, a big call the operator may overturn):** a value the view calls `refused` stays uncomparable by
+  `--expect`. D-9962, the header and the manual's `--expect` sentence name `refused` and the terminal's plain form as the
+  repair, and the verb's sentence says so too. The plan's S6 Task 4 gains a line: Check reports such a key as needing a
+  hand repair. Tested: `--expect abc` and `--expect 7` over `CCRC_BACKUP_KEEP=abc` answer `unmeasured`, never echo
+  `abc`, and the plain form then writes.
+- **F4:** `--unset` over a `sized.env` that cannot be measured for the key (an empty value, an open quote, a 0000 file)
+  says the view will read the key unmeasured until that is fixed. Tested, plain and console (V14).
+- **F5:** a `ccrc.env` with no write bit for its owner answers `unmeasured` when a write would replace it, file, inode
+  and mode unchanged; a byte-equal set still answers `unchanged`. Tested (V13); the header and the manual say so.
+- **F6:** the session-unit row's tail names `overlord` in its two copies (the classifier and the hook's class mode;
+  the hook's deny mode and the child deny file never carried it), with seven corpus rows under both names (`settings
+  set`, `settings apply`, `sizing apply`, and `overlord-api`'s twin of the `ccrc-api` row) and three forms in the
+  classifier's both-names case. Red first, (j) and (k). Both residual lists now name brace expansion, a verb word `xargs`
+  supplies, and `chrt`, `bwrap`, `unshare` and `at`, each measured open in the classifier and the hook's class and deny
+  modes before it was written down.
+- **F7:** the plan's S6 Task 4 names `_settings_file_json` for `_settings_box_apply`, and Task 3 says the writer's `check`
+  (`show`, run with `{HOME, PATH, LANG}` only) reads the same file layer.
+- **F8:** the D-9963 waiver's reason now opens with +127 and calls `_settings_now` the file layer's value.
+- **Growth:** `ccd/ccrc` +127 against the merge-base, so D-9963's waiver rises from 123 to 127 (the plan's line and the
   waiver's reason say why).

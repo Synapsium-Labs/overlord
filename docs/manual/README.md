@@ -1514,13 +1514,20 @@ again. It writes only the `value` settings of the class table outside the test b
 `not-settable`, by name), judges a value by that setting's own check and refuses it in the check's words without printing
 it (`bad-value`), and holds `~/.ccrc/update.lock` for the whole act (`busy` when another run holds it). It replaces the
 key's first line where it stands, drops any later line naming the key, and keeps every other line, a comment above it
-included, or appends a line when none names the key, by a temp file and a rename. Before the rename it reads the key back
-from the temp file with the same reader: when a line above carries on across lines (a backslash at its end, or an open
-quote) and would swallow the new line, it answers `unmeasured` and leaves the file as it was. A line of the sized file it
-cannot read never stops a write, which touches `ccrc.env` alone. `--expect <old>` refuses `moved` and writes nothing unless
-the box's settings files give `<old>` for the key now: `ccrc.env`, else the sized file, else the built-in default, never
-the process environment, since the write rewrites the file (D-9962); when they cannot be read for the key it answers
-`unmeasured`. It is the operator's, typed in their own terminal: it refuses inside a Claude Code session, without a terminal
+included, or appends a line when none names the key, by a temp file and a rename. A line it would replace or drop that
+ends in a backslash, with a line after it, is refused `unmeasured` and the file left as it was: systemd reads that next
+line as part of it, so the rewrite would bring the next line to life. Before the rename it reads the key back from the
+temp file with the same reader: when a line above carries on across lines (a backslash at its end, or an open quote) and
+would swallow the new line, it answers `unmeasured` and leaves the file as it was. A byte-equal file answers `unchanged`
+and is not rewritten; a rewrite that only normalises the file (a final newline added, a quoted value made plain) answers
+`written`. A `ccrc.env` with no write bit for its owner is refused `unmeasured` when a write would replace it. A line of
+the sized file it cannot read never stops a write, which touches `ccrc.env` alone; `--unset` then still removes the line,
+and says the box's view will read the key unmeasured until that line is fixed. `--expect <old>` refuses `moved` and writes
+nothing unless the box's settings files give `<old>` for the key now: `ccrc.env`, else the sized file, else the built-in
+default, never the process environment, since the write rewrites the file (D-9962). When they show the key `refused` (a
+value its own check does not take) or cannot be read for it, it answers `unmeasured`: a refused value's text may be a
+secret pasted into the wrong key, so it is never compared, and the plain form on the box's own terminal repairs it. It is
+the operator's, typed in their own terminal: it refuses inside a Claude Code session, without a terminal
 and inside a fleet session's pane, as `overlord settings apply` will (`_ccrc_operator_only`): speed bumps, not walls. The
 approval classifier's forbidden row, the session hook's verb row and a dispatched child's deny file name both verbs under
 both names, so a child is refused them by its deny file and the hook; a top-level session runs with permissions bypassed,
