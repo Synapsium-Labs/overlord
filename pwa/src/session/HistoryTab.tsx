@@ -18,9 +18,10 @@
 // an interleave sort, the day grouping and which events are open. It
 // re-fetches each time it opens — history grows while the sheet is closed,
 // and a stale timeline defeats the point — and every opening, a reopen too,
-// starts scrolled to the newest event. The timeline scrolls on its own under the sheet's title, so
-// the title stays in view, and a row passing under that title fades into the
-// timeline's top edge (`data-scrolled`) instead of being sliced.
+// starts scrolled to the newest event. The timeline scrolls on its own under
+// the sheet's title, so the title stays in view, and a row passing under that
+// title fades into the timeline's top edge (`data-scrolled`) instead of being
+// sliced.
 import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../../shared/api';
@@ -161,9 +162,9 @@ export function HistoryTab({ id, open, onClose }: {
   // no focus, so the sheet's own focus holds.
   //
   // The sheet's portal mounts its content one pass after the opening commit, so on a reopen (the tab stays mounted with
-  // the last history while the sheet is closed) this effect's first run on `[open, result]` finds no scroller and nothing
-  // would run it again until a new read lands. The scroller element is therefore a dependency: its mount runs the
-  // opening scroll on every opening, a reopen too, and a landing read runs it again to the new end (wave 274). The
+  // the last history while the sheet is closed) this effect's first run on `[open, result]` finds no scroller, and
+  // nothing would run it again until a new read lands. The scroller element is therefore a dependency: its mount runs
+  // the opening scroll on every opening, a reopen too, and a landing read runs it again to the new end (wave 274). The
   // scroller is drawn only with a result, so no `result` test is needed. The `open` guard keeps a closing sheet's
   // scroller still during its exit motion. The mark is read after the write, so it agrees with the position, and a
   // scroller mounted at its top (nothing to scroll) carries no mark under the title (wave 269, fix round 1, F1).
