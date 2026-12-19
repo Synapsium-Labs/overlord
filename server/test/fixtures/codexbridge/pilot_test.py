@@ -30,7 +30,7 @@ class ClaudeComparisonTest(unittest.TestCase):
         self.assertEqual(result["arms"]["gpt"]["issues"]["unsupported"], 1)
         self.assertEqual(result["arms"]["claude"]["results"]["blocked"], 1)
         self.assertEqual(result["arms"]["gpt"]["toolErrors"], 1)
-        self.assertEqual(result["wall"], dict(pairs=1, medianDeltaMs=50))
+        self.assertEqual(result["wall"], dict(pairs=1, medianDeltaMs=50, maxDeltaMs=50))
         self.assertNotIn("private", str(result))
 
     def test_checkpoint_deadline_is_exclusive_and_separate_from_answer_quality(self):
@@ -60,6 +60,22 @@ class ClaudeComparisonTest(unittest.TestCase):
         self.assertEqual(report["task"]["bothPass"], 2)
         self.assertEqual(report["task"]["bothFail"], 2)
 
+    def test_slow_handover_is_visible_when_pooled_median_is_zero(self):
+        key = self.plan["tasks"][0]
+        plan = dict(self.plan, tasks=[key, "private-control"], deadlinesMs={key: 180000})
+        controls = [dict(row, task="private-control", run="control-" + row["run"]) for row in self.rows]
+        self.rows[1].update(wallMs=3650000)
+        self.rows[3].update(result="unfinished", reviewed=False, wallMs=4000000)
+        report = compare(plan, controls + self.rows[::-1])
+        self.assertEqual(report["wall"]["medianDeltaMs"], 0)
+        handover, control = report["byTask"]
+        self.assertEqual(handover["task"]["losses"], 2)
+        self.assertEqual(handover["response"]["excluded"], 1)
+        self.assertEqual(handover["wall"]["maxDeltaMs"], 3649500)
+        self.assertEqual(control["task"]["bothPass"], 2)
+        self.assertEqual(control["wall"]["maxDeltaMs"], 0)
+        self.assertNotIn("private", str(report))
+
     def test_no_answer_and_unreviewed(self):
         self.rows[0].update(result="unfinished", reviewed=False)
         self.rows[3].update(reviewed=False)
@@ -67,7 +83,7 @@ class ClaudeComparisonTest(unittest.TestCase):
         self.assertEqual(result["task"]["wins"], 1)
         self.assertEqual(result["task"]["excluded"], 1)
         self.assertEqual(result["response"]["excluded"], 2)
-        self.assertEqual(result["wall"], dict(pairs=0, medianDeltaMs=None))
+        self.assertEqual(result["wall"], dict(pairs=0, medianDeltaMs=None, maxDeltaMs=None))
 
     def test_match_by_task_and_slot_and_keep_failed_checks(self):
         self.rows[0].update(result="failed", issues=["incorrect"])
@@ -80,7 +96,7 @@ class ClaudeComparisonTest(unittest.TestCase):
         result = compare(schedule, self.rows[::2] + second + self.rows[1::2])
         self.assertEqual(result["task"], dict(wins=1, losses=0, bothPass=2, bothFail=1, excluded=0))
         self.assertEqual(result["pairs"], 4)
-        self.assertEqual(result["wall"], dict(pairs=4, medianDeltaMs=0))
+        self.assertEqual(result["wall"], dict(pairs=4, medianDeltaMs=0, maxDeltaMs=0))
         for change in (dict(tasks=[]), dict(tasks=["a", "a"]), dict(slots=False), dict(models={"gpt": "one"}),
                        dict(models={"gpt": "same", "claude": "same"}), dict(environment="")):
             with self.subTest(fields=change), self.assertRaises(ValueError):

@@ -175,7 +175,13 @@ when there is no answer to review. A project blocker outside the model's
 control excludes the task pair while leaving an accurate blocker report
 eligible for response review.
 
-The wall-time figure is the median of GPT minus Claude elapsed milliseconds
-across reviewed pairs with completed checks, including failures. A positive
-number means GPT took longer. Inspect exclusions and per-arm totals alongside
-the paired counts. These descriptive results cannot establish parity alone.
+The wall-time figures give the median and maximum of GPT minus Claude elapsed
+milliseconds across reviewed pairs with completed checks, including failures.
+A positive number means GPT took longer. Both figures are null if no pair
+qualifies. Check unfinished runs separately because they contribute no timing.
+
+The `byTask` array repeats the paired counts and timing in plan order without
+printing task IDs. Check it for regressions that a pooled median can hide,
+such as a slow handover among many quick tool calls. Inspect exclusions and
+per-arm totals alongside the paired counts. These descriptive results cannot
+establish parity alone.

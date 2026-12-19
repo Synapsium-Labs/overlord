@@ -97,13 +97,23 @@ def compare(plan, rows):
         for issue in issues:
             total["issues"][issue] += 1
     require(len(seen) == len(tasks) * slots * len(ARMS), "incomplete comparison")
-    report = dict(arms=totals, pairs=len(pairs))
+    report = summarize(pairs.values(), deadlines)
+    report["arms"] = totals
+    # Preserve plan order without exporting task identifiers or depending on arrival order.
+    report["byTask"] = [summarize([pairs[task, slot] for slot in range(slots)], deadlines)
+                        for task in plan["tasks"]]
+    return report
+
+
+def summarize(pairs, deadlines):
+    report = dict(pairs=len(pairs))
     for name in ("task", "response"):
-        counts = Counter(verdict(pair, name == "task", deadlines) for pair in pairs.values())
+        counts = Counter(verdict(pair, name == "task", deadlines) for pair in pairs)
         report[name] = {k: counts[k] for k in ("wins", "losses", "bothPass", "bothFail", "excluded")}
-    deltas = [pair["gpt"]["wallMs"] - pair["claude"]["wallMs"] for pair in pairs.values()
+    deltas = [pair["gpt"]["wallMs"] - pair["claude"]["wallMs"] for pair in pairs
               if all(row["reviewed"] and row["result"] in ("passed", "failed") for row in pair.values())]
-    report["wall"] = dict(pairs=len(deltas), medianDeltaMs=statistics.median(deltas) if deltas else None)
+    report["wall"] = dict(pairs=len(deltas), medianDeltaMs=statistics.median(deltas) if deltas else None,
+                          maxDeltaMs=max(deltas, default=None))
     return report
 
 
