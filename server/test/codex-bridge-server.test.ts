@@ -1673,6 +1673,9 @@ describe.skipIf(!PY)('the parity section, measured per response (D-8618)', () =>
       for (const reason of ['stable', 'instructions', 'tools', 'history', 'unlinked']) {
         expect(doc.outcomes['prefix-probe:' + reason], reason).toBe(1);
       }
+      expect(doc.outcomes).toMatchObject({
+        'prefix-loss:responses': 5, 'prefix-loss:first': 1, 'prefix-loss:repeat': 3,
+      });
       expect(JSON.stringify(doc)).not.toMatch(/rs_fx9|ENC-PRIVATE|different history/);
     });
   });

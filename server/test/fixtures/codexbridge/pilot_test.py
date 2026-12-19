@@ -54,6 +54,39 @@ class FeedTest(unittest.TestCase):
 
 
 class ProbeTest(unittest.TestCase):
+    def test_repeated_removals_and_joint_changes(self):
+        probe = server.PrefixProbe()
+        probe.LIMIT = 2
+        body = dict(model="m", prompt_cache_key="one", input=[], tools=[], tool_choice="auto", parallel_tool_calls=True)
+        a = dict(type="reasoning", encrypted_content="private", id="a")
+        b = dict(a, id="b")
+        outcomes = []
+        def removed(item):
+            return dict(type="reasoning", action="removed", reason="prefix_mismatch", id=item["id"])
+        for item in (a, b):
+            probe.observe(body, [item], {}, outcomes.append)
+        replay = dict(body, input=[a, b], instructions="changed", tools=[dict(name="changed")])
+        losses = dict(input_transformations=[removed(a), removed(b)])
+        for _ in range(3):
+            probe.observe(replay, [], losses, outcomes.append)
+        self.assertEqual(outcomes.count("prefix-probe:instructions"), 6)
+        self.assertEqual(outcomes.count("prefix-loss:both-changed"), 6)
+        self.assertEqual(outcomes.count("prefix-loss:responses"), 3)
+        self.assertEqual(outcomes.count("prefix-loss:first"), 2)
+        self.assertEqual(outcomes.count("prefix-loss:repeat"), 4)
+        # Unknown origin, unlinked id and missing transformation array must not count as first losses.
+        probe.observe(dict(replay, prompt_cache_key="two"), [], losses, outcomes.append)
+        probe.observe(body, [], losses, outcomes.append)
+        probe.observe(replay, [], {}, outcomes.append)
+        self.assertEqual(outcomes.count("prefix-loss:responses"), 5)
+        self.assertEqual(outcomes.count("prefix-loss:first"), 2)
+        self.assertEqual(outcomes.count("prefix-loss:repeat"), 4)
+        for item in (dict(a, id="c"), a):
+            probe.observe(body, [item], {}, outcomes.append)
+        probe.observe(replay, [], losses, outcomes.append)
+        self.assertEqual(outcomes.count("prefix-loss:first"), 3)
+        self.assertLessEqual(len(probe._lost), probe.LIMIT)
+
     def test_controls_isolation_and_eviction(self):
         probe = server.PrefixProbe()
         probe.LIMIT = 1

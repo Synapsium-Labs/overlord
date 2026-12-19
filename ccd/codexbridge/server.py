@@ -694,6 +694,7 @@ class PrefixProbe:
         self._salt = os.urandom(32)
         self._lock = threading.Lock()
         self._origins = {}  # type: Dict[bytes, Tuple[bytes, ...]]
+        self._lost = set()  # subset of _origins, evicted with its keys
 
     def _digest(self, value: object) -> bytes:
         return hashlib.blake2b(backend.encode_body({"v": value}), key=self._salt, digest_size=16).digest()
@@ -701,14 +702,18 @@ class PrefixProbe:
     def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None]) -> None:
         changes = response.get("input_transformations")
         removed = set()
+        affected = False
         for entry in changes if isinstance(changes, list) else []:
             if reducer.transformation_key(entry) != "reasoning:removed:prefix_mismatch":
                 continue
+            affected = True
             rid = entry.get("id")
             if isinstance(rid, str) and rid:
                 removed.add(rid)
             else:
                 tally("prefix-probe:unlinked")
+        if affected:
+            tally("prefix-loss:responses")
 
         def key(item: dict) -> bytes:
             return self._digest([body["prompt_cache_key"], body["model"], item["id"], item["encrypted_content"]])
@@ -728,12 +733,19 @@ class PrefixProbe:
             reasoning = item.get("type") == "reasoning"
             if reasoning and identifiable(item) and isinstance(changes, list):
                 token = key(item)
+                reported = item["id"] in removed
                 with self._lock:
                     original = self._origins.get(token)
-                reported = item["id"] in removed
+                    if reported and original is not None:
+                        repeated = token in self._lost
+                        self._lost.add(token)
                 removed.discard(item["id"])
                 reason = "unknown"
                 if original is not None:
+                    if reported:
+                        tally("prefix-loss:repeat" if repeated else "prefix-loss:first")
+                        if original[0] != fixed[0] and original[1] != fixed[1]:
+                            tally("prefix-loss:both-changed")
                     current = fixed + (history.digest(), full.digest())
                     fields = ("instructions", "tools", "history", "reasoning")
                     reason = next((name for name, a, b in zip(fields, original, current) if a != b), "stable")
@@ -749,7 +761,9 @@ class PrefixProbe:
             with self._lock:
                 self._origins[token] = fixed + (history.digest(), full.digest())
                 if len(self._origins) > self.LIMIT:
-                    del self._origins[next(iter(self._origins))]
+                    oldest = next(iter(self._origins))
+                    del self._origins[oldest]
+                    self._lost.discard(oldest)
 
 
 class TurnStates:

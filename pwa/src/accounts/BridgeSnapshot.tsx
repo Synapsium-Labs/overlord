@@ -19,6 +19,13 @@ function rate(n: number, total: number) {
 // A comparison is meaningful only when the backend returned an input transformation list.
 function prefixRows(outcomes: Record<string, unknown>): [string, string][] {
   const rows: [string, string][] = [];
+  const affected = count(outcomes['prefix-loss:responses']);
+  const first = count(outcomes['prefix-loss:first']);
+  const repeat = count(outcomes['prefix-loss:repeat']);
+  const both = count(outcomes['prefix-loss:both-changed']);
+  if (affected) rows.push(['Probed responses with prefix removals', String(affected)]);
+  if (first || repeat) rows.push(['Tracked prefix removals · first / repeat', first + ' / ' + repeat]);
+  if (both) rows.push(['Removals with both instructions and tools changed', String(both)]);
   for (const field of ['instructions', 'tools', 'history', 'reasoning', 'stable', 'unknown']) {
     const removed = count(outcomes['prefix-probe:' + field]);
     const other = count(outcomes['prefix-control:' + field]);

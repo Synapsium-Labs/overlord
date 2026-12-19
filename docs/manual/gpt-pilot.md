@@ -53,6 +53,18 @@ items reported removed for prefix mismatch over all comparable items in that
 group. Other removal reasons can occur in the denominator. These are repeated
 observations of items, not independent trials or evidence of causality.
 
+**Probed responses with prefix removals** counts each observed upstream
+response once, including responses with unlinked removals. One response can
+remove several items. **First / repeat** counts only items with known origins.
+The first removal of a tracked item increments the first counter. Subsequent
+removals of that same item increment the repeat counter until eviction or
+restart. A high repeat count can reflect one old item replayed many times.
+These counters cannot establish how many user turns were affected.
+
+**Removals with both instructions and tools changed** is a subset of the
+instructions group. Check this overlap before attributing losses to a prompt
+change alone. The viewer omits these rows when no counts are available.
+
 The probe adds a pass over input items and CPU cost for hashing. Removing
 the marker stops new observations. Existing fingerprints expire on eviction
 or process exit. Compare counter deltas for the observation window.
