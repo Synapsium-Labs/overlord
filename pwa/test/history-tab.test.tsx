@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StrictMode, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../shared/api';
 import { HistoryTab } from '../src/session/HistoryTab';
@@ -10,7 +11,18 @@ import { CommandLayer } from '../src/command/CommandLayer';
 import { createSessionStore } from '../src/stores/session';
 import { api } from '../src/lib/api';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
+const exitMotion = vi.hoisted(() => ({ held: false }));
+// A sheet whose exit motion has not ended keeps its content mounted while `open` is false; off by default (the real sheet).
+vi.mock('@overlord/ui', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@overlord/ui')>();
+  function Sheet(props: Parameters<typeof real.Sheet>[0]): ReactNode {
+    if (!exitMotion.held) return <real.Sheet {...props} />;
+    return <div data-open={String(props.open)}>{props.children}</div>;
+  }
+  return { ...real, Sheet };
+});
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); exitMotion.held = false; });
 
 const T0 = 1_755_000_000_000;
 
@@ -40,6 +52,47 @@ const open = (row: Element): void => { fireEvent.click(row.querySelector('.htl-h
 const firstEvent = async (): Promise<Element> => {
   await waitFor(() => expect(document.querySelector('.htl-event')).not.toBeNull());
   return document.querySelector('.htl-event')!;
+};
+/** jsdom lays nothing out: a get/set `scrollTop` that records each write's element class, and a `scrollHeight` of 320 px
+ *  per event the element holds (two events: 640), so a longer history has a further end. Given a `view` height, a write is
+ *  clamped to the scroll range as a browser does (the write is still recorded as asked). Returns the writes and the restore. */
+function standInScroll(view?: number): { writes: [string, number][]; restore: () => void } {
+  const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+  const at = new WeakMap<Element, number>();
+  const writes: [string, number][] = [];
+  Object.defineProperty(Element.prototype, 'scrollTop', {
+    configurable: true,
+    get(this: Element) { return at.get(this) ?? 0; },
+    set(this: Element, v: number) {
+      at.set(this, view === undefined ? v : Math.min(Math.max(0, v), Math.max(0, this.scrollHeight - view)));
+      writes.push([this.className, v]);
+    },
+  });
+  Object.defineProperty(Element.prototype, 'scrollHeight', {
+    configurable: true,
+    get(this: Element) {
+      return this.classList.contains('htl-scroll') ? 320 * this.querySelectorAll('.htl-event').length : 0;
+    },
+  });
+  return {
+    writes,
+    restore: () => {
+      if (scrollTop !== undefined) Object.defineProperty(Element.prototype, 'scrollTop', scrollTop);
+      if (scrollHeight !== undefined) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+    },
+  };
+}
+const twoEvents = (): LifecycleQueryResult => ({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 })], gaps: [] });
+const closed = (): ReactNode => <HistoryTab id="demo-quiet-basin" open={false} onClose={() => {}} />;
+const opened = (): ReactNode => <HistoryTab id="demo-quiet-basin" open onClose={() => {}} />;
+const scrollerNow = (): HTMLElement | null => document.querySelector<HTMLElement>('.htl-scroll');
+const freshScroller = async (): Promise<HTMLElement> => {
+  await waitFor(() => expect(scrollerNow()).not.toBeNull());
+  return scrollerNow()!;
+};
+const scrollerGone = async (): Promise<void> => {
+  await waitFor(() => expect(scrollerNow(), 'closed, the timeline is gone').toBeNull());
 };
 
 describe('HistoryTab', () => {
@@ -111,22 +164,10 @@ describe('HistoryTab', () => {
     // Desktop polish wave 269 (F14, F17): the sheet opens on the newest event by writing the timeline's own scroll
     // position, once and nowhere else; and while that scroller is not at its top it says so (`data-scrolled`), which the
     // stylesheet reads to fade the row passing under the sheet's title. jsdom lays nothing out, so the scroll geometry is
-    // a stand-in: a get/set pair on Element.prototype that records each write's element class.
-    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
-    const at = new WeakMap<Element, number>();
-    const writes: [string, number][] = [];
-    Object.defineProperty(Element.prototype, 'scrollTop', {
-      configurable: true,
-      get(this: Element) { return at.get(this) ?? 0; },
-      set(this: Element, v: number) { at.set(this, v); writes.push([this.className, v]); },
-    });
-    Object.defineProperty(Element.prototype, 'scrollHeight', {
-      configurable: true,
-      get(this: Element) { return this.classList.contains('htl-scroll') ? 640 : 0; },
-    });
+    // a stand-in (`standInScroll`).
+    const { writes, restore } = standInScroll();
     try {
-      stub({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 })], gaps: [] });
+      stub(twoEvents());
       tab();
       await firstEvent();
       const scroller = document.querySelector<HTMLElement>('.htl-scroll')!;
@@ -136,47 +177,196 @@ describe('HistoryTab', () => {
       fireEvent.scroll(scroller);
       expect(scroller.hasAttribute('data-scrolled'), 'back at its top it does not').toBe(false);
     } finally {
-      if (scrollTop !== undefined) Object.defineProperty(Element.prototype, 'scrollTop', scrollTop);
-      if (scrollHeight !== undefined) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+      restore();
     }
   });
 
-  it('reopened, the timeline does not fade while its history is read again', async () => {
-    // Wave 269, fix round 1 (F1): the tab stays mounted while the sheet is closed, so a scrolled mark could outlive the
-    // scroller it described. Reopened, the sheet draws a fresh scroller at its top from the last history while the new
-    // read is pending, and that scroller is not scrolled, so nothing fades under the title. The scroll geometry is the
-    // same stand-in as the case above: each element starts at 0.
-    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
-    const at = new WeakMap<Element, number>();
-    Object.defineProperty(Element.prototype, 'scrollTop', {
-      configurable: true,
-      get(this: Element) { return at.get(this) ?? 0; },
-      set(this: Element, v: number) { at.set(this, v); },
-    });
-    Object.defineProperty(Element.prototype, 'scrollHeight', {
-      configurable: true,
-      get(this: Element) { return this.classList.contains('htl-scroll') ? 640 : 0; },
-    });
+  it('reopened, the timeline opens at its end while its history is read again, and its mark agrees with its position', async () => {
+    // Wave 269 (fix round 1, F1) pinned the stale top as the expectation here: the tab stays mounted while the sheet is
+    // closed, so the sheet drew a fresh scroller at its top from the last history while the new read was pending, and
+    // the mark (`data-scrolled`) was cleared to match. That left a reopened sheet at the OLDEST row. Wave 274 cures it:
+    // the reopened timeline is taken to its end as soon as its scroller mounts, and the mark is read after that write,
+    // so it agrees with the position. The scroll geometry is the stand-in of the opening case above.
+    const { writes, restore } = standInScroll();
     try {
-      const spy = stub({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 })], gaps: [] });
+      const spy = stub(twoEvents());
       const { rerender } = tab();
       await firstEvent();
-      const first = document.querySelector<HTMLElement>('.htl-scroll')!;
-      expect(first.getAttribute('data-scrolled'), 'opened at its end, it is scrolled').toBe('true');
-      rerender(<HistoryTab id="demo-quiet-basin" open={false} onClose={() => {}} />);
-      await waitFor(() => expect(document.querySelector('.htl-scroll'), 'closed, the timeline is gone').toBeNull());
+      const first = scrollerNow()!;
+      // The sheet is closed away from its end.
+      first.scrollTop = 0;
+      fireEvent.scroll(first);
+      writes.length = 0;
+      rerender(closed());
+      await scrollerGone();
+      expect(writes, 'a closing timeline is not moved').toEqual([]);
+      expect(first.scrollTop, 'the closed timeline stays where it was left').toBe(0);
+      writes.length = 0;
       spy.mockReturnValue(new Promise<LifecycleQueryResult>(() => {}));
-      rerender(<HistoryTab id="demo-quiet-basin" open onClose={() => {}} />);
-      await waitFor(() => expect(document.querySelector('.htl-scroll')).not.toBeNull());
-      const again = document.querySelector<HTMLElement>('.htl-scroll')!;
+      rerender(opened());
+      const again = await freshScroller();
       expect(spy, 'the history is read again').toHaveBeenCalledTimes(2);
       expect(again, 'a fresh scroller').not.toBe(first);
-      expect(again.scrollTop, 'at its top').toBe(0);
-      expect(again.hasAttribute('data-scrolled'), 'reopened at its top, it does not fade').toBe(false);
+      expect(writes, 'the reopened timeline is scrolled once, to its end').toEqual([['htl-scroll', 640]]);
+      expect(again.scrollTop, 'at its end').toBe(640);
+      expect(again.getAttribute('data-scrolled'), 'its mark agrees with its position').toBe(again.scrollTop > 0 ? 'true' : null);
+      expect(again.getAttribute('data-scrolled')).toBe('true');
     } finally {
-      if (scrollTop !== undefined) Object.defineProperty(Element.prototype, 'scrollTop', scrollTop);
-      if (scrollHeight !== undefined) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+      restore();
+    }
+  });
+
+  it('closed and reopened during the exit motion, the held timeline keeps its place and mark, then opens at its end', async () => {
+    // The real sheet unmounts its content in the commit after `open` turns false; in a browser the content stays through
+    // the exit motion. The stand-in sheet keeps it, so `open` alone is what re-runs the effect on a held scroller.
+    exitMotion.held = true;
+    const { writes, restore } = standInScroll();
+    try {
+      const spy = stub(twoEvents());
+      const { rerender } = tab();
+      const el = await freshScroller();
+      await waitFor(() => expect(el.scrollTop).toBe(640));
+      expect(el.getAttribute('data-scrolled')).toBe('true');
+      // The reader scrolls up part way.
+      el.scrollTop = 320;
+      fireEvent.scroll(el);
+      writes.length = 0;
+      rerender(closed());
+      expect(scrollerNow(), 'the closing sheet still holds its timeline').toBe(el);
+      expect(writes, 'a closing timeline is not moved').toEqual([]);
+      expect(el.scrollTop).toBe(320);
+      expect(el.getAttribute('data-scrolled'), 'a closing timeline keeps its mark while it is scrolled').toBe('true');
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>(() => {}));
+      rerender(opened());
+      await act(async () => {});
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(scrollerNow(), 'the same timeline').toBe(el);
+      expect(writes, 'the reopening writes the end once').toEqual([['htl-scroll', 640]]);
+      expect(el.scrollTop, 'at its end').toBe(640);
+      expect(el.getAttribute('data-scrolled')).toBe('true');
+    } finally {
+      restore();
+    }
+  });
+
+  it('reopened, a reread that lands with a history that fits clears the mark', async () => {
+    // Three events scroll 560 in a 400 px view; one event fits, so the landing write is clamped to 0 and the mark goes.
+    const { writes, restore } = standInScroll(400);
+    try {
+      const three: LifecycleQueryResult = {
+        events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 }), ev({ uid: 'c', at: T0 + 2_000 })], gaps: [],
+      };
+      const spy = stub(three);
+      const { rerender } = tab();
+      await waitFor(() => expect(document.querySelectorAll('.htl-event')).toHaveLength(3));
+      expect(scrollerNow()!.scrollTop).toBe(560);
+      expect(scrollerNow()!.getAttribute('data-scrolled')).toBe('true');
+      rerender(closed());
+      await scrollerGone();
+      let land!: (r: LifecycleQueryResult) => void;
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>((res) => { land = res; }));
+      rerender(opened());
+      const el = await freshScroller();
+      expect(el.scrollTop, 'the held three-event history is at its end').toBe(560);
+      expect(el.getAttribute('data-scrolled')).toBe('true');
+      writes.length = 0;
+      land({ events: [ev({ uid: 'a' })], gaps: [] });
+      await waitFor(() => expect(document.querySelectorAll('.htl-event')).toHaveLength(1));
+      expect(scrollerNow(), 'the same timeline').toBe(el);
+      expect(writes, 'the landing write').toEqual([['htl-scroll', 320]]);
+      expect(el.scrollTop, 'a history that fits sits at its top').toBe(0);
+      expect(el.hasAttribute('data-scrolled'), 'and its mark clears: it does not outlive a scroll range').toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('reopened, a reread that lands with more rows takes the timeline to its new end', async () => {
+    const { writes, restore } = standInScroll();
+    try {
+      const spy = stub(twoEvents());
+      const { rerender } = tab();
+      await firstEvent();
+      rerender(closed());
+      await scrollerGone();
+      writes.length = 0;
+      let land!: (r: LifecycleQueryResult) => void;
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>((res) => { land = res; }));
+      rerender(opened());
+      const scroller = await freshScroller();
+      const atReopen = scroller.scrollTop;
+      land({ events: [ev({ uid: 'a' }), ev({ uid: 'b', at: T0 + 1_000 }), ev({ uid: 'c', at: T0 + 2_000 })], gaps: [] });
+      await waitFor(() => expect(document.querySelectorAll('.htl-event')).toHaveLength(3));
+      expect(writes, 'the opening write, then the landing write').toEqual([['htl-scroll', 640], ['htl-scroll', 960]]);
+      expect(atReopen, 'at its end when it reopened').toBe(640);
+      expect(scroller.scrollTop, 'at the new end').toBe(960);
+      expect(scroller.getAttribute('data-scrolled')).toBe('true');
+    } finally {
+      restore();
+    }
+  });
+
+  it('after a failed reread, the next reopen opens at its end', async () => {
+    const { restore } = standInScroll();
+    try {
+      const spy = stub(twoEvents());
+      const { rerender } = tab();
+      await firstEvent();
+      rerender(closed());
+      await scrollerGone();
+      spy.mockRejectedValue(new Error('boom'));
+      rerender(opened());
+      await screen.findByText(/couldn't read the journal/i);
+      expect(scrollerNow(), 'a failed read draws no timeline').toBeNull();
+      rerender(closed());
+      await waitFor(() => expect(screen.queryByText(/couldn't read the journal/i)).toBeNull());
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>(() => {}));
+      rerender(opened());
+      const again = await freshScroller();
+      expect(again.scrollTop, 'at its end').toBe(640);
+      expect(again.getAttribute('data-scrolled')).toBe('true');
+    } finally {
+      restore();
+    }
+  });
+
+  it('under StrictMode, opening and reopening each write the timeline\'s end once', async () => {
+    const { writes, restore } = standInScroll();
+    try {
+      const spy = stub(twoEvents());
+      const { rerender } = render(<StrictMode>{opened()}</StrictMode>);
+      await firstEvent();
+      expect(writes, 'the first opening writes the end once').toEqual([['htl-scroll', 640]]);
+      rerender(<StrictMode>{closed()}</StrictMode>);
+      await scrollerGone();
+      writes.length = 0;
+      spy.mockReturnValue(new Promise<LifecycleQueryResult>(() => {}));
+      rerender(<StrictMode>{opened()}</StrictMode>);
+      const again = await freshScroller();
+      expect(writes, 'the reopening writes the end once').toEqual([['htl-scroll', 640]]);
+      expect(again.scrollTop, 'at its end').toBe(640);
+    } finally {
+      restore();
+    }
+  });
+
+  it('an empty history that has rows on a reopen opens at their end', async () => {
+    const { writes, restore } = standInScroll();
+    try {
+      const spy = stub({ events: [], gaps: [] });
+      const { rerender } = tab();
+      await screen.findByText(/No journal/);
+      rerender(closed());
+      await waitFor(() => expect(screen.queryByText(/No journal/)).toBeNull());
+      spy.mockResolvedValue(twoEvents());
+      writes.length = 0;
+      rerender(opened());
+      const scroller = await freshScroller();
+      expect(writes, 'one write, to the end').toEqual([['htl-scroll', 640]]);
+      expect(scroller.scrollTop, 'at its end').toBe(640);
+      expect(scroller.getAttribute('data-scrolled')).toBe('true');
+    } finally {
+      restore();
     }
   });
 
