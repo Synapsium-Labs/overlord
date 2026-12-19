@@ -49,6 +49,7 @@ import { ItemView } from './ItemView';
 import { MIGRATION_BODY_TEXT } from './migrationWords';
 import { homeProjectOf, itemRefIds, programmeSpecHref } from './ledgerLinks';
 import { useItemRead, useItemRefs } from './itemReads';
+import { useRepoSlugs } from './useRepoSlug';
 import {
   BESIDE_LABEL, BETWEEN_ITEMS_LABEL, FROM_QUERY, GONE_WORD, LEFT_LIST_WORD, NEXT_ITEM_LABEL, NEXT_WORD,
   NO_FRAME_WORD, PREVIOUS_ITEM_LABEL, PREVIOUS_WORD, SAVED_ROWS_WORD, backLabel, fromWord, groupByProgramme, itemPath, itemPlace, limitRows,
@@ -410,6 +411,8 @@ export function ItemRoute({ id, store = useFleetStore }: { id: number | null; st
   const item = listed ?? fetched;
   const migration = useMigrationRead(item);
   const itemHref = useItemHref(item === null ? [] : itemTexts(item), drawnList, id);
+  const slugs = useRepoSlugs(true);
+  const homeProject = item === null ? null : homeProjectOf(item.program, runs ?? []);
   const now = Date.now();
   const back = place?.list ?? list;
   const way = backWay(named, back, runs);
@@ -441,7 +444,10 @@ export function ItemRoute({ id, store = useFleetStore }: { id: number | null; st
                   href: programmeIsOpenable(item.program) ? programmePath(item.program) : null,
                   // From the list the item is drawn from, the copy included, as the list draws it (review 1556 M3).
                   specHref: drawnList === null ? null : programmeSpecHref(item.program, drawnList.goals, runs ?? []),
-                  homeProject: homeProjectOf(item.program, runs ?? []),
+                  homeProject,
+                  // Where the item's pull request, commit and qualified references open (D-9977): the programme's repository
+                  // and every measured one, from the project list read once.
+                  repo: slugs.repoOf(homeProject), measuredRepos: slugs.measured,
                 }}
                 onTick={async (answer) => {
                   await (answer === undefined ? api.tickItem(item.id) : api.tickItem(item.id, answer));

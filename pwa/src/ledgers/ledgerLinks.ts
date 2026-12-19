@@ -38,7 +38,7 @@
 // linked, an item no page knows, a repository unmeasured, no repository at all, stays its words. With no `ObjectLinks`
 // nothing but an item reference links. A word that names another kind of numbered thing (`BARE_NUMBER_DENY_WORDS`: "call",
 // "wave", "issue") heads a list like a pull or run head does, and the whole list, "calls #5 and #6", "wave: 275", stays text.
-import type { RunSummary } from '../../../shared/api';
+import type { ProjectRow, RunSummary } from '../../../shared/api';
 import { isSpecPath, linkCandidates, linksDocumentOutside, type GoalsView } from '../../../shared/ledgers';
 import { commitUrl, isReleaseSourceName, pullUrl, repoSourceOf } from '../../../shared/release-notes';
 import { docHref, sessionBranchRef } from '../docs/docsLinks';
@@ -71,6 +71,26 @@ export interface ObjectLinks { readonly repo: string | null; readonly measured: 
  *  no caller needs to tell them apart. */
 export function specHref(specPath: string | null, homeProject: string | null): string | null {
   return specPath === null || !isSpecPath(specPath) ? null : docHref(specPath, homeProject);
+}
+
+/** The measured `owner/repo` of one project row, or null: the row has no linking cell, or its repository is unmeasured or failed.
+ *  The one per-row decision of the repository slug (D-9977), which `repoSlugOf` and `measuredSlugsOf` both ask. */
+const measuredSlugOfRow = (row: ProjectRow): string | null => {
+  const m = row.linking?.measured;
+  return m !== undefined && m.state === 'measured' ? m.slug : null;
+};
+
+/** `owner/repo` of the named project's repository, from the project list's measured linking cell; null for a null project, a
+ *  project the list does not hold, or one whose repository is not measured (D-9977). */
+export function repoSlugOf(projects: readonly ProjectRow[], project: string | null): string | null {
+  if (project === null) return null;
+  const row = projects.find((p) => p.name === project);
+  return row === undefined ? null : measuredSlugOfRow(row);
+}
+
+/** Every measured `owner/repo` of the project list, in its order: the repositories a qualified reference may name (D-9977). */
+export function measuredSlugsOf(projects: readonly ProjectRow[]): readonly string[] {
+  return projects.flatMap((p) => { const slug = measuredSlugOfRow(p); return slug === null ? [] : [slug]; });
 }
 
 /** The newest run of the programme that names a home project: the repository whose Docs hold its spec. `null` when none does. */

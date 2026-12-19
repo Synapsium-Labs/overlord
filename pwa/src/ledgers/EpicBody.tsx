@@ -8,13 +8,12 @@
 // drawer, and its name opens the ticket (its Linear issue, else its brief), as on the work map; `liveChipWords.ts` decides the
 // chip. C7: what the name opens is the one reader's (`ticketTargetWords.ts`), so a Keryx ticket opens in its drawer and a Jira one
 // in a new tab.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { Button, TEXT_LINK, TextLink, cn } from '@overlord/ui';
 import type { CheckpointView, EpicView, PlanView, TicketView } from '../../../shared/plan';
 import { pullUrl, repoSourceOf } from '../../../shared/release-notes';
 import { docHref } from '../docs/docsLinks';
-import { loadProjects } from '../fleet/useProjectRows';
 import { useTabLink } from '../lib/useTabLink';
 import { openExternal } from '../lib/markdown';
 import { runPath } from '../lib/routes';
@@ -31,28 +30,8 @@ import {
   EPIC_TEXT, checkpointStateWords, epicStateWords, evidenceWords, linearHref, metWords, runWords, ticketKindWords, ticketStateWords,
 } from './epicWords';
 import { itemPath } from './ledgerWords';
+import { useRepoSlug } from './useRepoSlug';
 import './ledgers.css';
-
-/** `owner/repo` of the project's repository, from the project list's measured linking cell; null when none is known (the list
- *  unread, the project unknown, or its repository unmeasured). Read once per project. */
-export function useRepoSlug(project: string | null): string | null {
-  const [read, setRead] = useState<{ project: string; slug: string | null } | null>(null);
-  useEffect(() => {
-    if (project === null) return undefined;
-    let live = true;
-    loadProjects().then(
-      (answer) => {
-        if (!live) return;
-        const row = answer.projects.find((p) => p.name === project && p.linking?.measured.state === 'measured');
-        const m = row?.linking?.measured;
-        setRead({ project, slug: m !== undefined && m.state === 'measured' ? m.slug : null });
-      },
-      () => { if (live) setRead({ project, slug: null }); },
-    );
-    return () => { live = false; };
-  }, [project]);
-  return read !== null && read.project === project ? read.slug : null;
-}
 
 function External({ href, children }: { href: string; children: ReactNode }): ReactNode {
   return <TextLink href={href} onClick={(e: MouseEvent<HTMLAnchorElement>) => openExternal(e, href)}>{children}</TextLink>;

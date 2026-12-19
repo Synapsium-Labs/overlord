@@ -1,11 +1,11 @@
 // The ledgers' links (desktop-polish PL10, D-7952; spec 2026-10-31 §2, D26 to D28): `linkRuns` splits an item's text into
 // text and link runs, and the address builders give the one Docs reader address of a document and of a programme's pinned spec.
 import { describe, expect, it } from 'vitest';
-import type { RunSummary } from '../../shared/api';
+import type { ProjectRow, RunSummary } from '../../shared/api';
 import type { GoalsView } from '../../shared/ledgers';
 import { docHref } from '../src/docs/docsLinks';
 import {
-  BARE_NUMBER_DENY_WORDS, goalHref, homeProjectOf, itemRefIds, itemRefsIn, linkRuns, objectRefsIn, programmeSpecHref, specHref,
+  BARE_NUMBER_DENY_WORDS, goalHref, homeProjectOf, itemRefIds, itemRefsIn, linkRuns, measuredSlugsOf, objectRefsIn, programmeSpecHref, repoSlugOf, specHref,
   type LinkRun, type ObjectLinks,
 } from '../src/ledgers/ledgerLinks';
 import { runPath } from '../src/lib/routes';
@@ -498,5 +498,38 @@ describe('object references in item text (D-9977)', () => {
       [17, 'b00b4ab4a0', { kind: 'commit', id: 'b00b4ab4a0' }],
       [32, '#3', { kind: 'pull', id: 3 }],
     ]);
+  });
+});
+
+// The programme's repository, read once from the project list (D-9977): the one decision `useRepoSlug` made inline.
+describe('repoSlugOf and measuredSlugsOf: the measured linking slug of a project row', () => {
+  const linking = (measured: NonNullable<ProjectRow['linking']>['measured']): ProjectRow['linking'] => ({
+    teamKey: null, override: null, mode: 'private', initiatives: 'on', linearOwner: null, ownsTeam: false, measured,
+  });
+  const row = (name: string, measured?: NonNullable<ProjectRow['linking']>['measured']): ProjectRow =>
+    ({ name, workdir: `/w/${name}`, ...(measured === undefined ? {} : { linking: linking(measured) }) }) as ProjectRow;
+  const rows = [
+    row('project-a', { state: 'measured', visibility: 'private', slug: 'owner-a/repo-a', template: 'absent', at: 1 }),
+    row('project-b', { state: 'unmeasured' }),
+    row('project-c', { state: 'failed', reason: 'no remote', at: 2 }),
+    row('project-d'),
+  ];
+
+  it('a measured row gives its slug', () => {
+    expect(repoSlugOf(rows, 'project-a')).toBe('owner-a/repo-a');
+  });
+
+  it('an unmeasured row, a failed row, a row with no linking cell, a missing row and a null project each give null', () => {
+    expect(repoSlugOf(rows, 'project-b')).toBeNull();
+    expect(repoSlugOf(rows, 'project-c')).toBeNull();
+    expect(repoSlugOf(rows, 'project-d')).toBeNull();
+    expect(repoSlugOf(rows, 'project-z')).toBeNull();
+    expect(repoSlugOf(rows, null)).toBeNull();
+    expect(repoSlugOf([], 'project-a')).toBeNull();
+  });
+
+  it('every measured slug, and only those', () => {
+    expect(measuredSlugsOf(rows)).toEqual(['owner-a/repo-a']);
+    expect(measuredSlugsOf([])).toEqual([]);
   });
 });

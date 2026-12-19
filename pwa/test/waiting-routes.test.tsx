@@ -26,6 +26,45 @@ const mk = () => createFleetStore({ makeSocket });
 beforeEach(() => { window.localStorage.clear(); vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); })); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); forgetItemReads(); });
 
+describe('ItemRoute: the item text\'s object references (D-9977)', () => {
+  const WHY = 'Landed in PR #12 at b00b4ab4a0; review run 31 passed.';
+  const measured = (slug: string) => ({
+    teamKey: null, override: null, mode: 'private', initiatives: 'on', linearOwner: null, ownsTeam: false,
+    measured: { state: 'measured', visibility: 'private', slug, template: 'absent', at: 1 },
+  });
+  const setup = () => {
+    const store = mk();
+    act(() => store.setState({
+      runsFrameSeen: true, runs: [runRow({ id: 1, program: 'prog-a', state: 'working', homeProject: 'project-a' } as never)],
+      waiting: waitingView({ items: [itemView({ id: 5, program: 'prog-a', why: WHY })] }),
+    }));
+    return store;
+  };
+
+  it('the project list is read once and the pull request and commit open in the programme\'s repository', async () => {
+    const list = vi.spyOn(api, 'projects').mockResolvedValue({ roots: ['/w'], projects: [
+      { name: 'project-a', workdir: '/w/project-a', linking: measured('owner-a/repo-a') },
+      { name: 'project-b', workdir: '/w/project-b', linking: measured('owner-b/repo-b') },
+    ] as never });
+    render(<ItemRoute id={5} store={setup()} />);
+    expect(await screen.findByRole('link', { name: 'PR #12' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/pull/12');
+    expect(screen.getByRole('link', { name: 'b00b4ab4a0' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/commit/b00b4ab4a0');
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('a project list that cannot be read leaves the pull request and commit as words, without a retry', async () => {
+    const list = vi.spyOn(api, 'projects').mockRejectedValue(new Error('offline'));
+    render(<ItemRoute id={5} store={setup()} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'b00b4ab4a0' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ItemRoute', () => {
   it('a tick calls the route with the typed answer, then reads the list again', async () => {
     const store = mk();
