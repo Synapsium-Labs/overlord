@@ -252,8 +252,8 @@ describe('C. a profile that keeps its own setting sources and hooks (open choice
     expect(flags).toContain('--strict-mcp-config');
     expect(flags[flags.indexOf('--tools') + 1]).toBe('Agent,Skill');
     expect(line).toContain(`--agents '${OVERLORD_ROW.flags[OVERLORD_ROW.flags.indexOf('--agents') + 1]}'`);
-    // Overlord wave 402: a row that keeps its own setting sources declares its skills itself, so the ccrc package's directory (a
-    // worker's, a coordinator's and a reviewer's skills, and the ccrc tool server, which the row's `--strict-mcp-config` already drops)
+    // Overlord wave 402: a row that keeps its own setting sources declares its skills itself, so the ccrc package's directory (its
+    // six skills, `ccd/lib/kit-ccrc.json`'s list, and the ccrc tool server, which the row's `--strict-mcp-config` already drops)
     // is not mounted; the route still holds `ccrc=builtin` and other packages ride.
     expect(flags.filter((f) => f === '--plugin-dir')).toHaveLength(1);
     expect(line).toContain(`--plugin-dir '<HOME>/.ccrc/kit/pkg-a/1.0.0'`);
@@ -326,6 +326,9 @@ describe('C. a profile that keeps its own setting sources and hooks (open choice
     expect(l).not.toContain('--append-system-prompt-file');
     // Overlord wave 402: the record names the one package directory the live arm would mount, never the ccrc package's.
     expect(l.match(/--plugin-dir /g)).toHaveLength(1);
+    // Overlord wave 406 (the wave 404 review's F3): its count is the directories it names, as the live journal's is
+    // (`kit-live <id>: 1 packages`), never the route's entries, which still hold `ccrc=builtin`.
+    expect(l).toMatch(/: would carry 1 packages \([0-9a-f]{12}\): /);
     expect(l).toContain(`--plugin-dir ${k.dir('.ccrc', 'kit', 'pkg-a', '1.0.0')} `);
     expect(l).not.toContain('/kit/ccrc/');
   });
