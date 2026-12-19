@@ -425,6 +425,7 @@ describe.each(ANSWERS)('the end request $verb answer ($notice, send-unbound)', (
     expect((await a.answer(r, id)).statusCode).toBe(200);
     expect(evidenceFor(r.coord, a.notice)).toEqual([expect.objectContaining({ runId: run, eventId: newestMove(r.coord, run) })]);
     expect(unboundLines(a.notice)).toEqual([]);
+    expect(endedMail(r.coord, a.asker)).toEqual([expect.objectContaining({ subject: `end request: item ${id}: run ${run} ${a.verb}` })]);
   });
 
   it('the run id is not the item id, unbound: the warn line names the run', async () => {
@@ -438,6 +439,7 @@ describe.each(ANSWERS)('the end request $verb answer ($notice, send-unbound)', (
     expect((await a.answer(r, id)).statusCode).toBe(200);
     expect(evidenceFor(r.coord, a.notice)).toEqual([]);
     expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (run-gone)`]);
+    expect(endedMail(r.coord, a.asker)).toEqual([expect.objectContaining({ subject: `end request: item ${id}: run ${run} ${a.verb}` })]);
   });
 
   it.each([false, true])('warns only after the item transaction commits (failure=%s)', async (fail) => {
