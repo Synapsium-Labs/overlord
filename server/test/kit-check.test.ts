@@ -1316,6 +1316,9 @@ describe('checkKitTree: the entries at a plugin root the check does not know (D-
     // matched without regard to case, listed under its own name as written
     expect(parts(plugin({ 'Settings.json': json({ agent: 'x' }) }, { themes: './Settings.json' })).unknownEntries).toEqual(['Settings.json']);
     expect(parts(plugin({ 'claude.md': '# c', 'CLAUDE.MD': '# d' })).unknownEntries).toEqual(['CLAUDE.MD', 'claude.md']);
+    // and through the Unicode fold a case-folding filesystem applies: U+017F long s is a showable letter, folded to s
+    expect(isShowableName('\u017Fettings.json')).toBe(true);
+    expect(parts(plugin({ '\u017Fettings.json': json({ agent: 'x' }) }, { themes: './\u017Fettings.json' })).unknownEntries).toEqual(['\u017Fettings.json']);
     // an ordinary name a named-only key names stays known, as the ruling's "a path the manifest names" says
     expect(parts(plugin({ 'look/t.json': '{}' }, { outputStyles: './look' })).unknownEntries).toEqual([]);
   });

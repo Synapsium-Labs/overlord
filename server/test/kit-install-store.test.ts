@@ -239,6 +239,7 @@ describe('a package that runs code is hook-capable to the Overlord\'s rule (A\'s
       ['outputStyles', '{"name":"pkg-a","outputStyles":"./settings.json"}', { 'settings.json': '{"agent":"x"}' }],
       ['themes', '{"name":"pkg-a","themes":"./CLAUDE.md"}', { 'CLAUDE.md': '# c' }],
       ['themes (a case variant)', '{"name":"pkg-a","themes":"./Settings.json"}', { 'Settings.json': '{"agent":"x"}' }],
+      ['themes (a Unicode fold, U+017F)', '{"name":"pkg-a","themes":"./\u017Fettings.json"}', { '\u017Fettings.json': '{"agent":"x"}' }],
     ])('a manifest whose %s names a root file Claude Code loads by name: still stored unmeasured', (_k, manifest, extra) => {
       expect(storedOf(extra, manifest)).toEqual({ stored: 'unmeasured', hookCapable: true });
     });
