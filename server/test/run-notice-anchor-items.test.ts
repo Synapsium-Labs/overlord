@@ -14,6 +14,12 @@ import { RUNS_EXPIRE_NEVER_STARTED_MARKER } from '../../shared/switches.js';
 import type { CoordStore } from '../src/coord/store.js';
 import type { ChildReclaimSweepVerdict } from '../src/childReclaimSweep.js';
 import { ASK_GRACE_MS } from '../src/askwindow.js';
+import type { FastifyInstance } from 'fastify';
+import { buildServer } from '../src/server.js';
+import { Bus } from '../src/bus.js';
+import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
+import { testDeps } from './helpers.js';
+import { mkTmp } from './tmpHelpers.js';
 import { COORD, WORKER, countsOf, evidenceRows, newStore, plannedRun, readerSnapshot, wrapAnchor, wrapStore, workingRun, type AnchorRead } from './runNoticeFixture.js';
 
 let warn: { mock: { calls: unknown[][] } };
@@ -30,17 +36,19 @@ const mailOf = (s: CoordStore): { id: number; toId: string; runId: number | null
 const newestMove = (s: CoordStore, runId: number): number => (s.db.prepare(
   'SELECT MAX(id) AS id FROM run_events WHERE runId = ? AND fromState <> toState').get(runId) as { id: number }).id;
 
-/** Inspect the real transaction after its mail callback, and optionally fail it before commit. */
-function inspectedRaise(real: CoordStore, notice: string, fail: boolean) {
+/** Inspect the real transaction of `member` after its mail callback (the argument at `queueAt`), and optionally fail it before
+ *  commit. The anchor read answers `rewrite`'s answer, so the notice goes out unbound. */
+function inspectedQueue(real: CoordStore, notice: string, fail: boolean, member: 'raiseItemWithMail' | 'moveItemWithMail',
+  queueAt: number, rewrite: (r: AnchorRead | null) => AnchorRead | null) {
   let callbackRan = false;
   let warningsBeforeCommit = -1;
   let committed = false;
   const coord = wrapStore(real, {
-    runNoticeAnchor: (call, args) => otherClaimant(call(...args) as AnchorRead | null),
-    raiseItemWithMail: (call, args) => {
-      const queue = args[3] as (id: number) => unknown;
-      args[3] = (id: number) => {
-        const result = queue(id);
+    runNoticeAnchor: (call, args) => rewrite(call(...args) as AnchorRead | null),
+    [member]: (call, args) => {
+      const queue = args[queueAt] as (...a: unknown[]) => unknown;
+      args[queueAt] = (...a: unknown[]) => {
+        const result = queue(...a);
         callbackRan = true;
         warningsBeforeCommit = unboundLines(notice).length;
         if (fail) throw new Error('injected failure after mail');
@@ -53,6 +61,11 @@ function inspectedRaise(real: CoordStore, notice: string, fail: boolean) {
   });
   return { coord, observed: () => ({ callbackRan, warningsBeforeCommit, committed }) };
 }
+const inspectedRaise = (real: CoordStore, notice: string, fail: boolean) =>
+  inspectedQueue(real, notice, fail, 'raiseItemWithMail', 3, otherClaimant);
+/** The same for an item's move with its mail (`moveItemWithMail`'s queue is its seventh argument), the answer unbound by another programme. */
+const inspectedMove = (real: CoordStore, notice: string, fail: boolean) =>
+  inspectedQueue(real, notice, fail, 'moveItemWithMail', 6, otherProgramme);
 
 // ---- the end request ask ----------------------------------------------------------------------------------------------
 
@@ -302,5 +315,153 @@ describe('the close refused ask', () => {
     const out = route(s, [refused(s, run, { reason: 'absent-claimant', lives: false, held: false, claimant: null })]);
     expect(out.raised).toHaveLength(1);
     expect(countsOf(s)).toMatchObject({ mails: 0, deliveries: 0, evidence: 0 });
+  });
+});
+
+// ---- the end request's two answers: the coordinator's withdraw and the operator's decline (PR B, Task 9) ---------------------
+// Both mail the asker inside the item's own move (`moveItemWithMail`), `send-unbound`, bound to the run's newest transition and
+// its programme. They are driven through their production doors over a fixture HOME. The mails keep their run-less shape
+// (`runId` null, as today); the evidence names the run. No door answers a new word: each body is today's.
+let routeApp: FastifyInstance | null = null;
+afterEach(async () => { await routeApp?.close(); routeApp = null; });
+
+const as = (who: string): { byId: string; byUuid: string } => ({ byId: who, byUuid: `u-${who}` });
+const otherProgramme = (r: AnchorRead | null): AnchorRead | null => (r === null ? null : { ...r, program: 'prog-b' });
+
+/** `wrap` puts a store wrapper under the routes (the real store stays the rig's `coord`, for reading back). */
+async function answerRig(wrap: (real: CoordStore) => CoordStore = (real) => real) {
+  const home = mkTmp('ccrc-notice-answers-');
+  for (const id of [COORD, WORKER]) seedRow(home, id, { project: 'project-a' });
+  const coord = newStore('ccrc-notice-answers-store-');
+  routeApp = await buildServer({ ...testDeps(home, recorder().run), mailToken: ID_GATE_TOKEN, coord: wrap(coord) }, new Bus());
+  const raise = async (run: number, by: string): Promise<number> => {
+    const res = await routeApp!.inject({ method: 'POST', url: `/api/runs/${run}/end-request`,
+      headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN }, payload: { ...as(by), why: 'It can never finish.' } });
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { id: number }).id;
+  };
+  return { coord, raise,
+    withdraw: (id: number) => routeApp!.inject({ method: 'POST', url: `/api/items/${id}/withdraw`, headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN }, payload: as(COORD) }),
+    decline: (id: number) => routeApp!.inject({ method: 'POST', url: `/api/items/${id}/decline` }) };
+}
+/** The mails that tell an asker its request ended, with their senders. */
+const endedMail = (s: CoordStore, toId: string): { id: number; fromId: string; toId: string; runId: number | null; subject: string }[] =>
+  s.db.prepare("SELECT id, fromId, toId, runId, subject FROM mail WHERE subject LIKE 'end request: item %' AND toId = ? ORDER BY id").all(toId) as never;
+/** The evidence rows of one notice word. */
+const evidenceFor = (s: CoordStore, notice: string) => evidenceRows(s).filter((r) => r.notice === notice);
+
+/** A run of another programme, opened first and left planned, so the next run's id (2) is not the id its first item gets (1). */
+const earlierRun = (s: CoordStore): void => {
+  expect(s.openRun({ program: 'prog-early', title: 'earlier', project: 'project-a', wave: 1, waveOf: 1, claimedBy: 'coord-early' })).toHaveProperty('id', 1);
+};
+
+const ANSWERS = [
+  { notice: 'end-request-withdrawn', verb: 'withdrawn', asker: WORKER, from: 'coordinator',
+    answer: (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.withdraw(id), body: { ok: true } },
+  { notice: 'end-request-declined', verb: 'declined', asker: COORD, from: 'operator',
+    answer: (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.decline(id), body: { ok: true, item: { state: 'dismissed' } } },
+] as const;
+
+describe.each(ANSWERS)('the end request $verb answer ($notice, send-unbound)', (a) => {
+  it('bound at working: the mail is run-less from the right sender, and one evidence row names the run and its newest transition', async () => {
+    const r = await answerRig();
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const before = readerSnapshot(r.coord, run);
+    const res = await a.answer(r, id);
+    expect(readerSnapshot(r.coord, run)).toStrictEqual(before);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject(a.body);
+    const told = endedMail(r.coord, a.asker);
+    expect(told).toEqual([expect.objectContaining({ fromId: a.from, toId: a.asker, runId: null, subject: `end request: item ${id}: run ${run} ${a.verb}` })]);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([{ mailId: told[0]!.id, runId: run, program: 'prog-a', eventId: newestMove(r.coord, run), notice: a.notice }]);
+    expect(unboundLines(a.notice)).toEqual([]);
+  });
+
+  it('no witness: a run opened at planned with its session bound mails the asker with no evidence and one warn line', async () => {
+    const r = await answerRig();
+    const run = plannedRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(endedMail(r.coord, a.asker)).toHaveLength(1);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+    expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (no-witness)`]);
+  });
+
+  it('programme compare (the killer of a flip to hold and of a dropped programme): another programme read -> the move and the mail are kept, no evidence, run-gone, the same body', async () => {
+    const r = await answerRig();
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const real = r.coord.runNoticeAnchor.bind(r.coord);
+    vi.spyOn(r.coord, 'runNoticeAnchor').mockImplementation((runId) => otherProgramme(real(runId)));
+    const res = await a.answer(r, id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject(a.body);
+    expect(r.coord.itemById(id)!.state).not.toBe('open');
+    expect(endedMail(r.coord, a.asker)).toHaveLength(1);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+    expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (run-gone)`]);
+  });
+
+  it('the recipient is not compared (its want is the programme alone): another claimant read still binds', async () => {
+    const r = await answerRig();
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const real = r.coord.runNoticeAnchor.bind(r.coord);
+    vi.spyOn(r.coord, 'runNoticeAnchor').mockImplementation((runId) => otherClaimant(real(runId)));
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(evidenceFor(r.coord, a.notice)).toHaveLength(1);
+    expect(unboundLines(a.notice)).toEqual([]);
+  });
+
+  // The run's id and its item's id differ here (an earlier run takes run 1, so run 2 carries item 1): a slip that binds or warns
+  // by the ITEM's id where the RUN's belongs passes every case above, where both ids are 1.
+  it('the run id is not the item id, bound: the evidence row names the run', async () => {
+    const r = await answerRig();
+    earlierRun(r.coord);
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    expect(id).not.toBe(run);
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([expect.objectContaining({ runId: run, eventId: newestMove(r.coord, run) })]);
+    expect(unboundLines(a.notice)).toEqual([]);
+    expect(endedMail(r.coord, a.asker)).toEqual([expect.objectContaining({ subject: `end request: item ${id}: run ${run} ${a.verb}` })]);
+  });
+
+  it('the run id is not the item id, unbound: the warn line names the run', async () => {
+    const r = await answerRig();
+    earlierRun(r.coord);
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    expect(id).not.toBe(run);
+    const real = r.coord.runNoticeAnchor.bind(r.coord);
+    vi.spyOn(r.coord, 'runNoticeAnchor').mockImplementation((runId) => otherProgramme(real(runId)));
+    expect((await a.answer(r, id)).statusCode).toBe(200);
+    expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+    expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (run-gone)`]);
+    expect(endedMail(r.coord, a.asker)).toEqual([expect.objectContaining({ subject: `end request: item ${id}: run ${run} ${a.verb}` })]);
+  });
+
+  it.each([false, true])('warns only after the item transaction commits (failure=%s)', async (fail) => {
+    let inspected: ReturnType<typeof inspectedMove> | null = null;
+    const r = await answerRig((real) => (inspected = inspectedMove(real, a.notice, fail)).coord);
+    const run = workingRun(r.coord);
+    const id = await r.raise(run, a.asker);
+    const state = r.coord.itemById(id)!.state;
+    const res = await a.answer(r, id);
+    expect(inspected!.observed()).toEqual({ callbackRan: true, warningsBeforeCommit: 0, committed: !fail });
+    if (fail) {
+      expect(res.statusCode).toBe(500);
+      expect(r.coord.itemById(id)!.state).toBe(state);
+      expect(endedMail(r.coord, a.asker)).toEqual([]);
+      expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+      expect(unboundLines(a.notice)).toEqual([]);
+    } else {
+      expect(res.statusCode, res.body).toBe(200);
+      expect(r.coord.itemById(id)!.state).not.toBe(state);
+      expect(endedMail(r.coord, a.asker)).toHaveLength(1);
+      expect(evidenceFor(r.coord, a.notice)).toEqual([]);
+      expect(unboundLines(a.notice)).toEqual([`ccrc-server: ${a.notice} of run #${run} sent unbound (run-gone)`]);
+    }
   });
 });
