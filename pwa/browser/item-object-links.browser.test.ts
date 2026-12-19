@@ -103,9 +103,9 @@ async function answerDocs(app: OpenedApp): Promise<void> {
   });
 }
 
-/** The item page, open at `width`, with the outside code host answered by an empty page before any click. A 204 would do as well
- *  for keeping the request on the box, but Chrome then drops the new tab and the context never reports it (measured), so the
- *  reply is an empty 200 page. */
+/** The item page, open at `width`, with the outside code host answered by an empty page before any click, so
+ *  no request leaves the box. The reply must be a 200 page: a 204 makes Chrome drop the new tab, and the context never reports
+ *  it (measured). */
 async function openItem(width: number) {
   const app = await openApp(browser!, { skin: REFINED, theme: 'light', width }, FIXTURE);
   await answerDocs(app);
@@ -134,9 +134,11 @@ describe.each([390, 1280] as const)('the item page\'s object references at %i', 
         expect(await link.getAttribute('target'), `${name}: target`).toBe('_blank');
         expect(await link.getAttribute('rel'), `${name}: rel`).toContain('noopener');
       }
-      for (const { name } of expected) {
+      for (const { name, href } of expected) {
         const [opened] = await Promise.all([ctx.waitForEvent('page'), detail(page).getByRole('link', { name, exact: true }).click()]);
         try {
+          await opened.waitForLoadState();
+          expect(opened.url(), `${name}: the new tab is at the link's address`).toBe(href);
           expect(await opened.evaluate(() => window.opener), `${name}: the new tab has no opener`).toBeNull();
         } finally { await opened.close(); }
         expect(page.url(), `${name}: the item page stays where it was`).toBe(itemUrl);
