@@ -24,18 +24,47 @@
 // `itemRefsIn` finds them, and `linkRuns` draws each number as a link to that item's page when the caller's `itemHref`
 // answers one (the number is an item the page has heard, or one the server read back), and as text otherwise. They are found
 // in the text between the other links only, so a number inside an address is never one.
+//
+// OBJECT REFERENCES (D-9977). The same words also name a pull request ("PR #12", "pull requests 12 and 13", a bare "#12"), a run
+// ("run 7", "review 6408", "review run 6431"), a commit (a 7 to 40 digit hash holding a digit and a letter, after a space or an
+// "@") and, qualified, one of another repository ("owner/repo#12", "owner/repo@<hash>"). `objectRefsIn` finds them and
+// `linkRuns` draws each as a link when its fourth argument, `ObjectLinks`, names the repository they belong to: a pull request or
+// a commit opens on the code host in the programme's home repository, a run on its console page. The words between two address
+// candidates are claimed in a fixed order, and a later span that overlaps an earlier one is dropped: item references first
+// (always reserved, linked or not), then qualified references (reserved whether or not their repository is measured, so an
+// unmeasured "owner-b/repo-b@<hash>" never yields a hash of the home repository), then pull and run heads with their lists,
+// then a bare "#N", then a commit. A qualified reference links only when its slug equals a MEASURED one, compared without
+// case, and its address is built from the measured spelling, never from the home repository. A span that is claimed but not
+// linked, an item no page knows, a repository unmeasured, no repository at all, stays its words. With no `ObjectLinks`
+// nothing but an item reference links. A bare "#N" after a word that names another kind of numbered thing ("call #5", "wave
+// 275", `BARE_NUMBER_DENY_WORDS`) stays text.
 import type { RunSummary } from '../../../shared/api';
 import { isSpecPath, linkCandidates, linksDocumentOutside, type GoalsView } from '../../../shared/ledgers';
+import { commitUrl, isReleaseSourceName, pullUrl, repoSourceOf } from '../../../shared/release-notes';
 import { docHref, sessionBranchRef } from '../docs/docsLinks';
 import { runHomeProject } from '../fleet/runWords';
-import { routedHref } from '../lib/routes';
+import { routedHref, runPath } from '../lib/routes';
 import { isGoalsFor } from './waitingView';
 
+/** What a reference link names (D-9977): an item, a pull request, a run or a commit. `repo` is on a qualified pull request or
+ *  commit only, and holds the slug as written; a commit's `id` is its hash as written (lowercase hex). */
+export type TextRef =
+  | { readonly kind: 'item'; readonly id: number }
+  | { readonly kind: 'pull'; readonly id: number; readonly repo?: string }
+  | { readonly kind: 'run'; readonly id: number }
+  | { readonly kind: 'commit'; readonly id: string; readonly repo?: string };
+
 /** One run of an item's text: words drawn as they are, or a link. `external` is an outside page, which opens in a new tab with
- *  no opener; otherwise `href` is a path inside the console. */
+ *  no opener; otherwise `href` is a path inside the console. `ref` is on a reference link (an item, pull request, run or
+ *  commit) and never on an address link. */
 export type LinkRun =
   | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'link'; readonly text: string; readonly href: string; readonly external: boolean };
+  | { readonly kind: 'link'; readonly text: string; readonly href: string; readonly external: boolean; readonly ref?: TextRef };
+
+/** Where the references of an item's text open (D-9977). `repo` is the programme's home repository, `owner/repo`, or null when it
+ *  has none; `measured` is every measured linking slug of the project list, the home one included, and is empty when the list is
+ *  unread. A pull request or commit written with no repository is the home one's; a qualified one links only to a measured slug. */
+export interface ObjectLinks { readonly repo: string | null; readonly measured: readonly string[] }
 
 /** The Docs page of a pinned spec in the programme's home project, or null: no pin, a path that is not a spec path
  *  (`isSpecPath`: under the specs directory, Markdown, no `..`), or no usable home project. Null has those three meanings and
@@ -111,18 +140,22 @@ export interface ItemRef { readonly start: number; readonly text: string; readon
 
 /** "item N", "items N", with an optional `#`: the head of a reference. The number has no leading zero and no word glued to it. */
 const REF_HEAD = /\b(items?)\s+(#?[1-9]\d{0,15})(?!\w)/gi;
-/** A later number of the same list: ", 5", ", and 6", " and 6", " or 6", " & 6". */
+/** The head of a pull request reference (D-9977): "PR 12", "PRs #12", "pull request 12", "pull requests #12". Same number rule. */
+const PULL_HEAD = /\b(PRs?|pull\s+requests?)\s+(#?[1-9]\d{0,15})(?!\w)/gi;
+/** The head of a run reference (D-9977): "run 7", "runs 7", "review 7", "reviews 7", "review run 7", "review runs 7". */
+const RUN_HEAD = /\b(review\s+runs?|runs?|reviews?)\s+(#?[1-9]\d{0,15})(?!\w)/gi;
+/** A later number of the same list: ", 5", ", and 6", " and 6", " or 6", " & 6". One grammar for item, pull request and run lists. */
 const REF_MORE = /(\s*,\s*(?:(?:and|or)\s+|&\s*)?|\s+(?:and|or)\s+|\s*&\s*)(#?[1-9]\d{0,15})(?!\w)/iy;
 const refId = (digits: string): number | null => {
   const n = Number(digits.replace('#', ''));
   return Number.isSafeInteger(n) ? n : null;
 };
 
-/** Every reference to an item in a text, in order (D-8194). The first number of a reference carries its word ("items 12"),
- *  each later number of the same list is its own ("13"). */
-export function itemRefsIn(text: string): readonly ItemRef[] {
+/** Every number a `head` names in a text, in order: the first of a list carries its head ("items 12", "PR #12"), each later number
+ *  of the same list, read by `REF_MORE`, is its own ("13"). The one walk of a list that items, pull requests and runs share. */
+function numberListsIn(text: string, head: RegExp): readonly ItemRef[] {
   const out: ItemRef[] = [];
-  for (const m of text.matchAll(REF_HEAD)) {
+  for (const m of text.matchAll(head)) {
     const id = refId(m[2]!);
     if (id !== null) out.push({ start: m.index, text: m[0], id });
     REF_MORE.lastIndex = m.index + m[0].length;
@@ -134,6 +167,131 @@ export function itemRefsIn(text: string): readonly ItemRef[] {
   return out;
 }
 
+/** Every reference to an item in a text, in order (D-8194). The first number of a reference carries its word ("items 12"),
+ *  each later number of the same list is its own ("13"). */
+export function itemRefsIn(text: string): readonly ItemRef[] {
+  return numberListsIn(text, REF_HEAD);
+}
+
+/** The words after which a bare "#N" is not a pull request (D-9977; calls 6719 and 6721): other things the fleet numbers, in
+ *  lowercase, each singular and plural. "D-9977" never matches, for its hyphen and no "#". */
+export const BARE_NUMBER_DENY_WORDS: readonly string[] = [
+  'call', 'wave', 'issue', 'd', 'note', 'mail', 'claim', 'entry', 'delivery', 'timer', 'ask', 'block', 'task', 'step', 'option',
+  'phase', 'round', 'finding', 'modification', 'ticket', 'checkpoint', 'epic',
+].flatMap((w) => [w, w.endsWith('y') ? `${w.slice(0, -1)}ies` : `${w}s`]);
+const DENIED = new Set(BARE_NUMBER_DENY_WORDS);
+
+/** The word that stands right before `at`, separated from it by white space, lowercase; '' when no white space stands there. */
+function wordBefore(text: string, at: number): string {
+  let end = at;
+  while (end > 0 && /\s/.test(text[end - 1]!)) end--;
+  if (end === at) return '';
+  let start = end;
+  while (start > 0 && /\w/.test(text[start - 1]!)) start--;
+  return text.slice(start, end).toLowerCase();
+}
+
+/** One reference found in a text: its words as written, where they start and end, and what they name. */
+interface Span { readonly start: number; readonly end: number; readonly text: string; readonly ref: TextRef }
+const spanOf = (start: number, text: string, ref: TextRef): Span => ({ start, end: start + text.length, text, ref });
+
+/** A commit hash: 7 to 40 lowercase hex digits, not glued to what makes it a word, a path, a file name or a longer number. */
+const COMMIT_HASH = '[0-9a-f]{7,40}';
+const COMMIT_TAIL = String.raw`(?![A-Za-z0-9_/-])(?!\.[A-Za-z0-9])`;
+const COMMIT = new RegExp(String.raw`(?<![A-Za-z0-9_./#-])(${COMMIT_HASH})${COMMIT_TAIL}`, 'g');
+/** A hash holds a digit and a letter: `deadbeef` and `1797679200` are words and numbers. */
+const isCommitShape = (hash: string): boolean => /\d/.test(hash) && /[a-f]/.test(hash);
+/** "owner/repo#12" or "owner/repo@<hash>" (call 6719): not preceded by a word character, a slash, a dot or a hyphen. */
+const QUALIFIED = new RegExp(
+  String.raw`(?<![\w/.-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:#([1-9]\d{0,15})(?!\w)|@(${COMMIT_HASH})${COMMIT_TAIL})`, 'g');
+/** A bare "#N": not preceded by a word character, `&` (an entity), `/` or `-`. */
+const BARE_NUMBER = /(?<![\w&/-])#([1-9]\d{0,15})(?!\w)/g;
+
+/** The qualified references of a text, whose owner and repo are names the address builders accept. */
+function qualifiedSpansIn(text: string): Span[] {
+  const out: Span[] = [];
+  for (const m of text.matchAll(QUALIFIED)) {
+    if (!isReleaseSourceName(m[1]) || !isReleaseSourceName(m[2])) continue;
+    const repo = `${m[1]}/${m[2]}`;
+    if (m[3] !== undefined) {
+      const id = refId(m[3]);
+      if (id !== null) out.push(spanOf(m.index, m[0], { kind: 'pull', id, repo }));
+    } else if (isCommitShape(m[4]!)) out.push(spanOf(m.index, m[0], { kind: 'commit', id: m[4]!, repo }));
+  }
+  return out;
+}
+
+/** The pull request and run references of a text, with their lists. */
+function headSpansIn(text: string): Span[] {
+  return [
+    ...numberListsIn(text, PULL_HEAD).map((r) => spanOf(r.start, r.text, { kind: 'pull', id: r.id })),
+    ...numberListsIn(text, RUN_HEAD).map((r) => spanOf(r.start, r.text, { kind: 'run', id: r.id })),
+  ];
+}
+
+/** The bare "#N" of a text that no denied word stands before. */
+function bareSpansIn(text: string): Span[] {
+  const out: Span[] = [];
+  for (const m of text.matchAll(BARE_NUMBER)) {
+    const id = refId(m[1]!);
+    if (id !== null && !DENIED.has(wordBefore(text, m.index))) out.push(spanOf(m.index, m[0], { kind: 'pull', id }));
+  }
+  return out;
+}
+
+/** The commit hashes of a text. */
+function commitSpansIn(text: string): Span[] {
+  const out: Span[] = [];
+  for (const m of text.matchAll(COMMIT)) if (isCommitShape(m[1]!)) out.push(spanOf(m.index, m[1]!, { kind: 'commit', id: m[1]! }));
+  return out;
+}
+
+/** The spans of a text that win their words: each group in turn, earlier before later, and a span that overlaps one already won
+ *  is dropped. A span won is reserved whether or not it ends as a link. In text order. */
+function claim(length: number, groups: readonly (readonly Span[])[]): Span[] {
+  const taken = new Uint8Array(length);
+  const won: Span[] = [];
+  for (const span of groups.flat()) {
+    if (taken.subarray(span.start, span.end).some((t) => t === 1)) continue;
+    taken.fill(1, span.start, span.end);
+    won.push(span);
+  }
+  return won.sort((a, b) => a.start - b.start);
+}
+
+/** The object-reference groups of a text, in the order they claim words: qualified, then pull and run heads, then bare numbers,
+ *  then commits. */
+const objectGroupsIn = (text: string): readonly (readonly Span[])[] =>
+  [qualifiedSpansIn(text), headSpansIn(text), bareSpansIn(text), commitSpansIn(text)];
+
+/** Every qualified, pull request, run and commit reference of a text, in order (D-9977): where it starts, its words as written
+ *  and what it names. The first number of a list carries its head ("PR #12"), a later one is its own ("#13"); a commit's words are
+ *  its hash alone. Found in the words between address candidates, which `linkRuns` asks; asked of a whole text it also reads the
+ *  numbers inside an address. */
+export function objectRefsIn(text: string): readonly { start: number; text: string; ref: TextRef }[] {
+  return claim(text.length, objectGroupsIn(text)).map(({ start, text: words, ref }) => ({ start, text: words, ref }));
+}
+
+/** The slug of `objects.measured` that equals `slug` without regard to case, or null. */
+const measuredSlug = (objects: ObjectLinks, slug: string): string | null =>
+  objects.measured.find((m) => m.toLowerCase() === slug.toLowerCase()) ?? null;
+
+/** The link a reference is, or null when it stays its words: an item no page knows, a pull request or commit with no repository
+ *  or one not measured. The address is built from `itemHref`, `runPath` or the measured repository's source, never from words. */
+function refLink(span: Span, itemHref: ((id: number) => string | null) | undefined, objects: ObjectLinks | undefined): LinkRun | null {
+  const { ref, text } = span;
+  if (ref.kind === 'item') {
+    const href = itemHref?.(ref.id) ?? null;
+    return href === null ? null : { kind: 'link', text, href, external: false, ref };
+  }
+  if (objects === undefined) return null;
+  if (ref.kind === 'run') return { kind: 'link', text, href: runPath(ref.id), external: false, ref };
+  const slug = ref.repo === undefined ? objects.repo : measuredSlug(objects, ref.repo);
+  const source = repoSourceOf(slug);
+  const href = ref.kind === 'pull' ? pullUrl(source, ref.id) : commitUrl(source, ref.id);
+  return href === null ? null : { kind: 'link', text, href, external: true, ref };
+}
+
 /** The items several texts name, each once, in the order first named (D-8194). */
 export function itemRefIds(texts: readonly string[]): number[] {
   return [...new Set(texts.flatMap((t) => itemRefsIn(t).map((r) => r.id)))];
@@ -142,8 +300,11 @@ export function itemRefIds(texts: readonly string[]): number[] {
 /** An item's text as runs of text and links, in order; the runs' texts put together are the text, and no two text runs are
  *  adjacent. `homeProject` is the programme's home project, where a document path opens; null, a document path stays text.
  *  `itemHref` answers the page of an item a reference names, or null for a number that is no item (D-8194); absent, every
- *  reference stays text. */
-export function linkRuns(text: string, homeProject: string | null, itemHref?: (id: number) => string | null): readonly LinkRun[] {
+ *  item reference stays text. `objects` says where pull request, run and commit references open (D-9977); absent, none of them
+ *  links, so a caller that passes nothing is as it was. */
+export function linkRuns(
+  text: string, homeProject: string | null, itemHref?: (id: number) => string | null, objects?: ObjectLinks,
+): readonly LinkRun[] {
   const out: LinkRun[] = [];
   const pushText = (t: string): void => {
     if (t === '') return;
@@ -151,16 +312,17 @@ export function linkRuns(text: string, homeProject: string | null, itemHref?: (i
     if (last?.kind === 'text') out[out.length - 1] = { kind: 'text', text: last.text + t };
     else out.push({ kind: 'text', text: t });
   };
-  // The words between two links, with the item references in them drawn as links where `itemHref` answers one.
+  // The words between two links, with the references in them drawn as links where an address is known. Item references claim
+  // their words first, linked or not, then the object references do, when `objects` is given.
   const pushWords = (t: string): void => {
-    if (itemHref === undefined) { pushText(t); return; }
+    const items = itemRefsIn(t).map((r) => spanOf(r.start, r.text, { kind: 'item', id: r.id }));
     let from = 0;
-    for (const ref of itemRefsIn(t)) {
-      const href = itemHref(ref.id);
-      if (href === null) continue;
-      pushText(t.slice(from, ref.start));
-      out.push({ kind: 'link', text: ref.text, href, external: false });
-      from = ref.start + ref.text.length;
+    for (const span of claim(t.length, objects === undefined ? [items] : [items, ...objectGroupsIn(t)])) {
+      const link = refLink(span, itemHref, objects);
+      if (link === null) continue;
+      pushText(t.slice(from, span.start));
+      out.push(link);
+      from = span.end;
     }
     pushText(t.slice(from));
   };

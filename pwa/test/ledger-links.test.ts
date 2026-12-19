@@ -4,7 +4,11 @@ import { describe, expect, it } from 'vitest';
 import type { RunSummary } from '../../shared/api';
 import type { GoalsView } from '../../shared/ledgers';
 import { docHref } from '../src/docs/docsLinks';
-import { goalHref, homeProjectOf, itemRefIds, itemRefsIn, linkRuns, programmeSpecHref, specHref, type LinkRun } from '../src/ledgers/ledgerLinks';
+import {
+  BARE_NUMBER_DENY_WORDS, goalHref, homeProjectOf, itemRefIds, itemRefsIn, linkRuns, objectRefsIn, programmeSpecHref, specHref,
+  type LinkRun, type ObjectLinks,
+} from '../src/ledgers/ledgerLinks';
+import { runPath } from '../src/lib/routes';
 
 const HOME = 'project-a';
 const links = (runs: readonly LinkRun[]) => runs.filter((r) => r.kind === 'link');
@@ -278,12 +282,12 @@ describe('item references in item text (D-8194)', () => {
   it('a known item\'s number is a link to its page; the text is kept as written', () => {
     expect(linkRuns('Waits on item 129 first.', HOME, href)).toEqual([
       { kind: 'text', text: 'Waits on ' },
-      { kind: 'link', text: 'item 129', href: '/waiting/129', external: false },
+      { kind: 'link', text: 'item 129', href: '/waiting/129', external: false, ref: { kind: 'item', id: 129 } },
       { kind: 'text', text: ' first.' },
     ]);
     expect(links(linkRuns('items 12 and 13', HOME, href))).toEqual([
-      { kind: 'link', text: 'items 12', href: '/waiting/12', external: false },
-      { kind: 'link', text: '13', href: '/waiting/13', external: false },
+      { kind: 'link', text: 'items 12', href: '/waiting/12', external: false, ref: { kind: 'item', id: 12 } },
+      { kind: 'link', text: '13', href: '/waiting/13', external: false, ref: { kind: 'item', id: 13 } },
     ]);
     expect(links(linkRuns('see item #12', HOME, href)).map((r) => r.text)).toEqual(['item #12']);
   });
@@ -303,5 +307,189 @@ describe('item references in item text (D-8194)', () => {
 
   it('itemRefIds: the numbers several texts name, each once, in the order first named', () => {
     expect(itemRefIds(['item 13 and item 4', 'items 4 and 12', 'nothing'])).toEqual([13, 4, 12]);
+  });
+});
+
+// D-9977: pull, run, review and commit references in item text, and the same two forms qualified by a repository.
+describe('object references in item text (D-9977)', () => {
+  const OBJ: ObjectLinks = { repo: 'owner-a/repo-a', measured: ['owner-a/repo-a', 'owner-c/repo-c'] };
+  const NONE: ObjectLinks = { repo: null, measured: [] };
+  const item = (id: number): string => `/waiting/${id}`;
+  const obj = (text: string) => linkRuns(text, HOME, undefined, OBJ);
+  const noAdjacentText = (runs: readonly LinkRun[]): void =>
+    runs.forEach((r, i) => { if (i > 0 && r.kind === 'text') expect(runs[i - 1]?.kind).toBe('link'); });
+
+  it('a pull request head and number is an outside link to the home repository, the text kept as written', () => {
+    expect(obj('Landed in PR #12.')).toEqual([
+      { kind: 'text', text: 'Landed in ' },
+      { kind: 'link', text: 'PR #12', href: 'https://github.com/owner-a/repo-a/pull/12', external: true, ref: { kind: 'pull', id: 12 } },
+      { kind: 'text', text: '.' },
+    ]);
+    expect(links(obj('PR 12')).map((r) => r.text)).toEqual(['PR 12']);
+    expect(links(obj('pull request #12')).map((r) => r.text)).toEqual(['pull request #12']);
+    expect(links(obj('Pull Requests 12')).map((r) => r.text)).toEqual(['Pull Requests 12']);
+  });
+
+  it('a list of pull requests links each number: the head with the first, the rest alone; a bare #N is one too', () => {
+    expect(links(obj('PRs #12 and #13'))).toEqual([
+      { kind: 'link', text: 'PRs #12', href: 'https://github.com/owner-a/repo-a/pull/12', external: true, ref: { kind: 'pull', id: 12 } },
+      { kind: 'link', text: '#13', href: 'https://github.com/owner-a/repo-a/pull/13', external: true, ref: { kind: 'pull', id: 13 } },
+    ]);
+    expect(links(obj('see #14'))).toEqual([
+      { kind: 'link', text: '#14', href: 'https://github.com/owner-a/repo-a/pull/14', external: true, ref: { kind: 'pull', id: 14 } },
+    ]);
+  });
+
+  it('a run or review is an in-console link to the run page; "runs 5 and 6" is two', () => {
+    for (const [t, n] of [['run 6451', 6451], ['review 6408', 6408], ['review run 6431', 6431], ['Runs #7', 7]] as const) {
+      expect(links(obj(t)), t).toEqual([{ kind: 'link', text: t, href: runPath(n), external: false, ref: { kind: 'run', id: n } }]);
+    }
+    expect(links(obj('runs 5 and 6'))).toEqual([
+      { kind: 'link', text: 'runs 5', href: runPath(5), external: false, ref: { kind: 'run', id: 5 } },
+      { kind: 'link', text: '6', href: runPath(6), external: false, ref: { kind: 'run', id: 6 } },
+    ]);
+  });
+
+  it('a commit is an outside link whose text is the hash alone, after a space or an @', () => {
+    expect(obj('at b00b4ab4a0')).toEqual([
+      { kind: 'text', text: 'at ' },
+      { kind: 'link', text: 'b00b4ab4a0', href: 'https://github.com/owner-a/repo-a/commit/b00b4ab4a0', external: true, ref: { kind: 'commit', id: 'b00b4ab4a0' } },
+    ]);
+    expect(links(obj('tip @f83da62754'))).toEqual([
+      { kind: 'link', text: 'f83da62754', href: 'https://github.com/owner-a/repo-a/commit/f83da62754', external: true, ref: { kind: 'commit', id: 'f83da62754' } },
+    ]);
+    expect(links(obj('(b00b4ab4a0), b00b4ab4a0.')).map((r) => r.text)).toEqual(['b00b4ab4a0', 'b00b4ab4a0']);
+  });
+
+  it('qualified, measured: owner/repo#N and owner/repo@sha open that repository, from the measured spelling', () => {
+    expect(obj('see owner-c/repo-c#12')).toEqual([
+      { kind: 'text', text: 'see ' },
+      { kind: 'link', text: 'owner-c/repo-c#12', href: 'https://github.com/owner-c/repo-c/pull/12', external: true, ref: { kind: 'pull', id: 12, repo: 'owner-c/repo-c' } },
+    ]);
+    expect(links(obj('at owner-c/repo-c@b00b4ab4a0'))).toEqual([
+      { kind: 'link', text: 'owner-c/repo-c@b00b4ab4a0', href: 'https://github.com/owner-c/repo-c/commit/b00b4ab4a0', external: true, ref: { kind: 'commit', id: 'b00b4ab4a0', repo: 'owner-c/repo-c' } },
+    ]);
+    const [cased] = links(obj('Owner-C/Repo-C#12'));
+    expect(cased?.href).toBe('https://github.com/owner-c/repo-c/pull/12');
+    expect(cased?.text).toBe('Owner-C/Repo-C#12');
+    expect(cased?.ref).toEqual({ kind: 'pull', id: 12, repo: 'Owner-C/Repo-C' });
+  });
+
+  it('qualified, unmeasured: no link at all, and never one into the home repository', () => {
+    for (const t of ['see owner-b/repo-b#12', 'at owner-b/repo-b@b00b4ab4a0']) {
+      expect(obj(t), t).toEqual([{ kind: 'text', text: t }]);
+    }
+    // A slug written with no home repository and nothing measured is no more a link.
+    expect(links(linkRuns('see owner-c/repo-c#12', HOME, undefined, NONE))).toEqual([]);
+  });
+
+  it('a qualified reference is found whatever follows and ahead of the owner it could be mistaken for', () => {
+    expect(objectRefsIn('x owner-b/repo-b#12, owner-c/repo-c@b00b4ab4a0.').map((r) => [r.text, r.ref])).toEqual([
+      ['owner-b/repo-b#12', { kind: 'pull', id: 12, repo: 'owner-b/repo-b' }],
+      ['owner-c/repo-c@b00b4ab4a0', { kind: 'commit', id: 'b00b4ab4a0', repo: 'owner-c/repo-c' }],
+    ]);
+    // A third path segment, a slash before the owner, and owner and repo names the address builders refuse are no reference.
+    expect(objectRefsIn('a/owner-c/repo-c#12 /owner-c/repo-c#12 ../x#12 owner-c/repo-c/x#12 owner-c/repo-c#012')).toEqual([]);
+  });
+
+  it('no repository: unqualified pull and commit references stay text, a run still links', () => {
+    const runs = linkRuns('PR #12 and b00b4ab4a0, run 7', HOME, undefined, NONE);
+    expect(links(runs)).toEqual([{ kind: 'link', text: 'run 7', href: runPath(7), external: false, ref: { kind: 'run', id: 7 } }]);
+    expect(joined(runs)).toBe('PR #12 and b00b4ab4a0, run 7');
+  });
+
+  it('no objects: no pull, run or commit reference links, so a caller that passes nothing is unchanged', () => {
+    expect(linkRuns('PR #12 run 7 b00b4ab4a0 owner-c/repo-c#12 #5', HOME)).toEqual([
+      { kind: 'text', text: 'PR #12 run 7 b00b4ab4a0 owner-c/repo-c#12 #5' },
+    ]);
+  });
+
+  it('an item reference always wins its numbers, linked or not', () => {
+    expect(links(linkRuns('items #12 and #13', HOME, item, OBJ))).toEqual([
+      { kind: 'link', text: 'items #12', href: '/waiting/12', external: false, ref: { kind: 'item', id: 12 } },
+      { kind: 'link', text: '#13', href: '/waiting/13', external: false, ref: { kind: 'item', id: 13 } },
+    ]);
+    expect(links(linkRuns('items #12 and #13', HOME, () => null, OBJ))).toEqual([]);
+    expect(links(linkRuns('items #12 and #13', HOME, undefined, OBJ))).toEqual([]);
+  });
+
+  it('the precedence among object references: a qualified span, then a head, then a bare number, then a commit', () => {
+    // The pull head holds its number, so the bare #12 inside it is not a second link.
+    expect(links(obj('PR #12')).length).toBe(1);
+    // A qualified commit holds its hash: no home commit is found inside it, linked or not.
+    expect(links(obj('owner-b/repo-b@b00b4ab4a0'))).toEqual([]);
+    expect(links(obj('owner-c/repo-c@b00b4ab4a0')).length).toBe(1);
+    // A run head and a bare number side by side are two.
+    expect(links(obj('run 7 #8')).map((r) => r.text)).toEqual(['run 7', '#8']);
+  });
+
+  it('text that looks like a commit but is not one stays text', () => {
+    for (const t of [
+      'deadbeef', '1797679200', 'abc12', 'ABCDEF1', 'a1'.repeat(21), '469c7f13-2b72-4e1a', 'abc1234.md', 'ws/polish-item-links-275', 'x_abc1234',
+      'abc1234/x', 'a#b00b4ab4a0',
+    ]) {
+      expect(obj(`see ${t} now`), t).toEqual([{ kind: 'text', text: `see ${t} now` }]);
+    }
+  });
+
+  it('a number that is another kind of reference stays text', () => {
+    for (const t of [
+      'D-9977', 'call 6653', 'call #6653', 'wave 275', 'wave #275', 'issue #5', 'task #3', 'step #2', 'claim #11', 'note #5', 'Deliveries #4',
+      '&#123;', 'a#12', 'x/#12', '#012', '#0', 'PR 012', 'PR #99999999999999999999', 'run 7a',
+    ]) {
+      expect(obj(`see ${t} now`), t).toEqual([{ kind: 'text', text: `see ${t} now` }]);
+    }
+  });
+
+  it('every denied word keeps a bare number text, in any case', () => {
+    expect(BARE_NUMBER_DENY_WORDS.length).toBeGreaterThan(40);
+    for (const w of BARE_NUMBER_DENY_WORDS) {
+      expect(w, w).toBe(w.toLowerCase());
+      for (const word of [w, w.toUpperCase()]) expect(links(obj(`${word} #5`)), word).toEqual([]);
+    }
+    for (const w of ['entries', 'deliveries', 'calls', 'waves', 'd']) expect(BARE_NUMBER_DENY_WORDS).toContain(w);
+    // The word must stand right before the number, and be a whole word.
+    expect(links(obj('call me #5')).length).toBe(1);
+    expect(links(obj('recall #5')).length).toBe(1);
+  });
+
+  it('an address keeps its own text: no reference is found inside one', () => {
+    expect(linkRuns('https://example.com/pull/12#34', HOME, undefined, OBJ)).toEqual([
+      { kind: 'link', text: 'https://example.com/pull/12#34', href: 'https://example.com/pull/12#34', external: true },
+    ]);
+    expect(linkRuns('/runs/12', HOME, undefined, OBJ)).toEqual([{ kind: 'link', text: '/runs/12', href: '/runs/12', external: false }]);
+    expect(objectRefsIn('docs/superpowers/plans/2026-12-19-x.md')).toEqual([]);
+    expect(links(linkRuns('docs/superpowers/plans/2026-12-19-x.md', HOME, undefined, OBJ)).map((r) => r.href))
+      .toEqual(['/docs/project-a/plans/2026-12-19-x.md']);
+  });
+
+  it('references sit beside addresses and items, and the runs put back together to the text', () => {
+    const t = 'item 4: PR #12, runs 5 and 6 at https://example.com/x then b00b4ab4a0 and owner-c/repo-c#3 (#9).';
+    const runs = linkRuns(t, HOME, item, OBJ);
+    expect(links(runs).map((r) => r.text)).toEqual(['item 4', 'PR #12', 'runs 5', '6', 'https://example.com/x', 'b00b4ab4a0', 'owner-c/repo-c#3', '#9']);
+    expect(joined(runs)).toBe(t);
+    noAdjacentText(runs);
+  });
+
+  it('round trip: every case puts back together, with no two text runs adjacent', () => {
+    for (const t of [
+      '', 'Landed in PR #12.', 'PRs #12 and #13', 'see #14', 'run 6451', 'review run 6431', 'runs 5 and 6', 'at b00b4ab4a0', 'tip @f83da62754',
+      'see owner-c/repo-c#12', 'Owner-C/Repo-C#12', 'see owner-b/repo-b#12', 'at owner-b/repo-b@b00b4ab4a0', 'items #12 and #13',
+      'D-9977', 'call #6653', '&#123;', 'a#12', 'a1'.repeat(21), '#1#2 #3',
+    ]) {
+      for (const runs of [obj(t), linkRuns(t, HOME, item, OBJ), linkRuns(t, HOME, undefined, NONE), linkRuns(t, HOME)]) {
+        expect(joined(runs), t).toBe(t);
+        noAdjacentText(runs);
+      }
+    }
+  });
+
+  it('objectRefsIn: the qualified, pull, run and commit references of a text, in order', () => {
+    expect(objectRefsIn('PR #1, run 2 and b00b4ab4a0 and #3').map((r) => [r.start, r.text, r.ref])).toEqual([
+      [0, 'PR #1', { kind: 'pull', id: 1 }],
+      [7, 'run 2', { kind: 'run', id: 2 }],
+      [17, 'b00b4ab4a0', { kind: 'commit', id: 'b00b4ab4a0' }],
+      [32, '#3', { kind: 'pull', id: 3 }],
+    ]);
   });
 });
