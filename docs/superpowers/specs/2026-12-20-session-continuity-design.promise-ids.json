@@ -1,0 +1,27 @@
+{
+  "base": "80d84858e110e289248acdcc5bec36439c7f2c7c",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "session-continuity",
+      "id": "CTX-1",
+      "tbd": "TBD-pressure"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S1",
+      "tbd": "TBD-display"
+    },
+    {
+      "id": "OVD-S2",
+      "tbd": "TBD-threshold"
+    },
+    {
+      "id": "OVD-S3",
+      "tbd": "TBD-mismatch"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-session-continuity-design.md"
+}
