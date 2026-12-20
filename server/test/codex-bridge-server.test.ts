@@ -3613,3 +3613,88 @@ it('tool handoff counts one bounded identity miss without recording the prompt',
     expect(JSON.stringify(doc)).not.toContain('private-fixture');
   });
 });
+
+// @promise OVD-S42
+it.fails('batch replay omits all 44 rejected items together and preserves visible history', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+start=dict(role="user",content="fixture")
+end=dict(type="function_call_output",call_id="call",output="result")
+xs=[start]+[item(i) for i in range(44)]+[end]
+rows=[send(xs,range(44)) for _ in range(5)]
+print(json.dumps([[len(ids(row)) for row in rows],all(row==[start,end] for row in rows[2:])]))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[44, 44, 0, 0, 0], true]);
+});
+
+// @promise OVD-S43
+it.fails('batch replay attributes later evidence to the actual sent prefix and keeps accepted items', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+a,b,c,d=map(item,range(4))
+xs=[a,b,c,d]
+send(xs,[0,2,3])
+send(xs,[0,2])
+rows=[ids(send(xs,[3])),ids(send(xs,[3])),ids(send(xs)),ids(send([b,d])),ids(send([a,d]))]
+print(json.dumps(rows))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[1, 3], [1, 3], [1], [1], [3]]);
+});
+
+// @promise OVD-S44
+it.fails('batch replay isolates edited history and settings from the original rejection evidence', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+a,b=map(item,range(2))
+xs=[a,dict(role="user",content="one"),b]
+send(xs,[0,1])
+send(xs,[0,1])
+variants=[dict(account="other"),dict(model="other"),dict(prompt_cache_key="other"),
+          dict(tools=[dict(type="function",name="new")]),dict(compact=True)]
+print(json.dumps([ids(send(xs,**v)) for v in variants]+[
+    ids(send([a,dict(role="user",content="two"),b])),ids(send(xs+[item(2)])),ids(send(xs))]))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [1], [2], []]);
+});
