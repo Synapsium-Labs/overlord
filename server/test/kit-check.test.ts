@@ -596,6 +596,33 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
         expect(parts(plugin({ [path]: '# a title\nplain words, no frontmatter\n' })).hookEvents).toEqual([]);
       }
     });
+    // D-9954 (fix round 7, the re-review's N1): blank filler before a frontmatter is refused by the looser-reader rule, but filler
+    // that runs past the 4 KiB cut leaves no frontmatter in the carried text for that rule to see. A cut text holding nothing but
+    // blank text is refused, never skipped. `carried` cuts the file's bytes as the box does and decodes them as UTF-8.
+    const carried = (file: string): F => ({ text: Buffer.from(file, 'utf8').subarray(0, 4096).toString('utf8'), bytes: Buffer.byteLength(file, 'utf8') });
+    const FILLERS: [string, string][] = [
+      ['4100 line breaks', '\n'.repeat(4100)],
+      ['4100 spaces', ' '.repeat(4100)],
+      ['1400 byte-order marks, the cut splitting one', '\uFEFF'.repeat(1400)],
+      ['a space and 2100 no-break spaces, the cut splitting one', ` ${'\u00A0'.repeat(2100)}`],
+      ['4094 line breaks, the cut leaving the head of the ---', '\n'.repeat(4094)],
+    ];
+    it.each(FILLERS.flatMap(([fill, f]) => [
+      [`a skill after ${fill}`, f, (x: F) => plugin({ 'skills/skill-a/SKILL.md': x }), REPO],
+      [`an agent after ${fill}`, f, (x: F) => plugin({ 'agents/helper.md': x }), REPO],
+      [`a command after ${fill}`, f, (x: F) => plugin({ 'commands/run.md': x }), REPO],
+      [`a wrapped skill (buildWrapped) after ${fill}`, f, (x: F) => tree({ 'skills/skill-a/SKILL.md': x }), { ...REPO, path: 'skills/skill-a' }],
+    ]) as [string, string, (f: F) => KitTree, KitInstallSource][])('manifest-unreadable: %s, run past the cut', (_n, fill, at, source) => {
+      const f = carried(`${fill}${HOOKED}`);
+      expect(typeof f !== 'string' && (f.bytes ?? 0) > 4096).toBe(true);
+      expect(unreadable(at(f), source)).toMatch(/holds only blank text within the text carried, and the file runs on past it/);
+    });
+    it('still skips a cut text that holds words after its filler, and a whole file of blank text (controls)', () => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: carried(`${'\n'.repeat(10)}${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: '\n'.repeat(100) })).hookEvents).toEqual([]);
+      }
+    });
     // C: the whitelist
     it.each([
       ['an escaped quoted key', '"h\\u006foks":\n  Stop: []'],

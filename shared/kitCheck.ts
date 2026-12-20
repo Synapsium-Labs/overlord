@@ -218,7 +218,7 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
  *  The raw text is counted (a byte-order mark is three bytes of the file), in UTF-8, except that a U+FFFD counts as one byte:
  *  the box decodes the 4 KiB head as UTF-8 and writes U+FFFD for an invalid byte or for a sequence the cut split (one to three
  *  bytes), so its three-byte count could cover a file longer than the head. The odd case errs closed: a whole file holding a
- *  real U+FFFD (three bytes) or any invalid sequence (one U+FFFD for up to three bytes) whose frontmatter closes on its last line
+ *  real U+FFFD (three bytes) or an invalid sequence of two or three bytes (one U+FFFD for them) whose frontmatter closes on its last line
  *  with no line break after it reads as cut, and is refused. A lone surrogate, which no decoder writes, counts as one byte too,
  *  so no text a tree holds is ever counted past the bytes it can stand for. Called by `frontmatterEvents` alone, so it covers both of
  *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
@@ -255,17 +255,22 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     const text = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
     if (/\r(?!\n)|[\u0085\u2028\u2029]/.test(text.endsWith('\r') ? text.slice(0, -1) : text)) throw unreadable(`${path} holds a line break this check does not read`);
     const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
+    const cut = e.bytes > carriedBytesAtLeast(raw);
     if (lines[0]?.trimEnd() !== '---') {
       // A `---` line that only whitespace, a second byte-order mark or blank lines come before is a frontmatter to a looser reader,
       // and this reader would skip it: refuse rather than show a package with fewer hooks than it brings.
-      if (/^---[ \t]*(?:\r?\n|$)/.test(text.replace(/^[\s\uFEFF]+/, ''))) throw unreadable(`${path} holds a frontmatter that something comes before`);
+      const lead = text.replace(/^[\s\uFEFF]+/, '');
+      if (/^---[ \t]*(?:\r?\n|$)/.test(lead)) throw unreadable(`${path} holds a frontmatter that something comes before`);
+      // The same filler run past the 4 KiB cut leaves nothing (or the head of a `---`, or the U+FFFD of a character the cut split)
+      // after it in the carried text, so the frontmatter it may come before is not in the text at all: refuse a cut text that holds
+      // nothing else (D-9954, fix round 7).
+      if (cut && '---'.startsWith(lead.replace(/\uFFFD$/, ''))) throw unreadable(`${path} holds only blank text within the text carried, and the file runs on past it`);
       continue;
     }
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
     // Never closed within the carried text: nothing can be said of its hooks (padding past the cut must not hide one). When the
     // file holds more bytes than the text carried, a close on the last carried line may be the head of a longer line (`---xyz`),
     // so it counts as not closed; a close a line break follows in the text is a whole line and counts (D-9954, fix round 6).
-    const cut = e.bytes > carriedBytesAtLeast(raw);
     if (end < 0 || (cut && end === lines.length - 1)) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
     const fm = lines.slice(1, end);
     refuseUnreadYaml(fm, path);
