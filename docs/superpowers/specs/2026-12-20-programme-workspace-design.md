@@ -14,6 +14,12 @@ On widescreen and ultrawide displays, keep the project tree, selected programme 
 
 Use the sidebar’s indentation and small role icons for related work. Provide quiet separators, keyboard focus and textual equivalents. Keep every work, run, waiting, decision and history action and filter reachable. Retain warning priority. No additional reads, polling, changes to coordinator ownership, Settings or conversation redesign.
 
+## Shared spacing for navigation rows
+
+Use a shared navigation row sizing rule in both skins. Apply it first to the project sidebar and programme navigation. Derive leading and trailing controls, blank placeholders, minimum height and icon alignment from the same size. Keep sibling highlights equally inset within their indentation level. Apply hierarchy indentation outside the row. An expandable group such as Other sessions must fit the remaining width after indentation. Align the child guide with the parent icon. Keep the action slot reserved on hover and keyboard focus so the name and badge stay still.
+
+Use a 36 CSS pixel minimum for single-line mouse rows and at least 44 for touch, mixed or unknown input. Let larger text increase the minimum as needed. Keep sibling rows close together and use a small extra gap between project groups. Preserve full hit areas and focus outlines. Avoid global changes to form controls or unrelated lists.
+
 ## Promise delta
 
 ```promise-delta
@@ -39,6 +45,7 @@ manual: none - No new installation steps or external configuration.
 | TBD-tabs | A phone opens History directly | Counts and fonts settle | The whole selected tab remains visible without later scroll theft |
 | TBD-context | Active work and a selected programme | Change tabs and return by keyboard | Selection, hierarchy, controls and project identity remain clear |
 | TBD-uncertain | Missing or disconnected readings | Open an unassigned programme | No invented parent, healthy state or newly authorized action appears |
+| TBD-spacing | Nested projects with counts, actions and other sessions | Hover, select, expand and focus sibling rows | Equal control centre insets, aligned highlights and compact rows preserve touch targets |
 
 ## Where things stand
 
