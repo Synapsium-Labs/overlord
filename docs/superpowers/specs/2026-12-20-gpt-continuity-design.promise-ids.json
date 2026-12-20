@@ -1,11 +1,16 @@
 {
-  "base": "8106e2d25abebeb9fc4f696a110f4bf5029763d8",
+  "base": "9187ad9a1ba4a323fa58fdc73b90335b022271f3",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
       "capability": "session-continuity",
       "id": "CTX-3",
       "tbd": "TBD-guidance"
+    },
+    {
+      "capability": "session-continuity",
+      "id": "CTX-4",
+      "tbd": "TBD-evidence"
     }
   ],
   "item": null,
@@ -21,6 +26,18 @@
     {
       "id": "OVD-S29",
       "tbd": "TBD-protect"
+    },
+    {
+      "id": "OVD-S34",
+      "tbd": "TBD-repeat"
+    },
+    {
+      "id": "OVD-S35",
+      "tbd": "TBD-isolate"
+    },
+    {
+      "id": "OVD-S36",
+      "tbd": "TBD-bound"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-20-gpt-continuity-design.md"

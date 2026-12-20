@@ -3521,3 +3521,82 @@ describe.skipIf(!PY)('a short upstream failure is absorbed before the commit poi
     }, { consts: QUICK });
   });
 });
+
+// @promise OVD-S34
+it.fails('replay evidence suppresses only a repeatedly rejected prefix and keeps compatible history', async () => {
+  const headers = { 'x-claude-code-session-id': 'sess-replay' };
+  const item = { type: 'reasoning', id: 'rs_fx9', summary: [], encrypted_content: 'opaque-fixture' };
+  const first = created() + done(0, item) + done(1, msgItem('msg_fx1', 'Hello')) + completed();
+  const loss = { type: 'reasoning', id: item.id, action: 'removed', reason: 'prefix_mismatch' };
+  const reply = (changes: Json[]) => created() + done(0, msgItem('msg_fx2', 'Later'))
+    + completed({}, { input_transformations: changes });
+  const answers = [first, reply([loss, loss]), reply([loss]), reply([]), reply([]), reply([]), reply([])]
+    .map(sse => ({ status: 200, sse }));
+  await withBridge(answers, async ({ bridge, up, lane }) => {
+    const send = async (body: Json) => {
+      const res = await call(bridge, '/v1/messages', { body, headers });
+      expect(res.status, res.text).toBe(200);
+    };
+    const prior = messages();
+    await send(prior);
+    const follow = (start: Json, question: string) => ({ ...start, messages: [...start.messages,
+      { role: 'assistant', content: 'Hello' }, { role: 'user', content: question }] });
+    const changed = messages({ text: 'condensed earlier history' });
+    await send(follow(changed, 'one'));
+    await send(follow(changed, 'two'));
+    await send(follow(changed, 'three'));
+    await send(follow(prior, 'three'));
+    await send({ ...follow(changed, 'three'), tools: [READ_TOOL] });
+    await send({ ...follow(changed, 'three'), model: BRIDGE_MODELS[1] });
+    const inputs = up.requests.map(r => r.body!.input as Json[]);
+    expect(inputs.map(xs => xs.some(x => x.type === 'reasoning'))).toEqual([false, true, true, false, true, true, true]);
+    expect(inputs[3]).toEqual(inputs[5].filter(x => x.type !== 'reasoning'));
+    await bridge.stop();
+    expect(readStats(lane).outcomes['prefix-replay:omitted']).toBe(1);
+  });
+});
+
+// @promise OVD-S35
+it.fails('replay evidence keeps unknown reports separate by model and session', () => {
+  const code = `
+import sys,json
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import PrefixProbe
+p=PrefixProbe()
+out=[]
+r=dict(type="reasoning", id="rs_fx9", encrypted_content="opaque-fixture")
+b=dict(input=[r], tools=[], parallel_tool_calls=True, tool_choice="auto")
+loss=dict(type="reasoning", id=r["id"], action="removed", reason="prefix_mismatch")
+for model,key in [("a","one"),("a","one"),("b","one"),("a","two")]:
+    p.observe(dict(b,model=model,prompt_cache_key=key), [], dict(input_transformations=[loss]), out.append)
+print(json.dumps(out))
+`;
+  const out: string[] = JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }));
+  expect(out.filter(s => s === 'prefix-loss:unknown-first')).toHaveLength(3);
+  expect(out.filter(s => s === 'prefix-loss:unknown-repeat')).toHaveLength(1);
+  expect(out.filter(s => s === 'prefix-probe:unknown')).toHaveLength(4);
+  expect(out).not.toContain('prefix-loss:first');
+  expect(JSON.stringify(out)).not.toMatch(/rs_fx9|opaque-fixture/);
+});
+
+// @promise OVD-S36
+it.fails('replay evidence bounds unknown observations and ignores missing or duplicate reports', () => {
+  const code = `
+import sys,json
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import PrefixProbe
+p=PrefixProbe()
+p.LIMIT=1
+out=[]
+for i,n in [("a",2),("b",0),("a",1),("b",1),("a",1)]:
+    r=dict(type="reasoning", id=i, encrypted_content="opaque-fixture")
+    b=dict(input=[r], model="a", prompt_cache_key="one", tools=[], parallel_tool_calls=True, tool_choice="auto")
+    loss=dict(type="reasoning", id=i, action="removed", reason="prefix_mismatch")
+    p.observe(b, [], dict(input_transformations=[loss]*n) if n else {}, out.append)
+print(json.dumps(out))
+`;
+  const out: string[] = JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }));
+  expect(out.filter(s => s === 'prefix-loss:responses')).toHaveLength(4);
+  expect(out.filter(s => s === 'prefix-loss:unknown-first')).toHaveLength(3);
+  expect(out.filter(s => s === 'prefix-loss:unknown-repeat')).toHaveLength(1);
+});
