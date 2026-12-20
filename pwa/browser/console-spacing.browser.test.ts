@@ -1408,3 +1408,52 @@ it('floats only on request and opens a task in the owning console', async () => 
     await ctx.close();
   }
 });
+
+// @promise OVD-S14
+it.fails('dashboard counts member work only, even with shared repositories', async () => {
+  const project = (id: number, slug: string) => ({
+    id, name: 'Project ' + id, createdAt: 1, repositories: ['shared'], poolOf: null, trackerOf: null,
+    programmes: [{ slug, title: slug, state: 'active', homeProject: 'shared' }],
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 0 },
+  });
+  const api = { ...BUSY.api, '/api/products': {
+    ok: true, products: [project(1, 'prog-b'), project(2, 'prog-a')], unassigned: [],
+  } };
+  const { ctx, page, events } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 1280 }, { ...BUSY, api });
+  try {
+    await page.goto(server!.origin + '/projects/1');
+    await page.locator('.pp-card-title').first().waitFor();
+    const activity = page.getByRole('region', { name: 'Project activity' });
+    await expect.poll(() => activity.allTextContents()).toEqual([expect.stringMatching(/1 programme\b.*1 open run\b.*1 waiting on you/)]);
+    expect(await page.locator('.pp-card-title').allTextContents()).toEqual(['prog-b']);
+    expect(events.filter(e => e.kind === 'intercept' && e.path === '/api/products')).toHaveLength(1);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S15
+it.fails('dashboard opens the original blocking item once and does not answer it on read', async () => {
+  const product = { id: 1, name: 'Project A', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+    programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'active', homeProject: 'project-a' }],
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 } };
+  const waiting = { ...WAITING, items: [
+    item(12, 'prog-a', { neededBy: 'blocking', title: 'Unrelated' }), WAITING.items[0], WAITING.items[0],
+  ] };
+  const api = { ...BUSY.api, '/api/products': { ok: true, products: [product], unassigned: [] }, '/api/waiting': { ok: true, waiting } };
+  const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 390 }, {
+    api, fleetFrames: [...BUSY.fleetFrames.slice(0, 3), { type: 'waiting', waiting }],
+  });
+  try {
+    const writes: string[] = [];
+    page.on('request', r => { if (r.method() !== 'GET' && r.url().includes('/api/items')) writes.push(r.url()); });
+    await page.goto(server!.origin + '/projects/1');
+    await page.locator('.pp-card-title').first().waitFor();
+    const decision = page.getByRole('link', { name: /Choose the order/ });
+    await expect.poll(() => decision.count()).toBe(1);
+    expect(await decision.getAttribute('href')).toBe('/waiting/1');
+    expect(await page.locator('[data-project]').innerText()).not.toContain('Unrelated');
+    expect(await page.getByRole('region', { name: 'Project activity' }).innerText()).toContain('1 waiting on you');
+    expect(writes).toEqual([]);
+    await decision.click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/waiting/1');
+  } finally { await ctx.close(); }
+});
