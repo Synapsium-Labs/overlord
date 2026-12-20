@@ -138,3 +138,101 @@ describe('Settings test box controls', () => {
     expect(testbox).toHaveBeenCalledTimes(before + 1);
   });
 });
+
+// @promise OVD-S14
+it.fails.each([false, true])('keeps the index and Appearance quiet across two intervals and visibility (desktop %s)', async (desk) => {
+  const advance = timedViewport(desk);
+  const testbox = testboxRead();
+  renderSettings(null);
+  const atIndex = testbox.mock.calls.length;
+  act(() => navigate('/settings/appearance'));
+  await advance(60_000);
+  const afterTwoIntervals = testbox.mock.calls.length;
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect([atIndex, afterTwoIntervals, testbox.mock.calls.length]).toEqual([0, 0, 0]);
+});
+
+// @promise OVD-S15
+it.fails('starts the thirty-second interval when Debug opens after time on the index', async () => {
+  const advance = timedViewport(false);
+  const testbox = testboxRead().mockResolvedValue(fresh);
+  renderSettings(null);
+  await advance(5000);
+  act(() => navigate('/settings/debug'));
+  await advance(0);
+  const entry = testbox.mock.calls.length;
+  await advance(29_999);
+  const before = testbox.mock.calls.length;
+  await advance(1);
+  expect([entry, before, testbox.mock.calls.length]).toEqual([1, 1, 2]);
+});
+
+// @promise OVD-S16
+it.fails('aborts on Back and stays idle for sixty seconds', async () => {
+  const advance = timedViewport(false);
+  renderSettings('debug');
+  const calls = testboxRead().mock.calls;
+  const signal = calls[0]?.[0]?.signal;
+  act(() => screen.getByRole('button', { name: 'Back to Settings' }).click());
+  const aborted = signal?.aborted;
+  await advance(60_000);
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect([aborted, calls.length]).toEqual([true, 1]);
+});
+
+// @promise OVD-S17
+it.fails('keeps the new visit on screen and in cache when a cancelled read resolves late', async () => {
+  let finish!: (value: Awaited<ReturnType<typeof api.testbox>>) => void;
+  const testbox = testboxRead().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValue(fresh);
+  renderSettings('debug');
+  act(() => navigate('/settings'));
+  act(() => navigate('/settings/debug'));
+  await settle();
+  expect(testbox).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/Current visit/)).toBeInTheDocument();
+  await act(async () => { finish({ ok: true, testbox: null }); });
+  expect(screen.getByText(/Current visit/)).toBeInTheDocument();
+  expect(peek(settingsKey('testbox'))?.raw).toEqual(fresh);
+});
+
+// @promise OVD-S18
+it.fails('shows the amber safety stop without fetching test box data', async () => {
+  const collector = stoppedCollector();
+  try {
+    renderSettings(null);
+    const status = await within(collector.row()).findByText(/Collector: Safety-stopped/);
+    expect(status).toHaveAttribute('data-tone', 'amber');
+    expect(testboxRead()).not.toHaveBeenCalled();
+  } finally {
+    collector.restore();
+  }
+});
+
+// @promise OVD-S19
+it.fails('invalidates a write settled on Appearance through a pending and failed return read', async () => {
+  const key = settingsKey('testbox');
+  let fail!: (error: Error) => void;
+  const testbox = testboxRead().mockResolvedValueOnce(fresh)
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockResolvedValue({ ok: true, testbox: null });
+  const debug = visitDebug();
+  await screen.findByText(/Current visit/);
+  expect(peek(key)?.raw).toEqual(fresh);
+  const reload = debug.reload;
+  act(() => navigate('/settings/appearance'));
+  act(() => reload());
+  expect(peek(key)).toBeUndefined();
+  const away = testbox.mock.calls.length;
+  act(() => navigate('/settings/debug'));
+  const pending = screen.queryByText(/Current visit/) !== null;
+  expect(testbox).toHaveBeenCalledTimes(2);
+  await act(async () => { fail(new Error('unavailable')); });
+  const stale = screen.queryByText(/Current visit/) !== null;
+  const unread = screen.queryByText('The test box status could not be read.') !== null;
+  expect(peek(key)).toBeUndefined();
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  await screen.findByText('The server has not checked the test box yet.');
+  expect(peek(key)?.raw).toEqual({ ok: true, testbox: null });
+  expect({ away, pending, stale, unread }).toEqual({ away: 1, pending: false, stale: false, unread: true });
+});
