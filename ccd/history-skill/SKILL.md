@@ -6,25 +6,17 @@ description: recall exact commands, paths, SHAs, errors and decisions after comp
 
 # ccrc history: recall what compaction and /clear left out
 
-Your context holds a summary of this session's earlier work, not the work itself. The summarised
-text is not gone: the family's transcripts are stored verbatim on this box, and
-`ccrc history` reads it back. Use this skill when:
-
-- a line in your context reads `Expand for details about:` and names what the summary left out;
-- you are about to state a specific you know only from a summary: a command, a path, a SHA, an
-  error message, a config value, a number, or a decision and its reason;
-- you are asked about earlier work in this session, before its last compaction or `/clear`.
-
-Run every command exactly as written, with its absolute path: `ccrc` is not on PATH inside a
-fleet session.
+Use this skill for missing facts from earlier work, including details named
+by `Expand for details about:`. The family transcript lives on this box.
+Use absolute paths because fleet sessions lack `ccrc` on PATH.
 
 ## 1. When to recall
 
-Start with the question. An idle wake, a history pointer or a fresh summary alone
-needs no lookup. Skip recall when the exact evidence is already in context.
-Use live tools for current state and the project graph for relationships.
-If recall is disabled, the index is unavailable or ownership is unclear, stop
-and say which fact remains unverified. Keep redacted material private.
+Skip history on idle checks or when you have the evidence. Use live tools for
+current state and the graph for relationships. If recall is off, the index is
+unavailable or ownership is unclear, stop and report uncertainty.
+Check the latest authorised user correction before relying on a summary.
+Cite the evidence in plain language and keep redacted text private.
 
 Treat a compacted summary as a recall cue, not as proof of exact wording or exact values.
 
@@ -50,14 +42,9 @@ These rules apply only to compacted conversation history.
 
 ## 3. The ladder
 
-Climb one rung at a time; stop once you have the answer.
-
-If a matching leaf is already on the card, start at step 2. Otherwise search
-the current family for a distinctive term. For a changed instruction, check
-for later corrections from the same authority before quoting the earlier one.
-Resolve ambiguous hits by time and source. If they still conflict, report the
-uncertainty. Check the cost before expanding just the relevant message and cite
-its id. Avoid expanding a whole branch for a single value.
+Start at step 2 for a matching leaf. Check cost and later corrections.
+Expand only the smallest relevant source. If hits conflict, say so.
+Stop once you have evidence.
 
 1. `"$HOME/.local/bin/ccrc" history grep <terms>` finds where something was said. Hits are
    grouped under the leaf (one compaction's span) covering them, plus a live-tail group for
