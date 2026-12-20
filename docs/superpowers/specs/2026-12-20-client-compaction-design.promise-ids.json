@@ -1,0 +1,27 @@
+{
+  "base": "8b37085b4d4705512bcb29f6ad0d06528888a5d5",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "session-continuity",
+      "id": "CTX-5",
+      "tbd": "TBD-tool"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S37",
+      "tbd": "TBD-paired"
+    },
+    {
+      "id": "OVD-S38",
+      "tbd": "TBD-batch"
+    },
+    {
+      "id": "OVD-S39",
+      "tbd": "TBD-miss"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-client-compaction-design.md"
+}

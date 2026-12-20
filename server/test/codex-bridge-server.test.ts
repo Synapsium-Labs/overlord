@@ -3600,3 +3600,16 @@ print(json.dumps(out))
   expect(out.filter(s => s === 'prefix-loss:unknown-first')).toHaveLength(3);
   expect(out.filter(s => s === 'prefix-loss:unknown-repeat')).toHaveLength(1);
 });
+
+// @promise OVD-S39
+it.fails('tool handoff counts one bounded identity miss without recording the prompt', async () => {
+  const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\nSummarize the conversation in <summary> tags. private-fixture';
+  await withBridge([{ status: 200, sse: textReply('answer') }], async ({ bridge, lane }) => {
+    const response = await call(bridge, '/v1/messages', { body: messages({ text }) });
+    expect(response.status).toBe(200);
+    await bridge.stop();
+    const doc = readStats(lane);
+    expect(doc.outcomes).toMatchObject({ 'compact-guide:unmatched': 1, 'compact-guide-miss:identity': 1 });
+    expect(JSON.stringify(doc)).not.toContain('private-fixture');
+  });
+});
