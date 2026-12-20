@@ -85,16 +85,18 @@ function ScopeSweepBody({ view, stale, poll }: { view: ScopeSweepView; stale: bo
     line.clear();
     spokenOf.current = null;
     setAsked(choice);
+    const isCurrent = poll.beginSave?.();
     const mine = { choice };
     tap.current = mine;
     timer.current = setTimeout(() => {
+      if (isCurrent?.() === false) return;
       timer.current = null;
       setAsked(null);
       line.say(T.unconfirmed);
       reload();
     }, COORD_CONFIRM_MS);
     const answered = (): boolean => {
-      if (tap.current !== mine) return false;
+      if (tap.current !== mine || isCurrent?.() === false) return false;
       tap.current = null;
       clearTimer();
       setAsked(null);

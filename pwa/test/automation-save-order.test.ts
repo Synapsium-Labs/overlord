@@ -190,7 +190,7 @@ it.each(cases)('reconciles a lost $control reply without writing twice (initial 
 });
 
 // @promise OVD-S30
-it.fails.each(cases)('a late $control reply leaves the newer choice intact (initial $initial)', async ({ control, initial }) => {
+it.each(cases)('a late $control reply leaves the newer choice intact (initial $initial)', async ({ control, initial }) => {
   const card = (await openAutomation(initial))[control];
   await card.choose(!initial);
   await revisit();
@@ -204,7 +204,7 @@ it.fails.each(cases)('a late $control reply leaves the newer choice intact (init
 });
 
 // @promise OVD-S30
-it.fails.each([false, true])('a departed provider cannot evict the new dispatch reading (initial %s)', async (initial) => {
+it.each([false, true])('a departed provider cannot evict the new dispatch reading (initial %s)', async (initial) => {
   const old = (await openAutomation(initial))['dispatch-abandon'];
   await old.choose(!initial);
   cleanup();
@@ -221,7 +221,7 @@ it.fails.each([false, true])('a departed provider cannot evict the new dispatch 
 });
 
 // @promise OVD-S31
-it.fails.each(cases)('an older $control save leaves a newer read live (initial $initial)', async ({ control, initial }) => {
+it.each(cases)('an older $control save leaves a newer read live (initial $initial)', async ({ control, initial }) => {
   const card = (await openAutomation(initial))[control];
   await card.choose(!initial);
   await revisit();
@@ -240,7 +240,7 @@ it.fails.each(cases)('an older $control save leaves a newer read live (initial $
 });
 
 // @promise OVD-S32
-it.fails.each(cases.flatMap(item => [502, 503].map(status => ({ ...item, status }))))(
+it.each(cases.flatMap(item => [502, 503].map(status => ({ ...item, status }))))(
   'a stale $control failure ($status) cannot start a refresh (initial $initial)', async ({ control, initial, status }) => {
     const card = (await openAutomation(initial))[control];
     await card.choose(!initial);
@@ -254,7 +254,7 @@ it.fails.each(cases.flatMap(item => [502, 503].map(status => ({ ...item, status 
   });
 
 // @promise OVD-S33
-it.fails.each(cases)('an old $control success leaves reconciliation live (initial $initial)', async ({ control, initial }) => {
+it.each(cases)('an old $control success leaves reconciliation live (initial $initial)', async ({ control, initial }) => {
   const card = (await openAutomation(initial))[control];
   await card.choose(!initial);
   await revisit();
