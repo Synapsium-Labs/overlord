@@ -4,6 +4,17 @@
 
 Track pressure under #2518 and recall under #3297, #3298 and #3301. Keep the spec branch. For each slice publish the delta and failing scenarios in its tests PR. After it merges, branch from current main, implement, sync the Promise against main, update the manual, run preflight and verify the live checks. Use the signed release path and verify fleet health between slices.
 
+## Slices
+
+Each slice defines its scenarios in its own delta.
+
+```horkos-slices
+slice: window-pressure
+  scenarios: none
+slice: selective-recall
+  scenarios: none
+```
+
 ## 1. Window pressure
 
 - [ ] In the status line and supervisor suites reproduce 70,066 of 272,000 at 40% and 110,824 of 1,000,000 at 15%. Both must skip even when the pane reads 49% or 60%. Test 108,799 and 108,800, 149,999 and 150,000, plus a 200,000 window at 40%.
