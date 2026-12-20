@@ -188,3 +188,83 @@ it.each(cases)('reconciles a lost $control reply without writing twice (initial 
   expect(card.radio(!initial)).toBeChecked();
   expect(card.writes).toEqual([!initial]);
 });
+
+// @promise OVD-S30
+it.fails.each(cases)('a late $control reply leaves the newer choice intact (initial $initial)', async ({ control, initial }) => {
+  const card = (await openAutomation(initial))[control];
+  await card.choose(!initial);
+  await revisit();
+  await card.choose(initial);
+  await card.finish(1);
+  expect(card.radio(initial)).toBeChecked();
+  await card.finish(0);
+  expect(card.writes).toEqual([!initial, initial]);
+  expect(card.reads).toHaveLength(2);
+  expect(card.radio(initial)).toBeChecked();
+});
+
+// @promise OVD-S30
+it.fails.each([false, true])('a departed provider cannot evict the new dispatch reading (initial %s)', async (initial) => {
+  const old = (await openAutomation(initial))['dispatch-abandon'];
+  await old.choose(!initial);
+  cleanup();
+  const current = (await openAutomation(!initial))['dispatch-abandon'];
+  await current.choose(initial);
+  await current.finish(0);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const key = settingsKey('dispatch-abandon');
+  expect(peek(key)?.raw).toEqual(current.view());
+  await old.finish(0);
+  expect(current.radio(initial)).toBeChecked();
+  expect(current.reads).toHaveLength(2);
+  expect(peek(key)?.raw).toEqual(current.view());
+});
+
+// @promise OVD-S31
+it.fails.each(cases)('an older $control save leaves a newer read live (initial $initial)', async ({ control, initial }) => {
+  const card = (await openAutomation(initial))[control];
+  await card.choose(!initial);
+  await revisit();
+  await card.choose(initial);
+  await card.finish(1);
+  const finish = card.holdNextRead();
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(card.reads).toHaveLength(3);
+  await card.finish(0);
+  expect(card.reads[2]?.aborted).toBe(false);
+  expect(card.radio(initial)).toBeChecked();
+  await finish(!initial);
+  expect(card.radio(!initial)).toBeChecked();
+  expect(card.writes).toEqual([!initial, initial]);
+  if (control === 'dispatch-abandon') expect(peek(settingsKey('dispatch-abandon'))?.raw).toMatchObject({ armed: !initial });
+});
+
+// @promise OVD-S32
+it.fails.each(cases.flatMap(item => [502, 503].map(status => ({ ...item, status }))))(
+  'a stale $control failure ($status) cannot start a refresh (initial $initial)', async ({ control, initial, status }) => {
+    const card = (await openAutomation(initial))[control];
+    await card.choose(!initial);
+    await revisit();
+    await card.choose(initial);
+    await card.finish(1);
+    await card.finish(0, status);
+    expect(card.radio(initial)).toBeChecked();
+    expect(card.writes).toEqual([!initial, initial]);
+    expect(card.reads).toHaveLength(2);
+  });
+
+// @promise OVD-S33
+it.fails.each(cases)('an old $control success leaves reconciliation live (initial $initial)', async ({ control, initial }) => {
+  const card = (await openAutomation(initial))[control];
+  await card.choose(!initial);
+  await revisit();
+  await card.choose(initial);
+  const finish = card.holdNextRead();
+  await card.finish(1, 502);
+  expect(card.reads).toHaveLength(3);
+  await card.finish(0);
+  expect(card.reads[2]?.aborted).toBe(false);
+  await finish(initial);
+  expect(card.radio(initial)).toBeChecked();
+  expect(card.writes).toEqual([!initial, initial]);
+});
