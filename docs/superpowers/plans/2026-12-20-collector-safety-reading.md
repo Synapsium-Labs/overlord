@@ -4,6 +4,13 @@
 
 ## Slices
 
+```horkos-slices
+slice: collector-safety
+  scenarios: TBD-warning, TBD-recovery
+```
+
+## Delivery
+
 1. Merge the specification against Vision revision 6. Trace dispatch, settlement, cached readings and the shared notice in the console.
 2. Reuse the Settings navigation harness. If new support is necessary, land passing controls separately. Hold an Off reply across a visit to the index. Inject a journal mismatch, withhold the reply and verify the warning. Check ordinary saves, refusal, uncertainty, pause and existing confirmations.
 3. Refresh main, allocate ASET IDs with the kit and add strict expected failures for both acceptance examples in a Promise tests PR. Prove each failure without its marker. Assert one POST, retained cache before reload, selection, notice and a live read signal during recovery. Restore mocks, timers and cache. Sync Promise and run preflight.
