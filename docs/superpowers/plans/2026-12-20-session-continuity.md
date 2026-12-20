@@ -6,13 +6,13 @@ Track pressure under #2518 and recall under #3297, #3298 and #3301. Keep the spe
 
 ## Slices
 
-Each slice defines its scenarios in its own delta.
+Each slice defines the following scenarios in its own delta.
 
 ```horkos-slices
 slice: window-pressure
-  scenarios: none
+  scenarios: TBD-display, TBD-threshold, TBD-mismatch
 slice: selective-recall
-  scenarios: none
+  scenarios: TBD-resume, TBD-source, TBD-idle
 ```
 
 ## 1. Window pressure
