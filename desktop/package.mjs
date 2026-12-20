@@ -1,16 +1,21 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { packager } from '@electron/packager';
 
 const dir = import.meta.dirname;
-const out = path.join(dir, 'out');
+const out = path.join(dir, 'out', process.argv.includes('--portable') ? 'portable' : '');
 const { platform, arch } = process;
 if (!['win32', 'linux', 'darwin'].includes(platform)) throw new Error('Unsupported desktop OS');
 await mkdir(out, { recursive: true });
 
 // ICO and ICNS both accept PNG entries. Keep the console artwork intact.
-const png = await readFile(path.join(dir, '../pwa/public/icons', platform === 'win32' ? 'icon-192.png' : 'icon-512.png'));
+// Prefer the launcher's own artwork. Keep builds without desktop assets on the PWA icon set.
+const desktopIcon = path.join(dir, 'icons/caret-512.png');
+const icon = existsSync(desktopIcon) ? 'icons/caret' : '../pwa/public/icons/icon';
+const appIcon = path.join(dir, icon + '-512.png');
+const png = await readFile(platform === 'win32' ? path.join(dir, icon + '-192.png') : appIcon);
 async function bundleIcon() {
   const file = path.join(out, platform === 'win32' ? 'Overlord.ico' : 'Overlord.icns');
   if (platform === 'linux') return undefined;
@@ -33,12 +38,12 @@ async function bundleIcon() {
   return file;
 }
 
-const files = new Set(['', '/main.cjs', '/preload.cjs', '/platform.cjs', '/package.json']);
+const files = new Set(['', '/main.cjs', '/preload.cjs', '/setup.cjs', '/setup.html', '/platform.cjs', '/package.json']);
 const [bundle] = await packager({
   dir, out, name: 'Overlord', platform, arch, overwrite: true,
   appBundleId: 'com.synapsiumlabs.overlord', icon: await bundleIcon(),
   asar: true, prune: false, ignore: file => !files.has(file),
-  extraResource: [path.join(dir, '../LICENSE'), path.join(dir, 'README.md'), path.join(dir, '../pwa/public/icons/icon-512.png')],
+  extraResource: [path.join(dir, '../LICENSE'), path.join(dir, 'README.md'), appIcon],
 });
 const archive = path.join(out, path.basename(bundle) + (platform === 'linux' ? '.tar.gz' : '.zip'));
 if (platform === 'darwin') {
