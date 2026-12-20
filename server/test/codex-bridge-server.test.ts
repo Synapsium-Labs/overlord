@@ -3602,7 +3602,7 @@ print(json.dumps(out))
 });
 
 // @promise OVD-S39
-it.fails('tool handoff counts one bounded identity miss without recording the prompt', async () => {
+it('tool handoff counts one bounded identity miss without recording the prompt', async () => {
   const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\nSummarize the conversation in <summary> tags. private-fixture';
   await withBridge([{ status: 200, sse: textReply('answer') }], async ({ bridge, lane }) => {
     const response = await call(bridge, '/v1/messages', { body: messages({ text }) });

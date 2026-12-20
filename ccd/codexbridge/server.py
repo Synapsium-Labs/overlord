@@ -1142,6 +1142,7 @@ class _Request:
                                    retry=False)
         replay = {}  # type: Dict[str, int]
         req = inbound.from_anthropic(data, self.h.headers, names=st.stats, output_config=output_config,
+                                     on_handoff_miss=lambda reason: st.stats.outcome("compact-guide-miss:" + reason),
                                      lookup=counted_lookup(st.store.get, replay))
         for outcome, n in sorted(replay.items()):  # D-8618: counted once the request is translated
             st.stats.parity_replay(ROUTE, req.model, outcome, n)
