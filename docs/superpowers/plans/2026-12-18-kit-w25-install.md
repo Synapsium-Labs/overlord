@@ -597,15 +597,17 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   (mail 67404); the spec's "the existing capture delivery copies it" is amended on the coordinator's ledger PR.
   The check reads a carrier's frontmatter in `frontmatterEvents` (`shared/kitCheck.ts`), the one reader of every carrier
   (skills, agents, commands, the paths the `skills`, `agents` and `commands` keys name, a root `SKILL.md`, all through
-  `buildPlugin`, and `buildWrapped`'s skill). Three rules there are recorded under this number:
+  `buildPlugin`, and `buildWrapped`'s skill). These rules there are recorded under this number:
   - *The cut (fix round 6, H).* The box carries the first 4 KiB of a `.md`, so when a carrier's file holds more bytes than
     its carried text, a frontmatter close on the last carried line counts as not closed (it may be the head of a longer
     line, `---xyz`) and the carrier is refused `manifest-unreadable` as never closed; a close a line break follows in the
     text still counts. The text is counted fail-closed (`carriedBytesAtLeast`): the raw text, byte-order mark included, in
-    UTF-8, with a U+FFFD as one byte, because the box writes one for a sequence the cut split or for any invalid sequence
-    of one to three bytes, and a lone surrogate as one byte too. So a whole file holding a real U+FFFD or any invalid
-    multi-byte sequence, whose frontmatter closes on its last line with no line break after it, reads as cut and is
-    refused: the cost errs closed. Pinned in `server/test/kit-check.test.ts` by the reviewer's shape, its control, the
+    UTF-8, with a U+FFFD as one byte, and a lone surrogate as one byte too. The box decodes with `Buffer#toString('utf8')`,
+    which writes one U+FFFD per maximal subpart: one for each byte that starts no valid sequence, and one for the two or
+    three bytes of a truncated prefix of a valid sequence (the cut makes one at its edge). So only a whole file holding a real
+    U+FFFD or a truncated prefix (two or three bytes written as one U+FFFD), whose frontmatter closes on its last line with
+    no line break after it, reads as cut and is refused: the cost errs closed. Any other invalid byte is counted exactly
+    (fix round 8, review 6489's I2, measured: `C0 80` decodes to two U+FFFD, `ED A0 80` to three, `E3 80` then ASCII to one). Pinned in `server/test/kit-check.test.ts` by the reviewer's shape, its control, the
     eight "the same rule on …" cases (one per route), the UTF-8 counting case and the lone-surrogate case. With the bytes
     compare removed, 11 red of 516 in that file (fix round 6 measured 10 of 502, and 0 of 72 in the agent's three files,
     before the lone-surrogate case); a U+FFFD counted as three bytes, the count taken after the mark is stripped, every
@@ -613,16 +615,18 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   - *The encoding (fix round 7, F1).* The box decodes a carrier's head as UTF-8, so a carrier in UTF-16 or UTF-32 reads as
     NUL-separated text whose `---` does not match, and was skipped as having no frontmatter, stored measured with no hook
     events. A carried text that holds a NUL is refused `manifest-unreadable` before any test of the text; a UTF-8 carrier
-    that starts with the mark still reads, and a clean one with no frontmatter is still skipped. Pinned by twelve cases
-    (UTF-16 LE with a mark, LE with none and BE with none, on a skill, an agent, a command and a wrapped skill) and two
-    negatives; with the NUL test removed, 12 red of 516, exactly those twelve (12 of 543 at the round's last tip).
+    that starts with the mark still reads, and a clean one with no frontmatter is still skipped. Pinned by twelve UTF-16 cases
+    (LE with a mark, LE with none and BE with none, on a skill, an agent, a command and a wrapped skill) and two negatives;
+    UTF-32 needs no case of its own, because every UTF-32 code unit holds a zero byte, so every UTF-32 head holds a NUL. With
+    the NUL test removed, 12 red of 516, exactly those twelve (12 of 553 at fix round 8's tip).
   - *Filler past the cut (fix round 7, the scoped re-review's N1).* A `---` line that only whitespace, marks or blank lines
     come before is already refused, as a frontmatter to a looser reader. Filler that runs past the 4 KiB cut left no
     frontmatter in the carried text for that rule to see, so the carrier was skipped and stored measured with no hook
     events. A cut text that holds nothing but that filler (or the head of a `---`, or the one U+FFFD of a character the cut
     split, with any whitespace after it trimmed as line 1's is) is now refused `manifest-unreadable` ("holds only blank text
-    within the text carried, and the file runs on past it"); a cut text with words after its filler, and a whole file of
-    blank text, are still skipped. Pinned by twenty-four cases (six fillers: line breaks, spaces, marks the cut splits,
+    within the text carried, and the file may run on past it"); a cut text with words after its filler, and a whole file of
+    blank text, are still skipped, except a whole blank file that ends in a real U+FFFD or a truncated prefix, which the
+    count reads as cut and so refuses: that errs closed (fix round 8, M1). Pinned by twenty-four cases (six fillers: line breaks, spaces, marks the cut splits,
     no-break spaces the cut splits, line breaks that leave the head of the `---`, and line breaks then a `--- ` whose next
     character the cut splits; each on a skill, an agent, a command and a wrapped skill) and one control case. With the
     guard removed, 24 red of 543, exactly those twenty-four; without the U+FFFD strip, 12 (the three split fillers); without
@@ -630,10 +634,30 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
     (the control); refusing a whole blank file too, 2 (the control and the case of a text with no frontmatter). With the
     bytes compare removed, 35 red of 543: the eleven above and these twenty-four. A UTF-16 file whose filler holds no NUL byte
     (a mark then U+2003s, say) still decodes to text that is not blank and is skipped: that needs a reader that decodes
-    UTF-16 and strips filler too, which nothing here shows, and it is left as is. The looser-reader rule itself now judges
+    UTF-16 and strips filler too, which nothing here shows. The coordinator accepted it as a residual (call 6894), tracked as
+    the follow-up `kit-check-utf16-filler-1`, which also covers filler that only a reader other than JavaScript's counts as
+    blank (U+001C, U+200B). The looser-reader rule itself now judges
     the line after the filler as line 1 is judged, by `trimEnd`, so whitespace after its `---` (a no-break space, an em
     space) no longer lets it pass; with the old pattern (`---` then spaces and tabs only), 2 red of 543, the two cases that
-    say so.
+    say so. Every count in this part is the same at fix round 8's tip, of 553.
+  - *Whitespace in the frontmatter (fix round 8, review 6489's I1, I1b, M-hostile3 and M10; call 6893).* `refuseUnreadYaml`
+    measured indentation by `trimStart`, which takes any Unicode whitespace, so a `hooks:` led by a tab, a space then a
+    tab, a no-break space, an ideographic space or a mark, after another key, was indented to this check and skipped
+    (stored measured with no hook events), though a loader that reads that line as a top-level key would load its hooks;
+    an event under `hooks:` led by a space then a tab was skipped the same way. Rule 1: a frontmatter line whose leading
+    whitespace is anything but ASCII spaces is refused `manifest-unreadable` ("has a line indented with something other
+    than spaces"). Rule 2: a closing `---` that `trimEnd`s to `---` but is not `---` then only spaces, tabs or a CR is
+    refused ("closes on a --- line with whitespace after it this check does not read"), since a loader whose close allows
+    only spaces and tabs reads on past it. The opener's `trimEnd` judgement stands. Pinned in `server/test/kit-check.test.ts`
+    by six cases for rule 1 (tab, space then tab, no-break space, ideographic space and mark before `hooks:`, and a space then
+    a tab before an event; each on a plugin skill, an agent and a wrapped skill), three for rule 2 (a no-break space, an em
+    space and a mark after the close, around a quoted scalar, on a skill, an agent and a command) and one negative (a
+    space-indented hooks block, a frontmatter with no indented lines, and a close with spaces, a tab and a CR after it).
+    With rule 1 removed, 6 red of 553, exactly its six; with rule 2 removed, 3, exactly its three. The cost of rule 1,
+    measured read-only with the check before and after the round: of the 7 carriers this repository ships, the 100 installed
+    skill files in this box's homes (7 distinct) and the 3,749 carriers of the plugins installed there (301 distinct, 3,725
+    of them accepted before, 14 with hooks), none is newly refused (a spaces-then-tab line inside a block scalar, which is legal
+    YAML, would be). A planted tab-led `hooks:` was refused by the same run.
 - **D-9955** — Delivery is a new admin lane sub, `kit-pull`, the reverse of `build-copy`, and the store library gains
   `_kit_store_place`. A growth waiver for the library is added under this number only if the measured delta needs one.
   The new cap is `kit-install-v1`.
