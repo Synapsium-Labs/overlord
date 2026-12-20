@@ -696,6 +696,9 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['leading spaces', '  ---\nname: x\nhooks:\n  Stop:\n    - x: 1\n---\n'],
       ['a leading no-break space', '\u00A0---\nname: x\nhooks:\n  Stop:\n    - x: 1\n---\n'],
       ['a leading tab and a CRLF', '\t---\r\nname: x\r\n---\r\n'],
+      // Fix round 7: the line after the filler is judged as line 1 is, by `trimEnd`, so whitespace after its `---` hides nothing.
+      ['leading blank lines and a no-break space after the ---', '\n\n---\u00A0\nname: x\nhooks:\n  Stop:\n    - x: 1\n---\n'],
+      ['a leading newline and an em space and a CR after the ---', '\n---\u2003\r\nname: x\r\nhooks:\r\n  Stop:\r\n    - x: 1\r\n---\r\n'],
     ])('manifest-unreadable: a frontmatter with %s before it', (_n, text) => {
       unreadable(plugin({ 'skills/skill-a/SKILL.md': text }));
       unreadable(plugin({ 'agents/helper.md': text }));

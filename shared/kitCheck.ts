@@ -258,9 +258,10 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     const cut = e.bytes > carriedBytesAtLeast(raw);
     if (lines[0]?.trimEnd() !== '---') {
       // A `---` line that only whitespace, a second byte-order mark or blank lines come before is a frontmatter to a looser reader,
-      // and this reader would skip it: refuse rather than show a package with fewer hooks than it brings.
+      // and this reader would skip it: refuse rather than show a package with fewer hooks than it brings. Its first line is judged
+      // as this reader judges line 1 (`trimEnd`), so no whitespace after the `---` makes it a line this rule passes over.
       const lead = text.replace(/^[\s\uFEFF]+/, '');
-      if (/^---[ \t]*(?:\r?\n|$)/.test(lead)) throw unreadable(`${path} holds a frontmatter that something comes before`);
+      if (lead.split('\n')[0]!.trimEnd() === '---') throw unreadable(`${path} holds a frontmatter that something comes before`);
       // The same filler run past the 4 KiB cut leaves nothing (or the head of a `---`, or the U+FFFD of a character the cut split)
       // after it in the carried text, so the frontmatter it may come before is not in the text at all: refuse a cut text that holds
       // nothing else (D-9954, fix round 7).
