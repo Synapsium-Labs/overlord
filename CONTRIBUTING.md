@@ -48,6 +48,10 @@ Node floor is `>=22.16.0`, identical across all three engines, and pinned by a t
 
 ## How changes are expected to look
 
+For UI work, use the [alignment and centring standard](docs/conventions/ui-alignment.md)
+across skins and screen sizes. Include evidence for changed alignments in the PR.
+Compare neighbouring rows and state changes as well as individual components.
+
 **A guard ships with a test that goes red when the guard is removed.** Not a comment
 saying it matters — a test you have actually watched fail. The doctrine here is "a comment
 is a request; a red suite is a mechanism", and PRs routinely include the measured mutation
