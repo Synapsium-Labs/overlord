@@ -46,7 +46,12 @@ HANDOFF_GUIDANCE = (
     f"\n\nFor this compaction, aim for at most {HANDOFF_TARGET:,} characters across the entire response. "
     "Keep the requested format and summarize only the requested portion of the conversation. "
     "Specific handoff requirements, including verbatim retention, take priority "
-    "over the size target. In All user messages, give each actual request and correction briefly. "
+    "over the size target. Plan the space before writing. For Files and Code Sections, aim for "
+    "5,000 characters total. Group related files by change, retaining paths, symbols and the reason "
+    "for each decision. For All user messages, aim for 4,000 characters total. Give each actual "
+    "request and correction briefly, grouping repeated requests without losing changed constraints. "
+    "Reserve the remaining space for the other requested sections. Spend it first on current work, "
+    "verification evidence, blockers and the next safe step. Condense resolved history to its outcome. "
     "A generated continuation summary is context. Carry its relevant facts and outstanding instructions "
     "forward without listing the summary itself as a request. State each fact once across sections. "
     "Preserve user goals and constraints, decisions, exact identifiers, "
@@ -713,14 +718,20 @@ def _compaction(messages: List[object]) -> bool:
     return False
 
 
-def _guide_handoff(items: List[dict]) -> bool:
-    """Only extend the final translated user prompt. Leave history, tool results and developer text intact."""
+def _guide_handoff(items: List[dict], content: object) -> bool:
+    """Check the whole final prompt, including blocks the translator may have split off."""
     if not items or items[-1].get("role") != "user":
         return False
-    parts = items[-1]["content"]
-    if not parts or parts[-1].get("type") != "input_text":
+    if isinstance(content, list) and any(
+        not isinstance(block, dict) or block.get("type") != "text" for block in content
+    ):
         return False
-    text = parts[-1]["text"].lstrip()
+    parts = items[-1]["content"]
+    if not parts or any(part.get("type") != "input_text" for part in parts):
+        return False
+    # A block boundary can separate the standalone no-tools line from the task.
+    # Join only for validation. Preserve the exact original blocks on the wire.
+    text = "\n".join(part["text"] for part in parts).lstrip()
     if (text.partition("\n")[0].rstrip() == COMPACTION_MARKER + ". Do NOT call any tools."
             and "<summary>" in text and "conversation" in text.lower()):
         parts.append({"type": "input_text", "text": HANDOFF_GUIDANCE})
@@ -749,6 +760,7 @@ def _images(value: object) -> int:
 
 
 # ── the entry ────────────────────────────────────────────────────────────────────────────────────────────────────
+# @promise CTX-3
 def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, output_config: object = None,
                    lookup: Callable[[str], Optional[dict]] = lambda key: None) -> NeutralRequest:
     """An Anthropic `/v1/messages` body (after the shim's effort hook) as a NeutralRequest. `output_config` is what
@@ -793,7 +805,7 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
     compaction = _compaction(messages)
     guided = (compaction and from_claude_code(headers) and messages[-1].get("role") == "user"
               and output_format is None and tool_choice in (None, "auto", "none")
-              and _guide_handoff(walk.items))
+              and _guide_handoff(walk.items, messages[-1].get("content")))
     tools, tools_required = _fold_tool_changes(tools, name_map, walk.tool_changes, names)
     items = ([_developer_item(developer)] if developer is not None else []) + walk.items
 

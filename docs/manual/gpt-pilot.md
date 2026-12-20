@@ -30,7 +30,12 @@ Compare changes in `outcomes` between two snapshots of the same lane. The
 counters below overlap. Counting them together would inflate the failure rate.
 
 * `compact-guide:applied` counts recognized Claude Code summary requests that
-  received a soft 28,000-character target. `compact-guide:unmatched` counts
+  received a soft 28,000-character target. The bridge checks the entire final
+  text message, including a no-tools line split from the task across blocks.
+  A quoted template after other instructions or a message mixed with tool
+  results or media receives no guidance. The suggested budgets are 5,000
+  characters for files and 4,000 for user messages, both within the total.
+  Exact constraints and required evidence take priority. `compact-guide:unmatched` counts
   other requests with the broader compaction marker. Check coverage after
   client upgrades. The bridge never clips a summary to meet the target.
 * `compact-guide:within-target` and `compact-guide:over-target` count guided
