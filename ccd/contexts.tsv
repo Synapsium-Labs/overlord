@@ -402,6 +402,7 @@ _compact_note	C3
 _compact_note_clear	C3
 _pane_for_keystroke	C3
 _idle_for_keystroke	C3
+_compact_pressure	C3
 _auto_compact_check	C3
 _route_note	C3
 _route_note_clear	C3
