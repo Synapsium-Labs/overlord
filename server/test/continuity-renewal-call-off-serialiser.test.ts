@@ -203,7 +203,7 @@ async function atTry2(w: World): Promise<PlannedAct[]> {
 function restampGoLive(w: World): boolean {
   w.s.db.exec('BEGIN IMMEDIATE');
   try {
-    const r = restampOverlordGeneration(w.s.db, COORD, 2);
+    const r = restampOverlordGeneration(w.s.db, COORD, 2, w.t.ports.clock.wall());
     w.s.db.exec('COMMIT');
     return r.changed;
   } catch (e) { w.s.db.exec('ROLLBACK'); throw e; }

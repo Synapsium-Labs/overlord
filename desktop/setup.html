@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Connect to Overlord</title>
+<style>
+  * { box-sizing: border-box }
+  body { background:#101311; color:#f3f6f4; margin:36px; font:15px/1.5 system-ui }
+  h1 { font-size:24px; letter-spacing:-.6px; margin:0 }
+  p { color:#bac5bf; margin:8px 0 22px }
+  label { font-weight:600 }
+  input, button { width:100%; border-radius:10px; padding:12px 14px; font:inherit }
+  input { background:#1c211f; color:inherit; border:1px solid #59615e; margin:6px 0 16px }
+  input:focus { outline:2px solid #61db99 }
+  button { background:#61db99; border:0; color:#0c2419; font-weight:650; cursor:pointer }
+  [role=alert] { margin-top:10px; color:#ffaf98 }
+</style>
+<h1>Connect to Overlord</h1>
+<p>Paste the address you use in your browser. This app will remember the server on this device.</p>
+<form>
+  <label for="server">Server address</label>
+  <input id="server" type="url" placeholder="https://overlord.example.org" required autofocus spellcheck="false">
+  <button type="submit">Continue to sign in</button>
+  <div role="alert"></div>
+</form>
+</html>

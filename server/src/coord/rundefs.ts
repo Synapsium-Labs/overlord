@@ -381,7 +381,10 @@ export function actsOnClaimant(
  *  head-held cues, `landingControlTx.ts`) and `turn-report` the turn-end report's send
  *  (`turnReportTx.ts#turnReportAct`). A closed vocabulary, defined here once: no wire carries the words. The notice word is
  *  a separate vocabulary from a lane's name (`TURN_REPORT_LANE` happens to spell the same) and from a mail's subject; one
- *  never stands for another. */
+ *  never stands for another. Two of the words are the exception, by value: the brief's and the dispatch abandon's mail
+ *  subject constants (`WAVE_BRIEF_SUBJECT`, `DISPATCH_ABANDON_SUBJECT`) are used as both the subject and the stored word, so
+ *  a rename of either subject renames the word new evidence rows store (the column has no CHECK). The vocabulary test
+ *  (`run-notice-anchor.test.ts`) pins both literals for that reason. */
 export const RUN_NOTICE_WORDS = [
   'admission-wake', 'stall', 'landing', 'turn-report',
   WAVE_BRIEF_SUBJECT, 'work-close-refused', 'review-close-refused', 'advance-refused',

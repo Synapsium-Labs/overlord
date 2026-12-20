@@ -41,7 +41,7 @@ export const STAMPED_TABLES: Readonly<Record<SequenceKind, StampedTable>> = {
       [`${CS}#setGenerationDue`]: 'the due fields only',
       [`${CS}#advanceObserved`]: 'the accumulator only',
       [`${CS}#setHoldOff`]: 'the hold-off only',
-      [`${CS}#restampOverlordGeneration`]: 'the identity and term, not the state: designation B\'s rebind ends the old body\'s generation through `endOverlordGeneration`, which stamps (slug restamp-stays-identity-only)',
+      [`${CS}#restampOverlordGeneration`]: 'the identity and term, and a `carded` generation\'s clock (Overlord wave 405), not the state: designation B\'s rebind ends the old body\'s generation through `endOverlordGeneration`, which stamps (slug restamp-stays-identity-only)',
     },
   },
   designation: {

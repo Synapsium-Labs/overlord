@@ -25,7 +25,7 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page, type Route } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@overlord/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
@@ -149,6 +149,17 @@ afterAll(async () => {
   await server?.close();
 });
 
+/** The overview card's History row, clicked: the one door `openHistory` and `reopenHistory` both go through. */
+async function clickHistoryRow(page: Page): Promise<void> {
+  const row = page.locator('[data-section="overview"] [data-command="open-history"] >> visible=true');
+  // The card's door: the handle on a phone, the header's Overview door at a desk, only while the card is not open.
+  const cardDoor = page.locator('.chat-head [data-command="toggle-overview"], .chat .overview-handle');
+  await cardDoor.first().waitFor({ state: 'attached', timeout: 20_000 });
+  if (await page.locator('#overview[data-open="true"]').count() === 0) await cardDoor.locator('visible=true').first().click();
+  await row.first().waitFor({ timeout: 20_000 });
+  await row.first().click();
+}
+
 /** Open the session page, then its History sheet from the overview card's History row (the header's More menu until desktop
  *  polish wave 232; on a phone the card is a sheet, opened by its handle), and wait for the journal to draw. */
 async function openHistory(view: AppView, fixture: AppFixture = FIXTURE) {
@@ -156,13 +167,7 @@ async function openHistory(view: AppView, fixture: AppFixture = FIXTURE) {
   await opened.page.goto(`${server!.origin}/s/${SESSION.id}`);
   await opened.page.locator('.chat-strips').waitFor({ state: 'attached', timeout: 20_000 });
   const read = opened.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/lifecycle', { timeout: 20_000 });
-  const row = opened.page.locator('[data-section="overview"] [data-command="open-history"] >> visible=true');
-  // The card's door: the handle on a phone, the header's Overview door at a desk, only while the card is not open.
-  const cardDoor = opened.page.locator('.chat-head [data-command="toggle-overview"], .chat .overview-handle');
-  await cardDoor.first().waitFor({ state: 'attached', timeout: 20_000 });
-  if (await opened.page.locator('#overview[data-open="true"]').count() === 0) await cardDoor.locator('visible=true').first().click();
-  await row.first().waitFor({ timeout: 20_000 });
-  await row.first().click();
+  await clickHistoryRow(opened.page);
   await read;
   const sheet = opened.page.locator('.sheet-panel').last();
   await sheet.getByText(/Archived|archived/).last().waitFor({ timeout: 20_000 });
@@ -172,6 +177,42 @@ async function openHistory(view: AppView, fixture: AppFixture = FIXTURE) {
   expect(scale, `${named(view)}: the device scale is the view's`).toBe(view.scale ?? 1);
   return { ...opened, sheet };
 }
+
+/** Close the open History sheet with Escape and open it again through the same door, with the second read of the journal held:
+ *  each `/api/lifecycle` request is pushed onto `hold` unanswered, so the sheet draws while its history is still being read.
+ *  The fixture's route for every API path is registered on the BrowserContext, and Playwright tries a page's routes before its
+ *  context's, so this `page.route` takes the request ahead of the fixture's answer. The caller answers each held route.
+ *  Answers the reopened sheet once its timeline is in the page and its opening motion has settled. */
+async function reopenHistory(opened: { page: Page; ctx: BrowserContext }, hold: Route[]): Promise<Locator> {
+  const { page } = opened;
+  await page.keyboard.press('Escape');
+  await page.locator('.htl-scroll').waitFor({ state: 'detached', timeout: 20_000 });
+  await page.route((url) => url.pathname === '/api/lifecycle', (route) => { hold.push(route); });
+  await clickHistoryRow(page);
+  await page.locator('.htl-scroll').waitFor({ state: 'attached', timeout: 20_000 });
+  await page.waitForTimeout(400); // the sheet's own open motion settles
+  return page.locator('.sheet-panel').last();
+}
+
+/** What a person sees of a reopened sheet's timeline: where it stands against its end, whether its newest event and the
+ *  sheet's title are in view, and what its scroll mark and top fade say. */
+const readReopened = (sheet: Locator) => sheet.evaluate((el) => {
+  const within = (r: DOMRect, box: DOMRect): boolean => r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+  const timeline = el.querySelector<HTMLElement>('.htl-scroll')!;
+  const body = el.querySelector('.sheet-body')!;
+  const last = [...el.querySelectorAll('.htl-event')].pop()?.getBoundingClientRect();
+  const titleEl = [...el.querySelectorAll('h2, [id]')].find((n) => n.textContent === 'What happened here')!;
+  const title = titleEl.getBoundingClientRect();
+  return {
+    scrollTop: timeline.scrollTop,
+    max: timeline.scrollHeight - timeline.clientHeight,
+    newest: last !== undefined && within(last, timeline.getBoundingClientRect()) && within(last, body.getBoundingClientRect()),
+    title: titleEl.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && title.height > 0 && within(title, body.getBoundingClientRect()),
+    mark: timeline.getAttribute('data-scrolled'),
+    mask: getComputedStyle(timeline).maskImage,
+    bodyOverflow: body.scrollHeight - body.clientHeight,
+  };
+});
 
 const sideways = (page: Page): Promise<number> =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -815,6 +856,54 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         await ctx.close();
       }
     });
+
+    // Desktop polish wave 274: a History sheet closed and opened again draws the journal it already holds while the journal is
+    // read once more, and it opens at the newest event in that moment too, not only once the read lands. The read is held
+    // here, so the position is read with it still pending.
+    it(`${named(view)}: reopened with its history still being read, it opens at the newest event, its mark and fade agreeing`, async () => {
+      const opened = await openHistory(view);
+      const { ctx, page, errors } = opened;
+      const held: Route[] = [];
+      try {
+        expect(await scrollTo(page, 0), 'the timeline is closed away from its end').toBe(0);
+        const sheet = await reopenHistory(opened, held);
+        const seen = await readReopened(sheet);
+        expect(held.length, 'the history is being read again').toBeGreaterThan(0);
+        expect(seen.max, 'twenty events overflow the timeline').toBeGreaterThan(0);
+        expect(Math.abs(seen.scrollTop - seen.max), 'the reopened timeline is at its end while its read is pending').toBeLessThanOrEqual(1);
+        expect(seen.newest, 'the newest event is in view').toBe(true);
+        expect(seen.title, "the sheet's title is in view").toBe(true);
+        expect(seen.bodyOverflow, "the sheet's body has nothing to scroll").toBe(0);
+        expect(seen.mark, 'its mark agrees: scrolled').toBe('true');
+        expect(seen.mask, 'and its top edge fades').not.toBe('none');
+        // The read lands with one newer event, and the timeline goes to its new end once the new row renders.
+        const more = journal();
+        more.events.push({ ...(more.events.at(-1) as object), uid: 'landed-newer-event', at: Date.now() - 30_000, act: 'ensure', verb: 'ensure', outcome: 'done' });
+        for (const route of held) await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(more) });
+        await sheet.locator('.htl-event').nth(20).waitFor({ state: 'attached', timeout: 20_000 });
+        const landed = await readReopened(sheet);
+        expect(Math.abs(landed.scrollTop - landed.max), 'the landed read takes the timeline to its new end').toBeLessThanOrEqual(1);
+        expect(landed.newest, 'the newly landed event is in view').toBe(true);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+      // A journal that fits, reopened with its read held: nothing scrolls, nothing fades, and no mark is set.
+      const short = await openHistory(view, SHORT);
+      const shortHeld: Route[] = [];
+      try {
+        const sheet = await reopenHistory(short, shortHeld);
+        const seen = await readReopened(sheet);
+        expect(shortHeld.length, 'the short history is being read again').toBeGreaterThan(0);
+        expect({ scrollTop: seen.scrollTop, max: seen.max, mark: seen.mark, mask: seen.mask }, 'a reopened history that fits neither scrolls nor fades')
+          .toEqual({ scrollTop: 0, max: 0, mark: null, mask: 'none' });
+        expect(seen.title, "the sheet's title is in view").toBe(true);
+        for (const route of shortHeld) await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SHORT.api['/api/lifecycle']) });
+        expect(short.errors).toEqual([]);
+      } finally {
+        await short.ctx.close();
+      }
+    }, 120_000);
 
     it(`${named(view)}: a tap opens an event in place, observed and declared side by side, a disagreement in its own colour; Enter folds it`, async () => {
       const { ctx, page, sheet, errors } = await openHistory(view);

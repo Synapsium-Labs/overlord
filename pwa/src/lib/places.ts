@@ -16,10 +16,8 @@
 // follows it while its door is drawn: second on a desk, and on a phone after Waiting, the phone's one-tap way to what waits on
 // the operator.
 //
-// THE FLEET PLACE IS THE PHONE'S ONLY (D25). At a desk the sessions are in the column beside every page, so neither desk
-// navigation shows a fleet place, with or without the Overlord's door (`deskPlacesFor`). On a phone the bar is how the operator
-// gets back to the sessions from another screen, so it keeps the fleet (`placesFor`). Operator, 2026-11-04: "the sessions
-// button in main nav is useless at the moment on desktop … On mobile it's useful".
+// The phone keeps Fleet for returning to sessions. Desktop already shows sessions in the sidebar,
+// so its Fleet link appears only when the detail pane offers the coordinator directory.
 //
 // THE BADGES are `placeBadge`'s (`fleet/navBadges.ts`), over the one reader every door's count comes from (`useNavBadges`). The
 // Machinery trigger and the More door carry none (call 6: mail has no top-level badge); the menu's rows carry theirs.
@@ -77,7 +75,8 @@ export function machineryPlaceOf(top: string | null): Place | null {
  *  long for a seventh of a phone ("Throne R…" at 390), so the phone bar says "Throne". */
 export const OVERLORD_PLACE: Place = { id: 'overlord', icon: 'bot', short: 'Throne' };
 
-/** The place a desk's navigation leaves out (D25): the sessions are in the column beside every page there. */
+/** The desktop Fleet opens the coordinator directory once the fleet has a coordinator. */
+export const DIRECTORY_TITLE = 'Coordinators';
 export const FLEET_PLACE = 'fleet';
 /** The console's first place (programme console C1). */
 export const PROJECTS_PLACE = 'projects';
@@ -97,9 +96,10 @@ export function placesFor(shown: boolean, d: DesignationState, consent: ConsentH
 }
 
 /** The places a desk's bar shows (design §6 call 11): Projects and the Throne Room while its door is drawn; the Machinery menu
- *  follows them. Never Waiting (the bell's, call 6) or the Fleet (D25): the side panel beside every page is the sessions'. */
-export function deskPlacesFor(shown: boolean, d: DesignationState, consent: ConsentHome): readonly Place[] {
-  return withOverlord(BAR_PLACES.filter((p) => p.desk !== false), PROJECTS_PLACE, shown, d, consent);
+ *  follows them. The Fleet gains a dedicated return path when it holds the coordinator directory. */
+export function deskPlacesFor(shown: boolean, d: DesignationState, consent: ConsentHome, directory = false): readonly Place[] {
+  const places = withOverlord(BAR_PLACES.filter((p) => p.desk !== false), PROJECTS_PLACE, shown, d, consent);
+  return directory ? [...places, { id: FLEET_PLACE, icon: 'network' }] : places;
 }
 
 /** The tap minimum, in CSS pixels, of a phone bar door (WCAG 2.5.8's enhanced target, the console's `--tap-min`). */

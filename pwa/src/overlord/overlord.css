@@ -29,20 +29,49 @@
 }
 .ov-place-head {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); min-width: 0;
-  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--edge-subtle); border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4); border: 1px solid var(--edge-subtle); border-radius: var(--r-lg);
   background: var(--bg-surface); color: var(--ink-primary);
 }
 .ov-place-id { display: grid; gap: 2px; flex: 1 1 9rem; min-width: 0; }
 .ov-place-name {
-  margin: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; background: var(--bg-surface); color: var(--ink-primary);
+  margin: 0; font-size: var(--fs-lg); font-weight: var(--weight-semibold); overflow-wrap: anywhere; background: var(--bg-surface); color: var(--ink-primary);
 }
 .ov-place-word {
-  margin: 0; font-size: var(--fs-meta); overflow-wrap: anywhere; background: var(--bg-surface); color: var(--ink-secondary);
+  margin: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; background: var(--bg-surface); color: var(--ink-secondary);
 }
 .ov-face { flex: none; display: inline-flex; align-items: center; justify-content: center; }
 /* The readiness part sits in the header as one of its rows: the header is its card. */
 .ov-place-head .ovl-readiness { flex: 1 1 18rem; padding: 0; border: 0; border-radius: 0; }
 .ov-throne-gear { flex: none; }
+/* On narrow screens keep the session controls on the status row. The gear
+   stays beside the identity even when readiness takes the full next line. */
+@container ov-place (width < 42rem) {
+  .ov-place-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: var(--sp-3);
+  }
+  .ov-place-head .ovl-readiness {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--sp-1) var(--sp-2);
+    padding-block-start: var(--sp-2);
+    border-top: 1px solid var(--edge-subtle);
+  }
+  .ov-place-head .ovl-readiness > * { grid-column: 1 / -1; }
+  .ov-place-head .ovl-readiness > .ovl-readiness-head { grid-column: 1; font-size: var(--fs-sm); }
+  .ov-place-head .ovl-readiness > .ovl-pause { grid-column: 2; grid-row: 1; }
+  .ov-throne-gear { grid-column: 3; grid-row: 1; }
+}
+@container ov-place (min-width: 42rem) {
+  .ov-place-head .ovl-readiness {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--sp-1) var(--sp-3);
+    align-items: center;
+  }
+  .ov-place-head .ovl-readiness > * { grid-column: 1; }
+  .ov-place-head .ovl-readiness > .ovl-pause { grid-column: 2; grid-row: 1 / 4; }
+}
 
 /* The notes (a latch that holds the rung, where Start lives) and the banners: lines on the page's ground, drawn only when one is. */
 .ov-throne-notes,
@@ -94,8 +123,8 @@
 .ov-since,
 .ov-portfolio,
 .ov-capacity {
-  display: grid; gap: var(--sp-2); min-width: 0; padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--edge-subtle); border-radius: var(--r-md);
+  display: grid; gap: var(--sp-2); min-width: 0; padding: var(--sp-3);
+  border: 1px solid var(--edge-subtle); border-radius: var(--r-lg);
   background: var(--bg-surface); color: var(--ink-primary); overflow-wrap: anywhere;
 }
 

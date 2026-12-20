@@ -395,10 +395,12 @@ describe('the bars', () => {
       expect(faces[0]!.closest('button, a')).toBeNull();
       // Instrument's wordmark is inside the home door, inside the doors-only nav: the face comes just before that nav.
       // Refined's bars draw the `Lockup` (the rebrand to Overlord, design §2.2): the face, then the wordmark, in one box.
-      if (skin === INSTRUMENT) expect(faces[0]!.nextElementSibling).toBe(mark!.closest('nav'));
+      const anchor = width >= 900 ? faces[0]!.parentElement! : faces[0]!;
+      if (width >= 900) expect(anchor.querySelector('button')?.getAttribute('aria-label')).toBe('Ongoing tasks');
+      if (skin === INSTRUMENT) expect(anchor.nextElementSibling).toBe(mark!.closest('nav'));
       else {
-        expect(faces[0]!.nextElementSibling).toBe(mark);
-        expect(faces[0]!.parentElement?.matches('[data-lockup="bar"]')).toBe(true);
+        expect(anchor.nextElementSibling).toBe(mark);
+        expect(anchor.parentElement?.matches('[data-lockup="bar"]')).toBe(true);
       }
       act(() => { navigate('/'); setSkin(REFINED); });
     });

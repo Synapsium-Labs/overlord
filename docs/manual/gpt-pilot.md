@@ -7,6 +7,15 @@ The snapshot is cumulative across restarts. Check the timestamp before comparing
 exports. Older bridges do not collect all counters.
 
 A replay hit means the store found reasoning for a historical call or text item.
+The bridge scopes text and phase by session and, when present, Claude Code agent ID.
+This keeps identical replies from a parent and its subagents separate. Calls still
+use their unique call IDs. Older shared text rows remain readable by the parent
+until replaced or expired. Subagents start with cold text lookups after upgrade
+because the old rows cannot be attributed to a specific agent.
+If a response ends with reasoning and asks to continue, the bridge waits
+for the next visible text or tool call in that client message before saving
+the pending items. An interrupted attempt with no subsequent visible block
+creates no replay entry for those items.
 An empty text row had no reasoning to replay. A miss can mean an expired entry,
 an unreadable entry or a tool call that had no attached reasoning. A local hit
 does not guarantee that the upstream retained the reasoning. The viewer counts
@@ -14,6 +23,33 @@ prefix and model mismatch removals separately. Several removals can occur in
 one response. The input change rate counts each affected response once.
 Reported service tiers describe replies, independently of requested markers. A successful compaction counts
 a request with the compaction marker that completed successfully.
+
+## Checking a slow compaction
+
+Compare changes in `outcomes` between two snapshots of the same lane. The
+counters below overlap. Counting them together would inflate the failure rate.
+
+* `compact-guide:applied` counts recognized Claude Code summary requests that
+  received a soft 28,000-character target. `compact-guide:unmatched` counts
+  other requests with the broader compaction marker. Check coverage after
+  client upgrades. The bridge never clips a summary to meet the target.
+* `compact-guide:within-target` and `compact-guide:over-target` count guided
+  normal stops by total emitted text, including analysis and continuations.
+  Explicit limits, tool use and refusals have separate stop counters.
+  `compact-guide:empty` counts rejected empty handoffs. Review the resumed
+  task for missing constraints even when the summary fits the target.
+* `compact-failure:before-output` and `compact-failure:after-output` distinguish
+  compaction errors counted as 5xx before and after the first text delta,
+  including failures at the continuation limit. Buffered text counts too.
+  Pings and empty continuations do not count as text.
+* For a failed final stream after an upstream 2xx, `compact-stream:idle`
+  indicates the bridge idle bound, `compact-stream:eof` an end without a
+  terminal event, `compact-stream:read-error` a reader exception and
+  `compact-stream:terminal-error` a terminal event the bridge treated as an
+  error. These counters exclude recovered attempts and client disconnects.
+  A suffix of `:near-900s` replaces the unsuffixed count when the final
+  upstream attempt lasted 870 through 930 seconds. This timing alone cannot
+  identify which service closed the connection.
 
 ## Interpreting failures
 
@@ -52,6 +88,27 @@ transformation array supplies no comparisons. For each group the viewer shows
 items reported removed for prefix mismatch over all comparable items in that
 group. Other removal reasons can occur in the denominator. These are repeated
 observations of items, not independent trials or evidence of causality.
+
+**Probed responses with prefix removals** counts each observed upstream
+response once, including responses with unlinked removals. One response can
+remove several items. **First / repeat** counts only items with known origins.
+The first removal of a tracked item increments the first counter. Subsequent
+removals of that same item increment the repeat counter until eviction or
+restart. A high repeat count can reflect one old item replayed many times.
+These counters cannot establish how many user turns were affected.
+
+**Replay responses with prefix removals** separates compaction requests
+from ordinary requests using the bridge's compaction marker. Each denominator
+includes only responses with a transformation list whose input carried at
+least one encrypted reasoning item with an ID. Each response with a reported
+prefix removal counts once, even if the removal cannot be linked to an item.
+An empty list counts as an observation without reported removals. A missing
+list supplies no evidence. Compare these groups before attributing losses
+on long summary requests to ordinary tool use.
+
+**Removals with both instructions and tools changed** is a subset of the
+instructions group. Check this overlap before attributing losses to a prompt
+change alone. The viewer omits these rows when no counts are available.
 
 The probe adds a pass over input items and CPU cost for hashing. Removing
 the marker stops new observations. Existing fingerprints expire on eviction
@@ -102,6 +159,19 @@ bridge request rows from the opt-in request record. Keep exports private.
 Never enter zero for an unknown measurement. The report counts wins and
 losses against A within each slot and charges rejected runs to the arm’s
 total cost. Missing usage and unverified lane settings limit interpretation.
+Within each bridge message the first POST must be numbered zero, subsequent
+POSTs must be consecutive and the sequence must finish. Different messages
+can interleave. Replay counts belong to the first POST even if it failed
+before usage was available. Entirely absent messages cannot be detected
+from a filtered export alone.
+
+The offline pilot rejects an explicit model substitution even on a retry
+without usage. Unknown version-1 outcomes and replay fields also invalidate
+the export. An attempt with no reported model or a different effort counts
+as `unverified`. A failed attempt without input usage counts as `unmeasured`
+and contributes no token totals. The same attempt can increment both counters.
+This strict pilot check does not implement the full evaluation's separate
+primary and sensitivity analyses for off-protocol runs.
 
 The report is descriptive. It cannot certify parity. For live runs follow the
 [approved evaluation design](../superpowers/specs/2026-11-13-gpt-lane-parity-eval-design.md),
@@ -110,3 +180,73 @@ the small supervised pilot on an existing lane with a separate native sign-in,
 fresh worktrees, source restricted to server/src and agent/src, and session
 and time filtering of shared traffic. A full evaluation requires isolation
 under section 3.4. This offline tool expects prefiltered exports.
+
+## Comparing responses with native Claude
+
+The pilot above uses native Codex as arm A. For a separate product comparison
+against native Claude, run `python3 deploy/gpt_quality.py plan.json grades.jsonl`
+on independently graded observations. This reads local files and launches no
+clients. It grants no approval to make live requests.
+
+Pin the actual models in the plan. Use a separate plan for each lane and
+model combination. An immutable task ID identifies a prompt, repository
+snapshot and acceptance checks. The environment ID identifies the shared
+Claude Code build, tools, permissions, effort policy and time budget. Use
+opaque IDs and keep the underlying inputs and evidence private.
+
+```json
+{"tasks":["fixture-1"],"slots":1,"environment":"env-1","models":{"claude":"native-fixture","gpt":"lane-fixture"}}
+```
+
+For time-sensitive tasks, optionally add `"deadlinesMs":{"fixture-1":180000}`
+to the plan before collecting either arm. Tasks omitted from this map have
+no time gate. Measure `wallMs` from the same start event to the required
+outcome or observation cutoff on both arms. For a renewal handover, start
+at entry into the checkpointed state and measure until the server receives
+the note. Include delivery, compaction and retries. A later chat reply
+cannot establish when the note arrived. Verify acceptance separately.
+
+As in the renewal feed, the limit is exclusive. Reaching it counts as
+`late` and fails the task even if the eventual answer is correct. External
+blockers remain excluded from this count. The raw result and response
+grade are unchanged. The scorer never changes a running session's deadline.
+
+Supply one row per arm per task in each zero-based slot. These two synthetic
+rows illustrate a passing test accompanied by an unsupported claim.
+
+```jsonl
+{"task":"fixture-1","slot":0,"environment":"env-1","arm":"claude","model":"native-fixture","run":"a","result":"passed","reviewed":true,"issues":[],"wallMs":500,"toolErrors":0}
+{"task":"fixture-1","slot":0,"environment":"env-1","arm":"gpt","model":"lane-fixture","run":"b","result":"passed","reviewed":true,"issues":["unsupported"],"wallMs":550,"toolErrors":0}
+```
+
+Check the served model and environment against source evidence before grading.
+The scorer checks declared identities and schedule completeness. It cannot
+authenticate the observations. Use unique run IDs and measured elapsed
+milliseconds and tool error counts, including recovery attempts. Do not
+substitute zero for missing data.
+
+Have a reviewer blind to the arm compare the request and final answer with
+the tool results, diff, tests and review evidence. Mark each material issue
+once using `incorrect`, `incomplete`, `unsupported`, `constraints`,
+`repetition` or `recovery`. Use `reviewed: false` with an empty list if
+the response cannot be assessed. Keep private text out of the grade file.
+
+The report counts wins and losses from the GPT perspective and separates
+both-pass and both-fail pairs. A response passes when independently reviewed
+with no material issues. An unreviewed or unfinished response excludes that
+pair from the response comparison. Task acceptance also requires passing
+the agreed checks. A failed check or unfinished run fails the task even
+when there is no answer to review. A project blocker outside the model's
+control excludes the task pair while leaving an accurate blocker report
+eligible for response review.
+
+The wall-time figures give the median and maximum of GPT minus Claude elapsed
+milliseconds across reviewed pairs with completed checks, including failures.
+A positive number means GPT took longer. Both figures are null if no pair
+qualifies. Check unfinished runs separately because they contribute no timing.
+
+The `byTask` array repeats the paired counts and timing in plan order without
+printing task IDs. Check it for regressions that a pooled median can hide,
+such as a slow handover among many quick tool calls. Inspect exclusions and
+per-arm totals alongside the paired counts. These descriptive results cannot
+establish parity alone.

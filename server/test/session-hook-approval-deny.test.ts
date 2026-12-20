@@ -140,10 +140,15 @@ describe('guards-fix-1: the setup and sizing rows in deny and account modes', ()
   interface Row { tool: string; input: Record<string, unknown>; class: ApprovalClass; why: string }
   const rows = (JSON.parse(fs.readFileSync(CORPUS_FILE, 'utf8')) as Row[]).filter((r) => r.why.startsWith('guards-fix-'));
   const asPayloads = rows.map((r) => ({ tool_name: r.tool, tool_input: r.input }));
-  const isSizing = (r: Row): boolean => /sizing/.test(String(r.input.command));
+  // Settings S5: `settings set` and `settings apply` are `verb` rows like sizing (a child's deny mode refuses them, the
+  // account mode does not), so one predicate names every `verb` row of the corpus; its name keeps the older one.
+  const isSizing = (r: Row): boolean => /sizing|settings/.test(String(r.input.command));
+  const isSettings = (r: Row): boolean => /settings/.test(String(r.input.command));
   it('has rows of every kind to hold', () => {
     expect(rows.filter((r) => r.class === 'forbidden' && !isSizing(r)).length).toBeGreaterThan(8);
-    expect(rows.filter((r) => r.class === 'forbidden' && isSizing(r)).length).toBeGreaterThan(8);
+    expect(rows.filter((r) => r.class === 'forbidden' && isSizing(r) && !isSettings(r)).length).toBeGreaterThan(8);
+    expect(rows.filter((r) => r.class === 'forbidden' && isSettings(r)).length).toBeGreaterThan(15);
+    expect(rows.filter((r) => r.class !== 'forbidden' && isSettings(r)).length).toBeGreaterThan(8);
     expect(rows.filter((r) => r.class !== 'forbidden').length).toBeGreaterThan(12);
   });
   it('deny mode: a forbidden setup row answers account, a forbidden sizing row answers verb, the rest answer nothing', () => {
@@ -179,6 +184,23 @@ describe('guards-fix-1: the $VAR-program sizing twin (xmatch)', () => {
   });
   it('account mode answers nothing for any of them', () => {
     expect(runForbiddenJq('account', payloads)).toEqual(['', '', '', '']);
+  });
+});
+
+// Settings S5: `xmatch`'s settings twin, a `$VAR` program naming the operator program on the same line, as the sizing twin
+// above. A `verb` row in deny mode, nothing in account mode; the controls answer nothing. The twin's tail reads a flag run
+// then `set`, `apply` or an expansion, so a bare read through a variable program (`$P settings --json`) stays open.
+describe('settings S5: the $VAR-program settings twin (xmatch)', () => {
+  const cmds = ['P=ccrc; $P settings set K V', 'P=overlord; ${P} settings --json apply f', 'P=ccrc; $P settings --json', 'P=ls; $P settings set',
+    'P=ccrc; $P settings export', 'P=overlord; $P settings --from timer'];
+  const payloads = cmds.map((command) => ({ tool_name: 'Bash', tool_input: { command } }));
+  it('deny mode answers a verb line for the set and apply forms and nothing for the controls', () => {
+    const out = runForbiddenJq('deny', payloads);
+    expect(out.map((o) => o.startsWith('verb\t'))).toEqual([true, true, false, false, false, false]);
+    expect(out.slice(2)).toEqual(['', '', '', '']);
+  });
+  it('account mode answers nothing for any of them', () => {
+    expect(runForbiddenJq('account', payloads)).toEqual(['', '', '', '', '', '']);
   });
 });
 

@@ -20,7 +20,8 @@ import { clearSender } from '../src/inject/send.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import type { ChildReclaimSweepVerdict } from '../src/childReclaimSweep.js';
 import { childReclaimStaleTold } from '../src/coord/childReclaimStale.js';
-import type { ChildReclaimRequest } from '../src/coord/childReclaim.js';
+import { CHILD_RECLAIM_FEED_QUIET_NONE, reclaimChild, type ChildReclaimRequest } from '../src/coord/childReclaim.js';
+import { RECLAIM_STALE_CAP } from '../src/ccdargv.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { seedRoster, testDeps } from './helpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
@@ -328,8 +329,50 @@ describe('stale child notice faults', () => {
       expectNothing(s, before);
       expect(warning.mock.calls.map((c) => String(c[0])).some((line) => line.includes('reclaim stands'))).toBe(true);
       expect(s.run(id)).toMatchObject({ ok: true, run: { state: 'failed' } });
+      // No second send: the told step holds no memory, so the no-resend is the executor's. Once the reclaim finished the
+      // child's registry row is gone, and `reclaimChild` meets the same child as `gone`, which never reaches the told step.
+      clear(s, fault);
+      const home = mkTmp('ccrc-notice-fault-stale-gone-');
+      mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+      const calls: string[][] = [];
+      const base = testDeps(home, async (_cmd, args) => { calls.push(args); return { ran: true, code: 0, stdout: '', stderr: '' }; });
+      const again = await reclaimChild({ coord: s, io: base.io, cfg: base.cfg, runCcd: base.runCcd, viewers: { isVisible: () => false },
+        notifyLog: new NotifyLog(path.join(home, 'notify.json')),
+        fleetState: { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: ['ws-audit', 'ws-reclaim', 'reclaim-v1', 'actor-flags-v1', 'ws-attic'] } },
+      { ...request, trigger: 'close', deferExpired: false, deferredSinceMs: null, feedQuiet: CHILD_RECLAIM_FEED_QUIET_NONE, licenceGeneration: { kind: 'none' } });
+      expect(again).toEqual({ kind: 'gone', sessionId: WORKER });
+      expect(calls).toEqual([]);
+      expectNothing(s, before);
     });
   }
+});
+
+describe('stale child notice: the act answering gone', () => {
+  it('a reclaim whose act answers no-such-session is gone, and tells nobody (F4c)', async () => {
+    const home = mkTmp('ccrc-notice-fault-stale-act-gone-');
+    const s = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const id = workingRun(s);
+    expect(s.advance(id, 'failed', 'test').ok).toBe(true);
+    seedSession(home, WORKER);
+    writeFileSync(path.join(home, '.cc-sessions', `${WORKER}.child`), String(id));
+    const before = countsOf(s);
+    const calls: string[][] = [];
+    const run: Runner = async (_cmd, args) => {
+      calls.push(args);
+      if (args[0] === 'ws-audit') return { ran: true, code: 0, stdout: JSON.stringify({ id: WORKER, mode: 'reclaim', childOf: id, verdict: 'reclaimable', token: 'a'.repeat(64), detail: '' }), stderr: '' };
+      if (args[0] === 'ws-reclaim') return { ran: true, code: 0, stdout: JSON.stringify({ refused: 'no-such-session', detail: 'raced with a purge', paths: [] }), stderr: '' };
+      return { ran: true, code: 1, stdout: '', stderr: `unscripted ${args[0]}` };
+    };
+    const base = testDeps(home, run);
+    const out = await reclaimChild({ coord: s, io: base.io, cfg: base.cfg, runCcd: base.runCcd, viewers: { isVisible: () => false },
+      notifyLog: new NotifyLog(path.join(home, 'notify.json')),
+      fleetState: { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: ['ws-audit', 'ws-reclaim', 'ws-attic', 'reclaim-v1', 'actor-flags-v1', RECLAIM_STALE_CAP] } },
+    { sessionId: WORKER, runId: id, trigger: 'sweep', deferExpired: false, deferredSinceMs: null, feedQuiet: CHILD_RECLAIM_FEED_QUIET_NONE,
+      licenceGeneration: { kind: 'absent' }, stale: { word: 'review', holdDigest: null, holdText: null } });
+    expect(out).toEqual({ kind: 'gone', sessionId: WORKER });
+    expect(calls.map((c) => c[0])).toContain('ws-reclaim');
+    expectNothing(s, before);
+  });
 });
 
 describe.each([['review kept', reviewRig], ['close refused', closeRig]] as const)('%s lane faults', (_name, rig) => {
@@ -348,6 +391,77 @@ describe.each([['review kept', reviewRig], ['close refused', closeRig]] as const
       expect(countsOf(r.s).mails).toBe(before.mails + 1);
       expect(r.run().raised).toEqual([]);
       expect(countsOf(r.s).mails).toBe(before.mails + 1);
+    });
+  }
+});
+
+// ---- the advance refusal and the two end request answers, through their routes (PR B, Task 9) -------------------------------
+// Each fault is characterised first on main with the mail insert made to throw (`mail`, the baseline): the route answers an
+// error and nothing from the mail's own transaction is kept. The three anchor faults (the read, the evidence insert refused
+// before and after its write) must end the same way. The advance's rejection row is written ahead of its mail's transaction
+// and stands, as it does today (F-12); the item moves of a withdraw and a decline roll back with their mail.
+const OTHER_TIP = 'b'.repeat(40);
+const CLAIM = { branchTip: 'a'.repeat(40), prNumber: 7, prPhase: 'open', handoffCommit: 'a'.repeat(40) };
+const HEADERS = { 'x-ccrc-mail-token': ID_GATE_TOKEN };
+const as = (who: string): { byId: string; byUuid: string } => ({ byId: who, byUuid: `u-${who}` });
+const itemState = (s: CoordStore, id: number): string => s.itemById(id)!.state;
+
+/** A working run of `WORKER` for `COORD`, its branch somewhere other than the claim (so an advance is refused `stale-tip`), over
+ *  the production routes. */
+async function answerRig() {
+  const home = mkTmp('ccrc-notice-fault-answers-');
+  for (const id of [COORD, WORKER]) seedRow(home, id, { project: 'project-a' });
+  const projects = mkTmp('ccrc-notice-fault-answers-git-');
+  const refs = path.join(projects, 'project-a', '.git', 'refs', 'heads', 'ws');
+  mkdirSync(refs, { recursive: true });
+  writeFileSync(path.join(refs, WORKER), `${OTHER_TIP}\n`);
+  const s = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+  const base = testDeps(home, recorder().run);
+  const deps = { ...base, cfg: { ...base.cfg, projectsRoot: projects }, mailToken: ID_GATE_TOKEN, coord: s, push: { notify: async () => {} } as never };
+  const bus = new Bus();
+  const watcher = quietAtTestEnd(new FleetWatcher(deps, bus, 10_000));
+  app = await buildServer(deps, bus, watcher);
+  const run = workingRun(s);
+  const post = (url: string, payload?: Record<string, unknown>) => app!.inject({ method: 'POST', url, headers: HEADERS, ...(payload === undefined ? {} : { payload }) });
+  const raise = async (by: string): Promise<number> => {
+    const res = await post(`/api/runs/${run}/end-request`, { ...as(by), why: 'Cannot finish.' });
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { id: number }).id;
+  };
+  return { s, run, raise,
+    advance: () => post(`/api/runs/${run}/advance`, { to: 'awaiting-review', fingerprint: CLAIM }),
+    withdraw: (id: number) => post(`/api/items/${id}/withdraw`, as(COORD)),
+    decline: (id: number) => app!.inject({ method: 'POST', url: `/api/items/${id}/decline` }) };
+}
+
+describe('advance refusal route faults', () => {
+  for (const fault of ['mail', ...modes] as Fault[]) {
+    it(`${fault === 'mail' ? 'baseline' : 'anchor fault'} ${fault}: error response, no mail kept, the rejection row stands`, async () => {
+      const r = await answerRig();
+      const before = countsOf(r.s);
+      inject(r.s, fault);
+      const response = await r.advance();
+      expect(response.statusCode).toBe(500);
+      expect(countsOf(r.s)).toEqual(before);
+      expect(r.s.db.prepare('SELECT count(*) AS n FROM mail_rejections WHERE runId = ?').get(r.run)).toEqual({ n: 1 });
+      expect(r.s.run(r.run)).toMatchObject({ ok: true, run: { state: 'working' } });
+    });
+  }
+});
+
+describe.each([['withdraw', WORKER, (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.withdraw(id)],
+  ['decline', COORD, (r: Awaited<ReturnType<typeof answerRig>>, id: number) => r.decline(id)]] as const)('end request %s route faults', (_name, asker, answer) => {
+  for (const fault of ['mail', ...modes] as Fault[]) {
+    it(`${fault === 'mail' ? 'baseline' : 'anchor fault'} ${fault}: error response, the item and its mail roll back together`, async () => {
+      const r = await answerRig();
+      const id = await r.raise(asker);
+      const before = countsOf(r.s);
+      const state = itemState(r.s, id);
+      inject(r.s, fault);
+      const response = await answer(r, id);
+      expect(response.statusCode).toBe(500);
+      expect(countsOf(r.s)).toEqual(before);
+      expect(itemState(r.s, id)).toBe(state);
     });
   }
 });

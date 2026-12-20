@@ -23656,7 +23656,7 @@ _auto_compact_check() {   # id — at a clean idle turn boundary, /compact a ses
   # spoken since the last time we compacted it, so there is nothing new to
   # summarise and the compaction would only summarise a summary". The detail
   # carries the measured age of the newest real turn.
-  _compact_no_turns "$id" && { _compact_note "$id" no-turns-since-compact "ctx ${pct}%; $COMPACT_TURN_DETAIL"; return 0; }
+  _compact_no_turns "$id" && { _compact_note "$id" "$COMPACT_TURN_REASON" "ctx ${pct}%; $COMPACT_TURN_DETAIL"; return 0; }
   # `wrapper` is read again here rather than carried out of the predicate: it is the log line
   # below that wants it, and a predicate that answered a second value through a global would be
   # a wider contract than "is this pane typeable" for one string.
@@ -28688,7 +28688,7 @@ _transcript_limit_banner() {   # transcript-path [stuck|dated since-epoch] -> 0 
   return 2
 }
 
-_transcript_last_turn_ts() {   # transcript-path -> 0 + the newest REAL turn's epoch seconds | 1 no real turn in the window | 2 unreadable (D-3102)
+_transcript_last_turn_ts() {   # transcript-path [lastcompact] -> epoch or compact-retry-only | 1 absent | 2 unreadable
   # WHAT A TURN IS, HERE. `_transcript_limit_banner`'s chatter rule, plus the two
   # rows a COMPACTION writes that its rule does not name — because that rule was
   # written for "did the session move on after a banner", where a compaction
@@ -28729,7 +28729,7 @@ _transcript_last_turn_ts() {   # transcript-path -> 0 + the newest REAL turn's e
   command -v jq >/dev/null 2>&1 || return 2
   out=$(set -o pipefail
         tail -n "$COMPACT_TURN_TAIL_LINES" -- "$f" 2>/dev/null \
-          | jq -L "$TRANSCRIPT_JQ_LIB" -rRs 'include "transcript"; last_turn_ts' 2>/dev/null) || return 2
+          | jq -L "$TRANSCRIPT_JQ_LIB" -rRs --arg last "${2:-}" 'include "transcript"; compact_activity($last)' 2>/dev/null) || return 2
   [[ -n "$out" ]] || return 1
   printf '%s\n' "$out"
 }
@@ -28767,11 +28767,17 @@ _compact_no_turns() {   # id -> 0 iff the transcript PROVES no real turn since `
   # compaction in the other. Equal reads as "nothing since"; the next tick
   # re-measures.
   COMPACT_TURN_DETAIL=""
+  COMPACT_TURN_REASON=no-turns-since-compact
   local id="$1" last f ts
   last=$(_reg_get "$id" lastcompact)
   [[ -n "$last" ]] || return 1
   f=$(_transcript_path "$id") || return 1
-  ts=$(_transcript_last_turn_ts "$f") || return 1
+  ts=$(_transcript_last_turn_ts "$f" "$last") || return 1
+  if [[ "$ts" == compact-retry-only ]]; then
+    COMPACT_TURN_REASON=compact-retry-only
+    COMPACT_TURN_DETAIL="only provider recovery followed the failed compaction"
+    return 0
+  fi
   # THE DIGIT TESTS ARE FIRST AND INSIDE THE SAME `[[ ]]` as the arithmetic —
   # D-299's shape, and BOTH operands need one: `last` is a registry field (torn
   # or hand-edited is the threat model) and `ts` is this box's own jq

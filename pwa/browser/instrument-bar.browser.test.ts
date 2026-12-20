@@ -121,7 +121,7 @@ describe('the bar fits on one line with every badge at 99+', () => {
               const b = bar.getBoundingClientRect();
               // One line: every child but the face has the line's top. The face is a 32px cell centred in the 44px line, so its
               // top is lower: its centre is the line's, and its height is bounded by the line (below).
-              const kids = [...bar.children].map((c) => ({ face: c.classList.contains('face-mark'), r: c.getBoundingClientRect() }));
+              const kids = [...bar.children].map((c) => ({ face: c.classList.contains('companion-anchor'), r: c.getBoundingClientRect() }));
               const tops = kids.filter((k) => !k.face).map((k) => Math.round(k.r.top));
               const centres = kids.map((k) => Math.round((k.r.top + k.r.bottom) / 2));
               const faceHeights = kids.filter((k) => k.face).map((k) => k.r.height);
@@ -429,7 +429,7 @@ describe('a touch screen keeps the floor', () => {
         expect(m.bell, 'the bell is in the bar').toBe(true);
         // The wordmark door, Projects, the Machinery menu's button (programme console C6), the command field, the bell, Settings
         // and +.
-        expect(m.count, 'controls measured').toBe(7);
+        expect(m.count, 'including the ongoing tasks button').toBe(8);
         expect(m.small).toEqual([]);
         // The menu's rows keep the floor too.
         await page.click('nav.ins-doors .ins-door[aria-label="Machinery"]');

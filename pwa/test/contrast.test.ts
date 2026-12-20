@@ -106,7 +106,7 @@ function gateTree(): string {
 
 const edit = (dir: string, rel: string, fn: (s: string) => string): void => {
   const p = path.join(dir, rel);
-  const before = readFileSync(p, 'utf8');
+  const before = readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
   const after = fn(before);
   if (after === before) throw new Error(`mutation for ${rel} changed nothing — the anchor moved`);
   writeFileSync(p, after);
@@ -1151,6 +1151,7 @@ describe('every stylesheet under src/ is audited', () => {
       'src/docs/docs.css',
       'src/docs/docsDrawer.css', // the session drawer's sizing chain (session drawer wave 2): layout only, no colour of its own
       'src/docs/export/export.css', // Export's own chrome (W5 Export): never imported by the app; read into every export's <style>
+      'src/face/companion.css',
       'src/face/splash.css', // the splash (Overlord face Task 9): a still layer on --bg-page, tokens only
       'src/fleet/archiveUnownedWork.css', // the Archive's Work no session owns section (desktop polish H4, D-8828): layout and ink only, every ink on the Section card's --bg-surface (or the head's --bg-page)
       'src/fleet/firstRun.css', // the first-run panel and the /setup page (effortless install wave 10): every ink beside its ground, the page's --bg-page or a step's --bg-surface
@@ -1177,6 +1178,7 @@ describe('every stylesheet under src/ is audited', () => {
       'src/screens/programme-card.css', // the programme cards, quiet fold and Finished (D-8075): layout and ink only, every ink on its own --bg-surface
       'src/screens/run-close.css', // Advanced's lane rows (D-8077): grounded on --bg-surface by the row and the sheet's own rule, ink only
       'src/screens/stuck-band.css', // the Stuck band (D-8074): layout and ink only; the band is grounded on --bg-page, its heads and rows on --bg-surface
+      'src/fleet/fleet-header.css', // responsive Fleet counts and project controls
       'src/screens/digest.css',   // the daily digest screen (D-5300)
       'src/screens/settings/settings.css', // Settings' frame (R2b1, D-5504); one ink since R2b2: `.settings-when`
       'src/review/review.css', // the draft review page, a separate document (SEPARATE_DOCUMENTS): walked and read by every structural check, left out of the console-palette measurement only
@@ -2331,10 +2333,10 @@ describe('the programme box\'s hues (Task G2)', () => {
     }
   });
 
-  it('measures the kicker on the tint, the workers\' slugs and the coordinator\'s badge on the surface, through the stylesheet, in every palette', () => {
+  it('measures the kicker on the surface, the workers\' slugs and the coordinator\'s badge on the surface, through the stylesheet, in every palette', () => {
     for (const h of PROG_HUES) {
       for (const [key, pair] of [
-        [`.pg-kicker [as .pg-kicker[data-hue='${h}']]`, 'var(--pg) on var(--pg-tint)'],
+        [`.pg-kicker [as .pg-kicker[data-hue='${h}']]`, 'var(--pg) on var(--bg-surface)'],
         [`.pg-tray [data-hue='${h}'] .sess-pw-prog [in .pg-tray]`, `var(--prog-${h}) on var(--bg-surface)`],
         [`.pg-elsewhere [data-hue='${h}'] .sess-pw-prog [in .pg-elsewhere]`, `var(--prog-${h}) on var(--bg-surface)`],
         // D-8817: the coordinator's badge in its programme's hue, on the coordinator band's ground, the card's surface.
@@ -2365,12 +2367,12 @@ describe('the programme box\'s hues (Task G2)', () => {
     expect(report.uncovered, key).not.toContain(key);
   });
 
-  it('tints only the kicker: every other band of the box sits on the card surface', () => {
+  it('keeps the programme bands on one surface and uses hue for the label', () => {
     const tinted = rulesOf(ROOT, 'src/fleet/programmeBox.css')
       .filter((r) => /-tint\b/.test(bgOf(r.body) ?? ''))
       .map(ruleKey);
-    expect(tinted).toEqual(['.pg-kicker']);
-    for (const band of ['.pg-coord', '.pg-tray', '.pg-foot', '.pg-elsewhere']) {
+    expect(tinted).toEqual([]);
+    for (const band of ['.pg-kicker', '.pg-coord', '.pg-tray', '.pg-foot', '.pg-elsewhere']) {
       const rule = rulesOf(ROOT, 'src/fleet/programmeBox.css').find((r) => ruleKey(r) === band);
       expect(bgOf(rule?.body ?? ''), band).toBe('var(--bg-surface)');
     }

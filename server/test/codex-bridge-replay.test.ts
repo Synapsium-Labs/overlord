@@ -324,6 +324,100 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
     expect(line.counted.counts).toEqual({});
   });
 
+  it('keeps an unfinished slot open for a corrected done item and releases one call in slot order', async () => {
+    const tool = { type: 'function_call', id: 'fc_1', name: 'probe_tool', call_id: 'call_1', arguments: '{"key":"final"}' };
+    const pending = { ...tool, status: 'in_progress', arguments: '{"key":"partial"}' };
+    const repeat = { ...tool, id: 'fc_2', arguments: '{"key":"repeat"}' };
+    const at = (index: number, item: object) => ({ type: 'response.output_item.done', output_index: index, item });
+    const end = { type: 'response.completed', response: { id: 'resp_fx1', output: [] } };
+    const [corrected, pendingOnly] = await run([
+      inline([at(0, pending), at(1, repeat), at(0, tool), end]),
+      inline([at(0, pending), end]),
+    ]);
+    check(corrected.events as Ev[]);
+    expect(fold(corrected.events as Ev[])).toEqual([
+      { type: 'tool_use', id: 'call_1', name: 'probe_tool', input: { key: 'final' }, json: tool.arguments },
+    ]);
+    expect(corrected.counted.counts).toEqual({ duplicateToolCall: 1 });
+    expect(corrected.warnings).toEqual(['a repeated call_id was dropped']);
+    expect(pendingOnly.events).toEqual([]);
+    expect(pendingOnly.terminal.error).toMatchObject({ status: 502 });
+  });
+
+  it('never borrows arguments from another item, call, tool, slot or failed output', async () => {
+    const item = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', arguments: '{' };
+    const final = { ...item, arguments: '{"file_path":"other"}' };
+    const cases = [{ ...final, id: 'fc_b' }, { ...final, call_id: 'call_b' }, { ...final, name: 'Write' },
+      { ...final, status: 'failed' }, { ...final, type: 'custom_tool_call' }, { ...final, arguments: '[]' }];
+    const replies = await run([...cases.map((other) => [other]), [null, final]].map((output) => inline([
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response: { id: 'resp_fx1', output } },
+    ])));
+    for (const reply of replies) {
+      expect(reply.counted.counts.invalidArguments).toBe(1);
+      expect(reply.counted.counts.recoveredArguments).toBeUndefined();
+      expect(reply.events).toEqual([]);
+      expect(reply.terminal.error).toMatchObject({ status: 502 });
+    }
+  });
+
+  it('repairs missing custom input only from the same finished call, preserving its literal text', async () => {
+    const item = { type: 'custom_tool_call', id: 'ct_a', call_id: 'call_a', name: 'Custom', input: null };
+    const final = { ...item, input: 'literal "text"\n{non-json}' };
+    const replacements = [final, { ...final, input: '' }, { ...final, input: {} },
+      { ...final, call_id: 'other' }, { ...final, status: 'incomplete' }, { ...final, type: 'function_call', arguments: '{}' }];
+    const replies = await run(replacements.map((replacement) => inline([
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response: { id: 'resp_fx1', output: [replacement] } },
+    ])));
+    for (const [i, reply] of replies.entries()) {
+      if (i < 2) {
+        const input = { input: replacements[i]!.input };
+        expect(reply.counted.counts).toEqual({ recoveredArguments: 1 });
+        expect(fold(reply.events as Ev[])).toEqual([
+          { type: 'tool_use', id: 'call_a', name: 'Custom', input, json: JSON.stringify(input) },
+        ]);
+      } else {
+        expect(reply.counted.counts).toEqual({ invalidArguments: 1 });
+        expect(reply.events).toEqual([]);
+        expect(reply.terminal.error).toMatchObject({ status: 502 });
+      }
+    }
+  });
+
+  it('keeps an explicit empty object and never assigns a dropped custom call’s reasoning to it', async () => {
+    const at = (index: number, item: object) => ({ type: 'response.output_item.done', output_index: index, item });
+    const [reply] = await run([{ ...inline([
+      at(0, { type: 'reasoning', id: 'rs_a', encrypted_content: 'ENC-A', summary: [] }),
+      at(1, { type: 'custom_tool_call', name: 'Custom', call_id: 'call_a', input: null }),
+      at(2, { type: 'reasoning', id: 'rs_b', encrypted_content: 'ENC-B', summary: [] }),
+      at(3, { type: 'function_call', name: 'Read', call_id: 'call_b', arguments: '{}' }),
+      { type: 'response.completed', response: { id: 'resp_fx1', output: [] } },
+    ]), tools_required: ['Read'] }]);
+    expect(reply.counted.counts).toEqual({ invalidArguments: 1, emptyArguments: 1 });
+    expect(reply.reasoning[0].key).toBeNull();
+    expect(reply.reasoning[1].key).toEqual(['call', 'call_b']);
+    expect(fold(reply.events as Ev[])).toEqual([{ type: 'tool_use', id: 'call_b', name: 'Read', input: {}, json: '{}' }]);
+  });
+
+  it('does not attach reasoning from skipped calls to the next parallel tool', async () => {
+    const at = (output_index: number, item: object) => ({ type: 'response.output_item.done', output_index, item });
+    const call = { type: 'function_call', name: 'Read', call_id: 'call_a', arguments: '{}' };
+    const end = { type: 'response.completed', response: { id: 'resp_fx1', output: [] } };
+    const skipped = [{ ...call, call_id: '' }, { ...call, call_id: 'call_bad', name: ' ' },
+      { ...call, call_id: 'call_bad', status: 'incomplete' }, call];
+    const results = await run(skipped.map((item) => inline([
+      at(0, call), at(1, { type: 'reasoning', id: 'rs_a', encrypted_content: 'ENC-A', summary: [] }),
+      at(2, item), at(3, { type: 'reasoning', id: 'rs_b', encrypted_content: 'ENC-B', summary: [] }),
+      at(4, { ...call, call_id: 'call_b' }), end,
+    ])));
+    for (const reply of results) {
+      expect(reply.reasoning[0].key).toBeNull();
+      expect(reply.reasoning[1].key).toEqual(['call', 'call_b']);
+      expect(fold(reply.events as Ev[]).map((b) => b.type === 'tool_use' && b.id)).toEqual(['call_a', 'call_b']);
+    }
+  });
+
   it('a call with no call_id is skipped, and arguments that are not strict JSON are invalid', async () => {
     const [line] = await run([inline([
       { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', id: 'fc_fx0', name: 'probe_tool', arguments: '{}' } },
@@ -331,8 +425,9 @@ describe.skipIf(!PY)('the reducer, against the replay corpus (codex-bridge spec 
       { type: 'response.completed', response: { id: 'resp_fx1', output: [] } },
     ])]);
     check(line.events as Ev[]);
-    expect(fold(line.events as Ev[])).toEqual([{ type: 'tool_use', id: 'call_fx1', name: 'probe_tool', input: {}, json: '{}' }]);
-    expect(line.counted.counts).toEqual({ invalidArguments: 1 });
+    expect(line.events).toEqual([]);
+    expect(line.terminal.error).toMatchObject({ status: 502 });
+    expect(line.counted.counts).toEqual({ invalidToolIdentity: 1, invalidArguments: 1 });
     expect(line.warnings).toEqual(['a tool call with no call_id was skipped']);
   });
 

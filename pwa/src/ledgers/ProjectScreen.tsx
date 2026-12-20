@@ -5,7 +5,7 @@
 // `projectTree`'s, every word `treeWords.ts`'.
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { EmptyState, PageScaffold, cn } from '@overlord/ui';
+import { EmptyState, Icon, PageScaffold, cn } from '@overlord/ui';
 import type { FleetSession } from '../../../shared/api';
 import { WorksOnChip } from '../fleet/SessionLine';
 import { sessionLabel } from '../fleet/sessionLabel';
@@ -58,21 +58,28 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
     return <PageScaffold title="Project" back={back}><EmptyState data-state={productsRead.state === 'loading' ? 'loading' : 'error'}>{word}</EmptyState></PageScaffold>;
   }
   const product = group.product;
+  const tracked = product.trackedRepositories ?? product.repositories;
   const rowOf = new Map((rows ?? []).map((r) => [r.slug, r] as const));
   return (
     <PageScaffold title={product.name} wide data-project={product.id} back={back}
-      actions={<a className={cn(GHOST_ANCHOR)} href={SETTINGS_PROJECTS} onClick={inAppClick(SETTINGS_PROJECTS)}>{PROJECT_WORDS.settings}</a>}>
+      actions={<a className={cn(GHOST_ANCHOR, 'gap-2')} aria-label={PROJECT_WORDS.settings} title={PROJECT_WORDS.settings} href={SETTINGS_PROJECTS} onClick={inAppClick(SETTINGS_PROJECTS)}>
+        <Icon name="settings" /><span className="hidden sm:inline">{PROJECT_WORDS.settings}</span>
+      </a>}>
       <section className="pv-card" aria-label={PROJECT_WORDS.programmes}>
         <h2 className="pv-h">{PROJECT_WORDS.programmes}</h2>
         {group.programmes.length === 0 ? <p className="pv-none">{PROJECT_WORDS.noProgrammes}</p> : (
           <ul className="pp-cards">
             {group.programmes.map((p) => {
               const href = programmePath(p.slug);
+              const repos = product.programmes.find(g => g.slug === p.slug)?.repositories ?? [];
               const goal = view?.goals.find((g) => g.program === p.slug)?.inShort ?? null;
               const progress = progressLine(rowOf.get(p.slug)?.waves ?? null);
               return (
                 <li key={p.slug} className="pp-card" data-programme={p.slug} data-blocking={p.blocking || undefined}>
                   <a className={cn(GHOST_ANCHOR, 'pp-card-title')} href={href} onClick={inAppClick(href)}>{p.title}</a>
+                  {repos.length > 0 && <div className="pp-repos" data-repositories={p.slug}>
+                    {repos.map(r => <span key={r}><Icon name="folder-code" />{r}</span>)}
+                  </div>}
                   {goal !== null && <p className="pp-card-goal">{goal}</p>}
                   <p className="pp-card-facts">
                     {[progress, p.waiting === null ? null : TREE_WORDS.waiting(p.waiting), coordinatorStateWord(p.coordinator)]
@@ -103,7 +110,7 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
         <h2 className="pv-h">{PROJECT_WORDS.sources}</h2>
         <dl className="pp-sources">
           <dt>{PROJECT_WORDS.repositories}</dt>
-          <dd data-sources="repositories">{product.repositories.length === 0 ? '—' : product.repositories.join(', ')}</dd>
+          <dd data-sources="repositories">{tracked.length === 0 ? '—' : tracked.join(', ')}</dd>
           <dt>{PROJECT_WORDS.pool}</dt>
           <dd data-sources="pool">{PROJECT_WORDS.keptFrom(product.poolOf)}</dd>
           <dt>{PROJECT_WORDS.tracker}</dt>
