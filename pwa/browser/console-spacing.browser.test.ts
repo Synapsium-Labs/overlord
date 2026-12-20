@@ -1382,12 +1382,14 @@ it('floats only on request and opens a task in the owning console', async () => 
     const trigger = page.getByRole('button', { name: 'Ongoing tasks' });
     await trigger.click();
     expect(ctx.pages()).toHaveLength(1);
+    await page.getByRole('button', { name: 'Copy server address' }).waitFor();
+    expect(await page.getByRole('dialog', { name: 'Ongoing tasks' }).getByText(server!.origin, { exact: true }).count()).toBe(1);
     if (!await page.evaluate(() => 'documentPictureInPicture' in window)) {
       await page.getByText(/unavailable in this browser/).waitFor();
       return;
     }
     const popup = ctx.waitForEvent('page');
-    await page.getByRole('button', { name: 'Float on desktop' }).click();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).click();
     const pip = await popup;
     await pip.setViewportSize({ width: 360, height: 420 });
     const avatar = pip.getByRole('button', { name: /Hide activity/ });
@@ -1400,7 +1402,7 @@ it('floats only on request and opens a task in the owning console', async () => 
     await page.waitForURL('**/s/prog-b-coord');
     await pip.close();
     await trigger.click();
-    await page.getByRole('button', { name: 'Float on desktop' }).waitFor();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).waitFor();
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
