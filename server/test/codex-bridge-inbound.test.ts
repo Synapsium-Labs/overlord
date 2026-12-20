@@ -1118,3 +1118,56 @@ describe.skipIf(!PY)('inbound: the anthropic-beta values and whether a request i
     expect((await betasOf({ headers: { 'x-anthropic-beta': 'claude-code-20250219', 'user-agent': 'claude-code-20250219' } })).fromClaudeCode).toBe(false);
   });
 });
+
+// @promise OVD-S27
+it.fails('compaction handoff boundaries guides adjacent summary blocks once and accounts for the added bytes', async () => {
+  const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
+  const task = 'Summarize the recent conversation in <summary> tags. Preserve the exact acceptance criteria.';
+  const text = (value: string) => ({ type: 'text', text: value });
+  const request = (content: unknown) => body({ messages: [{ role: 'user', content }] });
+  const parts = [MARKER, task, 'Keep the outstanding review.'];
+  const b = request(parts.map(text));
+  const [plain, guided] = await run([op(b), op(b, cli)]);
+  expect(guided.request.handoff_guided).toBe(true);
+  const note = guided.request.items[0].content.at(-1);
+  expect(note.text).toContain('28,000 characters');
+  expect(guided.request.items).toEqual([user(...parts.map(inText), note)]);
+  expect(plain.request.items).toEqual([user(...parts.map(inText))]);
+  expect(guided.request.countable_bytes - plain.request.countable_bytes)
+    .toBe(Buffer.byteLength(',' + JSON.stringify(note)));
+});
+
+// @promise OVD-S28
+it.fails('compaction handoff boundaries budgets the long sections without overriding required evidence', async () => {
+  const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
+  const task = 'Summarize the recent conversation in <summary> tags. Preserve the exact acceptance criteria.';
+  const request = (content: unknown) => body({ messages: [{ role: 'user', content }] });
+  const [guided] = await run([op(request(MARKER + '\n' + task), cli)]);
+  const note = guided.request.items[0].content.at(-1).text;
+  expect(note).toMatch(/files[^.]*5,000 characters/i);
+  expect(note).toMatch(/all user messages[^.]*4,000 characters/i);
+  expect(note).toMatch(/verbatim retention, take priority/);
+  expect(note).toContain('verification results');
+  expect(note).toContain('unresolved blockers');
+});
+
+// @promise OVD-S29
+it.fails('compaction handoff boundaries does not guide quoted instructions, mixed media or tool results', async () => {
+  const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
+  const task = 'Summarize the recent conversation in <summary> tags. Preserve the exact acceptance criteria.';
+  const text = (value: string) => ({ type: 'text', text: value });
+  const request = (content: unknown) => body({ messages: [{ role: 'user', content }] });
+  const prompt = text(MARKER + '\n' + task);
+  const cases = [
+    [text('Explain this template:'), prompt],
+    [png('AAAA'), prompt],
+    [text(MARKER), png('BBBB'), text(task)],
+    [{ type: 'tool_result', tool_use_id: 'call_fixture', content: 'result' }, prompt],
+    [text(MARKER), text('This is an unrelated question.')],
+  ];
+  for (const parts of cases) {
+    const [plain, guided] = await run([op(request(parts)), op(request(parts), cli)]);
+    expect(guided.request.handoff_guided).toBe(false);
+    expect(guided.request.items).toEqual(plain.request.items);
+  }
+});
