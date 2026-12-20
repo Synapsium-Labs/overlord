@@ -1068,7 +1068,7 @@ describe('Overlord W1a compaction: auto-compact types the role\'s compaction ins
 });
 
 // @promise OVD-S2
-it.fails.each([
+it.each([
   [70_066, 272_000, 142_800, 40, 49],
   [108_799, 272_000, 142_800, 40, 76],
   [110_824, 1_000_000, 184_000, 15, 60],
@@ -1092,7 +1092,7 @@ it.fails.each([
   expect(sendKeys()).toHaveLength(2);
 });
 // @promise OVD-S3
-it.fails.each([
+it.each([
   { agent: 'worker' }, { uuid: 'other' }, { account: 'other' }, { ts: 1 }, { ts: 9_999_999_999 },
   { compactWindow: 114_000 }, { ctxInput: null }, { ctxInput: 0 }, { ctxInput: '999999' },
   { ctxWindow: 0 }, { ctxInput: 108799.9 }, { model: null },

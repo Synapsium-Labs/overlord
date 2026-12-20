@@ -23552,6 +23552,30 @@ _idle_for_keystroke() {   # id pane ctxnote — 0 iff this session is at a clean
   return 0
 }
 
+# An old pane can still show the client's smaller denominator. Only a fresh
+# main-thread sample belonging to this launch can authorise a profiled send.
+_compact_pressure() {
+  local id="$1" file="$REG/usage/$1.json" uuid account started sample=""
+  [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
+  _reg_get_to uuid "$id" uuid
+  _reg_get_to account "$id" wrapper
+  _reg_get_to started "$id" started
+  [[ -n "$uuid" && -n "$account" && "$started" =~ ^[0-9]+$ ]] || return 1
+  # Reject a NUL or an oversized record, including a second JSON document.
+  IFS= read -r -d '' -n 8193 sample < "$file" 2>/dev/null && return 1
+  jq -L "$TRANSCRIPT_JQ_LIB" -ers --arg uuid "$uuid" --arg account "$account" --arg client "$2" \
+    --arg now "$3" --arg started "$started" --arg swap "${4:-0}" --arg age "$ROUTE_READBACK_FRESH" '
+    include "transcript";
+    select(length == 1) | .[0]
+    | select(.uuid == $uuid and .account == $account and has("agent") and .agent == null)
+    | select(.model | type == "string" and length > 0)
+    | select(.compactWindow == ($client | tonumber))
+    | select((.ts | type == "number" and floor == .) and .ts <= ($now | tonumber)
+        and .ts >= ([($started | tonumber), ($swap | tonumber), (($now | tonumber) - ($age | tonumber))] | max))
+    | .ctxWindow as $size | .ctxInput | pressure_percent($size)' <<< "$sample" 2>/dev/null
+}
+
+# @promise CTX-1
 _auto_compact_check() {   # id — at a clean idle turn boundary, /compact a session whose own context has
   # grown past ITS threshold (the record's `compact` field, else COMPACT_THRESHOLD) so it stays lean. The SessionStart(compact) hook restores git/plan/handoff
   # context and, armed, a coordinator's runs, yet a compaction is NOT lossless on either lane (D4, #757). Kill-switch: AUTOCOMPACT_DISABLE_FILE.
@@ -23630,6 +23654,16 @@ _auto_compact_check() {   # id — at a clean idle turn boundary, /compact a ses
   # which is every session that predates the field and every one the coordinator gives no
   # threshold — a bad byte must never leave a session uncompactable.
   thr=$(_route_get "$id" compact)
+  local client_window
+  if [[ -n "$thr" && -e "$REG/$id.compactwindow" ]]; then
+    client_window=$(_route_get "$id" compactwindow)
+    if [[ -n "$client_window" ]]; then
+      pct=$(_compact_pressure "$id" "$client_window" "$now" "$lastswap") || {
+        _compact_note "$id" no-current-pressure
+        return 0
+      }
+    fi
+  fi
   thr=${thr:-$COMPACT_THRESHOLD}
   # THE DIGIT TEST IS FIRST AND INSIDE THE SAME `[[ ]]` as the arithmetic, which is the shape
   # `ccd-arith-containment.test.ts`'s SITES table pins and the only shape that short-circuits
