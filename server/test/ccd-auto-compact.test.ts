@@ -38,6 +38,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { renderProviderRetryLine } from '../../shared/provider-retry.js';
+import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
 import { makeCcdHarness, type CcdHarness, WIDE_PANE, BOUNDED, ccdSource } from './ccdWsHelpers.js';
 
 let h: CcdHarness;
@@ -699,6 +700,76 @@ describe('D-3102/D-3103: a session with no turn since its last compaction is not
     return p;
   };
   const NOW = (): number => Math.floor(Date.now() / 1000);
+
+  // The client writes the boundary and summary before the command rows, even
+  // though the command timestamp precedes them. Thinking can share a stop.
+  const nudgeRows = (at: number, model: string) => {
+    const user = (content: unknown) => ({ type: 'user', message: { content } });
+    const assistant = (stop: string, block: object) => ({ type: 'assistant',
+      message: { model, stop_reason: stop, content: [block] } });
+    const result = user([{ type: 'tool_result', content: 'ok' }]);
+    const native = model.startsWith('claude-');
+    const rows = [
+      { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } },
+      { ...user('summary'), isCompactSummary: true, isVisibleInTranscriptOnly: true },
+      { ...user('<local-command-caveat>'), isMeta: true },
+      { ...user('<command-name>/compact</command-name>'), timestamp: ISO(at + 1) },
+      user('<local-command-stdout>Compacted</local-command-stdout>'),
+      user(INJECTED_PROMPTS['renewal-continue-nudge'].text),
+      ...(native ? [assistant('tool_use', { type: 'thinking' }),
+        assistant('tool_use', { type: 'tool_use', name: 'Skill', input: { skill: 'ccrc-coordinator' } }),
+        result, { ...user('skill instructions'), isMeta: true }] :
+        [assistant('tool_use', { type: 'tool_use', name: 'Read' }), result]),
+      assistant('tool_use', { type: 'tool_use', name: 'Bash', input: { command: 'overlord card' } }), result,
+      ...(native ? [assistant('end_turn', { type: 'thinking' })] : []),
+      assistant('end_turn', { type: 'text', text: 'Waiting for input.' }),
+    ];
+    return rows.map((row, i) => JSON.stringify({ sessionId: 'same', timestamp: ISO(at + 220 + i),
+      uuid: 'id' + i, parentUuid: 'id' + (i - 1), ...row }));
+  };
+
+  it.each(['claude-fixture', 'gpt-fixture'])('avoids compacting a coordinator nudge alone on %s', (model) => {
+    const at = NOW() - COOLDOWN_PAST;
+    seed(); sessionJson('idle', 600);
+    h.sh(`_reg_set ${ID} lastcompact ${at}`);
+    const rows = nudgeRows(at, model);
+    transcript(rows);
+    tick(MODEST);
+    expect(sendKeys()).toEqual([]);
+    expect(reason()).toBe('compact-nudge-only');
+    expect(h.reg(ID, 'lastcompact')).toBe(String(at));
+    transcript([...rows, turn(at + 500, 'user')]);
+    tick(MODEST);
+    expect(sendKeys().join(' ')).toContain('/compact');
+  });
+
+  it.each(['wall', 'late', 'manual', 'cross-session', 'wrong-parent', 'new-mail', 'other-skill',
+    'shell-work', 'mixed', 'tests', 'redirect', 'edit', 'unfinished', 'damaged', 'another-reply', 'missing-boundary', 'summary'])(
+    'coordinator nudge check preserves normal proactive compaction (%s)', (variant) => {
+      const at = NOW() - COOLDOWN_PAST;
+      seed(); sessionJson('idle', 600);
+      h.sh(`_reg_set ${ID} lastcompact ${at}`);
+      const rows = nudgeRows(at, 'claude-fixture').map((line) => JSON.parse(line));
+      if (variant === 'manual') rows[3].timestamp = ISO(at + 25);
+      if (variant === 'late') rows[5].timestamp = ISO(at + 420);
+      if (variant === 'cross-session') rows[6].sessionId = 'other';
+      if (variant === 'wrong-parent') rows[4].parentUuid = 'other';
+      if (variant === 'new-mail') rows[5].message.content += ' New request';
+      if (variant === 'other-skill') rows[7].message.content[0].input.skill = 'other';
+      if (variant === 'shell-work') rows[10].message.content[0].input.command = 'npm test';
+      if (variant === 'mixed') rows[10].message.content[0].input.command += ' && git commit';
+      if (variant === 'tests') rows[10].message.content[0].input.command += ' && npm test';
+      if (variant === 'redirect') rows[10].message.content[0].input.command += ' > report';
+      if (variant === 'edit') rows[10].message.content[0].name = 'Edit';
+      if (variant === 'unfinished') rows.pop();
+      if (variant === 'damaged') rows[10] = null;
+      if (variant === 'another-reply') rows.push(rows[13]);
+      if (variant === 'missing-boundary') rows.shift();
+      if (variant === 'summary') rows[1].isVisibleInTranscriptOnly = false;
+      transcript(rows.map((row) => JSON.stringify(row)));
+      tick(variant === 'wall' ? BOX(SL('████████░░', 80)) : MODEST);
+      expect(sendKeys().join(' ')).toContain('/compact');
+    });
 
   const retryRows = (at: number) => [
     { type: 'user', uuid: 'cmd', timestamp: ISO(at + 1), message: { content: '<command-name>/compact</command-name>' } },
