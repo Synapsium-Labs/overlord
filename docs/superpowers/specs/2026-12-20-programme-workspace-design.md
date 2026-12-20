@@ -16,9 +16,15 @@ Use the sidebar’s indentation and small role icons for related work. Provide q
 
 ## Shared spacing for navigation rows
 
-Use a shared navigation row sizing rule in both skins. Apply it first to the project sidebar and programme navigation. Derive leading and trailing controls, blank placeholders, minimum height and icon alignment from the same size. Keep sibling highlights equally inset within their indentation level. Apply hierarchy indentation outside the row. An expandable group such as Other sessions must fit the remaining width after indentation. Align the child guide with the parent icon. Keep the action slot reserved on hover and keyboard focus so the name and badge stay still.
+Use a shared navigation row sizing rule in both skins. Apply it first to the project sidebar and programme navigation. Derive leading and trailing controls, blank placeholders, minimum height and icon alignment from the same size. Keep sibling highlights equally inset within their indentation level. Apply hierarchy indentation outside the row. An expandable group such as Other sessions must fit the remaining width after indentation. Align the child guide with the parent icon. Keep the title origin and pending badge stationary as actions appear.
 
 Use a 36 CSS pixel minimum for single-line mouse rows and at least 44 for touch, mixed or unknown input. Let larger text increase the minimum as needed. Keep sibling rows close together and use a small extra gap between project groups. Preserve full hit areas and focus outlines. Avoid global changes to form controls or unrelated lists.
+
+## Contextual sidebar actions
+
+For programme rows with coordinator controls, show a quiet relative activity time from the existing last move at rest. Preserve meaningful status and pending counts. Never guess an age for a missing reading or add polling. On hover or keyboard focus within the row, swap the time for Programme overview and More actions. Keep the original title destination and the authorized session menu. Keep the full title accessible. Fade the trailing edge only if the actions clip the title. Leave short names intact.
+
+Keep the controls available across the entire row, while a menu is open and on focus return. Restore the resting state after hover and focus both leave. Preserve selection, icon centres, row height and badge position. Hidden controls must not capture pointer clicks. Touch and mixed-input devices get directly reachable actions without a hover gesture. Keep programme links without coordinators usable and omit unavailable session actions.
 
 ## Promise delta
 
@@ -46,6 +52,7 @@ manual: none - No new installation steps or external configuration.
 | TBD-context | Active work and a selected programme | Change tabs and return by keyboard | Selection, hierarchy, controls and project identity remain clear |
 | TBD-uncertain | Missing or disconnected readings | Open an unassigned programme | No invented parent, healthy state or newly authorized action appears |
 | TBD-spacing | Nested projects with counts, actions and other sessions | Hover, select, expand and focus sibling rows | Equal control centre insets, aligned highlights and compact rows preserve touch targets |
+| TBD-actions | A programme row with recent activity and a pending request | Hover, tab through the actions, then leave | Time gives way to overview and menu controls while the pending badge stays fixed and time returns on exit |
 
 ## Where things stand
 
