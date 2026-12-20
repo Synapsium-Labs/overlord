@@ -1173,7 +1173,7 @@ it('compaction handoff boundaries does not guide quoted instructions, mixed medi
 });
 
 // @promise OVD-S37
-it.fails('tool handoff preserves a matching result and guides the separate client prompt', async () => {
+it('tool handoff preserves a matching result and guides the separate client prompt', async () => {
   const prompt = MARKER + '\nSummarize the conversation in <summary> tags.';
   const b = body({ messages: [
     { role: 'user', content: 'read the fixture' },
@@ -1193,7 +1193,7 @@ it.fails('tool handoff preserves a matching result and guides the separate clien
 });
 
 // @promise OVD-S38
-it.fails('tool handoff pairs a complete batch by ID and rejects mixed or embedded instructions', async () => {
+it('tool handoff pairs a complete batch by ID and rejects mixed or embedded instructions', async () => {
   const prompt = MARKER + '\nSummarize the conversation in <summary> tags.';
   const text = { type: 'text', text: prompt };
   const a = { type: 'tool_result', tool_use_id: 'a', content: 'a result' };
