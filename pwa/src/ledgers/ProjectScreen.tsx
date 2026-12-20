@@ -97,7 +97,9 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
               const href = programmePath(p.slug);
               const row = rowOf.get(p.slug);
               const lead = p.coordinator;
-              const state = coordinatorState(row?.coordinatorLine === 'no-coordinator' ? null : lead);
+              const uncertain = row?.coordinatorLine === 'unmeasured' || stale || sessions === null
+                || (row?.coordinatorLine === 'led' && (!lead || lead.id !== row.coordinator));
+              const state = coordinatorState(row?.coordinatorLine === 'no-coordinator' ? null : lead, uncertain);
               // The tree also places historic claimants. Only a current, unambiguous lead gets a shortcut.
               const confirmed = connected && !stale && programmeRead.state === 'answered' && !p.ended
                 && row?.coordinatorLine === 'led' && !row.coordinatorGone && lead !== null
@@ -107,9 +109,6 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
               const conversation = confirmed ? sessionPath(lead.id) : null;
               const goal = (confirmed && lead.tasks?.active) || view?.goals.find(g => g.program === p.slug)?.inShort;
               const progress = waveProgress(row?.waves ?? null);
-              const uncertain = row?.coordinatorLine === 'unmeasured' || stale || sessions === null
-                || (row?.coordinatorLine === 'led' && (!lead || lead.id !== row.coordinator));
-              const presence = uncertain ? 'coordinator: not measured' : state.label;
               return (
                 <li key={p.slug} className="pp-card" data-programme={p.slug} data-blocking={p.blocking || undefined}>
                   <div className="pp-work">
@@ -124,7 +123,7 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
                       {progress.label}
                     </div>}
                     <p className="pp-card-facts">
-                      {[p.waiting === null || !measured ? null : TREE_WORDS.waiting(p.waiting), conversation ? null : presence]
+                      {[p.waiting === null || !measured ? null : TREE_WORDS.waiting(p.waiting), conversation ? null : state.label]
                         .filter(Boolean).join(' · ')}
                     </p>
                   </div>

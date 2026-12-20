@@ -50,7 +50,8 @@ const PRESENCE_WORD: Readonly<Record<ReturnType<typeof presenceOf>, string>> = {
   alive: 'coordinator: alive', asleep: 'coordinator: asleep', dead: 'coordinator: stopped', unknown: 'coordinator: not measured',
 };
 /** Use the same reading for the card label and its live conversation shortcut. */
-export function coordinatorState(lead: FleetSession | null) {
+export function coordinatorState(lead: FleetSession | null, uncertain = false) {
+  if (uncertain) return { alive: false, label: PRESENCE_WORD.unknown };
   if (lead === null) return { alive: false, label: 'coordinator: none' };
   const state = presenceOf(lead);
   return { alive: state === 'alive', label: PRESENCE_WORD[state] };
