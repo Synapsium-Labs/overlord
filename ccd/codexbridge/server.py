@@ -796,6 +796,7 @@ class PrefixProbe:
                     self._lost.discard(oldest)
 
 
+# @promise CTX-6
 class RejectedReplay:
     """Remember only repeated, explicit prefix rejections. Independent of the optional probe.
 
@@ -818,6 +819,8 @@ class RejectedReplay:
         settings = {k: v for k, v in body.items() if k != "input"}
         prefix = hashlib.blake2b(key=self._salt, digest_size=32)
         prefix.update(backend.encode_body({"account": account, "settings": settings, "compaction": compaction}))
+        # Until the first omission, the incoming and sent prefixes are identical.
+        incoming = None
         sent = []  # type: List[dict]
         keys = {}  # type: Dict[str, bytes]
         seen = set()
@@ -825,10 +828,13 @@ class RejectedReplay:
             if index > last:
                 sent.extend(items[index:])
                 break
-            # Frame the ordered JSON values. A skipped item is not part of the next prefix.
             raw = backend.encode_body(item)
+            size = len(raw).to_bytes(8, "big")
+            if incoming is not None:
+                incoming.update(size)
+                incoming.update(raw)
             next_prefix = prefix.copy()
-            next_prefix.update(len(raw).to_bytes(8, "big"))
+            next_prefix.update(size)
             next_prefix.update(raw)
             if item.get("type") == "reasoning":
                 rid = item.get("id")
@@ -836,10 +842,16 @@ class RejectedReplay:
                     return body, {}  # ambiguous attribution
                 seen.add(rid)
                 key = next_prefix.digest()
+                # Earlier omissions must not hide rejections for the same original batch.
                 with self._lock:
                     rejected = self._counts.get(key, 0) >= 2
+                    if not rejected and incoming is not None:
+                        rejected = self._counts.get(incoming.digest(), 0) >= 2
                 if rejected:
+                    if incoming is None:
+                        incoming = next_prefix
                     continue
+                # Attribute new provider decisions only to the prefix actually sent.
                 keys[rid] = key
             sent.append(item)
             prefix = next_prefix
