@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { navigate } from '../src/lib/router';
 import { clearScreenCache, peek, settingsKey } from '../src/lib/screenCache';
+import { useFleetStore } from '../src/stores/fleet';
 import { renderSettings } from './settingsHost';
 
 const controls = {
@@ -331,6 +332,24 @@ async function collectorVisit() {
     }),
   };
 }
+
+function expectCollectorWarningOnIndex() {
+  act(() => navigate('/settings'));
+  const { coord, coordFrameSeen } = useFleetStore.getState();
+  try {
+    act(() => useFleetStore.setState({
+      coord: { pause: 'clear', mail: 'clear', reclaim: 'clear', childReclaimAttention: [] }, coordFrameSeen: true,
+    }));
+    expect(screen.getByText(/Collector: Safety-stopped/)).toBeInTheDocument();
+  } finally {
+    act(() => useFleetStore.setState({ coord, coordFrameSeen }));
+  }
+}
+
+it('shows the collector safety stop on the index while Off is pending', async () => {
+  await collectorVisit();
+  expectCollectorWarningOnIndex();
+});
 
 it('reconciles the collector mismatch while the Off response is withheld', async () => {
   const card = await collectorVisit();
