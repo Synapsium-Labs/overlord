@@ -31,6 +31,8 @@ import { useDelegationAdoptView, type DelegationAdoptPoll } from '../../fleet/us
 import { useLinearWorkspaces, type LinearWorkspacesPoll } from '../../fleet/useLinearWorkspaces';
 import { useStallWatchView, type StallWatchPoll } from '../../fleet/useStallWatchView';
 import { useTestboxView, type TestboxPoll } from '../../fleet/useTestboxView';
+import { useLocation } from '../../lib/router';
+import { matchRoute } from '../../lib/routes';
 import { useUpdatesView, type UpdatesPoll } from '../../fleet/useUpdatesView';
 import { api } from '../../lib/api';
 import { armedMode, readAuthStatus } from '../../lib/auth';
@@ -155,7 +157,9 @@ function SettingsReads({ onView }: { onView: (view: SettingsPageView | null) => 
   const delegationAdopt = useMemo<DelegationAdoptPoll>(
     () => ({ view: da.view, failure: da.failure, reload: da.reload, landed: da.landed, settle: da.settle }),
     [da.view, da.failure, da.reload, da.landed, da.settle]);
-  const tb = useTestboxView();
+  // Keep the hook mounted across Settings pages. Only Debug consumes this diagnostic.
+  const { path } = useLocation();
+  const tb = useTestboxView(matchRoute(path)?.route.id === 'settings-debug' ? undefined : 0);
   const testbox = useMemo<TestboxPoll>(
     () => ({ view: tb.view, failure: tb.failure, reload: tb.reload }), [tb.view, tb.failure, tb.reload]);
   const l = useLinearWorkspaces();
@@ -220,6 +224,7 @@ function SettingsReads({ onView }: { onView: (view: SettingsPageView | null) => 
   return null;
 }
 
+// @promise SDIAG-1
 export function SettingsDataProvider({ active, children }: { active: boolean; children?: ReactNode }): ReactNode {
   const [view, setView] = useState<SettingsPageView | null>(null);
   return (

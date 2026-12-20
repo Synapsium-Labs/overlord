@@ -19,6 +19,7 @@ import type {
 import type { DispatchAbandonView } from '../../shared/dispatch-abandon';
 import type { LinearConnectionView, LinearLegacyRow, LinearWorkspaceView } from '../../shared/linear';
 import { ApiError, api, readLinearWorkspaces, type LinearWorkspacesRead } from '../src/lib/api';
+import { navigate } from '../src/lib/router';
 import { clearScreenCache, peek, put, settingsKey } from '../src/lib/screenCache';
 import {
   SettingsDataProvider, useSettingsView, type SettingsPageView,
@@ -154,8 +155,20 @@ async function firstVisit(): Promise<void> {
   vi.unstubAllGlobals();
 }
 
-beforeEach(() => { clearScreenCache(); seen = null; });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); clearScreenCache(); });
+let previousPath: string;
+beforeEach(() => {
+  previousPath = location.pathname + location.search;
+  navigate('/settings/debug');
+  clearScreenCache();
+  seen = null;
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  clearScreenCache();
+  navigate(previousPath);
+});
 
 describe('Settings keeps its last view across visits (console speed C2)', () => {
   it('a first visit with an empty cache draws every read as pending', () => {
