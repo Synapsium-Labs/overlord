@@ -616,7 +616,7 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     ]) as [string, string, (f: F) => KitTree, KitInstallSource][])('manifest-unreadable: %s, run past the cut', (_n, fill, at, source) => {
       const f = carried(`${fill}${HOOKED}`);
       expect(typeof f !== 'string' && (f.bytes ?? 0) > 4096).toBe(true);
-      expect(unreadable(at(f), source)).toMatch(/holds only blank text within the text carried, and the file runs on past it/);
+      expect(unreadable(at(f), source)).toMatch(/holds only blank text within the text carried, and the file may run on past it/);
     });
     it('still skips a cut text that holds words after its filler, and a whole file of blank text (controls)', () => {
       for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
@@ -642,6 +642,46 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(plugin({ 'skills/skill-a/SKILL.md': indented }));
       unreadable(plugin({ 'skills/skill-a/SKILL.md': '---\n# a comment\n\n  name: skill-a\n---\n' }));
       unreadable(plugin({ 'agents/helper.md': '---\n\ttabbed: 1\n---\n' }));
+    });
+    // D-9954 (fix round 8, review 6489's I1, I1b, M10): a line led by whitespace other than spaces is indented to this check's
+    // `trimStart` but may be a top-level key to a loader that reads a tab (or a no-break space) otherwise, so a `hooks:` led by one
+    // after another key was neither refused nor read. Every frontmatter line whose leading whitespace is not spaces is refused.
+    const LED_HOOKS = (lead: string): string => `description: d\n${lead}hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo hi`;
+    it.each([
+      ['a tab-led hooks: after another key (the reviewer\'s I1)', LED_HOOKS('\t')],
+      ['a space-then-tab-led hooks: after another key', LED_HOOKS(' \t')],
+      ['a no-break-space-led hooks: after another key (M10)', LED_HOOKS('\u00A0')],
+      ['an ideographic-space-led hooks: after another key (M10)', LED_HOOKS('\u3000')],
+      ['a mark-led hooks: after another key (M10)', LED_HOOKS('\uFEFF')],
+      ['a space-then-tab event under hooks: (I1b)', 'hooks:\n  PreToolUse:\n    - x: 1\n  \tStop:\n    - x: 1'],
+    ])('manifest-unreadable: a frontmatter with %s', (_n, fm) => {
+      const text = skillWith(fm);
+      for (const [at, source] of [
+        [(f: F) => plugin({ 'skills/skill-a/SKILL.md': f }), REPO],
+        [(f: F) => plugin({ 'agents/helper.md': f }), REPO],
+        [(f: F) => tree({ 'skills/skill-a/SKILL.md': f }), { ...REPO, path: 'skills/skill-a' }],
+      ] as [(f: F) => KitTree, KitInstallSource][]) {
+        expect(unreadable(at(text), source)).toMatch(/has a line indented with something other than spaces/);
+      }
+    });
+    // D-9954 (fix round 8, M-hostile3): the close is the first line whose `trimEnd` is `---`, but a loader whose close allows only
+    // spaces and tabs after it reads on, so a quoted scalar continued past `---` then a no-break space could hide a `hooks:`.
+    it.each([
+      ['a no-break space', '\u00A0'],
+      ['an em space', '\u2003'],
+      ['a mark', '\uFEFF'],
+    ])('manifest-unreadable: a closing --- followed by %s', (_n, ws) => {
+      const text = `---\nname: skill-a\ndescription: "a\n---${ws}\nb"\nhooks:\n  Stop:\n    - x: 1\n---\n`;
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(unreadable(plugin({ [path]: text }))).toMatch(/closes on a --- line with whitespace after it this check does not read/);
+      }
+    });
+    it('still reads a space-indented hooks block, a frontmatter with no indented lines, and a close with spaces, a tab or a CR after it', () => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: skillWith(LED_HOOKS('')) })).hookEvents).toEqual(['Stop']);
+        expect(parts(plugin({ [path]: skillWith('description: d\nmodel: x') })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: '---\nname: skill-a\nhooks:\n  Stop:\n    - x: 1\n--- \t\r\nbody\n' })).hookEvents).toEqual(['Stop']);
+      }
     });
     it('reads clean: a description that mentions hooks, comments, blank lines and quoted benign keys', () => {
       const fm = '# a comment\n\ndescription: writes git hooks\n"allowed-tools": Bash\n\'argument-hint\': "[hooks]"\nmetadata.v1: x\nlong: >\n  hooks: not a key here\n    deeper: 1';

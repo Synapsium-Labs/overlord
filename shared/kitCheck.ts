@@ -216,10 +216,11 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
 
 /** The fewest bytes of the file a carried text can stand for, so a text the cut left short is never taken as the whole file.
  *  The raw text is counted (a byte-order mark is three bytes of the file), in UTF-8, except that a U+FFFD counts as one byte:
- *  the box decodes the 4 KiB head as UTF-8 and writes U+FFFD for an invalid byte or for a sequence the cut split (one to three
- *  bytes), so its three-byte count could cover a file longer than the head. The odd case errs closed: a whole file holding a
- *  real U+FFFD (three bytes) or an invalid sequence of two or three bytes (one U+FFFD for them) whose frontmatter closes on its last line
- *  with no line break after it reads as cut, and is refused. A lone surrogate, which no decoder writes, counts as one byte too,
+ *  the box decodes the 4 KiB head as UTF-8 and writes one U+FFFD per maximal subpart: one for each byte that starts no valid
+ *  sequence, and one for the two or three bytes of a truncated prefix of a valid sequence (which the cut makes at its edge), so its
+ *  three-byte count could cover a file longer than the head. The odd case errs closed: only a whole file holding a real U+FFFD
+ *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) whose frontmatter closes on its last line with no line
+ *  break after it reads as cut, and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
  *  so no text a tree holds is ever counted past the bytes it can stand for. Called by `frontmatterEvents` alone, so it covers both of
  *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
 function carriedBytesAtLeast(raw: string): number {
@@ -247,7 +248,9 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     // The box decodes the head as UTF-8. A carrier in another encoding (UTF-16 or UTF-32, with a mark or without) then reads as
     // text whose ASCII is NUL-separated, so its `---` would not match and it would be skipped as having no frontmatter, though a
     // reader that decodes it could load its hooks. A text holding a NUL is not one this check reads: refuse it, never skip it
-    // (D-9954, fix round 7).
+    // (D-9954, fix round 7). That refuses every UTF-32 head and every UTF-16 head with an ASCII character in it, a `---` at the top
+    // among them, but not a UTF-16 head whose every code unit is free of a zero byte (filler such as a mark then U+2003s before
+    // the frontmatter): that residual is accepted and tracked as kit-check-utf16-filler-1.
     if (raw.includes('\0')) throw unreadable(`${path} holds a NUL, so it is not UTF-8 text this check reads`);
     // A byte-order mark is no part of the text; a line break this check does not split on (a lone CR, NEL, LS, PS) is one to some
     // YAML loaders, so a text holding one could hide a key from the lines read here. The one `\r` that may end the text is the
@@ -266,7 +269,7 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
       // after it in the carried text, so the frontmatter it may come before is not in the text at all: refuse a cut text that holds
       // nothing else (D-9954, fix round 7). Whitespace after that head is trimmed as line 1's is, so `--- ` then a split
       // character hides nothing either.
-      if (cut && '---'.startsWith(lead.replace(/\uFFFD$/, '').trimEnd())) throw unreadable(`${path} holds only blank text within the text carried, and the file runs on past it`);
+      if (cut && '---'.startsWith(lead.replace(/\uFFFD$/, '').trimEnd())) throw unreadable(`${path} holds only blank text within the text carried, and the file may run on past it`);
       continue;
     }
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
@@ -274,6 +277,10 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     // file holds more bytes than the text carried, a close on the last carried line may be the head of a longer line (`---xyz`),
     // so it counts as not closed; a close a line break follows in the text is a whole line and counts (D-9954, fix round 6).
     if (end < 0 || (cut && end === lines.length - 1)) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
+    // The close is judged by `trimEnd`, but a loader whose close allows only spaces and tabs after the `---` reads on past one that
+    // other whitespace follows (a no-break space, an em space, a mark), so the frontmatter it reads may hold a `hooks:` this check
+    // never sees: refuse such a close (D-9954, fix round 8). The opener's `trimEnd` judgement stands.
+    if (!/^---[ \t]*$/.test(lines[end]!)) throw unreadable(`the frontmatter of ${path} closes on a --- line with whitespace after it this check does not read`);
     const fm = lines.slice(1, end);
     refuseUnreadYaml(fm, path);
     fm.forEach((line, at) => {
@@ -318,12 +325,15 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
  *  key `TOP_KEY` reads, or a `- ` block-sequence item of the top-level key just above it when that key has an empty value (never
  *  under `hooks:`); the first content line must not be indented (a uniformly indented mapping would hide `hooks:`); and no line,
  *  at any indent, starts with `?`, `<<`, an anchor `&`, an alias `*`, a tag `!` or a flow opener `{` or `[`. A line that merely
- *  mentions the word hooks in its value is clean. */
+ *  mentions the word hooks in its value is clean. No line's leading whitespace may be anything but spaces: a tab, a no-break space,
+ *  an ideographic or em space, a form feed or a mark is indentation to `trimStart`, but a loader may read the line as a top-level
+ *  key, so a `hooks:` led by one would be neither refused nor read (D-9954, fix round 8). */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
   const refuse = (line: string): Refuse => unreadable(`the frontmatter of ${path} holds "${line.trim().slice(0, 40)}", a form this check does not read`);
   let first = true;
   let listOwner = false; // the last top-level key has an empty value, so a column-0 `- ` item is its own
   for (const l of fm) {
+    if (/[^ ]/.test(/^\s*/.exec(l)![0])) throw unreadable(`the frontmatter of ${path} has a line indented with something other than spaces`);
     const t = l.trimStart();
     if (t === '' || t.startsWith('#')) continue;
     const col0 = t.length === l.length;
