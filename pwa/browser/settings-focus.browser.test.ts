@@ -88,3 +88,20 @@ it.each(phones)('focuses the visible heading on direct Debug entry in $skin', as
     expect(await visibleFocus(debugHeading(page))).toEqual({ focused: true, visible: true });
   });
 });
+
+// @promise OVD-S40
+it.fails.each(phones)('reveals the focused heading after keyboard entry in $skin', async view => {
+  await visit(view, '/settings', async page => {
+    await tabToDebug(page);
+    await page.keyboard.press('Enter');
+    expect(await visibleFocus(debugHeading(page))).toEqual({ focused: true, visible: true });
+  });
+});
+
+// @promise OVD-S41
+it.fails.each(phones)('reveals the focused row on return from a direct link in $skin', async view => {
+  await visit(view, '/settings/debug', async page => {
+    await page.getByRole('button', { name: 'Back to Settings' }).click();
+    expect(await visibleFocus(debugRow(page))).toEqual({ focused: true, visible: true });
+  });
+});
