@@ -1,5 +1,5 @@
-<!-- horkos:bindings begin 0.48.0 -->
-## Horkos bindings (release 0.48.0)
+<!-- horkos:bindings begin 0.49.0 -->
+## Horkos bindings (release 0.49.0)
 
 These bindings take precedence over the workflow's defaults for this repository.
 
