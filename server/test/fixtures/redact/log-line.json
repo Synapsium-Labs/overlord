@@ -120,12 +120,12 @@
     },
     {
       "rule": "plain",
-      "input": "https://github.com/Synapsium-Labs/ccrc-pwa/releases/download/v1.0.0/SHA256SUMS",
+      "input": "https://github.com/Synapsium-Labs/overlord/releases/download/v1.0.0/SHA256SUMS",
       "home": "/home/u",
       "locale": "C",
-      "ccrc": "https://github.com/Synapsium-Labs/ccrc-pwa/releases/download/v1.0.0/SHA256SUMS",
-      "bareHost": "https://github.com/Synapsium-Labs/ccrc-pwa/releases/download/v1.0.0/SHA256SUMS",
-      "updateSync": "https://github.com/Synapsium-Labs/ccrc-pwa/releases/download/v1.0.0/SHA256SUMS"
+      "ccrc": "https://github.com/Synapsium-Labs/overlord/releases/download/v1.0.0/SHA256SUMS",
+      "bareHost": "https://github.com/Synapsium-Labs/overlord/releases/download/v1.0.0/SHA256SUMS",
+      "updateSync": "https://github.com/Synapsium-Labs/overlord/releases/download/v1.0.0/SHA256SUMS"
     },
     {
       "rule": "plain",

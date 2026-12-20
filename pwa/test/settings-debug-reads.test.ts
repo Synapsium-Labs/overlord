@@ -139,7 +139,7 @@ describe('Settings test box controls', () => {
   });
 });
 
-// @promise OVD-S14
+// @promise OVD-S21
 it.fails.each([false, true])('keeps the index and Appearance quiet across two intervals and visibility (desktop %s)', async (desk) => {
   const advance = timedViewport(desk);
   const testbox = testboxRead();
@@ -152,7 +152,7 @@ it.fails.each([false, true])('keeps the index and Appearance quiet across two in
   expect([atIndex, afterTwoIntervals, testbox.mock.calls.length]).toEqual([0, 0, 0]);
 });
 
-// @promise OVD-S15
+// @promise OVD-S22
 it.fails('starts the thirty-second interval when Debug opens after time on the index', async () => {
   const advance = timedViewport(false);
   const testbox = testboxRead().mockResolvedValue(fresh);
@@ -167,7 +167,7 @@ it.fails('starts the thirty-second interval when Debug opens after time on the i
   expect([entry, before, testbox.mock.calls.length]).toEqual([1, 1, 2]);
 });
 
-// @promise OVD-S16
+// @promise OVD-S23
 it.fails('aborts on Back and stays idle for sixty seconds', async () => {
   const advance = timedViewport(false);
   renderSettings('debug');
@@ -180,7 +180,7 @@ it.fails('aborts on Back and stays idle for sixty seconds', async () => {
   expect([aborted, calls.length]).toEqual([true, 1]);
 });
 
-// @promise OVD-S17
+// @promise OVD-S24
 it.fails('keeps the new visit on screen and in cache when a cancelled read resolves late', async () => {
   let finish!: (value: Awaited<ReturnType<typeof api.testbox>>) => void;
   const testbox = testboxRead().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
@@ -196,7 +196,7 @@ it.fails('keeps the new visit on screen and in cache when a cancelled read resol
   expect(peek(settingsKey('testbox'))?.raw).toEqual(fresh);
 });
 
-// @promise OVD-S18
+// @promise OVD-S25
 it.fails('shows the amber safety stop without fetching test box data', async () => {
   const collector = stoppedCollector();
   try {
@@ -209,7 +209,7 @@ it.fails('shows the amber safety stop without fetching test box data', async () 
   }
 });
 
-// @promise OVD-S19
+// @promise OVD-S26
 it.fails('invalidates a write settled on Appearance through a pending and failed return read', async () => {
   const key = settingsKey('testbox');
   let fail!: (error: Error) => void;
