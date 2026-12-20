@@ -14,7 +14,7 @@ slice: project-overview
 ## Tasks
 
 - [ ] Prove scope and decision routing with two projects sharing a repository. Put a blocker in each. Replay a duplicate and verify a single lead action for the selected project. Follow the item link and check that it does not answer the decision.
-- [ ] Exercise a bound coordinator, a replacement and a missing coordinator. Check that the programme link remains usable independently. Verify ordinary sessions and settings remain available.
+- [ ] Exercise a bound coordinator, a replacement and a missing coordinator. Include a retained binding with no active lead, an old claimant, duplicate display names and an older server that lacks the leadership reading. Verify that only the currently confirmed session has a shortcut. Check that the programme link remains usable independently. Verify ordinary sessions and settings remain available.
 - [ ] Verify mixed wave outcomes and zero denominators. Distinguish absent input, reconnecting and an authoritative empty answer. Keep the repository union and programme breakdown in details with an older-wire fallback.
 - [ ] Use the existing console screen and browser suites to cover both skins, long content at 320 and 390 pixels, desktop at 1280 and 1440 pixels, keyboard order, zoom and horizontal overflow. Run the tests against the base and record intended failures.
 - [ ] Build the view from ProjectScreen, projectTree, ledgerWords, treeWords and the current project index. Keep derivation pure. Reuse existing navigation helpers and shared UI controls. Use the local ledgers stylesheet for responsive presentation.

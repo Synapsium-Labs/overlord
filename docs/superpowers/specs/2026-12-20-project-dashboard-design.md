@@ -28,7 +28,9 @@ On narrow screens keep the decision above the list. Let names wrap, keep touch t
 
 ## 3. Decisions
 
-Use the project tree for membership and the Waiting model for counts. A waiting total may include session requests, so do not label all requests as blocking decisions. Resolve a blocker through its original item ID. A read has no side effects. Respect disconnected or incomplete data, suppression of unavailable sessions and project access restrictions. Do not infer a healthy project from missing readings. The page still supports older servers without per-programme repositories.
+Use the project tree for membership and the Waiting model for counts. A waiting total may include session requests, so do not label all requests as blocking decisions. Resolve a blocker through its original item ID. A read has no side effects.
+
+Offer a direct conversation only when the current programme reports a live lead and the visible session agrees. A stored binding can outlive a coordinator. An open run can retain a previous claimant. Neither alone authorizes a direct conversation shortcut. On a handover, conflicting signals, an unmeasured lead or an older server without current leadership evidence, keep the programme link available and withhold the shortcut. Keep any historical session visible through the usual recovery paths. Respect disconnected or incomplete data, suppression of unavailable sessions and project access restrictions. Do not infer a healthy project from missing readings. The page still supports older servers without per-programme repositories.
 
 ## 4. Promise delta
 
