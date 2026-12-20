@@ -147,16 +147,16 @@ function SettingsReads({ onView }: { onView: (view: SettingsPageView | null) => 
     [c.view, c.failure, c.reload, c.settle]);
   const d = useDispatchAbandonView();
   const dispatchAbandon = useMemo<DispatchAbandonPoll>(
-    () => ({ view: d.view, failure: d.failure, reload: d.reload, settle: d.settle }),
-    [d.view, d.failure, d.reload, d.settle]);
+    () => ({ view: d.view, failure: d.failure, reload: d.reload, settle: d.settle, beginSave: d.beginSave }),
+    [d.view, d.failure, d.reload, d.settle, d.beginSave]);
   const ss = useScopeSweepView();
   const scopeSweep = useMemo<ScopeSweepPoll>(
-    () => ({ view: ss.view, failure: ss.failure, reload: ss.reload, settle: ss.settle }),
-    [ss.view, ss.failure, ss.reload, ss.settle]);
+    () => ({ view: ss.view, failure: ss.failure, reload: ss.reload, settle: ss.settle, beginSave: ss.beginSave }),
+    [ss.view, ss.failure, ss.reload, ss.settle, ss.beginSave]);
   const da = useDelegationAdoptView();
   const delegationAdopt = useMemo<DelegationAdoptPoll>(
-    () => ({ view: da.view, failure: da.failure, reload: da.reload, landed: da.landed, settle: da.settle }),
-    [da.view, da.failure, da.reload, da.landed, da.settle]);
+    () => ({ view: da.view, failure: da.failure, reload: da.reload, landed: da.landed, settle: da.settle, beginSave: da.beginSave }),
+    [da.view, da.failure, da.reload, da.landed, da.settle, da.beginSave]);
   // Keep the hook mounted across Settings pages. Only Debug consumes this diagnostic.
   const { path } = useLocation();
   const tb = useTestboxView(matchRoute(path)?.route.id === 'settings-debug' ? undefined : 0);

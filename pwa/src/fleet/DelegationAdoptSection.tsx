@@ -229,10 +229,12 @@ function DelegationAdoptBody({ view, stale, poll }: { view: DelegationAdoptView;
     unsay();
     spokenOf.current = null;
     setAsked(choice);
+    const isCurrent = poll.beginSave?.();
     const mine = { choice };
     tap.current = mine;
     refocus.current = { of: mine, sheet, wait: { kind: 'flight' } };
     timer.current = setTimeout(() => {
+      if (isCurrent?.() === false) return;
       timer.current = null;
       settleRefocus(mine, { kind: 'now' });   // the bound gives up on the write: the view the card has, and nothing after
       setAsked(null);
@@ -240,7 +242,7 @@ function DelegationAdoptBody({ view, stale, poll }: { view: DelegationAdoptView;
       reload();
     }, COORD_CONFIRM_MS);
     const answered = (): boolean => {
-      if (tap.current !== mine) return false;
+      if (tap.current !== mine || isCurrent?.() === false) return false;
       tap.current = null;
       clearTimer();
       setAsked(null);
