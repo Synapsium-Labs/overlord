@@ -49,8 +49,15 @@ export const flagText = (n: number | null): string | null => (n === null || n ==
 const PRESENCE_WORD: Readonly<Record<ReturnType<typeof presenceOf>, string>> = {
   alive: 'coordinator: alive', asleep: 'coordinator: asleep', dead: 'coordinator: stopped', unknown: 'coordinator: not measured',
 };
+/** Use the same reading for the card label and its live conversation shortcut. */
+export function coordinatorState(lead: FleetSession | null) {
+  if (lead === null) return { alive: false, label: 'coordinator: none' };
+  const state = presenceOf(lead);
+  return { alive: state === 'alive', label: PRESENCE_WORD[state] };
+}
+
 export function coordinatorStateWord(lead: FleetSession | null): string {
-  return lead === null ? 'coordinator: none' : PRESENCE_WORD[presenceOf(lead)];
+  return coordinatorState(lead).label;
 }
 
 /** A programme card's progress line, from its row's wave counts: "3 of 7 waves done", or null with no wave yet. */

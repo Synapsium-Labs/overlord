@@ -2,7 +2,6 @@
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { EmptyState, Icon, PageScaffold, cn } from '@overlord/ui';
 import { isArchivedRow, type FleetSession } from '../../../shared/api';
-import { presenceOf } from '../fleet/presence';
 import { WorksOnChip } from '../fleet/SessionLine';
 import { sessionLabel } from '../fleet/sessionLabel';
 import { inAppClick } from '../fleet/settingsText';
@@ -15,7 +14,7 @@ import { readValue, useProjectsIndexStarted, useProjectsStore } from '../stores/
 import { useFleetStore, type FleetStore } from '../stores/fleet';
 import { isBlockingItem, itemPath, programmeWaitingCount } from './ledgerWords';
 import { projectTree } from './projectTree';
-import { TREE_WORDS, coordinatorStateWord, waveProgress } from './treeWords';
+import { TREE_WORDS, coordinatorState, waveProgress } from './treeWords';
 import './ledgers.css';
 
 export const PROJECT_WORDS = {
@@ -98,18 +97,19 @@ export function ProjectScreen({ id, store = useFleetStore }: { id: number; store
               const href = programmePath(p.slug);
               const row = rowOf.get(p.slug);
               const lead = p.coordinator;
+              const state = coordinatorState(row?.coordinatorLine === 'no-coordinator' ? null : lead);
               // The tree also places historic claimants. Only a current, unambiguous lead gets a shortcut.
               const confirmed = connected && !stale && programmeRead.state === 'answered' && !p.ended
                 && row?.coordinatorLine === 'led' && !row.coordinatorGone && lead !== null
                 && row.coordinator === lead.id && (!row.boundSession || row.boundSession === lead.id)
-                && presenceOf(lead) === 'alive' && !isArchivedRow(lead)
+                && state.alive && !isArchivedRow(lead)
                 && !rows?.some(other => other.slug !== p.slug && other.coordinator === lead.id);
               const conversation = confirmed ? sessionPath(lead.id) : null;
               const goal = (confirmed && lead.tasks?.active) || view?.goals.find(g => g.program === p.slug)?.inShort;
               const progress = waveProgress(row?.waves ?? null);
-              const presence = row?.coordinatorLine === 'no-coordinator' ? coordinatorStateWord(null)
-                : row?.coordinatorLine === 'unmeasured' || stale || sessions === null
-                  || (row?.coordinatorLine === 'led' && (!lead || lead.id !== row.coordinator)) ? 'coordinator: not measured' : coordinatorStateWord(lead);
+              const uncertain = row?.coordinatorLine === 'unmeasured' || stale || sessions === null
+                || (row?.coordinatorLine === 'led' && (!lead || lead.id !== row.coordinator));
+              const presence = uncertain ? 'coordinator: not measured' : state.label;
               return (
                 <li key={p.slug} className="pp-card" data-programme={p.slug} data-blocking={p.blocking || undefined}>
                   <div className="pp-work">
