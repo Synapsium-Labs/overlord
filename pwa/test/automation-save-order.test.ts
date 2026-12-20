@@ -268,3 +268,78 @@ it.each(cases)('an old $control success leaves reconciliation live (initial $ini
   expect(card.radio(initial)).toBeChecked();
   expect(card.writes).toEqual([!initial, initial]);
 });
+
+// A single POST can race a later journal observation at the same row generation.
+async function collectorVisit() {
+  const off = {
+    stored: { read: 'row', choice: 'off', fleetNodeId: null, markerRetiredAt: 1500, generation: 3, updatedAt: 3000 },
+    journal: { read: 'ok', max: 3 },
+    control: { state: 'coherent', bootstrap: false },
+    effective: { state: 'shadowed', armedBy: 'neither' },
+    marker: { listing: 'absent', latch: 'set' },
+    node: { state: 'known', nodeId: 'node-a', measuredAt: 1000, stored: 'none' },
+    caps: { collect: true, reclaimPause: true },
+    attention: { wouldCollect: 0, held: 0, boxLines: 0 },
+    remedy: null, notice: null,
+  } as const;
+  const live = {
+    ...off,
+    stored: { ...off.stored, choice: 'live', fleetNodeId: 'node-a', generation: 2, updatedAt: 2000 },
+    journal: { read: 'ok', max: 2 },
+    effective: { state: 'live', armedBy: 'settings' },
+    node: { ...off.node, stored: 'this' },
+  } as const;
+  const mismatch = {
+    ...off,
+    journal: { read: 'ok', max: 4 },
+    control: { state: 'mismatch', journal: 'ahead' },
+    effective: { state: 'safety-stopped', armedBy: 'neither' },
+    remedy: 'Confirm Live again, or choose Off, to repair the control state.',
+  } as const;
+  const reads: (AbortSignal | null | undefined)[] = [];
+  const writes: unknown[] = [];
+  let reply!: (value: Response) => void;
+  let recover!: (value: Response) => void;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url === '/api/coord/stall-watch') return Promise.resolve(Response.json({}, { status: 404 }));
+    if (url !== '/api/coord/collect-lane') return new Promise<never>(() => {});
+    if (init?.method === 'POST') {
+      writes.push(JSON.parse(String(init.body)));
+      return new Promise<Response>(resolve => { reply = resolve; });
+    }
+    reads.push(init?.signal);
+    if (reads.length > 2) return new Promise<Response>(resolve => { recover = resolve; });
+    return Promise.resolve(Response.json(reads.length === 1 ? live : mismatch));
+  });
+  const group = () => within(screen.getByRole('group', { name: 'Collector' }));
+  const radio = (name: string) => group().getByRole('radio', { name });
+  await act(async () => { renderSettings('automation'); });
+  expect(radio('Live')).toBeChecked();
+  fireEvent.click(radio('Off'));
+  await revisit();
+  expect(writes).toEqual([{ choice: 'off' }]);
+  expect(reads).toHaveLength(2);
+  expect(screen.getByText(/database and monotonic journal disagree/)).toBeInTheDocument();
+  expect(radio('Off')).not.toBeChecked();
+  expect(radio('Live')).not.toBeChecked();
+  return {
+    reads, writes, mismatch, radio,
+    finish: () => act(async () => { reply(Response.json(off)); }),
+    recover: () => act(async () => {
+      recover(Response.json({ ...live, stored: { ...live.stored, generation: 5, updatedAt: 5000 },
+        journal: { read: 'ok', max: 5 } }));
+    }),
+  };
+}
+
+it('reconciles the collector mismatch while the Off response is withheld', async () => {
+  const card = await collectorVisit();
+  expect(peek(settingsKey('collect-lane'))?.raw).toEqual(card.mismatch);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(card.reads).toHaveLength(3);
+  expect(card.reads[2]?.aborted).toBe(false);
+  await card.recover();
+  expect(card.radio('Live')).toBeChecked();
+  expect(screen.queryByText(/database and monotonic journal disagree/)).toBeNull();
+  expect(card.writes).toHaveLength(1);
+});
