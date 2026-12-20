@@ -606,6 +606,7 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['1400 byte-order marks, the cut splitting one', '\uFEFF'.repeat(1400)],
       ['a space and 2100 no-break spaces, the cut splitting one', ` ${'\u00A0'.repeat(2100)}`],
       ['4094 line breaks, the cut leaving the head of the ---', '\n'.repeat(4094)],
+      ['4091 line breaks and a --- with a space, the cut splitting the no-break space after it', `${'\n'.repeat(4091)}--- \u00A0\n`],
     ];
     it.each(FILLERS.flatMap(([fill, f]) => [
       [`a skill after ${fill}`, f, (x: F) => plugin({ 'skills/skill-a/SKILL.md': x }), REPO],

@@ -264,8 +264,9 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
       if (lead.split('\n')[0]!.trimEnd() === '---') throw unreadable(`${path} holds a frontmatter that something comes before`);
       // The same filler run past the 4 KiB cut leaves nothing (or the head of a `---`, or the U+FFFD of a character the cut split)
       // after it in the carried text, so the frontmatter it may come before is not in the text at all: refuse a cut text that holds
-      // nothing else (D-9954, fix round 7).
-      if (cut && '---'.startsWith(lead.replace(/\uFFFD$/, ''))) throw unreadable(`${path} holds only blank text within the text carried, and the file runs on past it`);
+      // nothing else (D-9954, fix round 7). Whitespace after that head is trimmed as line 1's is, so `--- ` then a split
+      // character hides nothing either.
+      if (cut && '---'.startsWith(lead.replace(/\uFFFD$/, '').trimEnd())) throw unreadable(`${path} holds only blank text within the text carried, and the file runs on past it`);
       continue;
     }
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
