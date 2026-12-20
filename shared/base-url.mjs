@@ -69,6 +69,7 @@ export const LOOPBACK_HOSTS = ['127.0.0.1', '[::1]', 'localhost'];
  *  `base-url-insecure`. Both are true of it; only one of them names a secret
  *  the operator has just pasted somewhere it will be stored in clear, and that
  *  is the one to say out loud. */
+// @promise ENDPT-1
 export const BASE_URL_OK = (raw) => {
   if (typeof raw !== 'string') return { ok: false, reason: 'base-url-unparseable' };
   const text = raw.trim();

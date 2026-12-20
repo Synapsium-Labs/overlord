@@ -100,3 +100,59 @@ describe('BASE_URL_OK', () => {
     expect(parse('shared/base-url.d.mts').imports.every((e) => e.typeOnly)).toBe(true);
   });
 });
+
+// @promise OVD-S7
+it('normalizes an HTTPS host', () => {
+  const raw = 'HTTPS://Orchard-API/V1';
+  const expected = { ok: true, url: 'https://orchard-api/V1' };
+  expect(baseUrlCases.find((row) => row.raw === raw)?.expect).toEqual(expected);
+  expect(BASE_URL_OK(raw)).toEqual(expected);
+});
+
+// @promise OVD-S8
+it('allows an IPv6 loopback proxy', () => {
+  const raw = 'http://[::1]:8642/v1';
+  const expected = { ok: true, url: 'http://[::1]:8642/v1' };
+  expect(baseUrlCases.find((row) => row.raw === raw)?.expect).toEqual(expected);
+  expect(BASE_URL_OK(raw)).toEqual(expected);
+});
+
+// @promise OVD-S9
+it('rejects HTTP outside the loopback allowlist', () => {
+  const raw = 'http://127.0.0.2/v1';
+  const expected = { ok: false, reason: 'base-url-insecure' };
+  expect(baseUrlCases.find((row) => row.raw === raw)?.expect).toEqual(expected);
+  expect(BASE_URL_OK(raw)).toEqual(expected);
+});
+
+// @promise OVD-S10
+it('reports credentials before insecure transport', () => {
+  const raw = 'http://user:pass@orchard-api/v1';
+  const expected = { ok: false, reason: 'base-url-credentials' };
+  expect(baseUrlCases.find((row) => row.raw === raw)?.expect).toEqual(expected);
+  expect(BASE_URL_OK(raw)).toEqual(expected);
+});
+
+// @promise OVD-S11
+it('rejects a bare query delimiter', () => {
+  const raw = 'https://orchard-api/v1?';
+  const expected = { ok: false, reason: 'base-url-query' };
+  expect(baseUrlCases.find((row) => row.raw === raw)?.expect).toEqual(expected);
+  expect(BASE_URL_OK(raw)).toEqual(expected);
+});
+
+// @promise OVD-S12
+it('rejects a bare fragment delimiter', () => {
+  const raw = 'https://orchard-api/v1#';
+  const expected = { ok: false, reason: 'base-url-fragment' };
+  expect(baseUrlCases.find((row) => row.raw === raw)?.expect).toEqual(expected);
+  expect(BASE_URL_OK(raw)).toEqual(expected);
+});
+
+// @promise OVD-S13
+it('rejects a missing scheme', () => {
+  const raw = 'orchard-api';
+  const expected = { ok: false, reason: 'base-url-unparseable' };
+  expect(baseUrlCases.find((row) => row.raw === raw)?.expect).toEqual(expected);
+  expect(BASE_URL_OK(raw)).toEqual(expected);
+});
