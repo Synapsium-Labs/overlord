@@ -63,15 +63,11 @@ set -euo pipefail
 # `…/releases` prefix — the deliberate test seam, and an escape hatch for a
 # mirror.
 CCRC_RELEASE_OWNER="Synapsium-Labs"
-CCRC_RELEASE_REPO="ccrc-pwa"
-# The repository's other name (overlord wave 308, the rename made safe):
-# ccd/ccrc passes it to the provenance verifier beside the release source, so
-# a release signed under either name verifies, and holds it equal to this
-# line. This bootstrap verifies the transport checksum only and runs no
-# verifier, so nothing here reads it: it is spelled here so the post-rename
-# flip, which swaps it with CCRC_RELEASE_REPO, is the same edit in both files.
+CCRC_RELEASE_REPO="overlord"
+# Keep the same historical signing identity as the updater for older releases.
+# The bootstrap itself verifies the transport checksum only.
 # shellcheck disable=SC2034  # read by ccd/ccrc's copy; held equal by the source pin
-CCRC_RELEASE_ALSO_REPO="overlord"
+CCRC_RELEASE_ALSO_REPO="ccrc-pwa"
 
 # ── The release-host bounds — the updater's five knobs, same names, same values.
 # The updater reads these from ccd/ccrc (`: "${CCRC_RELEASE_…:=…}"`); this file
