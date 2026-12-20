@@ -140,7 +140,7 @@ describe('Settings test box controls', () => {
 });
 
 // @promise OVD-S21
-it.fails.each([false, true])('keeps the index and Appearance quiet across two intervals and visibility (desktop %s)', async (desk) => {
+it.each([false, true])('keeps the index and Appearance quiet across two intervals and visibility (desktop %s)', async (desk) => {
   const advance = timedViewport(desk);
   const testbox = testboxRead();
   renderSettings(null);
@@ -153,7 +153,7 @@ it.fails.each([false, true])('keeps the index and Appearance quiet across two in
 });
 
 // @promise OVD-S22
-it.fails('starts the thirty-second interval when Debug opens after time on the index', async () => {
+it('starts the thirty-second interval when Debug opens after time on the index', async () => {
   const advance = timedViewport(false);
   const testbox = testboxRead().mockResolvedValue(fresh);
   renderSettings(null);
@@ -168,7 +168,7 @@ it.fails('starts the thirty-second interval when Debug opens after time on the i
 });
 
 // @promise OVD-S23
-it.fails('aborts on Back and stays idle for sixty seconds', async () => {
+it('aborts on Back and stays idle for sixty seconds', async () => {
   const advance = timedViewport(false);
   renderSettings('debug');
   const calls = testboxRead().mock.calls;
@@ -181,7 +181,7 @@ it.fails('aborts on Back and stays idle for sixty seconds', async () => {
 });
 
 // @promise OVD-S24
-it.fails('keeps the new visit on screen and in cache when a cancelled read resolves late', async () => {
+it('keeps the new visit on screen and in cache when a cancelled read resolves late', async () => {
   let finish!: (value: Awaited<ReturnType<typeof api.testbox>>) => void;
   const testbox = testboxRead().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
     .mockResolvedValue(fresh);
@@ -197,7 +197,7 @@ it.fails('keeps the new visit on screen and in cache when a cancelled read resol
 });
 
 // @promise OVD-S25
-it.fails('shows the amber safety stop without fetching test box data', async () => {
+it('shows the amber safety stop without fetching test box data', async () => {
   const collector = stoppedCollector();
   try {
     renderSettings(null);
@@ -210,7 +210,7 @@ it.fails('shows the amber safety stop without fetching test box data', async () 
 });
 
 // @promise OVD-S26
-it.fails('invalidates a write settled on Appearance through a pending and failed return read', async () => {
+it('invalidates a write settled on Appearance through a pending and failed return read', async () => {
   const key = settingsKey('testbox');
   let fail!: (error: Error) => void;
   const testbox = testboxRead().mockResolvedValueOnce(fresh)
