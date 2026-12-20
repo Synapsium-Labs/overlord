@@ -24,7 +24,7 @@ import { sequenceLineVerdict } from './overlordSequence.js';
 import { stampSequenceInTx, type SequenceLineInput } from './overlordSequenceStore.js';
 import { txWithAuthorityReceipt, type OverlordAuthorityJournal, type AuthorityAppendError } from './overlordAuthorityJournal.js';
 import type { OverlordAuthorityMove } from './overlordAuthority.js';
-import { endOverlordGeneration, restampOverlordGeneration } from '../continuity/continuityStore.js';
+import { endOverlordGeneration, restampOverlordGeneration, type WalkMode } from '../continuity/continuityStore.js';
 import { holdAccount, type HoldWrite } from '../continuity/accountHolds.js';
 import {
   ATTEMPT_OUTCOME_MAP, DESIGNATION_SEQUENCE_STATES, PENDING_KINDS, parseAccountPools, parseOverlordModel,
@@ -310,8 +310,10 @@ export function rebindPending(db: DatabaseSync, i: RebindInput): RebindResult {
 
 // ── goLive ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** `recarded` (Overlord wave 405): the walk whose `carded` clock the go-live restarted (`continuityStore.ts#restampOverlordGeneration`),
+ *  or null when the body had no generation still `carded`; the settle types the first prompt for a live one. */
 export type GoLiveResult =
-  | { ok: true; changed: true; term: number; previous: string | null } | { ok: true; changed: false }
+  | { ok: true; changed: true; term: number; previous: string | null; recarded: WalkMode | null } | { ok: true; changed: false }
   | { ok: true; changed: true; failed: 'consent-off' } | AuthorityRefused | RowUnreadable;
 
 /** Moves the queued deliveries of `overlord` mail from the old body to the new one, inside `goLive`'s transaction (the store's
@@ -320,7 +322,8 @@ export type OverlordMailRepoint = (to: string, from: string) => { changed: numbe
 
 /** The pending attempt becomes the binding. Only for the pending id; anything else changes nothing. Appends the go-live record
  *  with the raised term first (its opKey is the term: `go-live-op-key-is-the-term`), then binds, clears the pending slot and the
- *  last attempt (`golive-clears-last-attempt`), re-stamps the body's live generation (X5) and stamps its designation lines, all
+ *  last attempt (`golive-clears-last-attempt`), re-stamps the body's live generation (X5) and, in that write, restarts its `carded`
+ *  clock (wave 405, `continuityStore.ts#restampOverlordGeneration`), and stamps its designation lines, all
  *  in this transaction. `designate`: `authority-designate`, `designatedTerm` takes the term, and the body's line is `live`.
  *  `rebind` (plan Task 6): `authority-rebind` naming the old body, `designatedTerm` kept (§3.3.12), the old id onto `pastIds`
  *  and `stopsOwed`, its live generation ended before the new body's is re-stamped, its queued `overlord` mail repointed, and two
@@ -353,9 +356,9 @@ export function goLive(db: DatabaseSync, journal: AuthorityAppender, sessionId: 
       + `actorIssuer = pendingActorIssuer, actorStrength = pendingActorStrength, ${CLEAR_PENDING}, attemptId = NULL, attemptOutcome = NULL, `
       + 'attemptAt = NULL, updatedAt = ? WHERE id = 1',
     ).run(sessionId, generation, term, term, at);
-    restampOverlordGeneration(db, sessionId, term);
+    const { recarded } = restampOverlordGeneration(db, sessionId, term, at); // wave 405: a `carded` clock counts from here
     stampLines(db, lines);
-    return { ok: true, changed: true, term, previous: null };
+    return { ok: true, changed: true, term, previous: null, recarded };
   });
 }
 
@@ -377,10 +380,10 @@ function goLiveRebind(db: DatabaseSync, add: (entry: OverlordAuthorityMove) => A
     + 'attemptId = NULL, attemptOutcome = NULL, attemptAt = NULL, updatedAt = ? WHERE id = 1',
   ).run(sessionId, generation, term, JSON.stringify(withId(row.pastIds, old)), JSON.stringify(withId(row.stopsOwed, old)), at);
   endOverlordGeneration(db, old, at); // first, so the new body's re-stamp finds no other live `overlord` row (X5)
-  restampOverlordGeneration(db, sessionId, term);
+  const { recarded } = restampOverlordGeneration(db, sessionId, term, at); // wave 405: a `carded` clock counts from here
   repoint?.(sessionId, old);
   stampLines(db, lines);
-  return { ok: true, changed: true, term, previous: old };
+  return { ok: true, changed: true, term, previous: old, recarded };
 }
 
 // ── failPending ───────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -25,6 +25,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { RenderBoundary, ScreenFallback } from './components/RenderBoundary';
 import { ToastHost } from '@ccrc/ui';
 import { CommandLayer } from './command/CommandLayer';
+import { FleetLanding } from './fleet/FleetLanding';
 import { FleetChromeProvider } from './fleet/FleetChrome';
 import { SetupRoute } from './fleet/FirstRunPanel';
 import { FleetFlows, useFleetFlows } from './fleet/FleetFlows';
@@ -228,6 +229,12 @@ export function App(): ReactNode {
   const loading = (screen: ReactNode): ReactNode => (
     <Suspense fallback={<p className="shell-placeholder-copy" role="status">Loading…</p>}>{screen}</Suspense>
   );
+  const placeholder = (
+    <div className="shell-placeholder">
+      <p className="shell-placeholder-mark" aria-hidden="true">❯</p>
+      <p className="shell-placeholder-copy">Select a session</p>
+    </div>
+  );
   const ladder = route === 'home' ? (
     // `/` decides the home and replaces itself with the place it answers (Overlord W1 home, plan question 1).
     <HomeRoute />
@@ -300,14 +307,9 @@ export function App(): ReactNode {
     <EpicScreen key={`${at!.param}/${epicKey}`} slug={at!.param!} epicKey={epicKey} />
   ) : route === 'upkeep' ? (
     <UpkeepScreen key={at!.param} project={at!.param!} />
-  ) : (
-    <div className="shell-placeholder">
-      <p className="shell-placeholder-mark" aria-hidden="true">
-        ❯
-      </p>
-      <p className="shell-placeholder-copy">Select a session</p>
-    </div>
-  );
+  ) : route === 'fleet' ? (
+    <FleetLanding fallback={placeholder} />
+  ) : placeholder;
   // A Docs tab: the reader alone, at a desk the frame's tab bar holding the link back (none below it, `ShellFrame`), and the
   // two covers that must still show.
   if (docsTab) {

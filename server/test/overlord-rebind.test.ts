@@ -180,7 +180,7 @@ describe('goLive of a rebind attempt', () => {
   it('appends one authority-rebind with the raised term, the new id, its generation and the old id, BEFORE the row changes', () => {
     const db = openDb(); const f = fake(db);
     pendingRebind(db, f);
-    expect(goLive(db, f, B, GEN_B, NOW + 3)).toEqual({ ok: true, changed: true, term: 2, previous: A });
+    expect(goLive(db, f, B, GEN_B, NOW + 3)).toEqual({ ok: true, changed: true, term: 2, previous: A, recarded: null });
     expect(f.seen).toHaveLength(1);
     expect(f.seen[0]!.entry).toEqual({ kind: 'authority-rebind', opKey: 'go-live-term-2', term: 2, sessionId: B, generation: GEN_B, previousSessionId: A });
     expect(f.seen[0]!.rowAtAppend).toMatchObject({ sessionId: A, generation: GEN_A, term: 1, pendingId: B });

@@ -31,6 +31,7 @@ import { ConflictChip } from '../fleet/ConflictChip';
 import { HotFilesStrip } from '../fleet/HotFilesStrip';
 import { FleetCards } from '../fleet/FleetCards';
 import { FleetProgrammesRead } from './FleetProgrammesRead';
+import { readValue, useProjectsIndexStarted, useProjectsStore } from '../stores/projects';
 import { SidePanelList } from '../ledgers/SidePanelList';
 import { BucketBar } from '../fleet/BucketBar';
 import { FleetHead } from '../fleet/FleetHead';
@@ -50,6 +51,7 @@ import { FLEET_ID, useFrameSet } from '../skins/frame';
 import { useDesk } from '../lib/useMediaQuery';
 import { ReadinessLine } from '../overlord/ReadinessLine';
 import '../fleet/fleet.css';
+import '../fleet/fleet-header.css';
 
 export function FleetScreen({
   store: storeProp,
@@ -125,6 +127,8 @@ export function FleetScreen({
   if (storeProp !== undefined && storeProp !== chrome.store) throw new Error('FleetScreen store is not the FleetChrome store');
   const store = storeProp ?? chrome.store;
   const useStore = store;
+  useProjectsIndexStarted();
+  const projects = readValue(useProjectsStore(s => s.products));
   const sessions = useStore((s) => s.sessions);
   const conn = useStore((s) => s.conn);
   // The Archived row's unowned count, selected as a number (session helpers HF2, review 2988 F7): a delegation frame that leaves
@@ -329,7 +333,7 @@ export function FleetScreen({
           {!desk && <ClassChooser />}
           {/* The New project door rides this line where there is a list to add to (`NewProjectDoor`); the first-run
               panel has its own. */}
-          {sessions.length > 0 && <NewProjectDoor inline icon={deskTop} onNewProject={flows.openAddProject} />}
+          {!projects && sessions.length > 0 && <NewProjectDoor inline icon={deskTop} onNewProject={flows.openAddProject} />}
         </div>
       )}
       {/* At a desk the chooser is not on the runs line (desktop polish wave 182, the coordinator's ruling A): the door, the
@@ -359,8 +363,11 @@ export function FleetScreen({
       ) : sessions.length === 0 && firstRun.kind === 'ready' && !firstRun.wire.everRan && !sawSession.current ? (
         // Nothing has ever run on this box: the three first-run steps (effortless install wave 10). Every other answer
         // (absent, failed, not the wire, a session has run) keeps the plain block below.
-        <FirstRunPanel wire={firstRun.wire} />
-      ) : sessions.length === 0 ? (
+        <>
+          {projects && <SidePanelList selectedId={selectedId} onOpen={open} fallback={null} />}
+          <FirstRunPanel wire={firstRun.wire} />
+        </>
+      ) : sessions.length === 0 && !projects ? (
         <section className="first-run">
           <p className="first-run-mark" aria-hidden="true">
             ❯
@@ -384,8 +391,8 @@ export function FleetScreen({
               no frame) have no counts of their own, so they keep this bar. */}
           {/* Where no runs line carries the New project door and no skin list heads itself (a bare screen), a row of its own
               heads the list; a skin's list carries it on its own first row (`listHead`, wave 182). */}
-          {!runsLine && !listHead && <NewProjectDoor inline={false} onNewProject={flows.openAddProject} />}
-          {FleetList === null && (
+          {!projects && !runsLine && !listHead && <NewProjectDoor inline={false} onNewProject={flows.openAddProject} />}
+          {!projects && FleetList === null && (
             <BucketBar
               sessions={sessions} acks={acks} ackAll={ackAll}
               // The trigger keeps the button's tap floor (44), as tall as the select it replaced: this line's skins draw
@@ -396,7 +403,7 @@ export function FleetScreen({
 
           {/* The list itself: the skin's own (Instrument's status-grouped table, W2 Task S10, D-5473), or the shared
               project cards (`FleetCards`), which that table also places in its project mode. */}
-          {/* Programme console C1 (D-9811): the project tree in its place while the console index answers, with a switch back. */}
+          {/* Programme console C1 (D-9811): the project tree in its place while the console index answers, with a fallback for older servers. */}
           {/* The board's programmes read, once for the list in either skin and mode (left-panel-programme-first, Task 5): the
               boxes' bars read it through a context of its own, and neither `FleetCards` nor `FleetTable` mounts another. It sits
               around the side panel, not inside its fallback, which the panel draws at two places in its tree and so remounts

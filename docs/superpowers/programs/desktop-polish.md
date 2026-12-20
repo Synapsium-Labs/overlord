@@ -3839,6 +3839,15 @@ The operator answered the plan's last open questions: "Q7 don't lower, and rest 
 - **Decisions recorded since the last ledger PR:** calls 5797 (split the second writer slice) and 5799 (build Task 6b and the item 1156 follow-up).
 - **Waves remaining:** 5 to 20. Waves 250 to 252 are running, Tasks 6s and the second writer slice each take one or two waves, and the further writer design adds its own build.
 
+## 2026-12-19: item text links open their objects; waves 275 and 276 dispatched
+
+- **The operator steered (2026-12-19, in the console):** "Can links inside waiting on you items please be made clickable and lead to the correct object". Recorded as call 6653 (big) and goals modification 254, and added as ticket `item-text-object-links` in the live-acceptance epic. A reference in an item's text opens its object: a pull request number the pull request, a run or review run number the run's page, a commit its commit, and a document path on a pull request's branch that branch. Calls, waves and D-numbers stay text.
+- **The programme ledgers spec is rewritten for it** (`docs/superpowers/specs/2026-10-31-programme-ledgers-design.md`, D27), as its D3 asks: the spec says what the programme works towards, and the dated change is in Goals. The build's departure from the spec's earlier three link kinds has its D-number allocated; the wave's plan defines it.
+- **Wave 274 landed** (#5319, the History sheet's reopen scroll) and its run closed. Wave 273 (#5304, the remaining run notices, second half) landed before it.
+- **Waves 275 and 276 dispatched, measure first, then plan.** Run 6451 takes `item-text-object-links` (call 6716). Run 6452 takes the sidebar carries of reviews 4854 and 4871, both tickets in one wave (call 6718), in parallel, since the two touch disjoint files.
+- **Not yet in this ledger:** the record of waves 253 to 274 (2026-12-16 to 2026-12-19), their calls and their D-numbers. It follows in the closeout ledger pull request.
+- **Waves remaining:** 5 to 9: waves 275 and 276, the work map carries, the review carries, triage, the Mail read decision and the closeout ledger.
+
 ## Current blockers
 
 | Task | Measured work state | What prevents progress | Next authorized action |

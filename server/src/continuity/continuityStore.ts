@@ -705,14 +705,35 @@ export function mintGeneration(db: DatabaseSync, input: MintInput, expect: GenEx
   }
 }
 
+/** A generation `carded` on its walk's own column, as SQL: the go-live's clock restart applies to it (wave 405). */
+const CARDED_LIVE_SQL = "(walk = 'live' AND state = 'carded')";
+const CARDED_SHADOW_SQL = "(walk = 'shadow' AND shadowState = 'carded')";
+
 /** The designate arm's re-stamp (Overlord designation plan Task 1, X5), `overlordDesignationStore.ts#goLive`'s: the body's live
  *  generation, minted under its own session id (or already `overlord`), takes identity `overlord` and the raised `term`. It
  *  runs INSIDE the caller's transaction (`tx` does not nest), so it opens none and answers `changed: false` rather than
- *  throwing when the identity `overlord` already holds a live generation of another session (the live-identity index). */
-export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number): { changed: boolean } {
-  return changedOf(stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ? WHERE sessionId = ? AND state <> 'ended' "
-    + "AND identity IN (?, 'overlord') AND NOT EXISTS (SELECT 1 FROM continuity_generations o WHERE o.identity = 'overlord' "
-    + "AND o.state <> 'ended' AND o.sessionId <> ?)").run(term, sessionId, sessionId, sessionId));
+ *  throwing when the identity `overlord` already holds a live generation of another session (the live-identity index).
+ *  Overlord wave 405: the same write restarts the `carded` clock of a generation it re-stamps that is still `carded` on its walk's
+ *  column. While the designation waits on the body its card door refuses every recorded read (`renewing`, step 9 of
+ *  `overlordGate.ts`), and the lane feeds that generation neither its re-nudge nor its deadline (`renewalFeed.ts#renewalFeed`'s
+ *  `pending`), so the clock counts from the go-live at `at`: entered again then, its deadline `STATE_DEADLINE_S.carded` from then
+ *  and its re-nudge unspent. This is the one exception to setting a deadline only on entry (slug
+ *  deadline-set-once-rounds-fit-inside): an attempt's `carded` is no renewal's, so it spends no renewal budget. A generation past
+ *  `carded` (its card read) keeps its clock. No state moves, so no line is stamped. `recarded` names the walk restarted, or null. */
+export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number, at: number):
+  { changed: boolean; recarded: WalkMode | null } {
+  const deadline = deadlineFor('carded', at);
+  const carded = `${CARDED_LIVE_SQL} OR ${CARDED_SHADOW_SQL}`;
+  const rows = stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ?, "
+    + `enteredAt = CASE WHEN ${carded} THEN ? ELSE enteredAt END, renudged = CASE WHEN ${carded} THEN 0 ELSE renudged END, `
+    + `deadlineAt = CASE WHEN ${CARDED_LIVE_SQL} THEN ? ELSE deadlineAt END, `
+    + `shadowDeadlineAt = CASE WHEN ${CARDED_SHADOW_SQL} THEN ? ELSE shadowDeadlineAt END `
+    + "WHERE sessionId = ? AND state <> 'ended' AND identity IN (?, 'overlord') AND NOT EXISTS (SELECT 1 FROM continuity_generations o "
+    + "WHERE o.identity = 'overlord' AND o.state <> 'ended' AND o.sessionId <> ?) "
+    + `RETURNING CASE WHEN ${CARDED_LIVE_SQL} THEN 'live' WHEN ${CARDED_SHADOW_SQL} THEN 'shadow' END AS recarded`)
+    .all(term, at, deadline, deadline, sessionId, sessionId, sessionId) as { recarded: unknown }[];
+  const walks = rows.map((r) => r.recarded);
+  return { changed: rows.length === 1, recarded: walks.includes('live') ? 'live' : walks.includes('shadow') ? 'shadow' : null };
 }
 
 /** Retire's writer (Overlord designation A, F4): end the live `overlord` generation of `sessionId` with outcome `retired`, as a mint

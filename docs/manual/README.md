@@ -1508,6 +1508,36 @@ passes and it fits the view's envelope (otherwise `KEY (refused: <words>)` or `K
 its carry-copies warning no longer quotes the value (D18, D-7918, D-7919). Its `services` check names a stopped
 `ccrc-settings.timer`.
 
+**Changing a box's settings.** `overlord settings set <KEY> <VALUE>` writes one setting's line in `~/.ccrc/ccrc.env`, and
+`overlord settings set <KEY> --unset` removes it, so the layer below (the sized file, or the built-in default) answers
+again. It writes only the `value` settings of the class table outside the test box's (a key outside that list is refused
+`not-settable`, by name), judges a value by that setting's own check and refuses it in the check's words without printing
+it (`bad-value`), and holds `~/.ccrc/update.lock` for the whole act (`busy` when another run holds it). It replaces the
+key's first line where it stands, drops any later line naming the key, and keeps every other line, a comment above it
+included, or appends a line when none names the key, by a temp file and a rename. A line it would replace or drop that
+ends in a backslash, with a line after it, is refused `unmeasured` and the file left as it was: systemd reads that next
+line as part of it, so the rewrite would bring the next line to life. Before the rename it reads the key back from the
+temp file with the same reader: when a line above carries on across lines (a backslash at its end, or an open quote) and
+would swallow the new line, it answers `unmeasured` and leaves the file as it was. A byte-equal file answers `unchanged`
+and is not rewritten; a rewrite that only normalises the file (a final newline added, a quoted value made plain) answers
+`written`. A `ccrc.env` with no write bit for its owner is refused `unmeasured` when a write would replace it. A line of
+the sized file it cannot read never stops a write, which touches `ccrc.env` alone; `--unset` then still removes the line,
+and says the box's view will read the key unmeasured until that line is fixed. `--expect <old>` refuses `moved` and writes
+nothing unless the box's settings files give `<old>` for the key now: `ccrc.env`, else the sized file, else the built-in
+default, never the process environment, since the write rewrites the file (D-9962). When they show the key `refused` (a
+value its own check does not take) or cannot be read for it, it answers `unmeasured`: a refused value's text may be a
+secret pasted into the wrong key, so it is never compared, and the plain form on the box's own terminal repairs it. It is
+the operator's, typed in their own terminal: it refuses inside a Claude Code session, without a terminal
+and inside a fleet session's pane, as `overlord settings apply` will (`_ccrc_operator_only`): speed bumps, not walls. The
+approval classifier's forbidden row, the session hook's verb row and a dispatched child's deny file name both verbs under
+both names, so a child is refused them by its deny file and the hook; a top-level session runs with permissions bypassed,
+so neither fires for it, and it is held by the verb's own checks and by convention. The console reaches it through its own
+form, `--from console`, which keeps the two session refusals, needs no terminal and is refused without `--expect` (D-9651,
+D-9652). Its answer is one line on standard output, `<word>: <sentence>`: `written`, `removed` or `unchanged` (exit 0), or
+`moved`, `not-settable`, `bad-value`, `unmeasured` or `busy` (exit 1). Bare `overlord settings` and its `--from timer` read
+and stay open everywhere; `overlord settings export` will read and stay open once settings plan S6 lands, and this build
+answers that it is not here yet.
+
 ## The session gate: `CCRC_AUTH` (off by default)
 
 The PWA and its API can be put behind a **passphrase**, with optional
@@ -3646,6 +3676,10 @@ boundary has come for a while — the shape of a session wedged in Claude Code's
 records a send as `auto-compact <id>: ctx N% >= T%`, and every refusal past the cheap gates at most once per
 30 minutes per session as `compact-skip <id>: <reason>` — `pane-narrow`, `no-ctx-segment` (the status line carried
 no context reading), `post-swap` and `no-turns-since-compact` among them.
+On GPT, `compact-retry-only` means a failed proactive compaction triggered a
+provider retry and the only subsequent turn was that recovery. The supervisor
+waits for fresh work before sending another `/compact`. Manual compaction,
+the client’s own automatic compaction and normal provider retries still work.
 `touch ~/.cc-sessions/autocompact-disabled` stops it fleet-wide; while it stands, Settings › Automation › Overrides in
 force names it (D-8382).
 

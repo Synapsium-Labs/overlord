@@ -379,7 +379,7 @@ const ACCOUNT_OP_RUN = new RegExp(RUN_LEAD
 /** Cut as the hook's `SEG` cuts: never at the `&` of `>&` or `&>`, so `2>&1 node deploy/account-op.mjs` is read whole
  *  (guards-fix-1, final review M4). */
 const runsAccountOp = (t: string): boolean => /account-op/.test(t) && t.replace(/['"]/g, '').split(/[\n;|]|(?<![<>])&(?!>)/).some((s) => ACCOUNT_OP_RUN.test(s));
-/** The "command position" reading shared by the setup and sizing rows below (guards-fix-1). The text is read as bash would
+/** The "command position" reading shared by the setup, sizing and settings rows below (guards-fix-1; the settings row, settings S5). The text is read as bash would
  *  run it (`pruneNorm`: quotes and backslashes removed, a `$` before a quote dropped), then cut into pieces at a newline,
  *  `;`, `|`, `(`, `)`, a backtick, an `&` that is no part of a redirection (not after `<`/`>`, not before `>`) and a `find`
  *  action word (` -exec `, ` -execdir `, ` -ok `, ` -okdir `, cut with its whitespace); a row matches when some piece, from
@@ -453,7 +453,47 @@ const runsAccountOp = (t: string): boolean => /account-op/.test(t) && t.replace(
  *  (`<prog> sizing \`echo apply\``: the backtick cuts the piece at `sizing `; reading to the piece's end would refuse bare
  *  `sizing`); and, in the OTHER direction, a quoted mention whose own line, or `;`/`&`/`|`/`(`/backtick-delimited piece,
  *  begins with the verb is read as a command, including a Markdown code span in a PR body (the backtick cuts), a safe
- *  direction that refuses prose. */
+ *  direction that refuses prose.
+ *
+ *  THE SETTINGS ROW (settings S5: the operator's `ccrc settings set` and `ccrc settings apply`) joins this reading as one row
+ *  beside sizing's (`SETTINGS_VERB_RUN`, `SETTINGS_ANY`; the hook's `SETV`, `SETANY`) and CARRIES THE RESIDUALS ABOVE. They are
+ *  MEASURED on it, not copied from sizing's: the classifier and the hook's deny mode were run on concrete commands, and each
+ *  class below is allowed in BOTH copies unless said. (a) `ssh host 'ccrc settings set K V'`, `ssh -t`, `runuser -u x`, `chroot`,
+ *  `nsenter`, `setpriv`, `unbuffer`, `taskset`, `busybox sh -c "…"`, `parallel ::: "…"`, `builtin`, `flock`, `strace`, `script -c`,
+ *  `su -c`, `sudo -u x`, `env -u X`, `chrt`, `bwrap`, `unshare` and `at now <<< '…'` run the verb and are allowed (over `ssh`
+ *  the verb's own in-session refusal, `_ccrc_operator_only`, finds neither `CLAUDECODE` nor the `cc-*` pane, which a remote side
+ *  does not carry; `runuser -u x` without `--login` resets only HOME, SHELL, USER and LOGNAME, so `CLAUDECODE` still reaches
+ *  the verb, which refuses there by itself, review 6418 F7); `systemd-run --user …` under either name (the session-unit row's
+ *  tail names `overlord` since review 6428 F6) and
+ *  `tmux send-keys "…" Enter` are refused by the classifier's session-unit and tmux rows, not by this one, and the hook's deny mode,
+ *  which reads neither, allows them. (b) Nine assignments (eight are refused), 33 flags before or after `settings` (32 are read),
+ *  five wrappers (four are refused), a fed shell given an operand (`… | bash /dev/stdin`, `bash /dev/stdin <<< '…'`), an ANSI-C
+ *  escape in the program's or the verb's word (`ccrc $'\x73ettings' set K V`), `trap` and `alias`. (c) A redirection word between
+ *  a wrapper and the program (`sudo >/dev/null ccrc settings set K V`) or before an assignment, a here-string, `>|` or `{fd}>`
+ *  before the program, a here-string inside the flag run (`ccrc settings <<< x set K V`, `ccrc <<<x settings set K V`; sizing's
+ *  too), a redirection glued to the program name (`ccrc>/dev/null settings set K V`), a wrapper duration that is not
+ *  read as a number (`timeout inf …`, `timeout 1e3 …`, `timeout $T …`; `5`, `1.5`, `5s`, `1m` and `1d` are refused), a glob in the
+ *  program name (`ccr? settings set K V`, `/usr/bin/ccr[c] settings set K V`), a backtick expansion in the verb's slot
+ *  (`ccrc settings \`echo set\` K V`; `$(echo set)` is refused, through the `$` arm), an assembled string, a script file or another
+ *  interpreter (`perl -e 'exec "ccrc settings set K V"'` and `python3 -c` with an argument list are allowed; `python3 -c
+ *  'os.system("ccrc settings set K V")'` is refused only because the cut at `(` and `)` leaves the words as one piece), a quoted
+ *  assignment value that holds whitespace (`NAME='a b' ccrc settings set K V`), five nested `{` groups, brace expansion that
+ *  bash turns into the verb (`{ccrc,} settings set K V`, `ccrc settings {set,} K V`), a verb word that `xargs` supplies
+ *  (`echo set K V | xargs ccrc settings`; `xargs ccrc settings set` is refused; review 6428 F6), and `printf 'ccrc settings
+ *  apply\n' | bash`, whose verb is the last word (`norm` reads the `\n` as `n`, so the text ends `applyn`; with operands after the
+ *  verb, `printf 'ccrc settings set K V\n' | bash` is refused). In the OTHER direction (M1), a quoted mention whose own line or piece
+ *  begins with `ccrc settings set` is read as a command (a multi-line commit message, a Markdown code span in a PR body), the safe
+ *  direction. Measured as differences between the copies: the hook's `xmatch` `$VAR` twin refuses `X=ccrc; $X settings set K V` and
+ *  `bash -c "c=ccrc; \$c settings set K V"`, which this classifier allows, and the hook (M5) refuses `x;\\ccrc settings set K V`,
+ *  which this one allows. The sizing-script-only items (sourcing `ccrc-sizing`, `set -- apply; source <script>`, bash 5.3's
+ *  `source -p`) have no settings counterpart: the verb lives in `ccd/ccrc` itself, so there is no settings script and no row for
+ *  one (`bash ccd/ccrc settings set …` is this row, by `RUN_WRAP` and `RUN_CCRC`'s optional path); a verb from positional parameters
+ *  (`set -- set K V; ccrc settings "$@"`) is refused instead, by the `$` arm. Safe-direction over-refusals, named: `ccrc settings $X`
+ *  and `ccrc settings --from $R` (the `$` arm reads any expansion after the flags, a read with a variable operand included), and
+ *  `ccrc settings --json set K V` (the verb is dispatched only as `settings`' first word, so it runs nothing), and `ccrc settings
+ *  set.x` (`(?![\w-])` lets a `.` through, as sizing's `apply.x`). Allowed and no
+ *  bypass: `ccrc settings --from console set K V`, whose `--from` operand `RUN_FLAGS` does not read; `cmd_settings` takes `set`
+ *  only as its first word, so that form is a usage refusal. */
 const RUN_CUT = /[\n;|(\x60)]|(?<![<>])&(?!>)|\s-(?:exec|execdir|ok|okdir)\s/;
 const SHELL_WORDS = String.raw`(?:bash|sh|dash|zsh|ksh)`;
 /** A shell word, `source` or `.` as a command, then its flags (`-x`, an output redirection word) and a feed that begins the
@@ -581,6 +621,8 @@ const WBA = String.raw`(?:^|[\s;&|()\x60'"=/<])`;   // WB, and `<`: `bash<<<'…
 const SETUP_ANY = new RegExp(`${WBA}${NAMES('ccrc')}\\s+(?:-\\S+\\s+)*setup(?![\\w-])`);
 const SIZING_ANY = new RegExp(`${WBA}${NAMES('ccrc')}\\s+(?:-\\S+\\s+){0,32}sizing\\s+(?:-\\S+\\s+){0,32}(?:apply(?![\\w-])|\\$)`);
 const SIZING_SCRIPT_ANY = new RegExp(`${WBA}ccrc-sizing\\s+(?:-\\S+\\s+){0,32}(?:apply(?![\\w-])|\\$)`);
+/** Settings S5: the anywhere twin of `SETTINGS_VERB_RUN`, the sizing row's shape with `set` or `apply` for the verb. */
+const SETTINGS_ANY = new RegExp(`${WBA}${NAMES('ccrc')}\\s+(?:-\\S+\\s+){0,32}settings\\s+(?:-\\S+\\s+){0,32}(?:(?:set|apply)(?![\\w-])|\\$)`);
 const SETUP_SCRIPT_ANY = new RegExp(`${WBA}ccrc-setup(?![\\w.-])`);
 const runsSetupScript = runsAtCommand('ccrc-setup', SETUP_RUN, SETUP_SCRIPT_ANY);
 /** `ccrc setup` (the verb), `ccrc sizing apply` (and its variable form `ccrc sizing $X`, which a quoted or assembled word
@@ -590,6 +632,14 @@ const runsSetupScript = runsAtCommand('ccrc-setup', SETUP_RUN, SETUP_SCRIPT_ANY)
 const SETUP_VERB_RUN = new RegExp(RUN_LEAD + RUN_WRAP + RUN_CCRC + String.raw`setup(?![\w-])`);
 const SIZING_VERB_RUN = new RegExp(RUN_LEAD + RUN_WRAP + RUN_CCRC + String.raw`sizing\s+${RUN_FLAGS}(?:apply(?![\w-])|\$)`);
 const SIZING_SCRIPT_RUN = new RegExp(RUN_LEAD + RUN_WRAP + String.raw`(?:(?:source|\.)\s+(?:--\s+)?)?(?:\S*/)?ccrc-sizing\s+${RUN_FLAGS}(?:apply(?![\w-])|\$)`);
+/** `ccrc settings set` and `ccrc settings apply` (settings S5), the operator's writes of the box's ccrc.env, read at the command
+ *  position beside the sizing row; bare `ccrc settings` and its flags (`--json`, `--from timer`, and `--write`, which records
+ *  ~/.ccrc/box-settings.json and never ccrc.env) stay open, and so does `settings export` (S6's read; this build answers not yet). The
+ *  `\$` arm is sizing's: an expansion where the verb word would stand is refused, because a variable could
+ *  hide it, which also refuses `ccrc settings $X` and `ccrc settings --from $R`, a read with a variable operand (a safe-direction
+ *  over-refusal, kept for a simple row). The verb lives in `ccd/ccrc` itself, so there is no settings script row: `bash ccd/ccrc
+ *  settings set …` is the same row (`RUN_WRAP`, and `RUN_CCRC`'s optional path prefix). The hook's `SETV` and `SETANY` are the twins. */
+const SETTINGS_VERB_RUN = new RegExp(RUN_LEAD + RUN_WRAP + RUN_CCRC + String.raw`settings\s+${RUN_FLAGS}(?:(?:set|apply)(?![\w-])|\$)`);
 
 /** Every forbidden shape, matched anywhere in a Bash command's text (spec §6.5 "forbidden"). Each test is linear in
  *  the text's length (D-5299). */
@@ -611,6 +661,7 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
   { why: 'ccrc setup', test: runsAtCommand('setup', SETUP_VERB_RUN, SETUP_ANY) },
   { why: 'ccrc sizing apply', test: runsAtCommand('sizing', SIZING_VERB_RUN, SIZING_ANY) },
   { why: 'a direct run of the sizing script', test: runsAtCommand('ccrc-sizing', SIZING_SCRIPT_RUN, SIZING_SCRIPT_ANY) },
+  { why: 'ccrc settings set or apply', test: runsAtCommand('settings', SETTINGS_VERB_RUN, SETTINGS_ANY) },
   ...[
     { why: 'tmux', re: new RegExp(`${WB}tmux(?=$|[\\s;&|)'"])`) },
     { why: 'a registry path', re: /\/\.(?:cc-sessions|cc-limits|ccrc)(?![\w.-])/ },
@@ -626,7 +677,9 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
     // Effortless install wave 9: the terminal finish signs Claude and GitHub in and sets the git identity, so it is the
     // operator's, forbidden on every session's prompt like the account verbs. Effortless install wave 3: `sizing apply`
     // writes `~/.ccrc/sized.env`, re-renders the session slice and reloads systemd, so it is the operator's like the update
-    // verbs; bare `ccrc sizing` only reads and stays open. Both verbs, and the sizing script's direct run, are rows of the
+    // verbs; bare `ccrc sizing` only reads and stays open. Settings S5: `settings set` and `settings apply` write the box's
+    // ccrc.env, so they are the operator's too (one row, `ccrc settings set or apply`); bare `ccrc settings`, its flags and
+    // `settings export` only read and stay open. Those verbs, and the sizing script's direct run, are rows of the
     // command-position reading above (guards-fix-1), beside `runsSetupScript`; the hook's `fmatch` holds the twins.
     { why: 'ccd account-pane', re: new RegExp(`${CCD_HEAD}account-pane(?![\\w-])`) },
     { why: 'the ccd-account-auth helper', re: /(?:(?:^|[\s;&|()\x60'"=])|\/\.local\/bin\/)ccd-account-auth(?![\w.-])/ },
@@ -638,7 +691,7 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
   ].map(({ why, re }) => ({ why, test: (t: string) => re.test(t) })),
   ...[
     { why: 'a session unit or the tmux scope', sep: /\n/,
-      head: new RegExp(`${WB}(?:systemctl|systemd-run|kill|pkill|killall)(?![\\w-])`), tail: g('claude-session@|ccrc|tmux') },
+      head: new RegExp(`${WB}(?:systemctl|systemd-run|kill|pkill|killall)(?![\\w-])`), tail: g('claude-session@|ccrc|overlord|tmux') },
     { why: 'an edit to a settings file, a hook or a CLAUDE.md', sep: /[\n;&|]/, head: new RegExp(WRITE_HEAD), tail: g(SENSITIVE_EDIT) },
     { why: 'a write to a Claude Code build or its launcher', sep: /[\n;&|]/, head: new RegExp(WRITE_HEAD), tail: g(CLAUDE_BUILD_PATH) },
     { why: 'printing a secret', sep: /[\n;&|]/,

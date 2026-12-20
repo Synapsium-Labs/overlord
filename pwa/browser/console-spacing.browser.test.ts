@@ -1268,3 +1268,143 @@ describe('under the head row, the first line is --sp-2 down on every screen outs
     }
   }
 });
+
+it('groups coordinators on Fleet, filters by programme and opens the chosen session', async () => {
+  const fixture = {
+    ...BUSY,
+    fleetFrames: [
+      ...BUSY.fleetFrames,
+      { type: 'fleet', sessions: withRunBinding([
+        ...BUSY_SESSIONS,
+        session('second-project', 'project-b', 'working', 'busy', { role: 'coordinator', tasks: { total: 4, done: 1, running: 1, active: 'Checking failover' } }),
+        session('retired', 'project-b', 'archived', 'dead', { role: 'coordinator', archivedAt: nowSec }),
+      ] as never[], RUNS as never[]) },
+    ],
+  };
+  const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1024 }, fixture);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    const directory = page.getByRole('region', { name: 'Coordinator directory' });
+    await directory.getByText('second-project').waitFor();
+    expect(await directory.getByRole('heading', { level: 2 }).allTextContents()).toEqual(['project-a 2', 'project-b 1']);
+    const entries = directory.getByRole('button', { name: /^Open / });
+    expect(await entries.count()).toBe(3);
+    const project = directory.getByRole('combobox', { name: 'Project filter' });
+    await project.selectOption('project-b');
+    expect(await entries.count()).toBe(1);
+    expect(await directory.getByText(/Blocking ·/).count()).toBe(0);
+    const fold = directory.getByRole('button', { name: /project-b 1/ });
+    await fold.click();
+    expect(await entries.count()).toBe(0);
+    await fold.click();
+    await project.selectOption('');
+    expect(await entries.count()).toBe(3);
+    const focus = directory.getByRole('button', { name: 'Needs you (2)' });
+    await focus.click();
+    expect(await entries.count()).toBe(2);
+    await focus.click();
+    const filter = directory.getByRole('searchbox');
+    await filter.fill('failover');
+    expect(await entries.count()).toBe(1);
+    await filter.fill('absent');
+    await directory.getByText(/No matches/).waitFor();
+    await filter.fill('programme b');
+    expect(await entries.count()).toBe(1);
+    await directory.getByText('Blocking · Choose the order').click();
+    await page.waitForURL('**/waiting/1');
+    await page.goto(server!.origin + '/fleet');
+    await filter.fill('programme b');
+    await entries.press('Enter');
+    await page.waitForURL('**/s/prog-b-coord');
+    await page.getByRole('navigation', { name: 'Primary' }).getByLabel('Coordinators').click();
+    await directory.waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+for (const skin of [REFINED, INSTRUMENT]) {
+  it(`opens the project coordinator directly at 320px in ${skin}`, async () => {
+    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, {
+      ...BUSY, api: { ...BUSY.api, '/api/products': {
+        ok: true, unassigned: [], products: [{
+          id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+          counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+          programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+        }],
+      } },
+    });
+    try {
+      await page.goto(server!.origin + '/fleet');
+      const lead = page.getByRole('button', { name: /Open Programme B coordinator/ });
+      await lead.waitFor();
+      expect(await page.locator('.pt-tree').getByText('project-a').count()).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      const group = page.locator('.pt-project').filter({ has: lead });
+      await group.locator('.pt-programme .pt-chevron').click();
+      const starts = await group.evaluate(root => [
+        '.pt-project-name .truncate', '.pt-coordinator .truncate', '.pt-session .truncate',
+      ].map(selector => root.querySelector(selector)!.getBoundingClientRect().left));
+      expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(16);
+      expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(16);
+      await page.getByRole('button', { name: 'New project', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Project name' }).fill('New release');
+      await page.getByRole('button', {name:'Cancel',exact:true}).click();
+      await lead.click();
+      await page.waitForURL('**/s/prog-b-coord');
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+it('opens a working session from the desktop character', async () => {
+  const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, BUSY);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    await page.getByRole('button', { name: 'Ongoing tasks' }).click();
+    const panel = page.getByRole('dialog', { name: 'Ongoing tasks' });
+    await panel.getByText('prog-b-coord').click();
+    await page.waitForURL('**/s/prog-b-coord');
+    expect(await panel.count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+it('floats only on request and opens a task in the owning console', async () => {
+  const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme: PHOSPHOR, width: 1280 }, BUSY);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    const trigger = page.getByRole('button', { name: 'Ongoing tasks' });
+    await trigger.click();
+    expect(ctx.pages()).toHaveLength(1);
+    await page.getByRole('button', { name: 'Copy server address' }).waitFor();
+    expect(await page.getByRole('dialog', { name: 'Ongoing tasks' }).getByText(server!.origin, { exact: true }).count()).toBe(1);
+    if (!await page.evaluate(() => 'documentPictureInPicture' in window)) {
+      await page.getByText(/unavailable in this browser/).waitFor();
+      return;
+    }
+    const popup = ctx.waitForEvent('page');
+    await page.getByRole('button', { name: 'Picture-in-picture' }).click();
+    const pip = await popup;
+    await pip.setViewportSize({ width: 360, height: 420 });
+    const avatar = pip.getByRole('button', { name: /Hide activity/ });
+    await avatar.waitFor();
+    expect(await pip.locator('.companion-window').evaluate(el => getComputedStyle(el).display)).toBe('flex');
+    await avatar.click();
+    expect(await pip.locator('.companion-task').count()).toBe(0);
+    await pip.getByRole('button', { name: /Show activity/ }).click();
+    await pip.getByText('prog-b-coord', { exact: true }).click();
+    await page.waitForURL('**/s/prog-b-coord');
+    await pip.close();
+    await trigger.click();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});

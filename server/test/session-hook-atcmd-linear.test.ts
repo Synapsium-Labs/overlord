@@ -77,7 +77,7 @@ describe('the setup and sizing rows add no super-linear cost on cut-dense text n
   // times 1.3, or plus 1.5 s of CPU where that is more. Measured on the previous head, 32 KB: the added cost was 20 to 40 s
   // (a factor of 2.5 to 4), so the bound fails it by a wide margin and a linear pass passes with room.
   const program = hookProgram();
-  const LITS = 'setup sizing ccrc-setup ccrc-sizing ';
+  const LITS = 'setup sizing ccrc-setup ccrc-sizing settings ';   // settings: the settings row (settings S5)
   const payload = (named: boolean, kb: number, unit: string): string => {
     const head = named ? LITS : 'ab cd ef gh ';
     return JSON.stringify({ tool_name: 'Bash', tool_input: { command: `${head}${unit.repeat(Math.floor((kb * 1024 - head.length) / unit.length))}` } });
@@ -107,7 +107,7 @@ describe('the setup and sizing rows cost no more on a quote-dense line naming al
   // (The gate's program cannot be the reference here: the hook's program is a larger program to compile, which the prune
   // suite's cost rows already bound, and that fixed cost would eat the class floor.)
   const program = hookProgram();
-  const LITS = 'setup sizing ccrc-setup ccrc-sizing ';
+  const LITS = 'setup sizing ccrc-setup ccrc-sizing settings ';   // settings: the settings row (settings S5)
   // The dense run is a unit repeated. `'"` is all DROPPED by `lnorm`; `ab ` and `\x` are all KEPT, which is the run that
   // exercises how `lnorm` builds its output (final re-review B1: an append per kept character is quadratic, and plain
   // text naming `setup` is an ordinary command, so a heredoc, a PR body or a doc write pays it).
@@ -149,7 +149,7 @@ describe('the quote-aware pipe scan adds no super-linear cost on quote-dense and
   // quotes around pipes, and `'a|b'` holds only quoted pipes. The reference is the same mode's cost on the same payload naming
   // none of the four literals, where the program exits at the literal gate, so what is bounded is the cost of reading.
   const program = hookProgram();
-  const LITS = 'setup sizing ccrc-setup ccrc-sizing ';
+  const LITS = 'setup sizing ccrc-setup ccrc-sizing settings ';   // settings: the settings row (settings S5)
   const payload = (named: boolean, kb: number, unit: string): string => {
     const head = named ? LITS : 'ab cd ef gh ';
     return JSON.stringify({ tool_name: 'Bash', tool_input: { command: `${head}${unit.repeat(Math.floor((kb * 1024 - head.length) / unit.length))}` } });
