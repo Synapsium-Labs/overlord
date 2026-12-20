@@ -20,6 +20,12 @@ fleet session.
 
 ## 1. When to recall
 
+Start with the question. An idle wake, a history pointer or a fresh summary alone
+needs no lookup. Skip recall when the exact evidence is already in context.
+Use live tools for current state and the project graph for relationships.
+If recall is disabled, the index is unavailable or ownership is unclear, stop
+and say which fact remains unverified. Keep redacted material private.
+
 Treat a compacted summary as a recall cue, not as proof of exact wording or exact values.
 
 If a summary includes an `Expand for details about:` line, use it as a cue to recall before
@@ -45,6 +51,13 @@ These rules apply only to compacted conversation history.
 ## 3. The ladder
 
 Climb one rung at a time; stop once you have the answer.
+
+If a matching leaf is already on the card, start at step 2. Otherwise search
+the current family for a distinctive term. For a changed instruction, check
+for later corrections from the same authority before quoting the earlier one.
+Resolve ambiguous hits by time and source. If they still conflict, report the
+uncertainty. Check the cost before expanding just the relevant message and cite
+its id. Avoid expanding a whole branch for a single value.
 
 1. `"$HOME/.local/bin/ccrc" history grep <terms>` finds where something was said. Hits are
    grouped under the leaf (one compaction's span) covering them, plus a live-tail group for
