@@ -597,14 +597,15 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
   (mail 67404); the spec's "the existing capture delivery copies it" is amended on the coordinator's ledger PR.
   The check reads a carrier's frontmatter in `frontmatterEvents` (`shared/kitCheck.ts`), the one reader of every carrier
   (skills, agents, commands, the paths the `skills`, `agents` and `commands` keys name, a root `SKILL.md`, all through
-  `buildPlugin`, and `buildWrapped`'s skill). These rules there are recorded under this number:
+  `buildPlugin`, and `buildWrapped`'s skill). The rules there are recorded under this number:
   - *The cut (fix round 6, H).* The box carries the first 4 KiB of a `.md`, so when a carrier's file holds more bytes than
     its carried text, a frontmatter close on the last carried line counts as not closed (it may be the head of a longer
     line, `---xyz`) and the carrier is refused `manifest-unreadable` as never closed; a close a line break follows in the
     text still counts. The text is counted fail-closed (`carriedBytesAtLeast`): the raw text, byte-order mark included, in
     UTF-8, with a U+FFFD as one byte, and a lone surrogate as one byte too. The box decodes with `Buffer#toString('utf8')`,
-    which writes one U+FFFD per maximal subpart: one for each byte that starts no valid sequence, and one for the two or
-    three bytes of a truncated prefix of a valid sequence (the cut makes one at its edge). So only a whole file holding a real
+    which writes one U+FFFD per maximal subpart: one for each byte that starts no valid sequence, and one for the one to
+    three bytes of a truncated prefix of a valid sequence (the cut makes one at its edge; a one-byte prefix, `E3` then ASCII,
+    is counted exactly). So only a whole file holding a real
     U+FFFD or a truncated prefix (two or three bytes written as one U+FFFD), whose frontmatter closes on its last line with
     no line break after it, reads as cut and is refused: the cost errs closed. Any other invalid byte is counted exactly
     (fix round 8, review 6489's I2, measured: `C0 80` decodes to two U+FFFD, `ED A0 80` to three, `E3 80` then ASCII to one). Pinned in `server/test/kit-check.test.ts` by the reviewer's shape, its control, the
@@ -639,7 +640,7 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
     blank (U+001C, U+200B). The looser-reader rule itself now judges
     the line after the filler as line 1 is judged, by `trimEnd`, so whitespace after its `---` (a no-break space, an em
     space) no longer lets it pass; with the old pattern (`---` then spaces and tabs only), 2 red of 543, the two cases that
-    say so. Every count in this part is the same at fix round 8's tip, of 553.
+    say so. Every count in this part measured of 543 at fix round 7's last tip is the same at fix round 8's tip, of 553.
   - *Whitespace in the frontmatter (fix round 8, review 6489's I1, I1b, M-hostile3 and M10; call 6893).* `refuseUnreadYaml`
     measured indentation by `trimStart`, which takes any Unicode whitespace, so a `hooks:` led by a tab, a space then a
     tab, a no-break space, an ideographic space or a mark, after another key, was indented to this check and skipped
@@ -656,8 +657,8 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
     With rule 1 removed, 6 red of 553, exactly its six; with rule 2 removed, 3, exactly its three. The cost of rule 1,
     measured read-only with the check before and after the round: of the 7 carriers this repository ships, the 100 installed
     skill files in this box's homes (7 distinct) and the 3,749 carriers of the plugins installed there (301 distinct, 3,725
-    of them accepted before, 14 with hooks), none is newly refused (a spaces-then-tab line inside a block scalar, which is legal
-    YAML, would be). A planted tab-led `hooks:` was refused by the same run.
+    of them accepted before, 14 with hooks), none is newly refused. Its shape: rule 1 refuses some legal YAML that carries no key, a spaces-then-tab
+    line inside a block scalar, a blank line holding a tab and a tab-led comment; none was found among them. A planted tab-led `hooks:` was refused by the same run.
 - **D-9955** — Delivery is a new admin lane sub, `kit-pull`, the reverse of `build-copy`, and the store library gains
   `_kit_store_place`. A growth waiver for the library is added under this number only if the measured delta needs one.
   The new cap is `kit-install-v1`.

@@ -217,7 +217,7 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
 /** The fewest bytes of the file a carried text can stand for, so a text the cut left short is never taken as the whole file.
  *  The raw text is counted (a byte-order mark is three bytes of the file), in UTF-8, except that a U+FFFD counts as one byte:
  *  the box decodes the 4 KiB head as UTF-8 and writes one U+FFFD per maximal subpart: one for each byte that starts no valid
- *  sequence, and one for the two or three bytes of a truncated prefix of a valid sequence (which the cut makes at its edge), so its
+ *  sequence, and one for the one to three bytes of a truncated prefix of a valid sequence (which the cut makes at its edge; a one-byte prefix is counted exactly), so its
  *  three-byte count could cover a file longer than the head. The odd case errs closed: only a whole file holding a real U+FFFD
  *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) whose frontmatter closes on its last line with no line
  *  break after it reads as cut, and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
