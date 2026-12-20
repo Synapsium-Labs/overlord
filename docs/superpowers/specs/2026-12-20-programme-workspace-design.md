@@ -1,0 +1,55 @@
+# A scannable Programmes workspace
+
+[Issue #5437](https://github.com/Synapsium-Labs/overlord/issues/5437) · [Delivery plan](../plans/2026-12-20-programme-workspace.md)
+
+## In short
+
+The primary Projects entry normally resumes a programme. Rename that destination Programmes across desktop, mobile, navigation search and accessible names. Keep the existing route IDs, deep links, landing choice and history. Reserve Projects for actual folders, the fallback list, project pages and management. Check narrow navigation widths with the longer name.
+
+## Information and interaction
+
+Keep a compact parent project link based on authoritative membership, programme title, switcher and current wave. Show progress with text and actual counts. Preserve unknown readings. Keep stalled work, deadlines and the eligible coordinator action in view. Retain every permission, confirmation, lifecycle control and refresh path. Avoid repeating the same counts as separate oversized controls.
+
+On wide screens align work and status across rows. Preserve the sidebar, use remaining space for work context and keep the selected tab distinct. On phones stack by priority and let names wrap. Keep horizontal tab scrolling local to the tab list. Reveal the selected tab after late initial counts or fonts settle without overriding manual scroll. Coordinate this case with #5373. Retain roving focus and deep links.
+
+Use the sidebar’s indentation and small role icons for related work. Provide quiet separators, keyboard focus and textual equivalents. Keep every work, run, waiting, decision and history action and filter reachable. Retain warning priority. No additional reads, polling, changes to coordinator ownership, Settings or conversation redesign.
+
+## Promise delta
+
+```promise-delta
+item: none
+cause: delivery
+per-slice
+capabilities: programme-workspace
+
+capability: programme-workspace
+title: A scannable Programmes workspace
+id prefix: OPWS
+workspaces: pwa
+purpose: Resume programme work and reach priority actions on phone and desktop.
+manual: none - No new installation steps or external configuration.
+```
+
+## Acceptance examples
+
+| Scenario | Given | When | Then |
+| --- | --- | --- | --- |
+| TBD-destination | Desktop or phone navigation | Open Programmes | The previous landing choice works and project folders still say Projects |
+| TBD-priority | A long title with stalled work | Open the programme | The warning, deadline and permitted recovery action remain reachable |
+| TBD-tabs | A phone opens History directly | Counts and fonts settle | The whole selected tab remains visible without later scroll theft |
+| TBD-context | Active work and a selected programme | Change tabs and return by keyboard | Selection, hierarchy, controls and project identity remain clear |
+| TBD-uncertain | Missing or disconnected readings | Open an unassigned programme | No invented parent, healthy state or newly authorized action appears |
+
+## Where things stand
+
+### Agreed
+
+Resume programme work and reach priority actions on phone and desktop.
+
+### Waiting on you
+
+No further product scope decision is pending.
+
+### Later
+
+Keep unrelated surfaces outside this slice.
