@@ -1154,7 +1154,7 @@ describe('statusline-command.sh states "no 5h window on this account" only after
 });
 
 // @promise OVD-S1
-it.fails.each([
+it.each([
   [70_066, 272_000, 142_800, 49, 25],
   [108_799, 272_000, 142_800, 76, 39],
   [108_800, 272_000, 142_800, 76, 40],
