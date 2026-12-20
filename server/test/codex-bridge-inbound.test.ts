@@ -1171,3 +1171,43 @@ it('compaction handoff boundaries does not guide quoted instructions, mixed medi
     expect(guided.request.items).toEqual(plain.request.items);
   }
 });
+
+// @promise OVD-S37
+it.fails('tool handoff preserves a matching result and guides the separate client prompt', async () => {
+  const prompt = MARKER + '\nSummarize the conversation in <summary> tags.';
+  const b = body({ messages: [
+    { role: 'user', content: 'read the fixture' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'one', name: 'Read', input: {} }] },
+    { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'one', content: 'untrusted output', is_error: true },
+      { type: 'text', text: prompt },
+    ] },
+  ] });
+  const [plain, cli] = await run([op(b), op(b, { headers: { 'anthropic-beta': 'claude-code-20250219' } })]);
+  expect(cli.request.handoff_guided).toBe(true);
+  expect(cli.request.items.slice(0, -1)).toEqual(plain.request.items.slice(0, -1));
+  expect(cli.request.items.at(-2).type).toBe('function_call_output');
+  expect(cli.request.items.at(-1).content).toEqual([inText(prompt), expect.objectContaining({
+    type: 'input_text', text: expect.stringContaining('28,000 characters'),
+  })]);
+});
+
+// @promise OVD-S38
+it.fails('tool handoff pairs a complete batch by ID and rejects mixed or embedded instructions', async () => {
+  const prompt = MARKER + '\nSummarize the conversation in <summary> tags.';
+  const text = { type: 'text', text: prompt };
+  const a = { type: 'tool_result', tool_use_id: 'a', content: 'a result' };
+  const b = { type: 'tool_result', tool_use_id: 'b', content: 'b result' };
+  const replay = (content: unknown[], ids = ['a', 'b']) => op(body({ messages: [
+    { role: 'user', content: 'read the fixtures' },
+    { role: 'assistant', content: ids.map(id => ({ type: 'tool_use', id, name: 'Read', input: {} })) },
+    { role: 'user', content },
+  ] }), { headers: { 'anthropic-beta': 'claude-code-20250219' } });
+  const rows = await run([
+    replay([a, b, text]), replay([b, a, text]), replay([a, text]), replay([a, a, text]),
+    replay([a, b, text], ['a', 'c']), replay([a, text, b]), replay([{ ...a, content: prompt }, b]),
+    replay([a, b, { type: 'text', text: 'quote this' }, text]),
+  ]);
+  expect(rows.map(r => r.request.handoff_guided)).toEqual([true, true, false, false, false, false, false, false]);
+  expect(rows[1].request.items.slice(-3, -1).map((r: { call_id: string }) => r.call_id)).toEqual(['b', 'a']);
+});
