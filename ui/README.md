@@ -15,6 +15,10 @@ and Instrument, below) and the **viewport**, whose presets are the widths
 every change is checked at: phone 360, 390 and 438, laptop 1280 and 1470, and
 wide 1920. The a11y addon runs axe against each story.
 
+## Alignment and centring
+
+Follow the [shared UI alignment standard](../docs/conventions/ui-alignment.md) for component geometry and visual review. Check neighbouring rows together, including the controls that replace one another on focus or hover.
+
 ## Using it
 
     import { Button, Sheet, StatusDot } from '@ccrc/ui';
