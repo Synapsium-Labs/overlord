@@ -1,6 +1,6 @@
 # Scope the Settings test box subscription to Debug
 
-Draft for review · 20 December 2026 · [Specification](../specs/2026-12-20-settings-debug-reads-design.md)
+Draft for review · 20 December 2026 · [Tracking issue #5366](https://github.com/Synapsium-Labs/overlord/issues/5366) · [Specification](../specs/2026-12-20-settings-debug-reads-design.md)
 
 **Goal** — eliminate the Settings test box requests outside Debug, preserving warnings, cache safety and the existing reader contract.
 
@@ -13,7 +13,8 @@ slice: debug-poll
 
 ## Task 1. Confirm the contract and baseline
 
-- [ ] Confirm the tracked item, reviewed intent, owner and unclaimed paths. Verify the active bindings in [bindings.md](../../agents/bindings.md), check for an existing capability or prefix, and record the main commit. Keep PR 1 limited to the approved specification and plan plus any kit-required allocation artifact.
+- [x] Confirm the tracked issue and delivery owner. The initial claim check found no conflicting owner. Recheck when reserving files.
+- [ ] Review the intent and verify the active bindings in [bindings.md](../../agents/bindings.md). Check for an existing capability or prefix and record the current main commit. Keep PR 1 limited to the approved specification and plan plus any kit-required allocation artifact.
 - [ ] Capture cold and warm observations on the index, Appearance and Debug. For each, record 60 seconds of Settings-originated GET /api/testbox calls, observed cancellations, usable-control timing and warning state. Keep payloads and credentials out of evidence.
 - [ ] Run the focused command below from pwa/ before changing anything. Record failures separately, including any checkout-specific issues. Do not weaken tests to accommodate line endings.
 

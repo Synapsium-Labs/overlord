@@ -1,6 +1,6 @@
 # Read test box status only on Settings › Debug
 
-Draft for review · 20 December 2026 · [Delivery plan](../plans/2026-12-20-settings-debug-reads.md)
+Draft for review · 20 December 2026 · [Tracking issue #5366](https://github.com/Synapsium-Labs/overlord/issues/5366) · [Delivery plan](../plans/2026-12-20-settings-debug-reads.md)
 
 ## In short
 
@@ -71,7 +71,7 @@ Preserve the shared Settings reader and current safety boundaries. Keep all exis
 
 ### Waiting on you
 
-The delivery owner, tracked item and independent review must be confirmed before delivery.
+The assignee of #5366 owns delivery. Independent review of the six scenarios and the proposed subscription lifetime is pending.
 
 ### Later
 
