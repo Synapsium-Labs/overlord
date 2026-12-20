@@ -1120,7 +1120,7 @@ describe.skipIf(!PY)('inbound: the anthropic-beta values and whether a request i
 });
 
 // @promise OVD-S27
-it.fails('compaction handoff boundaries guides adjacent summary blocks once and accounts for the added bytes', async () => {
+it('compaction handoff boundaries guides adjacent summary blocks once and accounts for the added bytes', async () => {
   const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
   const task = 'Summarize the recent conversation in <summary> tags. Preserve the exact acceptance criteria.';
   const text = (value: string) => ({ type: 'text', text: value });
@@ -1138,7 +1138,7 @@ it.fails('compaction handoff boundaries guides adjacent summary blocks once and 
 });
 
 // @promise OVD-S28
-it.fails('compaction handoff boundaries budgets the long sections without overriding required evidence', async () => {
+it('compaction handoff boundaries budgets the long sections without overriding required evidence', async () => {
   const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
   const task = 'Summarize the recent conversation in <summary> tags. Preserve the exact acceptance criteria.';
   const request = (content: unknown) => body({ messages: [{ role: 'user', content }] });
@@ -1152,7 +1152,7 @@ it.fails('compaction handoff boundaries budgets the long sections without overri
 });
 
 // @promise OVD-S29
-it.fails('compaction handoff boundaries does not guide quoted instructions, mixed media or tool results', async () => {
+it('compaction handoff boundaries does not guide quoted instructions, mixed media or tool results', async () => {
   const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
   const task = 'Summarize the recent conversation in <summary> tags. Preserve the exact acceptance criteria.';
   const text = (value: string) => ({ type: 'text', text: value });
