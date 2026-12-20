@@ -23656,7 +23656,7 @@ _auto_compact_check() {   # id — at a clean idle turn boundary, /compact a ses
   # spoken since the last time we compacted it, so there is nothing new to
   # summarise and the compaction would only summarise a summary". The detail
   # carries the measured age of the newest real turn.
-  _compact_no_turns "$id" && { _compact_note "$id" "$COMPACT_TURN_REASON" "ctx ${pct}%; $COMPACT_TURN_DETAIL"; return 0; }
+  _compact_no_turns "$id" "$pct" && { _compact_note "$id" "$COMPACT_TURN_REASON" "ctx ${pct}%; $COMPACT_TURN_DETAIL"; return 0; }
   # `wrapper` is read again here rather than carried out of the predicate: it is the log line
   # below that wants it, and a predicate that answered a second value through a global would be
   # a wider contract than "is this pane typeable" for one string.
@@ -28688,7 +28688,7 @@ _transcript_limit_banner() {   # transcript-path [stuck|dated since-epoch] -> 0 
   return 2
 }
 
-_transcript_last_turn_ts() {   # transcript-path [lastcompact] -> epoch or compact-retry-only | 1 absent | 2 unreadable
+_transcript_last_turn_ts() {   # transcript-path [lastcompact] -> epoch or compact-{retry,nudge}-only | 1 absent | 2 unreadable
   # WHAT A TURN IS, HERE. `_transcript_limit_banner`'s chatter rule, plus the two
   # rows a COMPACTION writes that its rule does not name — because that rule was
   # written for "did the session move on after a banner", where a compaction
@@ -28735,7 +28735,7 @@ _transcript_last_turn_ts() {   # transcript-path [lastcompact] -> epoch or compa
 }
 
 COMPACT_TURN_DETAIL=""
-_compact_no_turns() {   # id -> 0 iff the transcript PROVES no real turn since `lastcompact` (D-3103)
+_compact_no_turns() {   # id [pct] -> 0 to skip repeat compaction for inactivity or a low-pressure wake
   # THE DEFECT, MEASURED BEFORE IT WAS NAMED. `_auto_compact_check` decided on
   # two numbers — the `lastcompact` cooldown and `ctx%` against the threshold —
   # and neither of them is a fact about whether the CONVERSATION changed. A
@@ -28773,6 +28773,14 @@ _compact_no_turns() {   # id -> 0 iff the transcript PROVES no real turn since `
   [[ -n "$last" ]] || return 1
   f=$(_transcript_path "$id") || return 1
   ts=$(_transcript_last_turn_ts "$f" "$last") || return 1
+  if [[ "$ts" == compact-nudge-only ]]; then
+    # A status check is a heuristic. At high context pressure always let the
+    # normal compactor run, even if this looks like another idle wake.
+    [[ "${2:-}" =~ ^[0-9]+$ && "$2" -lt "$COMPACT_LANDING_WALL" ]] || return 1
+    COMPACT_TURN_REASON=compact-nudge-only
+    COMPACT_TURN_DETAIL="only coordinator checks followed the compaction"
+    return 0
+  fi
   if [[ "$ts" == compact-retry-only ]]; then
     COMPACT_TURN_REASON=compact-retry-only
     COMPACT_TURN_DETAIL="only provider recovery followed the failed compaction"
