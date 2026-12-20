@@ -615,7 +615,7 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
     events. A carried text that holds a NUL is refused `manifest-unreadable` before any test of the text; a UTF-8 carrier
     that starts with the mark still reads, and a clean one with no frontmatter is still skipped. Pinned by twelve cases
     (UTF-16 LE with a mark, LE with none and BE with none, on a skill, an agent, a command and a wrapped skill) and two
-    negatives; with the NUL test removed, 12 red of 516, exactly those twelve (12 of 537 at the round's last tip).
+    negatives; with the NUL test removed, 12 red of 516, exactly those twelve (12 of 539 at the round's last tip).
   - *Filler past the cut (fix round 7, the scoped re-review's N1).* A `---` line that only whitespace, marks or blank lines
     come before is already refused, as a frontmatter to a looser reader. Filler that runs past the 4 KiB cut left no
     frontmatter in the carried text for that rule to see, so the carrier was skipped and stored measured with no hook
@@ -624,11 +624,14 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
     it"); a cut text with words after its filler, and a whole file of blank text, are still skipped. Pinned by twenty cases
     (five fillers: line breaks, spaces, marks the cut splits, no-break spaces the cut splits, and line breaks that leave the
     head of the `---`; each on a skill, an agent, a command and a wrapped skill) and one control case. With the guard
-    removed, 20 red of 537, exactly those twenty; without the U+FFFD strip, 8 (the two split fillers); with an empty text
+    removed, 20 red of 539, exactly those twenty; without the U+FFFD strip, 8 (the two split fillers); with an empty text
     alone in place of the head of a `---`, 4; refusing every cut text, or a whole blank file, 1 (the control). With the
-    bytes compare removed, 31 red of 537: the eleven above and these twenty. A UTF-16 file whose filler holds no NUL byte
+    bytes compare removed, 31 red of 539: the eleven above and these twenty. A UTF-16 file whose filler holds no NUL byte
     (a mark then U+2003s, say) still decodes to text that is not blank and is skipped: that needs a reader that decodes
-    UTF-16 and strips filler too, which nothing here shows, and it is left as is.
+    UTF-16 and strips filler too, which nothing here shows, and it is left as is. The looser-reader rule itself now judges
+    the line after the filler as line 1 is judged, by `trimEnd`, so whitespace after its `---` (a no-break space, an em
+    space) no longer lets it pass; with the old pattern (`---` then spaces and tabs only), 2 red of 539, the two cases that
+    say so.
 - **D-9955** — Delivery is a new admin lane sub, `kit-pull`, the reverse of `build-copy`, and the store library gains
   `_kit_store_place`. A growth waiver for the library is added under this number only if the measured delta needs one.
   The new cap is `kit-install-v1`.
