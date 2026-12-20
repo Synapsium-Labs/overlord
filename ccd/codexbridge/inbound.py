@@ -118,7 +118,6 @@ class NeutralRequest(NamedTuple):
     image_count: int
     tools_required: FrozenSet[str]
     handoff_guided: bool = False
-    handoff_miss: Optional[str] = None
 
 
 # ── the keys and the names ───────────────────────────────────────────────────────────────────────────────────────
@@ -788,6 +787,7 @@ def _images(value: object) -> int:
 # ── the entry ────────────────────────────────────────────────────────────────────────────────────────────────────
 # @promise CTX-3, CTX-5
 def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, output_config: object = None,
+                   on_handoff_miss: Optional[Callable[[str], None]] = None,
                    lookup: Callable[[str], Optional[dict]] = lambda key: None) -> NeutralRequest:
     """An Anthropic `/v1/messages` body (after the shim's effort hook) as a NeutralRequest. `output_config` is what
     that hook popped from the body (`ccd/ccgpt-proxy.py`'s `_apply_effort`); a body the hook never saw still carries
@@ -839,6 +839,8 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
             miss = "layout"
         elif not _guide_handoff(walk.items):
             miss = "template"
+        if miss and on_handoff_miss:
+            on_handoff_miss(miss)
     tools, tools_required = _fold_tool_changes(tools, name_map, walk.tool_changes, names)
     items = ([_developer_item(developer)] if developer is not None else []) + walk.items
 
@@ -859,7 +861,6 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
         stream=body.get("stream") is True,
         compaction=compaction,
         handoff_guided=compaction and miss is None,
-        handoff_miss=miss,
         countable_bytes=len(counted.encode("utf-8", "surrogatepass")),
         image_count=_images(walk.items),
         tools_required=tools_required,
