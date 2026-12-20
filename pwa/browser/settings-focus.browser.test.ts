@@ -27,7 +27,8 @@ const fixture: AppFixture = {
 let server: DistServer | undefined;
 let browser: Browser | undefined;
 beforeAll(async () => {
-  server = await serveDist(sharedDist());
+  const dist = sharedDist();
+  server = await serveDist(dist);
   browser = await chromium.launch({ executablePath: resolveChrome(), headless: true });
 });
 afterAll(async () => {
