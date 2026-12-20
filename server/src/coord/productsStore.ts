@@ -10,7 +10,8 @@
 //   * `renameProduct`    the only writer of `products.name` after the INSERT;
 //   * `setRepository`    adds or removes one `product_repositories` row;
 //   * `mergeProducts`    moves a project's repositories and programmes into another, writes the kept `poolOf`/`trackerOf`,
-//                        and is the only DELETE of a project;
+//                        then removes the source;
+//   * `deleteProduct`   detaches programmes and removes a project and its memberships;
 //   * `setSources`       the operator's choice of `poolOf`/`trackerOf` (Projects P2): one of the project's repositories, or none;
 //                        and its tracker link (programme console C7: `trackerKind`, `trackerBase`, `trackerProjectKey`);
 //   * `assignProgramme`  the operator's assignment of `programs.product`;
@@ -26,7 +27,7 @@ import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import { LINEAR_SYNC_PROGRAMME } from '../../../shared/plan.js';
 import { PROGRAMME_ENDED_STATES } from '../../../shared/programmeLifecycle.js';
 import {
-  DEFAULT_TRACKER_LINK, PRODUCT_TRACKERS, isKeyedTracker,
+  DEFAULT_TRACKER_LINK, PRODUCT_TRACKERS, isKeyedTracker, isRepositoryName,
   type ProductDoorRefusal, type ProductMergeKeep, type ProductProgrammeWire, type ProductTrackerLink, type ProductWire,
 } from '../../../shared/products.js';
 import { tx } from './tx.js';
@@ -53,10 +54,16 @@ function trackerLinkOfRow(r: TrackerCols): ProductTrackerLink {
   if (kind === undefined) return DEFAULT_TRACKER_LINK;
   return isKeyedTracker(kind) ? { kind, base: r.trackerBase, projectKey: r.trackerProjectKey } : { kind, base: null, projectKey: null };
 }
-interface ProgrammeRow { slug: string; title: string; state: string; homeProject: string | null; product: number | null }
+interface ProgrammeRow { slug: string; title: string; state: string; homeProject: string | null; product: number | null; repositories?: string[] }
 
 const PROGRAMME_COLS = 'slug, title, state, homeProject, product';
-const programmeWire = (r: ProgrammeRow): ProductProgrammeWire => ({ slug: r.slug, title: r.title, state: r.state, homeProject: r.homeProject });
+const programmeWire = (r: ProgrammeRow): ProductProgrammeWire => ({ slug: r.slug, title: r.title, state: r.state, homeProject: r.homeProject, repositories: r.repositories ?? [] });
+
+// Read the durable dispatch history by programme, including work before assignment or
+// coordinator handover. Merely opening or claiming a run does not establish usage.
+const USAGE = `SELECT slug, homeProject AS repository FROM programs WHERE homeProject IS NOT NULL
+  UNION SELECT program, project FROM runs WHERE dispatchedAt IS NOT NULL OR inPlace = 1`;
+const unique = (names: string[]): string[] => [...new Set(names)].sort();
 const isEnded = (state: string): boolean => (PROGRAMME_ENDED_STATES as readonly string[]).includes(state);
 
 /** Every project by name with its repositories, programmes and counts, and the programmes in none that have not ended (no
@@ -67,6 +74,14 @@ export function listProducts(db: DatabaseSync): { products: ProductWire[]; unass
     { product: number; repository: string }[];
   const programmes = db.prepare(`SELECT ${PROGRAMME_COLS} FROM programs WHERE slug != ? ORDER BY slug`)
     .all(LINEAR_SYNC_PROGRAMME) as unknown as ProgrammeRow[];
+  const usage = new Map<string, string[]>();
+  for (const { slug, repository } of db.prepare(`SELECT * FROM (${USAGE}) ORDER BY repository`).all()) {
+    if (typeof slug !== 'string' || !isRepositoryName(repository)) continue;
+    const names = usage.get(slug) ?? [];
+    names.push(repository);
+    usage.set(slug, names);
+  }
+  for (const g of programmes) g.repositories = usage.get(g.slug) ?? [];
   const open = db.prepare(
     `SELECT g.product AS product, COUNT(*) AS n FROM runs r JOIN programs g ON g.slug = r.program ` +
     `WHERE g.product IS NOT NULL AND r.state NOT IN ${TERMINAL_SQL} GROUP BY g.product`,
@@ -78,13 +93,16 @@ export function listProducts(db: DatabaseSync): { products: ProductWire[]; unass
   const unassigned = db.prepare(
     `SELECT ${PROGRAMME_COLS} FROM programs WHERE slug != ? AND state NOT IN ${ENDED_SQL} AND placeholder IS NULL ORDER BY slug`,
   ).all(LINEAR_SYNC_PROGRAMME) as unknown as ProgrammeRow[];
+  for (const g of unassigned) g.repositories = usage.get(g.slug) ?? [];
   // A programme whose product names no row (a file an older build wrote over) reads as unassigned, never as lost.
   return { products, unassigned: unassigned.filter((g) => g.product === null || !ids.has(g.product)).map(programmeWire) };
 }
 
 function assemble(p: ProductRow, repositories: string[], programmes: ProgrammeRow[], openRuns: number): ProductWire {
+  const trackedRepositories = unique(programmes.flatMap(g => g.repositories ?? []));
+  repositories = unique([...repositories, ...trackedRepositories]);
   return {
-    id: p.id, name: p.name, createdAt: p.createdAt, repositories, programmes: programmes.map(programmeWire),
+    id: p.id, name: p.name, createdAt: p.createdAt, trackedRepositories, repositories, programmes: programmes.map(programmeWire),
     poolOf: p.poolOf, trackerOf: p.trackerOf, trackerLink: trackerLinkOfRow(p),
     counts: {
       repositories: repositories.length, programmes: programmes.length,
@@ -118,6 +136,20 @@ export function createProduct(db: DatabaseSync, name: string, repositories: read
     return id;
   });
   return id === null ? { ok: false, refusal: 'product-name-taken' } : written(db, id);
+}
+
+export function deleteProduct(db: DatabaseSync, id: number, name: string): 'missing' | 'renamed' | 'busy' | 'deleted' {
+  return tx(db, () => {
+    const row = db.prepare('SELECT name FROM products WHERE id = ?').get(id);
+    if (!row) return 'missing' as const;
+    if (row.name !== name) return 'renamed' as const;
+    if (db.prepare(`SELECT 1 FROM runs r JOIN programs g ON g.slug = r.program
+        WHERE g.product = ? AND r.state NOT IN ${TERMINAL_SQL} LIMIT 1`).get(id)) return 'busy' as const;
+    db.prepare('UPDATE programs SET product = NULL WHERE product = ?').run(id);
+    db.prepare('DELETE FROM product_repositories WHERE product = ?').run(id);
+    db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    return 'deleted' as const;
+  });
 }
 
 export function renameProduct(db: DatabaseSync, id: number, name: string): ProductWrite {
@@ -189,7 +221,7 @@ export function setSources(db: DatabaseSync, id: number, sources: ProductSources
   const refusal = tx(db, () => {
     if (!exists(db, id)) return 'unknown-product' as const;
     const member = (r: string): boolean =>
-      db.prepare('SELECT 1 FROM product_repositories WHERE product = ? AND repository = ?').get(id, r) !== undefined;
+      productRepositoriesOf(db, id).includes(r);
     for (const r of [sources.poolOf, sources.trackerOf]) if (typeof r === 'string' && !member(r)) return 'repository-not-in-product' as const;
     if (sources.poolOf !== undefined) db.prepare('UPDATE products SET poolOf = ? WHERE id = ?').run(sources.poolOf, id);
     if (sources.trackerOf !== undefined) db.prepare('UPDATE products SET trackerOf = ? WHERE id = ?').run(sources.trackerOf, id);
@@ -207,11 +239,9 @@ export function setSources(db: DatabaseSync, id: number, sources: ProductSources
 /** The pool sync's products (`GET /api/pools/epoch`, call P-a): every project's pool source and repositories, keyed by id. */
 export function productPoolSources(db: DatabaseSync): Record<string, { poolOf: string | null; repositories: string[] }> {
   const out: Record<string, { poolOf: string | null; repositories: string[] }> = {};
-  for (const p of db.prepare('SELECT id, poolOf FROM products ORDER BY id').all() as unknown as { id: number; poolOf: string | null }[]) {
-    out[String(p.id)] = { poolOf: p.poolOf, repositories: [] };
+  for (const p of listProducts(db).products) {
+    out[String(p.id)] = { poolOf: p.poolOf, repositories: [...p.repositories] };
   }
-  for (const r of db.prepare('SELECT product, repository FROM product_repositories ORDER BY repository').all() as unknown as
-    { product: number; repository: string }[]) out[String(r.product)]?.repositories.push(r.repository);
   return out;
 }
 
@@ -246,9 +276,10 @@ export function productOfProgramme(db: DatabaseSync, slug: string): number | nul
 
 /** A project's repositories, sorted; none for an id the store does not hold (D-9887). */
 export function productRepositoriesOf(db: DatabaseSync, id: number): string[] {
-  const rows = db.prepare('SELECT repository FROM product_repositories WHERE product = ? ORDER BY repository').all(id) as unknown as
-    { repository: string }[];
-  return rows.map((r) => r.repository);
+  const rows = db.prepare(`SELECT repository FROM product_repositories WHERE product = ?
+    UNION SELECT u.repository FROM (${USAGE}) u JOIN programs g ON g.slug = u.slug WHERE g.product = ?
+    ORDER BY repository`).all(id, id);
+  return rows.map(r => r.repository).filter(isRepositoryName);
 }
 
 /** The operator's Assign: the programme belongs to this project from now on (whatever it belonged to before). */
@@ -256,7 +287,14 @@ export function assignProgramme(db: DatabaseSync, slug: string, product: number)
   return tx(db, (): ProgrammeAssign => {
     if (db.prepare('SELECT 1 FROM programs WHERE slug = ?').get(slug) === undefined) return { ok: false, refusal: 'unknown-programme' };
     if (!exists(db, product)) return { ok: false, refusal: 'unknown-product' };
+    const previous = productOfProgramme(db, slug);
     db.prepare('UPDATE programs SET product = ? WHERE slug = ?').run(product, slug);
+    if (previous !== null && previous !== product) {
+      const kept = productRepositoriesOf(db, previous);
+      const row = db.prepare('SELECT poolOf, trackerOf FROM products WHERE id = ?').get(previous);
+      if (row && typeof row.poolOf === 'string' && !kept.includes(row.poolOf)) db.prepare('UPDATE products SET poolOf = NULL WHERE id = ?').run(previous);
+      if (row && typeof row.trackerOf === 'string' && !kept.includes(row.trackerOf)) db.prepare('UPDATE products SET trackerOf = NULL WHERE id = ?').run(previous);
+    }
     return { ok: true };
   });
 }
@@ -278,6 +316,7 @@ export function productsStoreOver(db: DatabaseSync) {
   return {
     list: () => listProducts(db),
     create: (name: string, repositories: readonly string[], now: number) => createProduct(db, name, repositories, now),
+    remove: (id: number, name: string) => deleteProduct(db, id, name),
     rename: (id: number, name: string) => renameProduct(db, id, name),
     setRepository: (id: number, repository: string, member: boolean) => setRepository(db, id, repository, member),
     merge: (source: number, target: number, keep: { readonly pool: ProductMergeKeep; readonly tracker: ProductMergeKeep }) =>

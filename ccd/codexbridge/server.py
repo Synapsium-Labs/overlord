@@ -440,6 +440,17 @@ def _count_failure(st: stats.Stats, out: stream.AnthropicStream, e: errors.Bridg
     return word
 
 
+def _compact_stream_failure(timed_out: bool, terminal_seen: bool, end: Optional[str], elapsed_s: float) -> str:
+    """Fixed labels only. The observed 15-minute cluster is a timing band, not a timeout policy."""
+    if timed_out:
+        cause = "idle"
+    elif terminal_seen:
+        cause = "terminal-error"
+    else:
+        cause = "read-error" if end == "error" else "eof"
+    return "compact-stream:" + cause + (":near-900s" if 870 <= elapsed_s <= 930 else "")
+
+
 def _bounded_class(e: BaseException) -> str:
     name = _CLASS_RE.sub("_", type(e).__name__)[:64]
     return name or "Exception"
@@ -694,21 +705,27 @@ class PrefixProbe:
         self._salt = os.urandom(32)
         self._lock = threading.Lock()
         self._origins = {}  # type: Dict[bytes, Tuple[bytes, ...]]
+        self._lost = set()  # subset of _origins, evicted with its keys
 
     def _digest(self, value: object) -> bytes:
         return hashlib.blake2b(backend.encode_body({"v": value}), key=self._salt, digest_size=16).digest()
 
-    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None]) -> None:
+    def observe(self, body: dict, output: List[dict], response: dict, tally: Callable[[str], None],
+                *, compaction: bool = False) -> None:
         changes = response.get("input_transformations")
         removed = set()
+        affected = False
         for entry in changes if isinstance(changes, list) else []:
             if reducer.transformation_key(entry) != "reasoning:removed:prefix_mismatch":
                 continue
+            affected = True
             rid = entry.get("id")
             if isinstance(rid, str) and rid:
                 removed.add(rid)
             else:
                 tally("prefix-probe:unlinked")
+        if affected:
+            tally("prefix-loss:responses")
 
         def key(item: dict) -> bytes:
             return self._digest([body["prompt_cache_key"], body["model"], item["id"], item["encrypted_content"]])
@@ -722,18 +739,27 @@ class PrefixProbe:
                  self._digest([body["tools"], body["tool_choice"], body["parallel_tool_calls"]]))
         history = hashlib.blake2b(key=self._salt, digest_size=16)
         full = history.copy()
+        replayed = False
         for item in items:
             if item is developer:
                 continue
             reasoning = item.get("type") == "reasoning"
             if reasoning and identifiable(item) and isinstance(changes, list):
+                replayed = True
                 token = key(item)
+                reported = item["id"] in removed
                 with self._lock:
                     original = self._origins.get(token)
-                reported = item["id"] in removed
+                    if reported and original is not None:
+                        repeated = token in self._lost
+                        self._lost.add(token)
                 removed.discard(item["id"])
                 reason = "unknown"
                 if original is not None:
+                    if reported:
+                        tally("prefix-loss:repeat" if repeated else "prefix-loss:first")
+                        if original[0] != fixed[0] and original[1] != fixed[1]:
+                            tally("prefix-loss:both-changed")
                     current = fixed + (history.digest(), full.digest())
                     fields = ("instructions", "tools", "history", "reasoning")
                     reason = next((name for name, a, b in zip(fields, original, current) if a != b), "stable")
@@ -742,6 +768,12 @@ class PrefixProbe:
             if not reasoning:
                 history.update(digest)
             full.update(digest)
+        if replayed:
+            # One observation per response, independent of how many items the history carried.
+            group = "prefix-replay:compact" if compaction else "prefix-replay:ordinary"
+            tally(group)
+            if affected:
+                tally(group + ":affected")
         for _ in removed:
             tally("prefix-probe:unlinked")
         if output and output[0].get("type") == "reasoning" and identifiable(output[0]):
@@ -749,7 +781,9 @@ class PrefixProbe:
             with self._lock:
                 self._origins[token] = fixed + (history.digest(), full.digest())
                 if len(self._origins) > self.LIMIT:
-                    del self._origins[next(iter(self._origins))]
+                    oldest = next(iter(self._origins))
+                    del self._origins[oldest]
+                    self._lost.discard(oldest)
 
 
 class TurnStates:
@@ -895,6 +929,7 @@ class _Request:
         self.cache_key = ""
         self._turn = None  # type: Optional[Tuple[Optional[str]]]
         self.probe_body = None  # type: Optional[dict]
+        self.pending_reasoning = ()  # type: Tuple[dict, ...]  (only within this client message)
         self.fell_back = False
         self.marks = frozenset()  # type: frozenset
         self.carried = ()  # type: Tuple[str, ...]
@@ -905,6 +940,7 @@ class _Request:
         # D-8619: the POST whose row is not yet written, this message's number (taken at its first POST) and POST
         # count, and what every row of the message carries: the bounded session, the subagent flag, the replay tally
         self.pending = None  # type: Optional[reqrecord.Answer]
+        self.compact_stream_failure = None  # type: Optional[str]
         self.message = None  # type: Optional[int]
         self.posts = 0
         self.session = None  # type: Optional[str]
@@ -997,6 +1033,18 @@ class _Request:
         return _json_answer(200, {"input_tokens": n})
 
     # ── the message ──
+    def _message_failure(self, out: stream.AnthropicStream, failure: errors.BridgeError, compact: bool) -> str:
+        out.error(failure)
+        outcome = _count_failure(self.state.stats, out, failure)
+        if compact and outcome == "5xx":
+            # A ping or an empty continuation can commit the stream without generating any summary.
+            started = out.text_chars > 0
+            self.state.stats.outcome("compact-failure:after-output" if started else "compact-failure:before-output")
+            if self.compact_stream_failure is not None:
+                self.state.stats.outcome(self.compact_stream_failure)
+        self.settle(outcome)
+        return outcome
+
     def messages(self, out: stream.AnthropicStream) -> None:
         st = self.state
         cfg = st.cfg
@@ -1023,12 +1071,18 @@ class _Request:
             st.stats.parity_replay(ROUTE, req.model, outcome, n)
         self.replay = replay  # D-8619: the same tally, on the message's first row
         self.session = req.session_id
-        self.subagent = inbound._header(self.h.headers, inbound.AGENT_HEADER) is not None
+        agent_id = inbound._header(self.h.headers, inbound.AGENT_HEADER)
+        self.subagent = agent_id is not None
+        text_scope = inbound.text_scope(req.session_id, agent_id)
         self.absorbs = inbound.from_claude_code(self.h.headers)
         self.history = data.get("messages")
         self.cache_key = req.cache_key
         out.model = req.model
         out.buffered = not req.stream
+        if req.handoff_guided:
+            out.handoff = stream.HandoffText()
+        if req.compaction:
+            st.stats.outcome("compact-guide:applied" if req.handoff_guided else "compact-guide:unmatched")
         if not req.stream:
             st.stats.outcome("streamFalse")
         reading = self.reading()
@@ -1050,11 +1104,10 @@ class _Request:
             if isinstance(result, errors.BridgeError):
                 if result.kind == "overflow":
                     result = overflow_answer(result, req, st.stats, cfg.config_dir, self._guarded())
-                out.error(result)
-                self.settle(_count_failure(st.stats, out, result))
+                self._message_failure(out, result, req.compaction)
                 return
             red, term, reading = result
-            store.remember(st.store, red, req.session_id)
+            store.remember(st.store, red, text_scope)
             output_sum += term.usage.output
             last = term.usage
             for key, n in red.counts.items():
@@ -1068,22 +1121,32 @@ class _Request:
                     # A partial answer is never a completed task. Do not replay the whole message.
                     failure = _local_error(502, errors.API_ERROR, "continuation-cap: upstream turn unfinished",
                                            retry=False)
-                    out.error(failure)
-                    _count_failure(st.stats, out, failure)
+                    self._message_failure(out, failure, req.compaction)  # cap already settled the POST above
                     return
                 continued += 1
                 st.stats.outcome("continuations")
                 self.settle("continuations")
-                items = items + red.output_items
+                items = items + red.continuation_items
+                self.pending_reasoning = red.pending_reasoning
                 out.continuation()
                 continue
             break
+        if out.handoff is not None and stop == "end_turn" and not out.handoff.usable:
+            # A completed envelope may contain only unfinished output items. Never
+            # authorize a context replacement with no text. Preserve explicit stops.
+            failure = _local_error(502, errors.API_ERROR, "compaction produced no summary text", retry=False)
+            if self._message_failure(out, failure, True) == "5xx":
+                st.stats.outcome("compact-guide:empty")
+            return
         usage = reducer.anthropic_usage(reducer.Usage(last.input, last.cached, last.cache_write, output_sum))
         st.stats.usage(ROUTE, req.model, req.countable_bytes, last.input, image_count=req.image_count,
                        continued=continued > 0)
         st.stats.outcome("2xx")
         self.settle("2xx")  # D-8619: the message's last answer (a no-op when the cap already settled it)
         if req.compaction:  # a success only, beside 2xx (the plan's request sequence)
+            if req.handoff_guided:
+                size = "over-target" if out.text_chars > inbound.HANDOFF_TARGET else "within-target"
+                st.stats.outcome("compact-guide:" + (size if stop == "end_turn" else stop))
             st.stats.outcome("compactionRequests")
         if out.buffered:
             out.commit()
@@ -1108,6 +1171,7 @@ class _Request:
             self.first_post = ans.posted
         self.posts += 1
         self.pending = ans
+        self.compact_stream_failure = None  # an absorbed attempt must not label its retry
         return ans
 
     def settle(self, outcome: str) -> None:
@@ -1357,7 +1421,8 @@ class _Request:
         """One 2xx answer read to its end: (reducer, terminal, reading), or the upstream's failure for the caller to
         record. Raises `the bridge stopped` for a stream that is closed, which is not the upstream's."""
         st = self.state
-        red = reducer.Reducer(name_map=turn.name_map, names=st.stats, tools_required=turn.tools_required)
+        red = reducer.Reducer(name_map=turn.name_map, names=st.stats, tools_required=turn.tools_required,
+                              pending_reasoning=self.pending_reasoning)
         feed = _Feed(up)
         head_at = time.monotonic()
         last_event = head_at
@@ -1414,9 +1479,12 @@ class _Request:
                 st.stats.outcome("feed-half-full")
             self._observe(turn, red, ans, first_at, end_at, reasoning_at)  # every return, the errors too (D-8618)
         term = red.finish()
+        if turn.compaction and (timed_out or term.error is not None):
+            self.compact_stream_failure = _compact_stream_failure(timed_out, end_at is not None, end, now - ans.posted)
         if self.probe_body is not None and red.diagnostics is not None and isinstance(terminal_response, dict):
             try:
-                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome)
+                st.prefixes.observe(self.probe_body, red.output_items, terminal_response, st.stats.outcome,
+                                    compaction=turn.compaction)
             except Exception:
                 st.stats.outcome("prefix-probe:error")
         released = red.release()
@@ -1425,6 +1493,10 @@ class _Request:
         if timed_out:
             return errors.unavailable("the upstream was silent past the idle bound", code="idle-timeout", rid=rid)
         if term.error is not None:
+            # A rejected call never reaches the normal success-side reducer tally.
+            for key in ("invalidArguments", "invalidToolIdentity"):
+                for _ in range(red.counts.get(key, 0)):
+                    st.stats.outcome(key)
             err = term.error
             if err.request_id is None:
                 err.request_id = rid

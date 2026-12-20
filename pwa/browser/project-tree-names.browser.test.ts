@@ -67,7 +67,7 @@ describe('the project tree and the project page draw names, not buttons (D-9902)
           };
           const rows = [...document.querySelectorAll('.pt-tree .pt-project > :first-child, .pt-tree .pt-programme > :first-child')].map((r) => box(r).height);
           const chevrons = [...document.querySelectorAll('.pt-tree .pt-chevron')].map((c) => box(c).width);
-          const names = [...document.querySelectorAll('.pt-tree .pt-name')].map(transparent);
+          const names = [...document.querySelectorAll('.pt-tree .pt-name, .pt-tree .pt-coordinator')].map(transparent);
           const titles = [...document.querySelectorAll('.pv-card .pp-card')].map((card) => {
             const title = card.querySelector('.pp-card-title')!;
             const range = document.createRange();
@@ -78,12 +78,7 @@ describe('the project tree and the project page draw names, not buttons (D-9902)
               startOffset: text.left - box(card).left, visible: text.width > 0 && text.right <= window.innerWidth,
             };
           });
-          const views = [...document.querySelectorAll('.panel-view [aria-pressed]')];
-          const ground = (sel: string): string => {
-            const el = views.find((v) => v.getAttribute('aria-pressed') === sel);
-            return el === undefined ? 'none' : `${getComputedStyle(el).backgroundColor}|${getComputedStyle(el).borderTopColor}`;
-          };
-          return { tap, rows, chevrons, names, titles, chosen: ground('true'), other: ground('false') };
+          return { tap, rows, chevrons, names, titles };
         });
 
         expect(m.rows.length).toBeGreaterThanOrEqual(3); // the project and its two programmes
@@ -96,7 +91,8 @@ describe('the project tree and the project page draw names, not buttons (D-9902)
           expect(t.visible, `${t.text}: its words are on screen`).toBe(true);
           expect(t.startOffset, `${t.text}: starts at the card's content start, not centred`).toBeLessThan(40);
         }
-        expect(m.chosen, 'the chosen view is drawn apart from the other').not.toBe(m.other);
+        expect(await page.locator('[data-panel-view]').count()).toBe(0);
+        expect(await page.getByRole('link', { name: 'Manage projects' }).getAttribute('href')).toBe('/settings/projects');
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

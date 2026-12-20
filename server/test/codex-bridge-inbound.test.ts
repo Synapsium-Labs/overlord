@@ -67,7 +67,7 @@ const has = (l: Line, family: string, value: string): boolean =>
 /** The neutral request's fields, exactly (the plan's "The neutral request"). */
 const NEUTRAL_FIELDS = [
   'model', 'developer', 'items', 'tools', 'name_map', 'tool_choice', 'parallel_tool_calls', 'effort', 'output_format',
-  'cache_key', 'session_id', 'stream', 'compaction', 'countable_bytes', 'image_count', 'tools_required',
+  'cache_key', 'session_id', 'stream', 'compaction', 'countable_bytes', 'image_count', 'tools_required', 'handoff_guided',
 ];
 
 /** The name a by-reference addition of a tool nothing offers is counted under (D-7143). */
@@ -237,7 +237,7 @@ describe.skipIf(!PY)('inbound: the mapping table (codex-bridge spec §2.3)', () 
   // The rows `assistant tool_use … preceded by the stored reasoning items` and `assistant text … preceded by the
   // stored reasoning items` are the named case 'stored reasoning is re-inserted …' below.
 
-  it('a tool_result is a function_call_output: is_error dropped and counted, its text kept, no size cap', async () => {
+  it('a tool_result carries the failure signal in its output, keeps the original text and has no size cap', async () => {
     const big = 'x'.repeat(700_000);
     const l = await one(body({
       messages: [{
@@ -252,7 +252,7 @@ describe.skipIf(!PY)('inbound: the mapping table (codex-bridge spec §2.3)', () 
       }],
     }));
     expect(l.request.items).toEqual([
-      out('call_fx3', 'boom: exit 1'),
+      out('call_fx3', '[Tool error]\nboom: exit 1'),
       out('call_fx4', [inText('line1'), inText('line2')]),
       out('call_fx5', big),
       out('call_fx6', ''),
@@ -260,6 +260,22 @@ describe.skipIf(!PY)('inbound: the mapping table (codex-bridge spec §2.3)', () 
     ]);
     expect(fam(l, 'requestField')).toEqual(['is_error']);
     expect(JSON.stringify(l.request.items)).not.toContain('is_error');
+  });
+
+  it('distinguishes empty failures from success and preserves multimodal output order', async () => {
+    const image = { type: 'image', source: { type: 'url', url: 'https://example.invalid/img' } };
+    const l = await one(body({ messages: [{ role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'a', is_error: true },
+      { type: 'tool_result', tool_use_id: 'b', is_error: false, content: '' },
+      { type: 'tool_result', tool_use_id: 'c', is_error: true, content: [image, { type: 'text', text: 'partial' }] },
+      { type: 'tool_result', tool_use_id: 'd', is_error: false, content: 'ok' },
+    ] }] }));
+    expect(l.request.items).toEqual([
+      out('a', '[Tool error]'),
+      out('b', ''),
+      out('c', [inText('[Tool error]'), { type: 'input_image', image_url: image.source.url, detail: 'auto' }, inText('partial')]),
+      out('d', 'ok'),
+    ]);
   });
 
   it('tools are top-level functions; DeferredToolPlaceholder and defer_loading dropped; required ones tracked', async () => {
@@ -722,6 +738,69 @@ describe.skipIf(!PY)('inbound: the named cases (codex-bridge plan Task 2)', () =
     }));
     expect(l.request.items).toEqual([out('call_fx3', [inText('screenshot'), inImage('data:image/png;base64,BBBB')])]);
     expect(l.request.image_count).toBe(1);
+  });
+
+  it('asks for one concise handoff only in the final Claude Code summary prompt and counts the added text', async () => {
+    const prompt = `${MARKER}\nSummarize the conversation in <summary> tags. Keep the release constraints.`;
+    const cli = { headers: { 'anthropic-beta': 'claude-code-20250219', [SESSION]: 'fixture' } };
+    const req = (content: unknown) => body({
+      reasoning: { effort: 'high' },
+      messages: [{ role: 'user', content: 'prior work' }, { role: 'assistant', content: 'checked' }, { role: 'user', content }],
+    });
+    const [plain, compact, blocks, quoted, ordinary, older] = await run([
+      op(req(prompt)), op(req(prompt), cli), op(req([{ type: 'text', text: prompt }]), cli),
+      op(req(`Explain this prompt: ${prompt}`), cli), op(req(MARKER), cli),
+      op(body({ messages: [{ role: 'user', content: prompt }, { role: 'assistant', content: 'answer' }] }), cli),
+    ]);
+    const note = compact.request.items.at(-1).content.at(-1).text;
+    expect([plain, compact, blocks, quoted, ordinary, older].map((l) => l.request.handoff_guided))
+      .toEqual([false, true, true, false, false, false]);
+    expect(note).toContain('28,000 characters');
+    expect(note).toContain('unresolved');
+    expect(compact.request.items).toEqual([userText('prior work'), asst('checked'), user(inText(prompt), inText(note))]);
+    expect(blocks.request).toEqual(compact.request);
+    expect(compact.request.effort).toBe('high');
+    expect(compact.request.countable_bytes - plain.request.countable_bytes).toBe(Buffer.byteLength(',' + JSON.stringify(inText(note))));
+    expect(plain.request.items.at(-1)).toEqual(userText(prompt));
+    expect(quoted.request.items.at(-1)).toEqual(userText(`Explain this prompt: ${prompt}`));
+    expect(ordinary.request.items.at(-1)).toEqual(userText(MARKER));
+    expect(older.request.items).toEqual([userText(prompt), asst('answer')]);
+  });
+
+  it('respects partial summaries and leaves incompatible output contracts alone', async () => {
+    const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
+    const task = 'Summarize the RECENT portion of the conversation in <summary> tags.';
+    const prompt = MARKER + '\r\n\r\n' + task;
+    const request = (content: string, extra = {}) => op(body({ messages: [{ role: 'user', content }], ...extra }), cli);
+    const [partial, ...others] = await run([
+      request(prompt, { tool_choice: { type: 'none' } }),
+      request(MARKER + ' Explain this conversation template with <summary> tags.'),
+      request(prompt, { tool_choice: { type: 'any' } }),
+      request(prompt, { tool_choice: { type: 'tool', name: 'save' } }),
+      request(prompt, { output_config: { format: { type: 'json_schema', schema: { type: 'object' } } } }),
+    ]);
+    expect(partial.request.handoff_guided).toBe(true);
+    expect(partial.request.items.at(-1).content.at(-1).text).toContain('requested portion');
+    for (const other of others) expect(other.request.handoff_guided).toBe(false);
+  });
+
+  it('keeps the old handoff available without asking for it again as a user message', async () => {
+    const prior = 'This session is being continued from a previous conversation that ran out of context.\n'
+      + 'History and constraints.\n'.repeat(10000);
+    const prompt = MARKER + '\nSummarize the conversation in <summary> tags.\n'
+      + '6. All user messages: List ALL user messages that are not tool results.\n'
+      + 'Compaction instructions (coordinator): keep, verbatim, every run id and its wave.';
+    const cli = { headers: { 'anthropic-beta': 'claude-code-20250219' } };
+    const [compact, resumed] = await run([prompt, 'Continue.'].map((last) => op(body({ messages: [
+      { role: 'user', content: prior }, { role: 'assistant', content: 'ready' },
+      { role: 'user', content: last },
+    ] }), cli)));
+    const note = compact.request.items.at(-1).content.at(-1).text;
+    expect(note).toContain('All user messages');
+    expect(note).toContain('generated continuation');
+    expect(note).toContain('verbatim');
+    expect(compact.request.items).toEqual([userText(prior), asst('ready'), user(inText(prompt), inText(note))]);
+    expect(resumed.request.items).toEqual([userText(prior), asst('ready'), userText('Continue.')]);
   });
 
   it('the compaction request is recognised by its marker', async () => {

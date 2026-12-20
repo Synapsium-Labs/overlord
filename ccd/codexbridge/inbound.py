@@ -39,6 +39,22 @@ from . import NameSink, errors
 
 BILLING_PREFIX = "x-anthropic-billing-header:"
 COMPACTION_MARKER = "CRITICAL: Respond with TEXT ONLY"
+# A soft target, never an output cap. Long sessions can otherwise accumulate
+# copies of earlier handoffs until writing the next one takes the whole stream.
+HANDOFF_TARGET = 28000
+HANDOFF_GUIDANCE = (
+    f"\n\nFor this compaction, aim for at most {HANDOFF_TARGET:,} characters across the entire response. "
+    "Keep the requested format and summarize only the requested portion of the conversation. "
+    "Specific handoff requirements, including verbatim retention, take priority "
+    "over the size target. In All user messages, give each actual request and correction briefly. "
+    "A generated continuation summary is context. Carry its relevant facts and outstanding instructions "
+    "forward without listing the summary itself as a request. State each fact once across sections. "
+    "Preserve user goals and constraints, decisions, exact identifiers, "
+    "changes, verification results, failed attempts, unresolved blockers and next steps. "
+    "Distinguish verified facts from assumptions. Cite paths and symbols instead of copying large "
+    "snippets or logs unless exact text is needed. Group repeated checks by outcome and keep the latest "
+    "status of each pending task."
+)
 IMAGE_TOKENS = 1600
 
 NAME_MAX = 64
@@ -56,6 +72,7 @@ CLAUDE_CODE_BETA = "claude-code-20250219"
 DEFERRED_PLACEHOLDER = "DeferredToolPlaceholder"
 OUTPUT_SCHEMA_NAME = "ccrc_output_schema"
 TOOL_LOADED = "Tool loaded: "
+TOOL_ERROR = "[Tool error]"
 
 # The `requestField` name a by-reference `tool_addition` of a name that neither `tools` nor an earlier by-value
 # addition holds is counted under (D-7143): there is nothing to offer, so the request is unchanged. Unexplained on
@@ -95,6 +112,7 @@ class NeutralRequest(NamedTuple):
     countable_bytes: int
     image_count: int
     tools_required: FrozenSet[str]
+    handoff_guided: bool = False
 
 
 # ── the keys and the names ───────────────────────────────────────────────────────────────────────────────────────
@@ -113,6 +131,15 @@ def cache_key(session_id: Optional[str], agent_id: Optional[str]) -> str:
     if not session_id:
         return "ccrc:anon-" + str(uuid.uuid4())
     return "ccrc:" + session_id + ((":" + agent_id) if agent_id else "")
+
+
+def text_scope(session_id: Optional[str], agent_id: Optional[str]) -> Optional[str]:
+    """Keep parent keys compatible and anonymous replies unstored. A subagent shares its parent's session
+    header but has its own history. The leading NUL separates this internal scope from valid session headers.
+    Only the resulting text_key hash is stored."""
+    if not session_id or not agent_id:
+        return session_id
+    return "\0agent:" + json.dumps([session_id, agent_id], separators=(",", ":"))
 
 
 def text_key(session_id: Optional[str], text: str) -> str:
@@ -382,16 +409,20 @@ def _input_part(block: object, names: NameSink, *, in_tool_result: bool) -> Opti
     raise _unsupported("content block", kind, names)
 
 
-def _tool_output(content: object, names: NameSink) -> object:
-    """A tool result's content: a string stays a string; a list of blocks is a list of input parts; nothing is ``.
-    No size cap: Claude Code already bounds what it sends."""
+def _tool_output(content: object, names: NameSink, *, failed: bool) -> object:
+    """Keep Claude Code's error signal inside the matching function output. Without a marker even an empty
+    failure looks like a successful command with no stdout. Keep successful results byte-for-byte unchanged."""
     if content is None:
-        return ""
+        content = ""
     if isinstance(content, str):
-        return content
+        if not failed:
+            return content
+        return TOOL_ERROR + "\n" + content if content else TOOL_ERROR
     if not isinstance(content, list):
         raise _malformed("a tool_result's content is neither text nor blocks")
     parts = [p for p in (_input_part(b, names, in_tool_result=True) for b in content) if p is not None]
+    if failed:
+        parts.insert(0, {"type": "input_text", "text": TOOL_ERROR})
     return parts if parts else ""
 
 
@@ -490,7 +521,8 @@ class _Translation:
                 if "is_error" in block:
                     self.names.name("requestField", "is_error")
                 self.items.append({"type": "function_call_output", "call_id": call_id,
-                                   "output": _tool_output(block.get("content"), self.names)})
+                                   "output": _tool_output(block.get("content"), self.names,
+                                                          failed=block.get("is_error") is True)})
                 continue
             part = _input_part(block, self.names, in_tool_result=False)
             if part is not None:
@@ -681,6 +713,21 @@ def _compaction(messages: List[object]) -> bool:
     return False
 
 
+def _guide_handoff(items: List[dict]) -> bool:
+    """Only extend the final translated user prompt. Leave history, tool results and developer text intact."""
+    if not items or items[-1].get("role") != "user":
+        return False
+    parts = items[-1]["content"]
+    if not parts or parts[-1].get("type") != "input_text":
+        return False
+    text = parts[-1]["text"].lstrip()
+    if (text.partition("\n")[0].rstrip() == COMPACTION_MARKER + ". Do NOT call any tools."
+            and "<summary>" in text and "conversation" in text.lower()):
+        parts.append({"type": "input_text", "text": HANDOFF_GUIDANCE})
+        return True
+    return False
+
+
 def _counted(value: object) -> object:
     """A copy of what is sent with every `input_image`'s `image_url` emptied."""
     if isinstance(value, list):
@@ -741,8 +788,12 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
     reasoning = body.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
 
-    walk = _Translation(names, lookup, session_id)
+    walk = _Translation(names, lookup, text_scope(session_id, agent_id))
     walk.walk(messages)
+    compaction = _compaction(messages)
+    guided = (compaction and from_claude_code(headers) and messages[-1].get("role") == "user"
+              and output_format is None and tool_choice in (None, "auto", "none")
+              and _guide_handoff(walk.items))
     tools, tools_required = _fold_tool_changes(tools, name_map, walk.tool_changes, names)
     items = ([_developer_item(developer)] if developer is not None else []) + walk.items
 
@@ -761,7 +812,8 @@ def from_anthropic(body: dict, headers: Mapping[str, str], *, names: NameSink, o
         cache_key=cache_key(session_id, agent_id),
         session_id=session_id,
         stream=body.get("stream") is True,
-        compaction=_compaction(messages),
+        compaction=compaction,
+        handoff_guided=guided,
         countable_bytes=len(counted.encode("utf-8", "surrogatepass")),
         image_count=_images(walk.items),
         tools_required=tools_required,

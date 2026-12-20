@@ -1,28 +1,70 @@
 const { app, BrowserWindow, ipcMain, screen, dialog } = require('electron');
 const path = require('node:path');
 
-const { size, positionFor, inputShape } = require('./platform.cjs');
+const fs = require('node:fs');
+const { size, positionFor, inputShape, serverAddress } = require('./platform.cjs');
 
 // Electron cannot position windows on native Wayland. Use XWayland when
 // running under a Wayland compositor, and ordinary X11 on an X desktop.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
 
-function start() {
-  const target = new URL(process.env.OVERLORD_URL || 'http://127.0.0.1:7788/');
-  if (target.username || target.password || !(target.protocol === 'https:' ||
-      (target.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)))) {
-    throw new Error('Use HTTPS or a local Overlord address, without credentials.');
-  }
+if (process.platform === 'win32') app.setAppUserModelId('com.synapsiumlabs.overlord');
+
+// Use a local-only setup window. The remote console has no access to the setup bridge.
+function chooseServer(file, current) {
+  return new Promise((resolve, reject) => {
+    const setup = new BrowserWindow({
+      width: 520, height: 430, autoHideMenuBar: true, resizable: false,
+      icon: app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : undefined,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'setup.cjs') },
+    });
+    const web = setup.webContents;
+    web.setWindowOpenHandler(() => ({ action: 'deny' }));
+    web.on('will-navigate', event => event.preventDefault());
+    web.once('did-finish-load', () => web.send('initial-address', current));
+    ipcMain.handle('choose-server', (event, value) => {
+      if (event.sender !== web || event.senderFrame !== web.mainFrame || typeof value !== 'string') return false;
+      let origin;
+      try { origin = serverAddress(value).origin; } catch { return false; }
+      fs.writeFileSync(file, origin, { mode: 0o600 });
+      resolve({ target: new URL(origin), setup });
+      return true;
+    });
+    setup.once('closed', () => ipcMain.removeHandler('choose-server'));
+    setup.loadFile(path.join(__dirname, 'setup.html')).catch(reject);
+  });
+}
+
+async function start() {
+  const file = path.join(app.getPath('userData'), 'server.txt');
+  const saved = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+  const configured = process.env.OVERLORD_URL || saved;
+  const { target, setup } = configured && !process.argv.includes('--choose-server')
+    ? { target: serverAddress(configured) }
+    : await chooseServer(file, configured ? serverAddress(configured).origin : '');
   const trusted = url => URL.canParse(url) && new URL(url).origin === target.origin;
   const owner = new BrowserWindow({
-    icon: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '../pwa/public/icons'), 'icon-512.png'),
+    icon: app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : path.join(__dirname, 'icons/caret-512.png'),
     width: 1320, height: 900, minWidth: 920, minHeight: 560, autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       sandbox: true, contextIsolation: true, nodeIntegration: false,
     },
   });
+  setup?.close();
+  owner.setTitle('Overlord — ' + target.host);
+  owner.on('page-title-updated', event => event.preventDefault());
   const web = owner.webContents;
+  web.on('before-input-event', (event, key) => {
+    if (key.type !== 'keyDown' || key.isAutoRepeat || !key.shift || !(key.control || key.meta) || key.code !== 'KeyO') return;
+    event.preventDefault();
+    if (dialog.showMessageBoxSync(owner, {
+      message: 'Change Overlord server?', detail: target.origin, buttons: ['Cancel', 'Restart and choose'], cancelId: 0,
+    }) === 1) {
+      app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== '--choose-server'), '--choose-server'] });
+      app.quit();
+    }
+  });
   const deny = { action: 'deny' };
   const restrict = (event, url) => { if (!trusted(url)) event.preventDefault(); };
   web.on('will-navigate', restrict);
@@ -82,10 +124,22 @@ function start() {
     } else if (action === 'move' && drag) {
       const area = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) }).workArea;
       last = positionFor(area, { x: x - drag.x, y: y - drag.y });
-      pet.setPosition(last.x, last.y);
+      // setPosition reads the last rounded Windows bounds back on every move.
+      // Reapply the canonical DIP size so fractional display scaling cannot accumulate.
+      pet.setBounds({ ...last, ...size });
     }
   });
-  return owner.loadURL(target.href);
+  try {
+    await owner.loadURL(target.href);
+  } catch {
+    if (owner.isDestroyed()) return;
+    const { response } = await dialog.showMessageBox(owner, {
+      message: 'Could not reach ' + target.origin, detail: 'Check your connection or choose another server.',
+      buttons: ['Choose server', 'Quit'], cancelId: 1,
+    });
+    if (response === 0) app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== '--choose-server'), '--choose-server'] });
+    app.quit();
+  }
 }
 
 app.whenReady().then(start).catch(error => {

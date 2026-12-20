@@ -5,6 +5,7 @@
 //
 //   GET  /api/products                      every project, its repositories, programmes and counts, and the unassigned programmes
 //   POST /api/products                      create `{name, repositories?}`
+//   POST /api/products/:id/delete           remove the grouping after confirming {name}
 //   POST /api/products/:id/name             rename `{name}`
 //   POST /api/products/:id/repositories     add or remove one repository `{repository, member}`
 //   POST /api/products/:id/merge            merge this project into `{into}`, keeping `pool` and `tracker` from the target
@@ -35,6 +36,7 @@ import type { ProductSources, ProductWrite, ProgrammeAssign } from './productsSt
 export interface ProductsStorePort {
   list(): { products: ProductWire[]; unassigned: ProductProgrammeWire[] };
   create(name: string, repositories: readonly string[], now: number): ProductWrite;
+  remove(id: number, name: string): 'missing' | 'renamed' | 'busy' | 'deleted';
   rename(id: number, name: string): ProductWrite;
   setRepository(id: number, repository: string, member: boolean): ProductWrite;
   merge(source: number, target: number, keep: { readonly pool: ProductMergeKeep; readonly tracker: ProductMergeKeep }): ProductWrite;
@@ -78,6 +80,20 @@ export function registerProductsRoutes(app: FastifyInstance, deps: ProductsRoute
     const body = parseCreate(req.body);
     if (!body.ok) return refuseRoute(reply, 'bad-request', { detail: body.detail });
     return answer(reply, store.create(body.value.name, body.value.repositories, deps.now()));
+  });
+
+  app.post('/api/products/:id/delete', async (req, reply) => {
+    const store = deps.store();
+    if (store === undefined) return refuseRoute(reply, 'unavailable');
+    const id = productIdOf((req.params as { id: string }).id);
+    if (id === null) return refuseRoute(reply, 'unknown-product');
+    const body = parseRename(req.body);
+    if (!body.ok) return refuseRoute(reply, 'bad-request', { detail: body.detail });
+    const result = store.remove(id, body.value.name);
+    if (result === 'missing') return refuseRoute(reply, 'unknown-product');
+    if (result === 'renamed') return refuseRoute(reply, 'bad-request', { detail: 'The project was renamed. Review it again.' });
+    if (result === 'busy') return refuseRoute(reply, 'bad-request', { detail: 'Close open runs before deleting this project.' });
+    return { ok: true };
   });
 
   app.post('/api/products/:id/name', async (req, reply) => {

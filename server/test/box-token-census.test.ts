@@ -357,7 +357,7 @@ const ACT_DOORS = ['/api/acts/:id/seen'];
  *  create, rename, a repository's add or remove, merge, and a programme's assign. Hand-kept for the NAMES only (one path is
  *  registered twice, `GET` and `POST /api/products`, so listed once per registration), compared with the file's registrations
  *  in both directions below. None consults the box token or sits in EXEMPT. */
-const PRODUCT_DOORS = ['/api/products', '/api/products', '/api/products/:id/name', '/api/products/:id/repositories',
+const PRODUCT_DOORS = ['/api/products', '/api/products', '/api/products/:id/delete', '/api/products/:id/name', '/api/products/:id/repositories',
   '/api/products/:id/merge', '/api/products/:id/sources', '/api/programmes/:slug/product',
   // programme console C7: the Keryx drawer's read
   '/api/products/:id/keryx/tickets/:key'];

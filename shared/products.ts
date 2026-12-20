@@ -9,6 +9,8 @@ export interface ProductProgrammeWire {
   readonly title: string;
   readonly state: string;
   readonly homeProject: string | null;
+  /** Home and dispatched repositories. Older servers omit this. */
+  readonly repositories?: readonly string[];
 }
 
 /** One project: its repositories, its programmes and their counts. `poolOf` and `trackerOf` name the repository whose pool
@@ -18,6 +20,9 @@ export interface ProductWire {
   readonly id: number;
   readonly name: string;
   readonly createdAt: number;
+  /** Observed usage only, independent of operator-configured placement. */
+  readonly trackedRepositories?: readonly string[];
+  /** Effective placement includes configured repositories. */
   readonly repositories: readonly string[];
   readonly programmes: readonly ProductProgrammeWire[];
   readonly poolOf: string | null;

@@ -731,62 +731,92 @@
    (`SidePanelList.tsx`), the project page (`ProjectScreen.tsx`), the landing (`ProjectsLandingRoute.tsx`), the portfolio bar
    (`PortfolioBar.tsx`) and the picker's groups (`ProgrammeHeader.tsx`). Every rule that sets a colour sits under a rule that
    gives its ground, so the contrast gate measures it. */
-.pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); border-radius: var(--r-lg); background: var(--bg-surface); color: var(--ink-primary); }
-.pt-tree .pt-project { border-bottom: 1px solid var(--edge-subtle); padding-bottom: var(--sp-2); }
+.pt-tree { background: var(--bg-surface); border-radius: var(--r-lg); display: flex; flex-direction: column; gap: var(--sp-2); color: var(--ink-primary); }
 /* `tree-row`, never `pt-row` (D-9902): Tailwind reads `pt-row` in the source as padding-top: var(--row-h) and emits it. */
-.pt-tree .tree-row { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-min); padding-right: var(--sp-2); }
+.pt-tree .tree-row { display: flex; align-items: center; gap: 0; min-height: var(--tap-min); padding-right: var(--sp-2); }
 .pt-tree .pt-chevron {
   min-width: var(--tap-min); min-height: var(--tap-min); display: inline-flex; align-items: center; justify-content: center;
   color: var(--ink-secondary);
 }
-.pt-tree .pt-name { justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding-inline: var(--sp-1); }
-.pt-tree .pt-project-name { font-weight: var(--weight-semibold); font-size: var(--fs-base); gap: var(--sp-2); }
-.pt-tree .pt-project:last-child { border-bottom: none; }
-.pt-tree .pt-name { flex: 1; min-width: 0; }
+.pt-tree :is(.pt-name, .pt-coordinator) { justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding-inline: var(--sp-1); }
+.pt-tree .pt-project-name { font-weight: var(--weight-medium); font-size: var(--fs-base); color: var(--ink-secondary); }
+.pt-tree :is(.pt-name, .pt-coordinator) { flex: 1; min-width: 0; }
 .pt-tree .pt-flag { margin-inline-start: auto; }
-.pt-tree .pt-programme > .tree-row .pt-name { font-weight: var(--weight-semibold); font-size: var(--fs-sm); }
-.pt-tree .pt-runs { margin-inline-start: auto; }
+.pt-tree .pt-programme > .tree-row :is(.pt-name, .pt-coordinator) { font-weight: var(--weight-regular); font-size: var(--fs-base); }
 .pt-tree .pt-sessions {
   border-inline-start: 1px solid var(--edge-subtle);
-  margin-inline-start: calc(var(--tap-min) / 2);
+  margin: 0 0 0 calc(var(--tap-min) + var(--sp-2));
 }
 .pt-tree .pt-fold-toggle { display: flex; align-items: center; gap: var(--sp-2); }
 .pt-tree .pt-chevron, .pt-tree .pt-fold-toggle { border-radius: var(--r-md); }
 @media (hover: hover) {
-  .pt-tree .tree-row:hover .pt-name { text-decoration: underline; text-underline-offset: .2em; }
+  .pt-tree .pt-project-head:hover :is(.pt-name, .pt-coordinator) { text-decoration: underline; text-underline-offset: .2em; }
 }
 
-.pt-tree .pt-flag { font-family: var(--family-mono); font-size: var(--fs-meta); color: var(--status-attention-text); }
 .pt-tree .pt-flag[data-tone='danger'] { color: var(--status-dead-text); }
-.pt-tree .pt-runs { font-size: var(--fs-meta); color: var(--ink-secondary); white-space: nowrap; }
-.pt-tree .pt-sources, .pt-tree .pt-none, .pt-tree .pt-also {
+.pt-tree .pt-none {
   margin: 0; padding-left: calc(var(--tap-min) + var(--sp-2)); font-size: var(--fs-meta); color: var(--ink-secondary);
 }
-.pt-tree .pt-also { padding-left: var(--sp-4); }
 .pt-tree .pt-programmes, .pt-tree .pt-sessions { list-style: none; padding: 0; }
-.pt-tree .pt-programmes { margin: 0 0 0 var(--sp-2); }
+.pt-tree .pt-programmes, .pt-tree .pt-fold {
+  margin: 0 0 0 calc(var(--tap-min) / 2);
+  border-inline-start: 1px solid var(--edge-subtle);
+}
+.pt-tree .pt-programme > .tree-row, .pt-tree .pt-fold-toggle { margin-inline-start: var(--sp-1); }
+.pt-tree .pt-fold-toggle > svg { width: var(--tap-min); }
+.pt-tree .pt-fold .pt-fold-toggle { gap: var(--sp-1); padding-inline-start: 0; }
 .pt-tree .pt-sessions { padding-inline-start: var(--sp-1); }
 .pt-tree .pt-fold-toggle { min-height: var(--tap-min); padding-left: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
 .pt-tree .pt-assign { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-left: calc(var(--tap-min) + var(--sp-2)); }
 .pt-tree .pt-said { font-size: var(--fs-meta); color: var(--ink-secondary); }
-.panel-view {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-1);
-  padding: var(--sp-1);
-  border-radius: var(--r-lg);
-  background: var(--bg-raised);
+.pt-toolbar { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.pt-toolbar strong { margin-inline-end: auto; font-size: var(--fs-base); }
+.pt-toolbar > a, .pt-tree .pt-overview, .pt-tree .pt-actions {
+  flex: none; min-width: var(--tap-min); width: var(--tap-min); min-height: var(--tap-min); padding: 0; border-color: transparent;
 }
-.panel-view:has(> :nth-child(3)) { grid-template-columns: 1fr 1.2fr 1.5fr; }
-.panel-view [data-panel-view] {
-  padding-inline: var(--sp-1);
-  border-color: transparent;
-  border-radius: var(--r-md);
-  font-size: var(--fs-sm);
+.pt-tree .pt-spacer { flex: none; width: var(--tap-min); }
+.pt-tree .pt-programme > .tree-row { gap: 0; padding-inline-end: 0; }
+.pt-tree .pt-programme :is(.pt-lead, .pt-coordinator) {
+  display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 0;
+  padding-block: 0; min-height: var(--tap-min); line-height: 1.35;
+}
+
+.pt-tree .pt-session, .pt-tree .pt-open { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); }
+.pt-tree .pt-open { padding-inline-start: var(--sp-2); font-size: var(--fs-sm); min-height: var(--tap-min); }
+
+
+.pt-tree .pt-flag {
+  font-size: var(--fs-meta); color: var(--status-attention-text);
+  display: inline-grid; place-items: center; min-width: 1.6em; padding-inline: var(--sp-1);
+  border-radius: var(--r-lg); background: var(--bg-surface); border: 1px solid var(--edge-subtle); font-family: inherit; font-weight: var(--weight-semibold);
+}
+.pt-tree :is(.pt-lead, .pt-coordinator) > .truncate { text-align: start; }
+.pt-tree .pt-overview { display: inline-flex; align-items: center; justify-content: center; }
+.pv-card .pp-repos { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
+.pp-repos > span { display: inline-flex; align-items: center; gap: var(--sp-1); overflow-wrap: anywhere; min-width: 0; }
+.pp-repos svg { flex: none; }
+.pt-tree .pt-open { flex: 1; }
+.pt-tree .pt-project-head .pt-chevron[aria-expanded="true"] { color: var(--ink-primary); }
+.pt-tree .pt-project-head .pt-chevron svg { width: 1.25em; height: 1.25em; }
+.pt-tree .pt-programme .pt-chevron svg { width: 1em; height: 1em; }
+.pt-tree .pt-project-head, .pt-tree .tree-row, .pt-tree .pt-session { border-radius: var(--r-md); }
+.pt-tree .tree-row:focus-within, .pt-tree .pt-session:focus-within { background: var(--bg-raised); }
+.pt-tree [data-selected] > .tree-row, .pt-tree .pt-session[data-selected] {
+  background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--edge-subtle);
+}
+.pt-toolbar > button { border-color: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  .pt-tree .pt-actions { opacity: 0; }
+  .pt-tree :is(.tree-row, .pt-session):is(:hover, :focus-within) .pt-actions { opacity: 1; }
+  .pt-tree :is(.tree-row, .pt-session):hover { background: var(--bg-raised); }
 }
 @media (min-width: 900px) and (pointer: fine) {
-  .panel-view [data-panel-view] { min-height: var(--row-h); }
+  .pt-tree .pt-programme .pt-actions, .pt-tree .pt-programme .pt-overview {
+    min-width: var(--row-h); width: var(--row-h); min-height: var(--row-h);
+  }
 }
+.pt-create { display: grid; gap: var(--sp-3); }
+.pt-create label { display: grid; gap: var(--sp-2); }
 .pp-cards, .pp-sessions, .pp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
 .pv-card .pp-card { border-inline-start: 2px solid var(--edge-subtle); padding-inline: var(--sp-3); }
 .pv-card .pp-cards { gap: var(--sp-4); }
@@ -799,10 +829,8 @@
    words (a centred title in a full-width box sat off-screen in a narrow column). The chevron is a tap square: BareRow's
    `w-full` made it share the row with the name. */
 .pt-tree .pt-chevron { width: var(--tap-min); flex: none; }
-.pt-tree .pt-name, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
+.pt-tree .pt-name, .pt-tree .pt-coordinator, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
 .pv-card .pp-card-title, .pv-card .pp-session-name { width: fit-content; max-width: 100%; padding-inline: 0; }
-/* The side panel's chosen view reads at a glance, as the Work map's segments do. */
-.panel-view [aria-pressed='true'] { background: var(--bg-surface); border-color: var(--edge-subtle); color: var(--ink-primary); font-weight: var(--weight-semibold); }
 .pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); color: var(--ink-secondary); }
 .pv-card .pp-sources { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: 0; }
 .pv-card .pp-sources dt { color: var(--ink-secondary); }

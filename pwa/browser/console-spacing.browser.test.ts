@@ -1325,17 +1325,34 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
 });
 
 for (const skin of [REFINED, INSTRUMENT]) {
-  it(`opens the mobile coordinator directory and a blocking item at 320px in ${skin}`, async () => {
-    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, BUSY);
+  it(`opens the project coordinator directly at 320px in ${skin}`, async () => {
+    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, {
+      ...BUSY, api: { ...BUSY.api, '/api/products': {
+        ok: true, unassigned: [], products: [{
+          id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+          counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+          programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+        }],
+      } },
+    });
     try {
       await page.goto(server!.origin + '/fleet');
-      await page.getByRole('button', { name: 'Coordinators', exact: true }).click();
-      const directory = page.getByRole('region', { name: 'Coordinator directory' });
-      await directory.getByRole('searchbox').fill('prog-b');
-      expect(await directory.getByRole('button', { name: /^Open / }).count()).toBe(1);
+      const lead = page.getByRole('button', { name: /Open Programme B coordinator/ });
+      await lead.waitFor();
+      expect(await page.locator('.pt-tree').getByText('project-a').count()).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-      await directory.getByText('Blocking · Choose the order').click();
-      await page.waitForURL('**/waiting/1');
+      const group = page.locator('.pt-project').filter({ has: lead });
+      await group.locator('.pt-programme .pt-chevron').click();
+      const starts = await group.evaluate(root => [
+        '.pt-project-name .truncate', '.pt-coordinator .truncate', '.pt-session .truncate',
+      ].map(selector => root.querySelector(selector)!.getBoundingClientRect().left));
+      expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(16);
+      expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(16);
+      await page.getByRole('button', { name: 'New project', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Project name' }).fill('New release');
+      await page.getByRole('button', {name:'Cancel',exact:true}).click();
+      await lead.click();
+      await page.waitForURL('**/s/prog-b-coord');
       expect(errors).toEqual([]);
     } finally {
       await ctx.close();
@@ -1365,12 +1382,14 @@ it('floats only on request and opens a task in the owning console', async () => 
     const trigger = page.getByRole('button', { name: 'Ongoing tasks' });
     await trigger.click();
     expect(ctx.pages()).toHaveLength(1);
+    await page.getByRole('button', { name: 'Copy server address' }).waitFor();
+    expect(await page.getByRole('dialog', { name: 'Ongoing tasks' }).getByText(server!.origin, { exact: true }).count()).toBe(1);
     if (!await page.evaluate(() => 'documentPictureInPicture' in window)) {
       await page.getByText(/unavailable in this browser/).waitFor();
       return;
     }
     const popup = ctx.waitForEvent('page');
-    await page.getByRole('button', { name: 'Float on desktop' }).click();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).click();
     const pip = await popup;
     await pip.setViewportSize({ width: 360, height: 420 });
     const avatar = pip.getByRole('button', { name: /Hide activity/ });
@@ -1383,7 +1402,7 @@ it('floats only on request and opens a task in the owning console', async () => 
     await page.waitForURL('**/s/prog-b-coord');
     await pip.close();
     await trigger.click();
-    await page.getByRole('button', { name: 'Float on desktop' }).waitFor();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).waitFor();
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();

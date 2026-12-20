@@ -4,6 +4,7 @@
 # ccd/ccrc-doctor-checks. Entry points: `continued_in($u)` (the successor a
 # slurped raw tail window names, or nothing), `last_turn_ts` (the newest real
 # turn's epoch seconds in a slurped raw window, or nothing) and
+# `compact_activity($last)` (the proactive compactor's recovery check),
 # `limit_banner($mode; $since)` (whether the newest real row is a limit or auth
 # banner, as `_transcript_limit_banner` answers it), `agent_end` (how a background agent's transcript tail ends: `finished`,
 # `open`, `rate-limit [<resetsAt>]` or `none`, for the restart manifest's program, D-8368); and, for ccd/session-hook.sh's
@@ -167,6 +168,74 @@ def turn_ts:
    | .timestamp | select(type == "string" and length >= 19)
    | .[:19] | try (strptime("%Y-%m-%dT%H:%M:%S") | mktime) catch empty];
 def last_turn_ts: split("\n") | map(turn_ts[]) | max // empty;
+
+# Claude Code may auto-compact immediately on receiving the injected retry.
+# Only skip that exact boundary + transcript-only summary pair. A manual
+# command, another user message, or an ambiguous session must still count.
+def compact_retry_body:
+  if .[3].type == "system" and .[3].subtype == "compact_boundary"
+     and .[3].compactMetadata.trigger == "auto"
+     and .[4].type == "user" and .[4].isCompactSummary == true
+     and .[4].isVisibleInTranscriptOnly == true
+  then .[5:-1] else .[3:-1] end;
+
+# A retry can resume real work. Keep edits, delegation, unknown tools and
+# unrelated shell calls eligible for compaction. This recognizes the shape
+# of a status check, not whether a shell command is free of side effects.
+def compact_retry_check:
+  .message.content
+  | type == "array" and length > 0 and ([.[] | select((
+      .type == "tool_use" and (
+        .name == "Read" or .name == "Glob" or .name == "Grep"
+        or (.name == "Bash" and (.input.command | type == "string"
+            and test("\\b(mail inbox|status|list)\\b")
+            and (test("\\b(mail\\s+(ack|send|reply)|git\\s+(push|commit|merge|apply)|gh\\s+pr\\s+(create|merge|close|edit))\\b") | not)))
+      )
+    ) | not)] | length == 0);
+
+# A failed proactive /compact can itself trigger a provider retry. That retry
+# can take longer than the cooldown, so counting its reply as fresh work
+# immediately starts the same cycle again. Match only the exact injected line
+# (renderProviderRetryLine in shared/provider-retry.ts) and a linked failure.
+# This affects only proactive compaction. Never hide a turn from other readers.
+def compact_retry_only($last):
+  "ccrc-mail: you have new mail. Your turn ended on a provider error; continue where you stopped." as $retry
+  | if ($last | test("^[0-9]+$")) and contains($retry) then
+      split("\n")
+      | map(select(length > 0) | try fromjson catch null)
+      | map(select(type != "object" or .type == "user" or .type == "assistant"
+                   or .subtype == "local_command" or .subtype == "compact_boundary"))
+      | . as $rows
+      | [to_entries[] | select(.value.type == "user" and (.value.message.content | type) == "string"
+                              and (.value.message.content | startswith("<command-name>/compact</command-name>"))) | .key]
+      | if length == 0 then false else
+          $rows[.[-1]:] as $tail
+          | $tail[0] as $cmd | $tail[1] as $failure
+          | ($cmd.timestamp[:19] | strptime("%Y-%m-%dT%H:%M:%S") | mktime) as $at
+          # ccd stamps lastcompact before typing and waits a second before Enter.
+          # Outside this short window the command may be an independent manual one.
+          | ($at >= ($last | tonumber) and $at <= ($last | tonumber) + 15)
+            and ($cmd.uuid | type == "string" and length > 0)
+            and $failure.type == "system" and $failure.subtype == "local_command"
+            and $failure.parentUuid == $cmd.uuid and $failure.commandRun.command == "compact"
+            and $failure.commandOutcome.kind == "failed"
+            and ($failure.uuid | type == "string" and length > 0) and $tail[2].parentUuid == $failure.uuid
+            and ($cmd.sessionId | type == "string" and length > 0)
+            and ([$tail[] | select(.sessionId != $cmd.sessionId)] | length == 0)
+            and $tail[2].type == "user" and $tail[2].isMeta != true and $tail[2].message.content == $retry
+            and ($tail[-1] | .type == "assistant" and .message.stop_reason == "end_turn"
+                 and .isApiErrorMessage != true and (.message.model | startswith("gpt-")))
+            # D-4940: jq 1.6 can catch a label/break inside try. Count exceptions instead.
+            and ([$tail | compact_retry_body | .[] | select((
+              (.type == "assistant" and .message.stop_reason == "tool_use" and compact_retry_check)
+              or (.type == "user" and (.message.content | type == "array" and length > 0
+                                       and ([.[] | select(.type != "tool_result")] | length == 0)))
+            ) | not)] | length == 0)
+        end
+    else false end;
+
+def compact_activity($last):
+  if (try compact_retry_only($last) catch false) then "compact-retry-only" else last_turn_ts end;
 
 # IS THE NEWEST REAL ROW A LIMIT BANNER (D-2362, D-2456, D-3522, D-3526; #2367
 # moved it here from an inline python reader). `_transcript_limit_banner` in
