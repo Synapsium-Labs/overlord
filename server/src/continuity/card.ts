@@ -600,10 +600,10 @@ export function messagesSections(f: CardFacts, capBytes: number = MESSAGES_CAP_B
   });
 }
 
-// @promise CTX-2
 // Keep the cue with the pointer through trimming. A pointer alone does not
 // establish access or justify a call. No extra message or lookup on resume.
-function historySections(f: CardFacts): readonly CardSection[] {
+// @promise CTX-2
+export function historySections(f: CardFacts): readonly CardSection[] {
   return factSections('history', f.history, (h) => {
     const pointer = h.node === null
       ? `History: no read names this session's newest node yet; \`${oneLine(h.verb)} <node>\` reads one you have.`
