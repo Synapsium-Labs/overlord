@@ -227,7 +227,7 @@ async function readyListFactOf(deps: CardFactsDeps & { readonly readyLists: NonN
 }
 
 /** The history line's verb (C52). No read names a session's newest node yet (slug history-line-without-a-node). */
-export const CARD_HISTORY: CardHistory = { verb: 'ccrc history describe', node: null };
+export const CARD_HISTORY: CardHistory = { verb: '~/.local/bin/ccrc history describe', node: null };
 /** The `now` that reads every open item whatever its hold (`itemsFor` leaves out an item held past its `now`): the gatherer
  *  then splits them by `operatorWasShown`, the hold's one rule, at the time of rendering. */
 const HOLD_DISREGARDED = Number.MAX_SAFE_INTEGER;

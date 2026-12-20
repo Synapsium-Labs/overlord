@@ -1054,7 +1054,7 @@ describe('the work state section (collaboration section 3, Task 6)', () => {
 });
 
 // @promise OVD-S4
-it.fails.each(['coordinator', 'worker'] as const)('selective recall keeps the %s pointer and bounds its cost', (role) => {
+it.each(['coordinator', 'worker'] as const)('selective recall keeps the %s pointer and bounds its cost', (role) => {
   const node = 'L03a9c1';
   const verb = '~/.local/bin/ccrc history describe';
   const rows = renderCard(role, empty({ history: read({ verb, node }) })).filter(s => s.key === 'history');
@@ -1068,7 +1068,7 @@ it.fails.each(['coordinator', 'worker'] as const)('selective recall keeps the %s
 });
 
 // @promise OVD-S5
-it.fails('selective recall verifies corrections and leaves unavailable evidence unknown', () => {
+it('selective recall verifies corrections and leaves unavailable evidence unknown', () => {
   const unavailable = textOf(renderCard('coordinator', empty({ history: unmeasured('the history node') })));
   expect(unavailable).not.toContain('history describe');
   expect(unavailable).not.toMatch(/missing exact fact/i);
@@ -1082,7 +1082,7 @@ it.fails('selective recall verifies corrections and leaves unavailable evidence 
 });
 
 // @promise OVD-S6
-it.fails('selective recall excludes idle checks and directs current questions to live tools', () => {
+it('selective recall excludes idle checks and directs current questions to live tools', () => {
   expect(renderCard('none', empty())).toEqual([]);
   const sections = renderCard('coordinator', empty());
   const history = textOf(sections.filter(s => s.key === 'history'));
