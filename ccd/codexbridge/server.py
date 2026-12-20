@@ -691,6 +691,7 @@ class _Flight:
 
 
 # ── one request ──────────────────────────────────────────────────────────────────────────────────────────────────
+# @promise CTX-4
 class PrefixProbe:
     """Correlate reported removals with earlier wire inputs without logging content or item IDs.
 
@@ -706,6 +707,7 @@ class PrefixProbe:
         self._lock = threading.Lock()
         self._origins = {}  # type: Dict[bytes, Tuple[bytes, ...]]
         self._lost = set()  # subset of _origins, evicted with its keys
+        self._unknown = {}  # type: Dict[bytes, None]
 
     def _digest(self, value: object) -> bytes:
         return hashlib.blake2b(backend.encode_body({"v": value}), key=self._salt, digest_size=16).digest()
@@ -753,8 +755,15 @@ class PrefixProbe:
                     if reported and original is not None:
                         repeated = token in self._lost
                         self._lost.add(token)
+                    elif reported:
+                        repeated = token in self._unknown
+                        self._unknown[token] = None
+                        if len(self._unknown) > self.LIMIT:
+                            del self._unknown[next(iter(self._unknown))]
                 removed.discard(item["id"])
                 reason = "unknown"
+                if reported and original is None:
+                    tally("prefix-loss:unknown-repeat" if repeated else "prefix-loss:unknown-first")
                 if original is not None:
                     if reported:
                         tally("prefix-loss:repeat" if repeated else "prefix-loss:first")
@@ -779,11 +788,76 @@ class PrefixProbe:
         if output and output[0].get("type") == "reasoning" and identifiable(output[0]):
             token = key(output[0])
             with self._lock:
+                self._unknown.pop(token, None)
                 self._origins[token] = fixed + (history.digest(), full.digest())
                 if len(self._origins) > self.LIMIT:
                     oldest = next(iter(self._origins))
                     del self._origins[oldest]
                     self._lost.discard(oldest)
+
+
+class RejectedReplay:
+    """Remember only repeated, explicit prefix rejections. Independent of the optional probe.
+
+    Scope includes the account, session/agent cache key, model, tools, settings, all preceding
+    inputs and the item itself. A changed suffix is irrelevant. Keep no item IDs or content.
+    """
+
+    LIMIT = 4096
+
+    def __init__(self) -> None:
+        self._salt = os.urandom(32)
+        self._lock = threading.Lock()
+        self._counts = {}  # type: Dict[bytes, int]
+
+    def prepare(self, body: dict, account: Optional[str], compaction: bool) -> Tuple[dict, Dict[str, bytes]]:
+        items = body["input"]
+        last = next((i for i in range(len(items) - 1, -1, -1) if items[i].get("type") == "reasoning"), -1)
+        if not account or last < 0:
+            return body, {}
+        settings = {k: v for k, v in body.items() if k != "input"}
+        prefix = hashlib.blake2b(key=self._salt, digest_size=32)
+        prefix.update(backend.encode_body({"account": account, "settings": settings, "compaction": compaction}))
+        sent = []  # type: List[dict]
+        keys = {}  # type: Dict[str, bytes]
+        seen = set()
+        for index, item in enumerate(items):
+            if index > last:
+                sent.extend(items[index:])
+                break
+            # Frame the ordered JSON values. A skipped item is not part of the next prefix.
+            raw = backend.encode_body(item)
+            next_prefix = prefix.copy()
+            next_prefix.update(len(raw).to_bytes(8, "big"))
+            next_prefix.update(raw)
+            if item.get("type") == "reasoning":
+                rid = item.get("id")
+                if not isinstance(rid, str) or not rid or rid in seen or not item.get("encrypted_content"):
+                    return body, {}  # ambiguous attribution
+                seen.add(rid)
+                key = next_prefix.digest()
+                with self._lock:
+                    rejected = self._counts.get(key, 0) >= 2
+                if rejected:
+                    continue
+                keys[rid] = key
+            sent.append(item)
+            prefix = next_prefix
+        return (body if len(sent) == len(items) else dict(body, input=sent)), keys
+
+    def observe(self, keys: Dict[str, bytes], changes: object) -> None:
+        if not keys or not isinstance(changes, list):
+            return
+        removed = {c["id"] for c in changes if isinstance(c, dict) and isinstance(c.get("id"), str)
+                   and reducer.transformation_key(c) == "reasoning:removed:prefix_mismatch"}
+        with self._lock:
+            for rid, key in keys.items():
+                if rid not in removed:
+                    self._counts.pop(key, None)
+                    continue
+                self._counts[key] = min(2, self._counts.get(key, 0) + 1)
+                if len(self._counts) > self.LIMIT:
+                    del self._counts[next(iter(self._counts))]
 
 
 class TurnStates:
@@ -869,6 +943,7 @@ class _State(NamedTuple):
     idle: _IdleFlush  # D-8624
     record: reqrecord.RequestRecord  # D-8619
     prefixes: PrefixProbe
+    rejected: RejectedReplay
 
 
 def _json_answer(status: int, payload: object, headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str],
@@ -929,6 +1004,7 @@ class _Request:
         self.cache_key = ""
         self._turn = None  # type: Optional[Tuple[Optional[str]]]
         self.probe_body = None  # type: Optional[dict]
+        self.replay_keys = {}  # type: Dict[str, bytes]
         self.pending_reasoning = ()  # type: Tuple[dict, ...]  (only within this client message)
         self.fell_back = False
         self.marks = frozenset()  # type: frozenset
@@ -1201,6 +1277,10 @@ class _Request:
         body = backend.build_body(turn, instructions_form=backend.instructions_form(st.cfg.lane_dir),
                                   reasoning_context=add.reasoning_context, verbosity=add.verbosity,
                                   service_tier=add.service_tier)
+        before = len(body["input"])
+        body, self.replay_keys = st.rejected.prepare(body, getattr(reading, "account_id", None), turn.compaction)
+        if len(body["input"]) < before:
+            st.stats.outcome("prefix-replay:omitted")
         self.probe_body = body if os.path.isfile(os.path.join(st.cfg.lane_dir, "bridge-prefix-probe")) else None
         echo = None  # D-8623: the turn's captured state, only with the marker
         if backend.TURN_STATE_MARKER in marks and self.turn_key() is not None:
@@ -1445,7 +1525,7 @@ class _Request:
                     last_event = now
                     red.feed(ev)
                     if red.terminal is not None:
-                        if self.probe_body is not None and ev.data is not None:
+                        if (self.probe_body is not None or self.replay_keys) and ev.data is not None:
                             terminal_response = ev.data.get("response")
                         break
                 if red.terminal is not None and end_at is None:
@@ -1479,6 +1559,8 @@ class _Request:
                 st.stats.outcome("feed-half-full")
             self._observe(turn, red, ans, first_at, end_at, reasoning_at)  # every return, the errors too (D-8618)
         term = red.finish()
+        if term.kind == "completed" and term.error is None and isinstance(terminal_response, dict):
+            st.rejected.observe(self.replay_keys, terminal_response.get("input_transformations"))
         if turn.compaction and (timed_out or term.error is not None):
             self.compact_stream_failure = _compact_stream_failure(timed_out, end_at is not None, end, now - ans.posted)
         if self.probe_body is not None and red.diagnostics is not None and isinstance(terminal_response, dict):
@@ -1651,7 +1733,7 @@ def serve(cfg: BridgeConfig, hooks: Hooks) -> int:
     idle = _IdleFlush(st)
     requests = reqrecord.RequestRecord(cfg.lane_dir, cfg.requests_path, st.outcome, log_line)  # D-8619
     state = _State(cfg, hooks, st, rs, flight, auth, backend.user_agent(cfg.ccrc_version), TurnStates(), idle,
-                   requests, PrefixProbe())
+                   requests, PrefixProbe(), RejectedReplay())
     try:
         httpd = _make_server_class(hooks.server_class)(("127.0.0.1", cfg.port), _make_handler(state))
     except OSError as e:

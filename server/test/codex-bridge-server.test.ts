@@ -3523,7 +3523,7 @@ describe.skipIf(!PY)('a short upstream failure is absorbed before the commit poi
 });
 
 // @promise OVD-S34
-it.fails('replay evidence suppresses only a repeatedly rejected prefix and keeps compatible history', async () => {
+it('replay evidence suppresses only a repeatedly rejected prefix and keeps compatible history', async () => {
   const headers = { 'x-claude-code-session-id': 'sess-replay' };
   const item = { type: 'reasoning', id: 'rs_fx9', summary: [], encrypted_content: 'opaque-fixture' };
   const first = created() + done(0, item) + done(1, msgItem('msg_fx1', 'Hello')) + completed();
@@ -3557,7 +3557,7 @@ it.fails('replay evidence suppresses only a repeatedly rejected prefix and keeps
 });
 
 // @promise OVD-S35
-it.fails('replay evidence keeps unknown reports separate by model and session', () => {
+it('replay evidence keeps unknown reports separate by model and session', () => {
   const code = `
 import sys,json
 sys.path.insert(0,sys.argv[1])
@@ -3580,7 +3580,7 @@ print(json.dumps(out))
 });
 
 // @promise OVD-S36
-it.fails('replay evidence bounds unknown observations and ignores missing or duplicate reports', () => {
+it('replay evidence bounds unknown observations and ignores missing or duplicate reports', () => {
   const code = `
 import sys,json
 sys.path.insert(0,sys.argv[1])
