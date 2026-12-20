@@ -102,7 +102,7 @@ describe('the project tree and the project page draw names, not buttons (D-9902)
 });
 
 // @promise OVD-S20
-it.fails('keeps project actions reachable with long names at phone and desk widths', async () => {
+it('keeps project actions reachable with long names at phone and desk widths', async () => {
   const title = 'Programme ' + 'long-name-'.repeat(12);
   const geometry: boolean[] = [];
   for (const skin of [INSTRUMENT, REFINED]) {
@@ -141,7 +141,7 @@ it.fails('keeps project actions reachable with long names at phone and desk widt
 }, 120_000);
 
 // @promise OVD-S16
-it.fails('dashboard follows the confirmed current lead, never a retained binding or legacy claimant', async () => {
+it('dashboard follows the confirmed current lead, never a retained binding or legacy claimant', async () => {
   const row = { slug: 'prog-a', title: 'Programme A', currentWave: null, waveOf: null, claimedBy: 'lane-a-one',
     waves: { working: 0, waiting: 0, queued: 0, done: 0, failed: 0 }, lastMoveAt: null, ending: null,
     coordinatorLine: 'led', boundSession: 'lane-a-one', coordinator: 'lane-a-one' };
@@ -156,7 +156,7 @@ it.fails('dashboard follows the confirmed current lead, never a retained binding
     await page.locator('.pp-card-title').first().waitFor();
     await expect.poll(() => link.count()).toBe(1);
     expect(await link.getAttribute('href')).toBe('/s/lane-a-one');
-    expect(await page.locator('[data-project]').innerText()).toContain('Checking the import');
+    expect(await page.locator('[data-page-scaffold][data-project="1"]').innerText()).toContain('Checking the import');
     row.boundSession = row.coordinator = 'lane-a-two';
     await page.reload();
     await expect.poll(() => link.count()).toBe(1);
@@ -170,7 +170,7 @@ it.fails('dashboard follows the confirmed current lead, never a retained binding
 });
 
 // @promise OVD-S17
-it.fails('dashboard shows completed waves against all outcomes and omits empty progress', async () => {
+it('dashboard shows completed waves against all outcomes and omits empty progress', async () => {
   const row = { slug: 'prog-a', title: 'Programme A', currentWave: null, waveOf: null, claimedBy: null,
     waves: { working: 1, waiting: 0, queued: 0, done: 2, failed: 1 }, lastMoveAt: null, ending: null };
   const empty = { ...row, slug: 'prog-b', title: 'Programme B', waves: { ...row.waves, done: 0, failed: 0, working: 0 } };
@@ -189,7 +189,7 @@ it.fails('dashboard shows completed waves against all outcomes and omits empty p
 });
 
 // @promise OVD-S18
-it.fails('dashboard distinguishes missing input, measured zero and a dropped link', async () => {
+it('dashboard distinguishes missing input, measured zero and a dropped link', async () => {
   const { ctx, page, send, cut } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 390 }, FIXTURE);
   try {
     await page.goto(server!.origin + '/projects/1');
@@ -209,7 +209,7 @@ it.fails('dashboard distinguishes missing input, measured zero and a dropped lin
 });
 
 // @promise OVD-S19
-it.fails('dashboard keeps repository usage in details with a fallback for earlier servers', async () => {
+it('dashboard keeps repository usage in details with a fallback for earlier servers', async () => {
   const product: { trackedRepositories?: string[] } = { trackedRepositories: ['project-a', 'shared'] };
   const products = { ok: true, unassigned: [], products: [{ id: 1, name: 'Project A', createdAt: 1, repositories: ['project-a'],
     ...product, poolOf: null, trackerOf: null, counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 0 },

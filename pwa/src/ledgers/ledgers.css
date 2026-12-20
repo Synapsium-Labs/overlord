@@ -818,12 +818,53 @@
 .pt-create { display: grid; gap: var(--sp-3); }
 .pt-create label { display: grid; gap: var(--sp-2); }
 .pp-cards, .pp-sessions, .pp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.pv-card .pp-card { border-inline-start: 2px solid var(--edge-subtle); padding-inline: var(--sp-3); }
-.pv-card .pp-cards { gap: var(--sp-4); }
-.pv-card .pp-card .pp-card-facts { font-size: var(--fs-sm); margin: 0; }
-.pv-card .pp-card[data-blocking] { border-color: var(--status-dead); }
-.pv-card .pp-card-title { font-weight: var(--weight-semibold); padding-inline: 0; }
-.pv-card .pp-card-goal { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-secondary); }
+/* Project overview. Let the available column, including a docked sidebar, determine when rows fold. */
+.pv-card.pp-overview { gap: var(--sp-3); }
+.pv-card .pp-metrics, .pv-card .pp-metrics span, .pv-card .pp-progress {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+}
+.pv-card .pp-metrics { column-gap: var(--sp-4); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pv-card .pp-metrics span { flex-wrap: nowrap; }
+.pv-card .pp-metrics svg { color: var(--ink-secondary); }
+.pv-card .pp-metrics [data-pending] svg { color: var(--status-attention-text); }
+.pv-card .pp-decision, .pv-card .pp-card-title, .pv-card .pp-session-name, .pv-card .pp-lead, .pp-details summary {
+  height: auto; min-height: max(44px, var(--tap-min)); gap: var(--sp-2);
+  min-width: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.pv-card .pp-decision {
+  display: flex; justify-content: space-between; text-align: start; padding: var(--sp-3);
+  background: var(--status-attention-tint); color: var(--status-attention-text); border-radius: var(--r-md);
+}
+.pv-card .pp-priority { display: block; font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
+.pv-card .pp-decision strong { font-size: var(--fs-md); font-weight: var(--weight-semibold); }
+.pv-card .pp-cards { gap: 0; container-type: inline-size; }
+.pv-card .pp-card { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--sp-1); min-width: 0; }
+@container (min-width: 42rem) {
+  .pv-card .pp-card { grid-template-columns: minmax(0, 1fr) 17rem 10rem; gap: var(--sp-4); }
+  .pv-card .pp-lead { width: fit-content; justify-self: end; }
+}
+.pv-card .pp-card + .pp-card { border-top: 1px solid var(--edge-subtle); margin-top: var(--sp-3); padding-top: var(--sp-2); }
+.pv-card .pp-work, .pv-card .pp-status { min-width: 0; overflow-wrap: anywhere; }
+.pv-card .pp-card-title { font-weight: var(--weight-semibold); font-size: var(--fs-md); }
+.pv-card .pp-card-title svg { color: var(--ink-secondary); }
+.pv-card .pp-card-goal { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
+.pv-card .pp-progress { color: var(--ink-secondary); font-size: var(--fs-sm); margin-block: var(--sp-1); }
+.pv-card .pp-progress progress { width: min(8rem, 100%); height: 6px; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--edge-subtle); appearance: none; }
+.pv-card .pp-progress progress::-webkit-progress-bar { background: var(--edge-subtle); }
+.pv-card .pp-progress progress::-webkit-progress-value { background: var(--status-busy); border-radius: var(--r-md); }
+.pv-card .pp-progress progress::-moz-progress-bar { background: var(--status-busy); }
+.pv-card .pp-lead { background: var(--bg-raised); border-color: var(--edge-subtle); }
+.pv-card .pp-lead svg { color: var(--status-busy-text); }
+.pv-card.pp-details { display: block; padding-block: var(--sp-1); }
+.pp-details summary { display: flex; align-items: center; cursor: pointer; font-weight: var(--weight-semibold); }
+.pp-details summary::-webkit-details-marker { display: none; }
+.pp-details summary svg:last-child { margin-inline-start: auto; }
+.pp-details[open] summary svg:last-child { transform: rotate(180deg); }
+@media (hover: hover) {
+  .pv-card .pp-decision:hover { border-color: var(--status-attention); }
+  .pv-card .pp-lead:hover, .pp-details summary:hover { background: var(--bg-hover); }
+}
+
 /* D-9902: a name in the tree or on the project page is a link that stands alone, so it wears GHOST_ANCHOR for its tap floor and
    its lift, but it reads as a row's name, not a button: no hairline, its text at the start, and on the page only as wide as its
    words (a centred title in a full-width box sat off-screen in a narrow column). The chevron is a tap square: BareRow's
@@ -831,8 +872,8 @@
 .pt-tree .pt-chevron { width: var(--tap-min); flex: none; }
 .pt-tree .pt-name, .pt-tree .pt-coordinator, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
 .pv-card .pp-card-title, .pv-card .pp-session-name { width: fit-content; max-width: 100%; padding-inline: 0; }
-.pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); color: var(--ink-secondary); }
-.pv-card .pp-sources { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: 0; }
+.pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-secondary); }
+.pv-card .pp-sources { display: grid; grid-template-columns: minmax(0, 35%) minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); overflow-wrap: anywhere; }
 .pv-card .pp-sources dt { color: var(--ink-secondary); }
 .pv-card .pp-sources dd { margin: 0; overflow-wrap: anywhere; }
 .pb-bar {

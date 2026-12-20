@@ -54,8 +54,12 @@ export function coordinatorStateWord(lead: FleetSession | null): string {
 }
 
 /** A programme card's progress line, from its row's wave counts: "3 of 7 waves done", or null with no wave yet. */
-export function progressLine(waves: { readonly done: number; readonly working: number; readonly waiting: number; readonly queued: number; readonly failed: number } | null): string | null {
+export function waveProgress(waves: { readonly done: number; readonly working: number; readonly waiting: number; readonly queued: number; readonly failed: number } | null) {
   if (waves === null) return null;
   const total = waves.done + waves.working + waves.waiting + waves.queued + waves.failed;
-  return total === 0 ? null : `${waves.done} of ${plural(total, 'wave', 'waves')} done`;
+  return total === 0 ? null : { done: waves.done, total, label: `${waves.done} of ${plural(total, 'wave', 'waves')} done` };
+}
+
+export function progressLine(waves: Parameters<typeof waveProgress>[0]): string | null {
+  return waveProgress(waves)?.label ?? null;
 }

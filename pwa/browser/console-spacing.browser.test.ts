@@ -1410,7 +1410,7 @@ it('floats only on request and opens a task in the owning console', async () => 
 });
 
 // @promise OVD-S14
-it.fails('dashboard counts member work only, even with shared repositories', async () => {
+it('dashboard counts member work only, even with shared repositories', async () => {
   const project = (id: number, slug: string) => ({
     id, name: 'Project ' + id, createdAt: 1, repositories: ['shared'], poolOf: null, trackerOf: null,
     programmes: [{ slug, title: slug, state: 'active', homeProject: 'shared' }],
@@ -1431,7 +1431,7 @@ it.fails('dashboard counts member work only, even with shared repositories', asy
 });
 
 // @promise OVD-S15
-it.fails('dashboard opens the original blocking item once and does not answer it on read', async () => {
+it('dashboard opens the original blocking item once and does not answer it on read', async () => {
   const product = { id: 1, name: 'Project A', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
     programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'active', homeProject: 'project-a' }],
     counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 } };
@@ -1450,7 +1450,7 @@ it.fails('dashboard opens the original blocking item once and does not answer it
     const decision = page.getByRole('link', { name: /Choose the order/ });
     await expect.poll(() => decision.count()).toBe(1);
     expect(await decision.getAttribute('href')).toBe('/waiting/1');
-    expect(await page.locator('[data-project]').innerText()).not.toContain('Unrelated');
+    expect(await page.locator('[data-page-scaffold][data-project="1"]').innerText()).not.toContain('Unrelated');
     expect(await page.getByRole('region', { name: 'Project activity' }).innerText()).toContain('1 waiting on you');
     expect(writes).toEqual([]);
     await decision.click();
