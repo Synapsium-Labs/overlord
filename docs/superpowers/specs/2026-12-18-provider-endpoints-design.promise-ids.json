@@ -1,5 +1,5 @@
 {
-  "base": "48ca4e1d97639de1f2293b902aec55db4ffa2266",
+  "base": "20b9d910e9915401119a57357c869ad1bd7ec743",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -11,31 +11,31 @@
   "item": null,
   "scenarios": [
     {
-      "id": "OVD-S1",
+      "id": "OVD-S7",
       "tbd": "TBD-normalize"
     },
     {
-      "id": "OVD-S2",
+      "id": "OVD-S8",
       "tbd": "TBD-local"
     },
     {
-      "id": "OVD-S3",
+      "id": "OVD-S9",
       "tbd": "TBD-insecure"
     },
     {
-      "id": "OVD-S4",
+      "id": "OVD-S10",
       "tbd": "TBD-credentials"
     },
     {
-      "id": "OVD-S5",
+      "id": "OVD-S11",
       "tbd": "TBD-query"
     },
     {
-      "id": "OVD-S6",
+      "id": "OVD-S12",
       "tbd": "TBD-fragment"
     },
     {
-      "id": "OVD-S7",
+      "id": "OVD-S13",
       "tbd": "TBD-invalid"
     }
   ],

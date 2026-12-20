@@ -54,6 +54,7 @@ _class_window_compose -> _lane_stated_window_to
 _compact_no_turns -> _reg_get
 _compact_note -> _reg_get
 _compact_note -> _reg_set
+_compact_pressure -> _reg_get_to
 _compact_text_to -> _reg_get_to
 _compact_text_to -> _route_get
 _dispatch_swap -> _svc_run_detached

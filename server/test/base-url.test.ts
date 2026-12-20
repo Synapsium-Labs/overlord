@@ -101,7 +101,7 @@ describe('BASE_URL_OK', () => {
   });
 });
 
-// @promise OVD-S1
+// @promise OVD-S7
 it('normalizes an HTTPS host', () => {
   const raw = 'HTTPS://Orchard-API/V1';
   const expected = { ok: true, url: 'https://orchard-api/V1' };
@@ -109,7 +109,7 @@ it('normalizes an HTTPS host', () => {
   expect(BASE_URL_OK(raw)).toEqual(expected);
 });
 
-// @promise OVD-S2
+// @promise OVD-S8
 it('allows an IPv6 loopback proxy', () => {
   const raw = 'http://[::1]:8642/v1';
   const expected = { ok: true, url: 'http://[::1]:8642/v1' };
@@ -117,7 +117,7 @@ it('allows an IPv6 loopback proxy', () => {
   expect(BASE_URL_OK(raw)).toEqual(expected);
 });
 
-// @promise OVD-S3
+// @promise OVD-S9
 it('rejects HTTP outside the loopback allowlist', () => {
   const raw = 'http://127.0.0.2/v1';
   const expected = { ok: false, reason: 'base-url-insecure' };
@@ -125,7 +125,7 @@ it('rejects HTTP outside the loopback allowlist', () => {
   expect(BASE_URL_OK(raw)).toEqual(expected);
 });
 
-// @promise OVD-S4
+// @promise OVD-S10
 it('reports credentials before insecure transport', () => {
   const raw = 'http://user:pass@orchard-api/v1';
   const expected = { ok: false, reason: 'base-url-credentials' };
@@ -133,7 +133,7 @@ it('reports credentials before insecure transport', () => {
   expect(BASE_URL_OK(raw)).toEqual(expected);
 });
 
-// @promise OVD-S5
+// @promise OVD-S11
 it('rejects a bare query delimiter', () => {
   const raw = 'https://orchard-api/v1?';
   const expected = { ok: false, reason: 'base-url-query' };
@@ -141,7 +141,7 @@ it('rejects a bare query delimiter', () => {
   expect(BASE_URL_OK(raw)).toEqual(expected);
 });
 
-// @promise OVD-S6
+// @promise OVD-S12
 it('rejects a bare fragment delimiter', () => {
   const raw = 'https://orchard-api/v1#';
   const expected = { ok: false, reason: 'base-url-fragment' };
@@ -149,7 +149,7 @@ it('rejects a bare fragment delimiter', () => {
   expect(BASE_URL_OK(raw)).toEqual(expected);
 });
 
-// @promise OVD-S7
+// @promise OVD-S13
 it('rejects a missing scheme', () => {
   const raw = 'orchard-api';
   const expected = { ok: false, reason: 'base-url-unparseable' };

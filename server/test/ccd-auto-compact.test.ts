@@ -1066,3 +1066,52 @@ describe('Overlord W1a compaction: auto-compact types the role\'s compaction ins
     }
   });
 });
+
+// @promise OVD-S2
+it.each([
+  [70_066, 272_000, 142_800, 40, 49],
+  [108_799, 272_000, 142_800, 40, 76],
+  [110_824, 1_000_000, 184_000, 15, 60],
+  [149_999, 1_000_000, 184_000, 15, 81],
+  [79_999, 200_000, 114_000, 40, 70],
+] as const)('full window pressure at %i of %i uses the role percentage once', (tokens, size, client, threshold, reported) => {
+  seed(); sessionJson('idle', 600);
+  h.sh(`_reg_set ${ID} profile coordinator
+    _reg_set ${ID} compactwindow ${client}
+    _reg_set ${ID} compact ${threshold}`);
+  fs.mkdirSync(reg('usage'), { recursive: true });
+  const record = (ctxInput: number) => fs.writeFileSync(reg('usage/' + ID + '.json'), JSON.stringify({
+    ts: Math.floor(Date.now() / 1000), uuid: h.reg(ID, 'uuid'), account: 'claude', model: 'claude-opus-5', agent: null,
+    ctxWindow: size, compactWindow: client, ctxInput, ctxTokens: 9_000_000,
+  }));
+  record(tokens);
+  tick(BOX(SL('█████░░░░░', reported)));
+  expect(sendKeys()).toEqual([]);
+  record(size * threshold / 100);
+  tick(AT_PROMPT);
+  expect(sendKeys()).toHaveLength(2);
+});
+// @promise OVD-S3
+it.each([
+  { agent: 'worker' }, { uuid: 'other' }, { account: 'other' }, { ts: 1 }, { ts: 9_999_999_999 },
+  { compactWindow: 114_000 }, { ctxInput: null }, { ctxInput: 0 }, { ctxInput: '999999' },
+  { ctxWindow: 0 }, { ctxInput: 108799.9 }, { model: null },
+  { fixture: 'missing' }, { fixture: 'corrupt' }, { fixture: 'swap' },
+])('full window pressure refuses invalid usage %j', (patch) => {
+  seed(); sessionJson('idle', 600);
+  h.sh(`_reg_set ${ID} profile coordinator
+    _reg_set ${ID} compactwindow 142800
+    _reg_set ${ID} compact 40`);
+  fs.mkdirSync(reg('usage'), { recursive: true });
+  const file = reg('usage/' + ID + '.json');
+  const now = Math.floor(Date.now() / 1000);
+  const fixture = 'fixture' in patch ? patch.fixture : '';
+  if (fixture === 'swap') h.sh(`_reg_set ${ID} lastswap ${now}`);
+  if (fixture !== 'missing') fs.writeFileSync(file, fixture === 'corrupt' ? '{' : JSON.stringify({
+    ts: now - 60, uuid: h.reg(ID, 'uuid'), account: 'claude', model: 'claude-opus-5', agent: null,
+    ctxWindow: 272_000, compactWindow: 142_800, ctxInput: 120_000, ctxTokens: 9_000_000, ...patch,
+  }));
+  tick(AT_PROMPT);
+  expect(sendKeys()).toEqual([]);
+  expect(reason()).toBe('no-current-pressure');
+});

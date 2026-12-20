@@ -3676,6 +3676,14 @@ boundary has come for a while — the shape of a session wedged in Claude Code's
 records a send as `auto-compact <id>: ctx N% >= T%`, and every refusal past the cheap gates at most once per
 30 minutes per session as `compact-skip <id>: <reason>` — `pane-narrow`, `no-ctx-segment` (the status line carried
 no context reading), `post-swap` and `no-turns-since-compact` among them.
+
+For GPT and Claude sessions with a configured threshold and client compaction window, the percentage
+uses the full context window. Current input includes cache reads and writes once. A 40% threshold on
+272,000 tokens starts at 108,800 input tokens, even when the client reserves space for its own compaction.
+The supervisor checks the latest main-session usage record before sending. A missing, stale or mismatched
+record produces `no-current-pressure` when the pane still shows a percentage. A reset with no current input
+leaves the percentage blank. Manual `/compact` remains available.
+
 On GPT, `compact-retry-only` means a failed proactive compaction triggered a
 provider retry and the only subsequent turn was that recovery. The supervisor
 waits for fresh work before sending another `/compact`. Manual compaction,
