@@ -1,3 +1,4 @@
+import { createElement } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import type { UpdatesView } from '../../shared/api';
@@ -43,8 +44,8 @@ function host(start: string, standalone = false) {
     return null;
   }
   function tree(path: string) {
-    const page = <SettingsDataProvider active={path.startsWith('/settings')}><Probe /></SettingsDataProvider>;
-    return standalone ? page : <FleetChromeProvider store={useFleetStore}>{page}</FleetChromeProvider>;
+    const page = createElement(SettingsDataProvider, { active: path.startsWith('/settings') }, createElement(Probe));
+    return standalone ? page : createElement(FleetChromeProvider, { store: useFleetStore }, page);
   }
   navigate(start);
   const root = render(tree(start));
