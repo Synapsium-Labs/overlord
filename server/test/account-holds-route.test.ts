@@ -208,3 +208,12 @@ describe('the doors on the real server: the operator\'s alone, session-gated, ne
     expect(row(coord, 'lane-a')).toMatchObject({ clearedBy: 'flag-off' });
   });
 });
+
+// Explain a failed Overlord start, slice `hold-reason` (issue #5570): `checks` is null for a hold with no recorded check.
+// @promise OVD-S100
+it.fails('GET answers a hold written before the record with its date and no recorded check', async () => {
+  const { app: a, coord } = await rig();
+  coord.db.prepare("INSERT INTO overlord_account_holds (lane, cause, startId, heldAt) VALUES ('lane-a', 'launch-profile-unmet', 4, ?)").run(NOW);
+  const res = await a.inject({ method: 'GET', url: URL });
+  expect(res.json()).toEqual({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: 4, heldAt: NOW, checks: null }] });
+});

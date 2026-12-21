@@ -426,3 +426,126 @@ describe('the deciders (wave 405)', () => {
     expect(goLivePromptAgain({ kind: 'sent' }, 1)).toBe(false);
   });
 });
+
+// Explain a failed Overlord start, slice `hold-reason` (issue #5570): a start that never goes live, what its hold keeps and what the
+// stop item says of it. It uses this file's rig: the lane's pass creates the body, the hook's reports are stored rows, and the real
+// settle fails the attempt and places the hold. `checks` is each failed launch check, `{ check, reason, names }`, in the check's order.
+// @promise OVD-S98
+it.fails('a first start that fails its check holds its account with the checks it failed', async () => {
+  const r = await created();
+  const held = heldReport(e).loaded;
+  const startId = reportStart(r.g, T0 + 100);
+  reportLoads(r.g, T0 + 100, T0 + 200, { loaded: { ...held, skills: [...held.skills, 'stray-skill'] as string[],
+    tools: [...held.tools, 'mcp__notes__search'] as string[], toolServers: ['door', 'notes'] } });
+  expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+  expect(r.g.r.coord.standingHolds()).toEqual({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId, heldAt: T0 + 300, checks: [
+    { check: 'tools', reason: 'not-in-profile', names: ['mcp__notes__search'] },
+    { check: 'tool-servers', reason: 'not-in-profile', names: ['notes'] },
+    { check: 'skills', reason: 'not-in-profile', names: ['stray-skill'] },
+  ] }] });
+});
+
+// @promise OVD-S99
+it.fails('a stop on a build with no measured built-in lists names the build, the missing check, the test-box step and the re-check, and is no account fault', async () => {
+  const build = '9.9.9';
+  const held = heldReport(e).loaded;
+  // The launch digest and recipe version the server asks its measured lists for, as the first stop asked them.
+  const asked: { digest: string; version: string }[] = [];
+  const stop = async (entry: 'none' | 'queued' | 'failed' | 'trusted' | 'given-up', loaded: StartLoadsReport['loaded']): Promise<{ why: string; lanes: unknown }> => {
+    const r = await created();
+    const c = r.g.r.coord;
+    const read = c.claudeBuildOwnLists.bind(c);
+    c.claudeBuildOwnLists = (digest, version) => { asked.push({ digest, version }); return read(digest, version); };
+    if (entry !== 'none') c.noteClaudeBuildsSeen([build], T0);
+    if (entry === 'failed') c.recordClaudeBuildVerdict({ build, pass: false, cwd: false, output: 'the replay failed' }, T0);
+    if (entry === 'trusted' || entry === 'given-up') c.recordClaudeBuildVerdict({ build, pass: true, cwd: false, output: '' }, T0);
+    // The box gave no answer to three tries for this trusted build's own lists, so the server stopped asking.
+    if (entry === 'given-up') for (const n of [1, 2, 3]) c.markOwnListsAttempt(build, asked[0]!.digest, 'overlord', T0 + n, 'sent', asked[0]!.version, 'fault');
+    const lists = JSON.stringify([c.claudeBuilds(), c.claudeBuildOwnListRows()]);
+    // Two failed starts already stand in the lane's window, so this one stops the lane and raises its item.
+    r.g.r.db.prepare('UPDATE overlord_autostart SET failedStarts = ?').run(JSON.stringify([T0 - 3000, T0 - 2000]));
+    const startId = reportStart(r.g, T0 + 100);
+    reportLoads(r.g, T0 + 100, T0 + 200, { claudeVersion: build, loaded });
+    expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+    r.g.clock.t = T0 + 1000;
+    await startPassOf(r.g.deps)();
+    // Naming the gap widens nothing: the stop neither queues, trusts nor lists the build.
+    expect(JSON.stringify([c.claudeBuilds(), c.claudeBuildOwnListRows()])).toBe(lists);
+    const items = r.g.r.db.prepare("SELECT why FROM operator_items WHERE program = 'overlord'").all() as { why: string }[];
+    expect(items).toHaveLength(1);
+    return { why: items[0]!.why, lanes: c.accountHolds() };
+  };
+  const none = await stop('none', held);
+  const queued = await stop('queued', held);
+  const failed = await stop('failed', held);
+  const trusted = await stop('trusted', held);
+  const givenUp = await stop('given-up', held);
+  for (const { why, lanes } of [none, queued, failed, trusted, givenUp]) {
+    expect(lanes).toEqual({ ok: true, lanes: [] });
+    for (const said of [build, /built-in lists/i, /skills/i, /agents/i, /not an account fault/i, /test box/i, /re-?check|check\w*( it| the start)? again/i]) {
+      expect(why).toMatch(said);
+    }
+  }
+  // No supported step starts a capture for a build with no entry, so it must first be listed. Capture again acts only on a failed
+  // build and on one whose own-lists capture was given up (`shared/ownListsLane.ts#captureAgainPlan`), so the words offer it only there.
+  const mustBeListed = /\bfirst (appear|be (listed|seen|recorded)|show)/i;
+  expect(none.why).toMatch(mustBeListed);
+  for (const { why } of [queued, failed, trusted, givenUp]) expect(why).not.toMatch(mustBeListed);
+  for (const { why } of [failed, givenUp]) expect(why).toMatch(/Capture again/);
+  for (const { why } of [none, queued, trusted]) expect(why).not.toMatch(/Capture again/i);
+  // The words are the unmeasured stop's alone: an account's extras on the same build are held, and never excused.
+  const extras = await stop('none', { ...held, tools: [...held.tools, 'mcp__notes__search'] as string[], toolServers: ['door', 'notes'] });
+  expect(extras.lanes).toEqual({ ok: true, lanes: ['lane-a'] });
+  expect(extras.why).not.toMatch(/not an account fault/i);
+});
+
+// @promise OVD-S101
+it.fails('a hold keeps, and the stop item shows, only check names, fixed reason words and permitted names, whatever the start reported', async () => {
+  // Names the loads door admits (printable, no space) that must never be kept or shown. Credential shapes are assembled here, so
+  // this file holds none.
+  const key = ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-');
+  const token = ['ghp', 'Qw7'.repeat(12)].join('_');
+  const bad = ['/srv/example/.config/skills/private-notes', '../private/plan.md', 'private/plan.md', '~/.config/private', 'a1b2c3d4'.repeat(8), 'd4c3b2a1'.repeat(5),
+    key, token, '#Private-notes:"never-tell-anyone-what-this-file-says"'];
+  const held = heldReport(e).loaded;
+  const loaded: StartLoadsReport['loaded'] = { ...held,
+    instructions: [{ type: 'User', name: 'PRIVATE-PLAN.md', inWorkspace: false, sha256: 'c9d0e1f2'.repeat(8) }],
+    hooks: [e.hookSha256, 'e5f6a7b8'.repeat(8)], skills: ['ccrc-overlord', 'plugin-a:review', 'stray-skill', ...bad],
+    agents: ['Explore', 'overlord-reader', 'stray-agent', ...bad], toolServers: ['door', 'notes', ...bad],
+    tools: ['Agent', 'Skill', 'mcp__door__act', 'mcp__notes__search', `mcp__notes__${token}`, ...bad] };
+  const stop = async (profileDigest: string): Promise<{ why: string; holds: string; checks: { check: string; reason: string; names: string[] }[] }> => {
+    const r = await created();
+    r.g.r.db.prepare('UPDATE overlord_autostart SET failedStarts = ?').run(JSON.stringify([T0 - 3000, T0 - 2000]));
+    const startId = reportStart(r.g, T0 + 100);
+    reportLoads(r.g, T0 + 100, T0 + 200, { profileDigest, loaded });
+    expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+    r.g.clock.t = T0 + 1000;
+    await startPassOf(r.g.deps)();
+    const items = r.g.r.db.prepare("SELECT why FROM operator_items WHERE program = 'overlord'").all() as { why: string }[];
+    expect(items).toHaveLength(1);
+    const read = r.g.r.coord.standingHolds();
+    const holds = (read.ok ? read.holds : []) as readonly { checks?: { check: string; reason: string; names: string[] }[] }[];
+    return { why: items[0]!.why, checks: holds[0]?.checks ?? [],
+      holds: JSON.stringify([read, r.g.r.db.prepare('SELECT * FROM overlord_account_holds').all()]) };
+  };
+  const same = await stop(e.digest);
+  // An instruction file, a hook and the workspace have no permitted name: the check and its reason are all that is said.
+  expect(same.checks.map((c) => [c.check, c.names])).toEqual([
+    ['tools', ['mcp__notes__search']], ['tool-servers', ['notes']], ['instructions', []], ['skills', ['plugin-a:review', 'stray-skill']],
+    ['agents', ['stray-agent']], ['hooks', []], ['workspace', []],
+  ]);
+  for (const c of same.checks) {
+    expect(Object.keys(c).sort()).toEqual(['check', 'names', 'reason']);
+    expect(c.reason).toMatch(/^[a-z]+(-[a-z]+)*$/);
+  }
+  expect(same.why).toContain('mcp__notes__search');
+  // This start ran another launch profile, which holds no account: the check is named, and no part of either digest is.
+  const other = await stop('f1e2d3c4'.repeat(8));
+  expect(other.why).toMatch(/profile failed/i);
+  for (const digest of ['f1e2d3c4', e.digest.slice(0, 8)]) expect(other.why).not.toContain(digest);
+  for (const text of [same.holds, same.why, other.why]) {
+    for (const b of [...bad, 'PRIVATE-PLAN.md', 'never-tell-anyone']) expect(text).not.toContain(b);
+    // Nor any part of a digest: a run of twelve hex digits with a letter in it, which a time never is.
+    expect(text).not.toMatch(/(?=\d*[a-f])[0-9a-f]{12}/);
+  }
+});
