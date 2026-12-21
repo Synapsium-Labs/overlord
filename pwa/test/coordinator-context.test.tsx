@@ -1,3 +1,4 @@
+import { createElement } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { SessionScreen } from '../src/screens/SessionScreen';
@@ -29,7 +30,7 @@ it.fails('resolve ownership by binding and project membership despite an older c
       }] } }  });
     fleet.setState({ sessions, runs, conn: 'open', fleetFrameSeen: true, runsFrameSeen: true });
     store.setState({ uuid: 'u', status: 'idle' });
-    render(<SessionScreen id={id} store={store} fleet={fleet} />);
+    render(createElement(SessionScreen, { id, store, fleet }));
     const header = document.querySelector('.chat-head')!;
     expect(header.querySelector('a[href="/projects/4"]')?.textContent).toContain('Operations');
     expect(header.querySelector('a[href="/programmes/current"]')?.textContent).toContain(row.title);
@@ -57,7 +58,7 @@ it.fails('scope waiting requests to the bound programme', () => {
     fleet.setState({ sessions, runs, conn: 'open', fleetFrameSeen: true, runsFrameSeen: true,
       waiting: waitingView({ items: [itemView({ id: 1, program: 'current', neededBy: 'blocking' }), itemView({ id: 2, program: 'other', neededBy: 'blocking' })] }) });
     store.setState({ uuid: 'u', status: 'idle' });
-    render(<SessionScreen id={id} store={store} fleet={fleet} />);
+    render(createElement(SessionScreen, { id, store, fleet }));
     const header = document.querySelector('.chat-head')!;
     const link = header.querySelector('a[href="/programmes/current/waiting"]');
     expect(link?.textContent?.trim()).toBe('1');
@@ -82,7 +83,7 @@ it.fails('withhold navigation on conflicting bindings and stale reads', () => {
     useProjectsStore.setState({ programmes: { state: 'answered', at: 1, value: [row] }, });
     fleet.setState({ sessions, runs, conn: 'open', fleetFrameSeen: true, runsFrameSeen: true });
     store.setState({ uuid: 'u', status: 'idle' });
-    render(<SessionScreen id={id} store={store} fleet={fleet} />);
+    render(createElement(SessionScreen, { id, store, fleet }));
     const header = document.querySelector('.chat-head')!;
     expect(header.querySelector('a[href="/programmes/current"]')).toBeTruthy();
     act(() => useProjectsStore.setState({ programmes: { state: 'answered', at: 2, value: [row, { ...row, slug: 'other' }] } }));
@@ -110,7 +111,7 @@ it.fails('explain handover without transferring the draft or focus', () => {
     useProjectsStore.setState({ programmes: { state: 'answered', at: 1, value: [row] }, });
     fleet.setState({ sessions, runs, conn: 'open', fleetFrameSeen: true, runsFrameSeen: true });
     store.setState({ uuid: 'u', status: 'idle' });
-    render(<SessionScreen id={id} store={store} fleet={fleet} />);
+    render(createElement(SessionScreen, { id, store, fleet }));
     const header = document.querySelector('.chat-head')!;
     const draft = document.querySelector('textarea')!;
     fireEvent.change(draft, { target: { value: 'still composing' } });
@@ -141,7 +142,7 @@ it.fails('retain a worker’s bound programme', () => {
     useProjectsStore.setState({ programmes: { state: 'answered', at: 1, value: [row] }, });
     fleet.setState({ sessions, runs, conn: 'open', fleetFrameSeen: true, runsFrameSeen: true });
     store.setState({ uuid: 'u', status: 'idle' });
-    render(<SessionScreen id={id} store={store} fleet={fleet} />);
+    render(createElement(SessionScreen, { id, store, fleet }));
     const header = document.querySelector('.chat-head')!;
     fireEvent.click(document.querySelector('.overview-handle')!);
     expect(document.querySelector('a[href="/programmes/port-api"]')).toBeTruthy();
@@ -167,7 +168,7 @@ it.fails('retain a long programme name on a focusable return link', () => {
     useProjectsStore.setState({ programmes: { state: 'answered', at: 1, value: [row] }, });
     fleet.setState({ sessions, runs, conn: 'open', fleetFrameSeen: true, runsFrameSeen: true });
     store.setState({ uuid: 'u', status: 'idle' });
-    render(<SessionScreen id={id} store={store} fleet={fleet} />);
+    render(createElement(SessionScreen, { id, store, fleet }));
     const header = document.querySelector('.chat-head')!;
     const link = header.querySelector<HTMLAnchorElement>('a[href="/programmes/current"]')!;
     expect(link).toBeTruthy();
