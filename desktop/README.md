@@ -2,6 +2,10 @@
 
 The optional launcher opens the Overlord console in a separate desktop profile. Start an Overlord server serving the PWA from this revision first. On first launch, paste your usual console address. For a local installation this is typically http://127.0.0.1:7788/. The launcher does not bundle the server.
 
+## Guided setup
+
+Connect directly to an existing console or choose **Set up a new installation** on builds that include the installer. See [local and SSH setup](../docs/promise/usage/guided-setup/setup.md) for supported hosts, trust checks and recovery. Guided setup runs the existing installer on the chosen machine. The console renderer has no access to its controls. Automatic split-host pairing is not available yet.
+
 ## Native installer test builds
 
 Use the [installation guide](../docs/promise/usage/desktop-installation/install.md) to choose a per-user Windows Setup executable, macOS disk image, Debian package or Fedora RPM. Once enabled, the [desktop workflow](https://github.com/Synapsium-Labs/overlord/actions/workflows/desktop.yml) builds unsigned test artifacts. Windows and Linux run on desktop PRs. Request macOS explicitly. Versions 0.0.1 and 0.0.2 exercise upgrades on fresh runners. These versions are test fixtures and may repeat across builds.

@@ -14,7 +14,16 @@
   input:focus { outline:2px solid #61db99 }
   button { background:#61db99; border:0; color:#0c2419; font-weight:650; cursor:pointer }
   [role=alert] { margin-top:10px; color:#ffaf98 }
+  fieldset { padding:0; margin:0; border:0; min-width:0 }
+  select { width:100%; font:inherit; border:1px solid #59615e; padding:12px; background:#1c211f; color:inherit; border-radius:10px; margin:6px 0 18px }
+  .secondary { background:transparent; color:#cce9dc; border:1px solid #59615e; margin:12px 0 18px }
+  button:disabled { opacity:.65; cursor:wait }
+  :focus-visible { outline:2px solid #61db99; outline-offset:2px }
+  .pair { display:grid; grid-template-columns:minmax(0,1fr) 96px; gap:16px }
+  #summary { white-space:pre-line; overflow-wrap:anywhere; line-height:1.8 }
+  #status { color:#f5d999; margin:12px 0 }
 </style>
+<section id="connect">
 <h1>Connect to Overlord</h1>
 <p>Paste the address you use in your browser. This app will remember the server on this device.</p>
 <form>
@@ -22,5 +31,44 @@
   <input id="server" type="url" placeholder="https://overlord.example.org" required autofocus spellcheck="false">
   <button type="submit">Continue to sign in</button>
   <div role="alert"></div>
+</form>
+  <button id="start" type="button" class="secondary" hidden>Set up a new installation</button>
+</section>
+<form id="wizard" hidden>
+  <h1>Set up Overlord</h1>
+  <fieldset id="fields">
+    <p>Server hosts your console. Fleet runs your work.</p>
+    <label for="transport">Where should they run?</label>
+    <select id="transport">
+      <option id="here" value="local">Together on this computer</option>
+      <option value="ssh">Together on a remote host</option>
+      <option value="split">On separate hosts</option>
+    </select>
+    <p id="split" hidden>Automatic pairing is unavailable. No hosts will be changed. Use the two-host instructions in the Overlord manual, then connect to your console.</p>
+    <fieldset id="remote" hidden disabled>
+      <label for="host">SSH host</label>
+      <input id="host" required placeholder="host.example.org" autocomplete="off">
+      <div class="pair">
+        <div><label for="user">SSH user</label><input id="user" required autocomplete="off"></div>
+        <div><label for="port">Port</label><input id="port" type="number" min="1" max="65535" value="22" required></div>
+      </div>
+      <p>Use a host you have already verified in SSH and an unlocked key in your SSH agent. Keys stay on this device.</p>
+      <button id="identity" class="secondary" type="button">Choose a local key instead</button>
+      <label for="address">Private HTTPS console address</label>
+      <input id="address" type="url" required placeholder="https://console.example.org">
+      <p>Use an existing private proxy to the host’s loopback port 7788. Keep public access off until sign-in is enabled.</p>
+      <label><input type="checkbox" required style="width:auto"> I verified that only trusted devices can reach this proxy during installation.</label>
+    </fieldset>
+    <p>Checking contacts GitHub for the stable version and reads the selected host’s identity, platform and installation status. You can review changes before installing.</p>
+    <button id="check">Check host and stable release</button>
+  </fieldset>
+  <fieldset id="review" hidden>
+    <h2>Review changes</h2>
+    <p id="summary" tabindex="-1"></p>
+    <button id="apply" type="button">Install Server and Fleet</button>
+    <button id="edit" class="secondary" type="button">Change destination</button>
+  </fieldset>
+  <p id="status" role="status"></p>
+  <button id="back" class="secondary" type="button">Cancel and return to connection</button>
 </form>
 </html>

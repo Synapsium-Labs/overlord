@@ -88,7 +88,7 @@ it('rejects unsupported builds, unsafe versions and missing, empty or mislabeled
 });
 
 // @promise OVD-S85
-it.fails('plans one role per verified host and leaves existing connections alone', () => {
+it('plans one role per verified host and leaves existing connections alone', () => {
   const { planSetup } = desktopModule('guided-setup');
   const here = { id: 'local', transport: 'local' };
   const a = { id: 'alpha', transport: 'ssh', host: 'alpha.example.org', user: 'operator' };
@@ -106,7 +106,7 @@ it.fails('plans one role per verified host and leaves existing connections alone
 });
 
 // @promise OVD-S86
-it.fails('rechecks host trust and placement before any write, including after approval', async () => {
+it('rechecks host trust and placement before any write, including after approval', async () => {
   const { runSetup } = desktopModule('guided-setup');
   const host = { id: 'alpha', transport: 'ssh', host: 'alpha.example.org', user: 'operator', role: 'both' };
   const plan = { hosts: [host], version: '1.2.3' };
@@ -125,7 +125,7 @@ it.fails('rechecks host trust and placement before any write, including after ap
 });
 
 // @promise OVD-S87
-it.fails('uses one verified release and withholds the console until all role checks pass', async () => {
+it('uses one verified release and withholds the console until all role checks pass', async () => {
   const { runSetup } = desktopModule('guided-setup');
   const hosts = [
     { id: 'local', transport: 'local', role: 'server' },
@@ -147,7 +147,7 @@ it.fails('uses one verified release and withholds the console until all role che
 });
 
 // @promise OVD-S88
-it.fails('reconciles an interrupted installation before retrying any approved work', async () => {
+it('reconciles an interrupted installation before retrying any approved work', async () => {
   const { runSetup } = desktopModule('guided-setup');
   const hosts = [
     { id: 'local', transport: 'local', role: 'server' },
@@ -175,7 +175,7 @@ it.fails('reconciles an interrupted installation before retrying any approved wo
 });
 
 // @promise OVD-S89
-it.fails('rejects unsafe SSH inputs and keeps credentials and connection details out of errors', async () => {
+it('rejects unsafe SSH inputs and keeps credentials and connection details out of errors', async () => {
   const { planSetup, runSetup } = desktopModule('guided-setup');
   const remote = { id: 'beta', transport: 'ssh', host: 'beta.example.org', user: 'operator' };
   for (const bad of [{ host: '-bad' }, { user: 'a;b' }, { port: 65536 }, { command: 'custom' }]) {

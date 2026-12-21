@@ -10,11 +10,75 @@ if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform',
 
 if (process.platform === 'win32') app.setAppUserModelId('com.synapsiumlabs.overlord');
 
+// The local setup document is the only surface that may request provisioning.
+// Never accept an executable, key path, host plan or release from the renderer.
+function guidedSetup(setup) {
+  const web = setup.webContents;
+  const bootstrap = app.isPackaged ? path.join(process.resourcesPath, 'install.sh') : path.join(__dirname, '../install.sh');
+  if (!fs.existsSync(bootstrap) || !fs.existsSync(path.join(__dirname, 'setup-host.cjs'))) return;
+  const { preview, apply, supportedLocal, SetupError } = require('./setup-host.cjs');
+  let key, plan, active;
+  web.once('did-finish-load', () => web.send('setup-available', supportedLocal));
+  ipcMain.handle('setup-action', async (event, action, choice) => {
+    if (event.sender !== web || event.senderFrame !== web.mainFrame) return;
+    if (action === 'cancel') {
+      active?.abort();
+      key = plan = undefined;
+      return;
+    }
+    if (active) return;
+    active = new AbortController();
+    const { signal } = active;
+    try {
+      if (action === 'identity') {
+        key = plan = undefined;
+        const result = await dialog.showOpenDialog(setup, { title: 'Choose a local SSH identity', properties: ['openFile'] });
+        if (!result.canceled && !signal.aborted) key = result.filePaths[0];
+        return { selected: !!key };
+      }
+      if (action === 'preview') {
+        plan = undefined;
+        if (choice.transport === 'local') key = undefined;
+        const checked = await preview(choice, signal, key);
+        if (signal.aborted) return;
+        plan = checked;
+        const host = plan.hosts[0];
+        const place = host.transport === 'local' ? 'This computer' : host.user + '@' + host.host + ':' + host.port;
+        return { summary: [place + ' · ' + plan.target, 'Host ID ending in ' + host.id.slice(-8),
+          'Server and Fleet · v' + plan.version, 'Console · ' + plan.address,
+          host.current ? 'Already installed. Verify the existing services without reinstalling.' :
+            'The installer verifies the release checksum, installs tools including Node and Claude Code, configures your shell and user services, and may use passwordless sudo for dependencies and service startup. It can create a projects folder and enable background services. No firewall or public DNS changes.'].join('\n'),
+          current: host.current };
+      }
+      if (action !== 'apply' || !plan) return;
+      const approved = plan;
+      plan = undefined;
+      const result = await apply(approved, signal, key, bootstrap);
+      if (result.status === 'ready') return { address: result.address };
+      if (result.status === 'blocked') return { error: 'The host changed. Review a new plan before continuing.' };
+      const detail = result.uncertain ? 'Installation may be incomplete.' :
+        result.completed.length ? 'The installation is present. Verification is incomplete.' : 'The checks could not finish.';
+      return { error: detail + ' Run overlord doctor on the host. For remote access verify the HTTPS route and enable sign-in. Check again to resume.' };
+    } catch (error) {
+      return { error: error instanceof SetupError ? error.message :
+        'Check your host, account and console address, then try again. No connection details have been saved.' };
+    } finally {
+      if (action === 'apply') key = undefined;
+      active = undefined;
+    }
+  });
+  setup.once('closed', () => {
+    active?.abort();
+    plan = key = undefined;
+    ipcMain.removeHandler('setup-action');
+  });
+}
+
 // Use a local-only setup window. The remote console has no access to the setup bridge.
 function chooseServer(file, current) {
   return new Promise((resolve, reject) => {
     const setup = new BrowserWindow({
-      width: 520, height: 430, autoHideMenuBar: true, resizable: false,
+      width: 560, height: 680, minWidth: 420, minHeight: 420, autoHideMenuBar: true,
       icon: app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : undefined,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'setup.cjs') },
     });
@@ -28,6 +92,7 @@ function chooseServer(file, current) {
     const web = setup.webContents;
     web.setWindowOpenHandler(() => ({ action: 'deny' }));
     web.on('will-navigate', event => event.preventDefault());
+    guidedSetup(setup);
     web.once('did-finish-load', () => web.send('initial-address', current));
     ipcMain.handle('choose-server', (event, value) => {
       if (event.sender !== web || event.senderFrame !== web.mainFrame || typeof value !== 'string') return false;
