@@ -5582,6 +5582,9 @@ CCD_DOOR_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \
 # drift. Asked of a child only, by THE CHILD'S WORKSPACE DENY below.
 CCD_WSADD_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \t]+ws-add([[:space:];&|()<>]|$)'
 CCD_KITRUN_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \t]+kit-run([[:space:];&|()<>]|$)'   # Kit W3 PR B: the hand run, a child's never
+# CCD_KITPULL_RE (Kit wave 25): the same head grammar for `ccrc testbox-admin kit-pull` under either name, flags between
+# the words, and the direct script `ccrc-testbox-admin kit-pull` in any path; the twin of approvalguard.ts's `kitPullRow`.
+CCD_KITPULL_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?((ccrc|overlord)[ \t]+(-[^[:space:];&|()]+[ \t]+)*testbox-admin|ccrc-testbox-admin)[ \t]+(-[^[:space:];&|()]+[ \t]+)*kit-pull([[:space:];&|()<>]|$)'
 # GH_READY_RE (D-8998): the same head grammar and gh flags with `ready` for `merge`, DERIVED from GH_MERGE_RE's own text:
 # GH_READY_CUT (a blank class, then `merge(`, spelled with a real tab as GH_MERGE_RE spells it) occurs once in it, at its
 # verb tail, so cutting the shortest suffix there leaves the head, `gh` and `pr` with their flags. Asked of a worker only,
@@ -5678,7 +5681,8 @@ if [[ "$event" == PreToolUse && "${tool:-}" == Bash && ( "$payload" == *ready* |
 fi
 if [[ "$event" == PreToolUse && "${tool:-}" == Bash \
       && ( "$payload" == *merge* || "$payload" == *Merge* || "$payload" == *enqueuePullRequest* \
-           || ( -n "$wchild" && ( "$payload" == *ws-add* || "$payload" == *kit-run* ) ) || -n "$wready" ) \
+           || ( -n "$wchild" && ( "$payload" == *ws-add* || "$payload" == *kit-run* ) ) || -n "$wready" \
+           || "$payload" == *kit-pull* ) \
       && "$pre_json" != *'"permissionDecision":"deny"'* ]]; then
   mout=$(jq -r --arg q "'" --argjson cap "$MERGE_PARSE_CAP" --arg allow "$ALLOW_ADMIN_RE" "$MERGE_STRIP_JQ" <<<"$payload" 2>/dev/null) || mout=""
   mcmd="" mover="" mkinds="" mflags="" mmerge="" mbypass="" mapi="" madmin=""
@@ -5770,6 +5774,15 @@ if [[ "$event" == PreToolUse && "${tool:-}" == Bash \
   if [[ -n "$wchild" && -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* && "$mcmd" =~ $CCD_KITRUN_RE ]]; then
     _hook_names
     pre_json=$(_hook_deny_json "ccrc: this workspace carries the child marker — a dispatched child — and \`$HN_CCD kit-run\` is the person's own hand run with the plain kit (\`$HN_CCRC run\`), never a session's. Ask your coordinator if your task needs another session.") && deny_arm=kit-run deny_rule= || pre_json=""
+  fi
+  # THE KIT PULL DENY (Kit wave 25): `ccrc testbox-admin kit-pull` writes the package store under `~/.ccrc/kit/`, whose hooks
+  # run code, so no session runs it. Asked of EVERY session, top-level and child: a top-level session runs with permissions
+  # bypassed, so no classifier sees it and this hook is the layer that does (the deny file's rows are a child's only).
+  # AN ACCIDENT GUARD, as the account arm is, not a wall: `bash -c` with an assembled string, a script file, another
+  # interpreter and the residuals of CCD_KITRUN_RE's note above run past it. Other `testbox-admin` subs stay open.
+  if [[ -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* && "$mcmd" =~ $CCD_KITPULL_RE ]]; then
+    _hook_names
+    pre_json=$(_hook_deny_json "ccrc: \`$HN_CCRC testbox-admin kit-pull\` is the operator's, never a session's: a pull writes the package store under \`~/.ccrc/kit/\`, whose hooks run code. Ask the operator to run it from their own shell.") && deny_arm=kit-pull deny_rule= || pre_json=""
   fi
   # THE WORKER READY DENY (D-8998), asked last and only when nothing above set a deny.
   if [[ -n "$wready" && -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* ]]; then

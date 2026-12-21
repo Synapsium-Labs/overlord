@@ -861,6 +861,11 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   refuses `auth-off` while sign-in is dark; the callback's flow must be the same console session's, and it answers a 303 to
   the Kit page with a word, never its query, a refusal of its account gate included (`signin=auth-off`). None is EXEMPT. They register from `server/src/kit/oauthRoutes.ts`, which the
   census checks against a hand-kept `KIT_OAUTH_DOORS` in both directions, outside the coordination-write counts.
+  The package install doors (Kit W25), `POST /api/kit/installs`, `GET /api/kit/installs`, `POST /api/kit/installs/:id/confirm`
+  and `POST /api/kit/installs/:id/decline`, are session-gated when armed and consult no box token. Each asks the account gate,
+  so each refuses `auth-off` while sign-in is dark; Confirm takes the step-up when it trusts the source or when a layer or a
+  flow already names one of the install's packages. None is EXEMPT. They register from `server/src/kit/installRoutes.ts`,
+  which the census checks against a hand-kept `KIT_INSTALL_DOORS` in both directions, outside the coordination-write counts.
   The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
   `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
   settings CLI will read it cookieless through `ccrc-api` with the box token (its `ccrc-api` row is wave S6's), and with

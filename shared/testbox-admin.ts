@@ -244,11 +244,12 @@ export function isPrNumber(v: unknown): boolean {
 
 export type TestboxAdminSub =
   | 'status' | 'read' | 'key' | 'probe' | 'pin' | 'preflight' | 'connect' | 'settings-fleet' | 'settings-box'
-  | 'cancel' | 'parity' | 'repair' | 'apply-release' | 'disconnect' | 'key-rotate' | 'key-revoke' | 'tools-home' | 'build-copy';
+  | 'cancel' | 'parity' | 'repair' | 'apply-release' | 'disconnect' | 'key-rotate' | 'key-revoke' | 'tools-home' | 'build-copy'
+  | 'kit-pull';
 export const TESTBOX_ADMIN_SUB_MAP: Record<TestboxAdminSub, true> = {
   status: true, read: true, key: true, probe: true, pin: true, preflight: true, connect: true, 'settings-fleet': true,
   'settings-box': true, cancel: true, parity: true, repair: true, 'apply-release': true, disconnect: true,
-  'key-rotate': true, 'key-revoke': true, 'tools-home': true, 'build-copy': true,
+  'key-rotate': true, 'key-revoke': true, 'tools-home': true, 'build-copy': true, 'kit-pull': true,
 };
 
 /** The acts the ledger records (spec §2.10) and the cancel that ends one. */
@@ -279,7 +280,9 @@ export type TestboxAdminCode =
   | 'cancelled' | 'gh-signed-out' | 'parity-differs' | 'not-connected' | 'box-side-skipped' | 'interrupted'
   | 'unpair-failed' | 'address-not-private' | 'box-already-set' | 'new-key-refused' | 'old-line-kept' | 'revoked-box-skipped'
   | 'revoked-unpair-failed' | 'tools-home-failed' | 'build-not-on-fleet' | 'build-not-regular' | 'build-too-large'
-  | 'build-hash-mismatch' | 'build-copy-failed' | 'build-store-refused';
+  | 'build-hash-mismatch' | 'build-copy-failed' | 'build-store-refused'
+  | 'kit-tar-absent' | 'kit-hash-mismatch' | 'kit-listing-mismatch' | 'kit-member-refused' | 'kit-store-differs' | 'kit-disk-low'
+  | 'kit-disk-unmeasured' | 'kit-disk-full' | 'kit-place-failed' | 'kit-not-released' | 'in-session';
 /** Each code in one line that names no value (no address, path, key or setting text), for the card. */
 export const TESTBOX_ADMIN_CODE_SENTENCE: Record<TestboxAdminCode, string> = {
   'busy': 'Another test box act is already running; wait for it to end or cancel it.',
@@ -335,6 +338,18 @@ export const TESTBOX_ADMIN_CODE_SENTENCE: Record<TestboxAdminCode, string> = {
   'build-hash-mismatch': 'The Claude Code build did not arrive on the box intact, so Overlord removed what arrived.',
   'build-copy-failed': 'The Claude Code build could not be copied to the box.',
   'build-store-refused': 'The test box\'s folders are not set up the way its installer makes them, so Overlord copied nothing there; use Repair on the box\'s card.',
+  // Kit wave 25 (`kit-pull`, ccd/testbox-kit-pull): a checked package's delivery from the test box into the fleet box's package store.
+  'kit-tar-absent': 'The test box no longer holds the checked package, so nothing was delivered.',
+  'kit-hash-mismatch': 'The package did not arrive intact, so Overlord removed what arrived and placed nothing.',
+  'kit-listing-mismatch': 'The unpacked package is not the one that was checked, so Overlord placed nothing.',
+  'kit-member-refused': 'The package holds a file or link Overlord will not unpack, so it placed nothing.',
+  'kit-store-differs': 'The store already holds this version with other files, from an account\'s plugin folder. Nothing was changed.',
+  'kit-disk-low': 'The fleet host has too little free disk space for the package, so Overlord placed nothing more.',
+  'kit-disk-unmeasured': 'The fleet host\'s free disk space could not be read, so Overlord placed nothing more.',
+  'kit-disk-full': 'The fleet host ran out of disk space while copying the package, so Overlord placed nothing more.',
+  'kit-place-failed': 'The package could not be placed in the store on the fleet host.',
+  'kit-not-released': 'The operator has not confirmed this package on the test box, so Overlord delivered nothing.',
+  'in-session': 'This act is the operator\'s own and does not run inside a Claude Code session.',
 };
 /** The codes whose refusal carries `line`: the PUBLIC words of an access key whose line the operator removes from the box's
  *  authorized_keys by hand (D-8337). Never a private key; the route holds it to one printable line. */
@@ -436,10 +451,10 @@ export function readTestboxBusyHolder(v: unknown): TestboxBusyHolder | null {
  *  can carry). */
 export type TestboxAdminGrammar =
   | 'address' | 'port' | 'user' | 'fingerprint' | 'pr' | 'setting-fleet' | 'setting-box' | 'unset-fleet' | 'unset-box'
-  | 'repo' | 'true' | 'version';
+  | 'repo' | 'true' | 'version' | 'install-id' | 'sha256' | 'commit';
 export const TESTBOX_ADMIN_GRAMMAR_MAP: Record<TestboxAdminGrammar, true> = {
   address: true, port: true, user: true, fingerprint: true, pr: true, 'setting-fleet': true, 'setting-box': true,
-  'unset-fleet': true, 'unset-box': true, repo: true, true: true, version: true,
+  'unset-fleet': true, 'unset-box': true, repo: true, true: true, version: true, 'install-id': true, sha256: true, commit: true,
 };
 
 /** What one field's value is on the wire and into the builder: a scalar (address, port, user, fingerprint, `true`), a
@@ -537,6 +552,15 @@ export const TESTBOX_ADMIN_SUBS: Readonly<Record<TestboxAdminSub, TestboxAdminSu
   // capture lane composes it after the box refused a capture `build-absent` (`shared/claudeBuildTrust.ts#captureNextAct`), and
   // the build's own row records what it came to. It puts, replaces and removes no credential or pin (C14), so no step-up.
   'build-copy': spec({ version: f('--version', 'version', { required: true }) }, { act: null }),
+  // Kit wave 25 (ccd/testbox-kit-pull): the delivery of one confirmed, checked package tar from the test box into the fleet box's
+  // package store. Short, recorded in no ledger row (the install's own row says what it came to), and no step-up: the operator's
+  // Confirm is the step that releases the bytes (the box refuses an unreleased pull), and the server's install lane composes it,
+  // never the operator's route (`server/src/testboxAdmin.ts` keeps `kit-pull` off it). `commit` is the pinned commit the check named:
+  // its first twelve hex are the version every package of the install is placed at.
+  'kit-pull': spec({
+    install: f('--install', 'install-id', { required: true }), sha256: f('--sha256', 'sha256', { required: true }),
+    listingSha256: f('--listing-sha256', 'sha256', { required: true }), commit: f('--commit', 'commit', { required: true }),
+  }, { act: null }),
 } satisfies Record<TestboxAdminSub, TestboxAdminSubSpec>);
 
 /** The fleet-host settings whose change needs the passkey step-up although `settings-fleet` does not (C14 rules a plain value
@@ -665,6 +689,9 @@ function fieldWords(sub: TestboxAdminSub, fd: TestboxAdminField, value: unknown)
     case 'port': { const t = scalarText(value); return t !== null && wordOk(t) && isSshPort(t) ? [`${fd.flag}=${t}`] : null; }
     case 'true': return value === true || value === 'true' ? [`${fd.flag}=true`] : null;
     case 'version': return wordOk(value) && isClaudeVersion(value) ? [`${fd.flag}=${value}`] : null;
+    case 'install-id': return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) ? [`${fd.flag}=${value}`] : null;
+    case 'sha256': return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? [`${fd.flag}=${value}`] : null;
+    case 'commit': return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value) ? [`${fd.flag}=${value}`] : null;
     case 'pr': {
       if (!Array.isArray(value) || value.length < 1 || value.length > TESTBOX_PARITY_PRS_MAX) return null;
       const out: string[] = [];

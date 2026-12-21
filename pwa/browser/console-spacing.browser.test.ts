@@ -1567,3 +1567,67 @@ it('live chat matches sidebar motion to the session, respects reduced motion and
     } finally { await ctx.close(); }
   }
 });
+
+// @promise OVD-S98, OVD-S99, OVD-S100
+it.fails('compact sidebar preserves phone width and aligned controls while freeing desktop space', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/fleet');
+      const nav = page.locator('.shell-nav');
+      await nav.waitFor();
+      expect(await nav.evaluate(el => el.getBoundingClientRect().width)).toBe(390);
+      expect(await page.locator('.shell-detail').isVisible()).toBe(false);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 900 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+      const name = row.locator('.pt-coordinator');
+      await name.waitFor();
+      expect(await name.getAttribute('aria-label')).toContain('Service reliability and platform operations');
+      const nav = await page.locator('.shell-nav').evaluate(el => el.getBoundingClientRect());
+      const centre = (el: Element) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; };
+      const x = await row.locator('time').evaluate(centre);
+      await row.hover();
+      const actions = row.locator('.pt-actions');
+      expect(Math.abs(await actions.evaluate(centre) - x)).toBeLessThanOrEqual(0.5);
+      expect(await actions.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(nav.right);
+      await page.mouse.move(0, 0);
+      await name.focus();
+      await page.keyboard.press('Tab');
+      expect(await row.locator('.pt-overview').evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await name.locator('.truncate').evaluate(el => el.clientWidth)).toBeGreaterThan(30);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(900);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      await page.locator('.pt-programme .pt-coordinator').first().waitFor();
+      for (const [width, target] of [[900, 210], [1280, 224], [1440, 252], [1920, 266]] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        const nav = await page.locator('.shell-nav').evaluate(el => el.getBoundingClientRect().width);
+        const detail = await page.locator('.shell-detail').evaluate(el => el.getBoundingClientRect());
+        expect(nav).toBe(target);
+        expect(detail.x).toBe(target);
+        expect(detail.width).toBe(width - target);
+      }
+    } finally { await ctx.close(); }
+  }
+});

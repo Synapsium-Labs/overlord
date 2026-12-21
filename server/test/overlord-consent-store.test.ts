@@ -270,6 +270,7 @@ describe('the migrations from a database at the face-names version (review 4869 
     // 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
     db.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     db.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
+    db.exec('DROP TABLE kit_package_templates; DROP INDEX kit_installs_by_at; DROP TABLE kit_installs;'); // 191, Kit W25 package install (D-9956)
     db.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
     db.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     db.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18

@@ -474,7 +474,7 @@ export interface DiskReq { t: 'req'; id: number; op: 'disk' }
  *  Every argument failure is answered `ok: true` with `kind: 'refused'` and the node's `fleetIdentity`, never
  *  `bad-request`, which from this op means "the agent predates it". */
 export interface TestboxAdminReq { t: 'req'; id: number; op: 'testbox-admin'; sub: TestboxAdminSub; fields: TestboxAdminFields }
-export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq;
+export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq|TestboxKitOpReq;
 export interface ResOk  { t: 'res'; id: number; ok: true;  [k: string]: unknown } // op-specific payload fields below
 /** `detail` is ADDITIVE (design 2026-09-20 §10, D-3373): what an
  *  agent can say beyond the word — the `--detach` parent's first stderr line,
@@ -1562,3 +1562,96 @@ export function readReadyWitness(raw: unknown): ReadyWitness {
   const p = parseWitnessTuple(raw);
   return p.ok ? { kind: 'tuple', tuple: p.tuple } : { kind: 'malformed' };
 }
+
+// ── the `testbox-kit` op (Kit W25, plan docs/superpowers/plans/2026-12-18-kit-w25-install.md; vocabulary `shared/kitInstall.ts`) ──
+// The server's job to the test box for a package install: fetch and check one source (`kit.submit`, answered by the box's
+// refused or ended `kit.state`), or release or drop a checked install's tar (`kit.act`, answered by `kit.acted`). The fleet
+// agent reads its host's test box settings as the `testbox-capture` op does, opens one WebSocket to the box, sends the one
+// frame and waits for its answer. Its request is a union by `act` (below); the agent's `validateReq` reads the frame's body (the
+// frame less `t`, `id` and `op`) through `readTestboxKitReq`, which refuses any field it does not name. ADDITIVE: no
+// `FLEET_PROTO` bump and no `TESTBOX_PROTO` bump; an agent that predates it never lists the op in `ready.ops`, so the server
+// never sends it. Declared at the file's foot so no line cited above moves.
+
+/** The op's name, and the word an agent that answers it lists in `ready.ops`. */
+export const TESTBOX_KIT_OP = 'testbox-kit';
+
+/** How long the agent waits, after a `kit.submit` was sent, for its `refused` or `ended` state (a fetch of a 64 MiB package
+ *  and its check). A fetch still queued or running then is `timeout`. */
+export const TESTBOX_KIT_DEADLINE_MS = 10 * 60_000;
+
+/** The op's request body: fetch a source, release a checked install's tar (with its hash), or drop it. */
+export type TestboxKitReq =
+  | { act: 'fetch'; installId: string; source: KitInstallSource }
+  | { act: 'release'; installId: string; tarSha256: string }
+  | { act: 'drop'; installId: string };
+
+const KIT_INSTALL_ID = /^[0-9a-f]{32}$/;
+
+/** THE ONE READER of the op's request body: the value read, or `null` for any shape it does not accept (an extra field, a bad
+ *  id, a source or hash off its grammar). */
+export function readTestboxKitReq(raw: unknown): TestboxKitReq | null {
+  if (!isObj(raw)) return null;
+  const keys = Object.keys(raw);
+  const only = (want: readonly string[]): boolean => keys.length === want.length && want.every((k) => Object.prototype.hasOwnProperty.call(raw, k));
+  const id = raw['installId'];
+  if (typeof id !== 'string' || !KIT_INSTALL_ID.test(id)) return null;
+  if (raw['act'] === 'fetch') {
+    if (!only(['act', 'installId', 'source'])) return null;
+    const source = readKitInstallSource(raw['source']);
+    return source === null ? null : { act: 'fetch', installId: id, source };
+  }
+  if (raw['act'] === 'release') {
+    if (!only(['act', 'installId', 'tarSha256'])) return null;
+    const h = raw['tarSha256'];
+    return typeof h === 'string' && /^[0-9a-f]{64}$/.test(h) ? { act: 'release', installId: id, tarSha256: h } : null;
+  }
+  if (raw['act'] === 'drop') return only(['act', 'installId']) ? { act: 'drop', installId: id } : null;
+  return null;
+}
+
+/** Why the op has no frame to give: `no-op` (the agent does not list the op: the server's own word, never on the wire),
+ *  `timeout` (no refused or ended state within the deadline, or no `kit.acted`), `transport` (the box could not be reached or
+ *  the connection was lost), `box-unsupported` (the box closed on the frame as a policy refusal: it predates the frames). */
+export type TestboxKitFailure = 'no-op' | 'timeout' | 'transport' | 'box-unsupported';
+export const TESTBOX_KIT_FAILURE_MAP: Record<TestboxKitFailure, true> = { 'no-op': true, timeout: true, transport: true, 'box-unsupported': true };
+
+/** The op's answer: the box's frame, or why there is none. A `fetch` is answered by a terminal `kit.state`, a `release` or
+ *  `drop` by its `kit.acted`. */
+export type TestboxKitReply = { ok: true; reply: KitStateFrame | KitActedFrame } | { ok: false; reason: TestboxKitFailure };
+
+/** THE ONE READER of a `testbox-kit` op's answer (the `res` frame's `t`, `id` and `ok` are not read), for the request that was
+ *  sent: the payload is `{ reply: <frame> }` or `{ reason: 'timeout' | 'transport' | 'box-unsupported' }`, read to the union
+ *  above. The frame is read by `readTestboxFrame`, and must be the answer to THIS request: a `kit.state` for a fetch, in its
+ *  terminal state (`refused` or `ended`), a `kit.acted` for the same act, each naming the request's install. `null` is "no
+ *  answer to trust". */
+export function readTestboxKitReply(raw: unknown, req: TestboxKitReq): TestboxKitReply | null {
+  if (!isObj(raw)) return null;
+  const { t: _t, id: _id, ok: _ok, ...rest } = raw;
+  const keys = Object.keys(rest);
+  if (keys.length !== 1) return null;
+  if (keys[0] === 'reason') {
+    const r = rest['reason'];
+    // `no-op` is the server's own word for an agent that never listed the op; it is never an answer an agent gives.
+    return r === 'timeout' || r === 'transport' || r === 'box-unsupported' ? { ok: false, reason: r } : null;
+  }
+  if (keys[0] !== 'reply' || !isObj(rest['reply'])) return null;
+  const read = readTestboxFrame(JSON.stringify(rest['reply']));
+  if (!read.ok) return null;
+  const f = read.value;
+  if (req.act === 'fetch') {
+    if (f.t !== 'kit.state' || f.installId !== req.installId || (f.state !== 'refused' && f.state !== 'ended')) return null;
+    return { ok: true, reply: f };
+  }
+  if (f.t !== 'kit.acted' || f.installId !== req.installId || f.act !== req.act) return null;
+  return { ok: true, reply: f };
+}
+import { readKitInstallSource, type KitActedFrame, type KitInstallSource, type KitStateFrame } from './kitInstall.js';
+
+/** The `testbox-kit` op's member of the `req` envelope: the envelope's own `t`, `id` and `op`, and the request body
+ *  (`TestboxKitReq`, read by `readTestboxKitReq`) beside them. */
+export type TestboxKitOpReq = { t: 'req'; id: number; op: typeof TESTBOX_KIT_OP } & TestboxKitReq;
+
+/** How long the agent waits for a `kit.acted` after a `kit.act` (a release or a drop moves one tar). */
+export const TESTBOX_KIT_ACT_DEADLINE_MS = 60_000;
+/** The server's request deadline for the op: the longer wait plus the settings read and the box's hello. */
+export const TESTBOX_KIT_REQUEST_MS = TESTBOX_KIT_DEADLINE_MS + 2 * 60_000;

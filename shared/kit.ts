@@ -33,8 +33,10 @@ export interface KitPackage {
   /** The name of the `KitSource` it comes from. */
   source: string;
   kind: KitPackageKind;
-  /** `'unmeasured'`: a sighting at the selected version had unreadable parts. It is never empty parts: unmeasured parts
-   *  may conceal a hook (spec §10 fails closed, `mayCarryHook`). */
+  /** `'unmeasured'`: a sighting at the selected version had unreadable parts, or (Kit wave 25, D-9970) an installed
+   *  version's check left a manifest key unread or listed a code-running part the catalogue does not record (a script, a
+   *  workflow, an LSP server or a monitor: `CATALOGUE_PARTS` in `kitStore.ts`). It is never empty parts: unmeasured parts may conceal a hook (spec §10 fails
+   *  closed, `mayCarryHook`). */
   parts: KitPackageParts | 'unmeasured';
 }
 
@@ -396,6 +398,16 @@ export const KIT_ROUTE_VERSION_RE = /^(?!\.{1,2}$)[A-Za-z0-9._+-]{1,64}$/;
  *  hex digits. Words such as `unknown`, `main` and `latest` name no staged tree. Use `isConcreteKitVersion`, which also holds
  *  the route grammar. */
 export const KIT_CONCRETE_VERSION_RE = /^(?:[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$/;
+/** The store's name rule (Kit W25), the twin of `_kit_store_name_ok` (`ccd/lib/ccrc-kit-store.sh`, whose `KIT_STORE_NAME_ERE` is
+ *  this source): STRICTER than the route's name grammar, because a name becomes a directory in the store, so it never starts
+ *  with `-` or `.`. */
+export const KIT_STORE_NAME_RE = /^[a-z0-9_@][a-z0-9._@-]{0,95}$/;
+/** True when `name` and `version` may be held in the store: the twin of `_kit_store_name_ok` and `_kit_store_version_ok` (a
+ *  concrete version of at most 64 bytes, holding no `..`). A parity test runs the bash functions against this one. */
+export function isKitStoreHoldable(name: string, version: string): boolean {
+  return KIT_STORE_NAME_RE.test(name) && isConcreteKitVersion(version) && !version.includes('..') && version.length <= 64;
+}
+
 /** True when `v` is a concrete version and also fits the route value's version class (so a 65-character number is refused). */
 export function isConcreteKitVersion(v: string): boolean {
   return KIT_CONCRETE_VERSION_RE.test(v) && KIT_ROUTE_VERSION_RE.test(v);
