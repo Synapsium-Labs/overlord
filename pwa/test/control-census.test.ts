@@ -567,6 +567,8 @@ const CONTROLS: Record<string, string> = {
     + 'and short only vertically, and 44 would add about 15px to EVERY '
     + 'compaction marker in a transcript. Grown to 44 once on this branch (V2) '
     + 'and ruled back to main\'s size by the operator (2026-10-15).',
+  'session/ConversationProgramme.tsx <a> (computed)':
+    'VARIANT buttonVariants. Project, programme and waiting links use GHOST_ANCHOR for keyboard focus and the minimum tap target.',
   'session/SessionHeader.tsx <button> (computed)':
     'UNDER .metachip, about 19px: `padding: 3px 9px` around `--fs-2xs` (11px) '
     + 'at line-height 1, plus a hairline. BOTH meta chips, since their classes '

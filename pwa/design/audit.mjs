@@ -638,6 +638,10 @@ export const SELF_GROUNDED_EXEMPT = {
  *  is hand-written (a parser cannot recover it); the COLOUR is read from the
  *  stylesheet, so retinting the rule re-measures it. */
 export const INHERITED_GROUNDS = {
+  '.conversation-trail': { under: ['var(--bg-surface)', 'var(--bg-sheet)', 'var(--bg-page)'], why: 'The programme separator appears on the session header and the overview panel or sheet.' },
+  '.conversation-trail .conversation-project': { under: ['var(--bg-surface)', 'var(--bg-sheet)', 'var(--bg-page)'], why: 'The project link inherits the header or overview background.' },
+  '.conversation-trail .conversation-programme': { under: ['var(--bg-surface)', 'var(--bg-sheet)', 'var(--bg-page)'], why: 'The programme link inherits the header or overview background.' },
+  '.conversation-handover': { under: ['var(--bg-page)'], why: 'The handover notice sits directly on the conversation page.' },
   // ── the theme picker (SettingsScreen.tsx, Appearance) ───────────────────
   // `.settings-theme-name` is the palette's name in the picker row. It sets an
   // ink and paints no ground of its own, and it has TWO grounds rather than

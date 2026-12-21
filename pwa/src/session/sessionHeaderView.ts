@@ -1,3 +1,4 @@
+import type { ConversationProgramme } from './ConversationProgramme';
 // The session header's view (W2 Task S7a, D-5471): everything `SessionHeader` shows, derived in one pure function.
 //
 // Both skins' session chrome render from this (Refined's short header, S7c; Instrument's header row, S12), so a word,
@@ -52,7 +53,7 @@ export interface SessionHeaderViewInput {
   finePointer: boolean;
   /** The session's programme, its slug (`sessionProgramme`, read off its fleet row and the runs) and its title
    *  (`programmeTitle`), or `null`/absent: in none. */
-  programme?: { readonly slug: string; readonly title: string } | null;
+  programme?: ConversationProgramme | null;
   /** What the routing record says of each field beyond its value, in words (`routingLine`'s `chipMarks`, wave 231): the
    *  model and effort chips' pending marks say them. Absent: nothing to say. */
   marks?: ChipMarks;
