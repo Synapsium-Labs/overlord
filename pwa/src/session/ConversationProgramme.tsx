@@ -4,7 +4,7 @@ import { boundOpenRun, programmeTitle } from '../fleet/runWords';
 import { programmeWaitingCount } from '../ledgers/ledgerWords';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { programmeIsOpenable, programmePath, programmeTabPath, projectPath } from '../lib/routes';
-import { boundCoordinatorOf } from '../screens/programmeLifecycleWords';
+import { boundCoordinatorOf } from '../lib/boundCoordinator';
 import type { FleetStore } from '../stores/fleet';
 import { useProjectsStore } from '../stores/projects';
 import type { FleetSession, RunSummary } from '../../../shared/api';
@@ -54,7 +54,7 @@ export function useConversationProgramme(fleet: FleetStore, session: FleetSessio
     }
   }, [session, online, index, owner, matches.length]);
   const programme: ConversationProgramme | null = worker
-    ? { slug: worker.program, title: programmeTitle(worker.program, runs) }
+    ? { slug: worker.program, owner: false, title: programmeTitle(worker.program, runs) }
     : owner ? { slug: owner.slug, title: owner.title, owner: true, project: project ?? null, waiting } : null;
   return { programme, notice };
 }
@@ -69,10 +69,10 @@ export function ProgrammeTrail({ programme, overview = false }: {
     <nav className="conversation-trail" aria-label={overview ? 'Programme overview links' : 'Conversation programme'}>
       {project && <>
         <a className={GHOST_ANCHOR + ' conversation-project'} href={projectPath(project.id)}
-          onClick={inAppClick(projectPath(project.id))} title={project.name}><span>{project.name}</span></a>
+          onClick={inAppClick(projectPath(project.id))} title={project.name}><span className="block min-w-0 truncate">{project.name}</span></a>
         <span aria-hidden="true">›</span>
       </>}
-      <a className={GHOST_ANCHOR + ' conversation-programme'} href={href} onClick={inAppClick(href)} title={title}><span>{title}</span></a>
+      <a className={GHOST_ANCHOR + ' conversation-programme'} href={href} onClick={inAppClick(href)} title={title}><span className="block min-w-0 truncate">{title}</span></a>
       {waiting != null && waiting > 0 && (
         <a className={GHOST_ANCHOR + ' conversation-waiting'} href={pending} onClick={inAppClick(pending)}
           aria-label={waiting + ' waiting on you in ' + title} title="Waiting on you"><span>{waiting}</span></a>

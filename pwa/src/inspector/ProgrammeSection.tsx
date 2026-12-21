@@ -14,7 +14,7 @@ export function ProgrammeSection({ view }: { view: SessionHeaderView }): ReactNo
   const coord = programmeCoordinationOf(view);
   return (
     <InspectorSection id="programme" title="Programme" fold="programme">
-      {view.programme && <ProgrammeTrail programme={view.programme} overview />}
+      {view.programme && view.programme.owner !== undefined && <ProgrammeTrail programme={view.programme} overview />}
       {coord !== undefined && <SessionCoordination facts={coord.facts} coordination={coord.coordination} />}
       {view.programme !== null && (
         <GoalRows slug={view.programme.slug} title={view.programme.title} hasCoordinationLine={coord !== undefined} />

@@ -1,3 +1,4 @@
+import { useProjectsStore } from '../src/stores/projects';
 // Timers and Work state are sections of the Overview card, and the phone handle names the pending timer count (wave 241;
 // spec 2.9, rows 3b and 5b of the 2.3 table, the amended 2.5 bullet). The whole App in both skins, as `overview-card.test.tsx`
 // renders it, so the session screen, the command layer, the card, its sheet and the handle are the real ones; the pane's
@@ -136,10 +137,16 @@ function open(width: number, pane: number): void {
   stubWidth(width);
   paneWidth = pane;
   act(() => useFleetStore.setState({
-    conn: 'open', sessions: [row(ID)], runs: [runRow({ id: 41, program: 'programme-a', claimedBy: ID })],
+    conn: 'open', fleetFrameSeen: true, sessions: [row(ID)], runs: [runRow({ id: 41, program: 'programme-a', claimedBy: ID })],
   }));
   navigate(`/s/${ID}`);
+  vi.spyOn(api, 'programmes').mockImplementation(() => new Promise(() => {}));
   render(<App />);
+  act(() => useProjectsStore.setState({ programmes: { state: 'answered', at: Date.now(), value: [{
+    slug: 'programme-a', title: 'Programme A', boundSession: ID, currentWave: null, waveOf: null, claimedBy: ID,
+    waves: { working: 1, waiting: 0, queued: 0, done: 0, failed: 0 }, lastMoveAt: null, ending: null,
+  }] } }));
+  act(() => useFleetStore.setState({ conn: 'open', fleetFrameSeen: true }));
   act(() => {
     getSessionStore(ID).setState({ uuid: 'u1', status: 'idle', events: [] });
     getSessionStore(ID).getState().apply({
@@ -193,6 +200,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useProjectsStore.setState({ programmes: { state: 'loading' } });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   navigate('/');

@@ -2515,13 +2515,6 @@ button.metachip:active {
 }
 .chat-title-wrap > .conversation-trail { flex-basis: 100%; }
 .chat-title-wrap:has(> .conversation-trail) { flex-wrap: wrap; }
-.conversation-trail > a:is(.conversation-project, .conversation-programme) > span {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .conversation-trail > a {
   display: flex;
   justify-content: flex-start;

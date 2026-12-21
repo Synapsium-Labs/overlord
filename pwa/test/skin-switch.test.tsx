@@ -1,3 +1,4 @@
+import { useProjectsStore } from '../src/stores/projects';
 // What a skin switch preserves (spec §5.4; D-5466, D-5467; W2 Task S2b).
 //
 // A switch changes which parts the shared frame places, never the frame, the
@@ -202,6 +203,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useProjectsStore.setState({ programmes: { state: 'loading' } });
   vi.unstubAllGlobals();
   navigate('/');
   act(() => useFleetStore.setState({ sessions: [], conn: 'connecting', notices: [], blocked: false, pools: null }));
@@ -595,10 +597,16 @@ describe('the programme plan in a session\'s overview card', () => {
   /** Open `session`, with the coordinator's row in the fleet too, so a worker's coordination line names it. */
   const openIn = (session: FleetSession, runs: typeof RUNS): void => {
     const rows = session.id === COORDINATOR.id ? [session] : [session, COORDINATOR];
-    act(() => useFleetStore.setState({ conn: 'open', runs, runsFrameSeen: true }));
+    act(() => useFleetStore.setState({ conn: 'open', fleetFrameSeen: true, runs, runsFrameSeen: true }));
     act(() => useFleetStore.setState({ sessions: withRunBinding(rows.map((r) => ({ ...r, status: 'idle' as const })), runs) }));
     navigate(`/s/${session.id}`);
+    vi.spyOn(api, 'programmes').mockImplementation(() => new Promise(() => {}));
     render(<App />);
+    act(() => useProjectsStore.setState({ programmes: { state: 'answered', at: Date.now(), value: runs.length ? [{
+      slug: 'prog-a', title: 'Programme A', boundSession: COORDINATOR.id, currentWave: null, waveOf: null, claimedBy: COORDINATOR.id,
+      waves: { working: 1, waiting: 0, queued: 0, done: 0, failed: 0 }, lastMoveAt: null, ending: null,
+    }] : [] } }));
+    act(() => useFleetStore.setState({ conn: 'open', fleetFrameSeen: true }));
     act(() => getSessionStore(session.id).setState({ uuid: 'u1', status: 'idle', events: EVENTS }));
   };
   /** A fine pointer, at a desk width (`(min-width: 900px)` matches) or a phone's. */
