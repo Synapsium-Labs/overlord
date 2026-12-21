@@ -33,6 +33,7 @@ const FAULT_TITLE = 'tmux unreachable — tmux socket gone';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  useOverlordStore.setState({ ladder: { state: 'loading' } });
 });
 
 /** A live generation, cast as the frame is: `holdOff` is the field this slice adds beside `due`. */
