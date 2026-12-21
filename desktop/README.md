@@ -4,9 +4,9 @@ The optional launcher opens the Overlord console in a separate desktop profile. 
 
 ## Native installer test builds
 
-Use the [installation guide](../docs/promise/usage/desktop-installation/install.md) to choose a per-user Windows Setup executable, macOS disk image, Debian package or Fedora RPM. The [desktop workflow](https://github.com/Synapsium-Labs/overlord/actions/workflows/desktop.yml) builds unsigned test artifacts. Windows and Linux run on desktop PRs. Request macOS explicitly. Versions 0.0.1 and 0.0.2 exercise upgrades on fresh runners. These versions are test fixtures and may repeat across builds.
+Use the [installation guide](../docs/promise/usage/desktop-installation/install.md) to choose a per-user Windows Setup executable, macOS disk image, Debian package or Fedora RPM. Once enabled, the [desktop workflow](https://github.com/Synapsium-Labs/overlord/actions/workflows/desktop.yml) builds unsigned test artifacts. Windows and Linux run on desktop PRs. Request macOS explicitly. Versions 0.0.1 and 0.0.2 exercise upgrades on fresh runners. These versions are test fixtures and may repeat across builds.
 
-For a native build set `OVERLORD_DESKTOP_VERSION` to the intended numeric release version (for example `1.2.3`) and run `npm run package -- --installers` in this directory after `npm ci`. Build on the target OS and architecture. Use NSIS on Windows, hdiutil on macOS or dpkg-deb and rpmbuild on Linux. Package validation checks file format. It does not verify publisher identity. This workflow publishes no release assets.
+On revisions with the installer workflow enabled, set `OVERLORD_DESKTOP_VERSION` to the intended numeric release version (for example `1.2.3`) and run `npm run package -- --installers` in this directory after `npm ci`. Build on the target OS and architecture. Use NSIS on Windows, hdiutil on macOS or dpkg-deb and rpmbuild on Linux. Package validation checks file format. It does not verify publisher identity. This workflow publishes no release assets.
 
 ## Portable launch
 

@@ -41,17 +41,20 @@ Section
   SetShellVarContext current
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Overlord"
   !insertmacro CheckClosed
-  IfFileExists "$INSTDIR\Uninstall.exe" install
+  ReadRegStr $1 HKCU "${registration}" "InstallLocation"
+  StrCmp $1 "$INSTDIR" install
   IfFileExists "$INSTDIR\*.*" conflict
   IfFileExists "$SMPROGRAMS\Overlord.lnk" conflict install
   conflict:
     MessageBox MB_OK|MB_ICONSTOP "Overlord files already exist. Move the existing copy before installing." /SD IDOK
     Abort
   install:
+  ClearErrors
   SetOutPath "$INSTDIR"
   File /r "payload\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\Overlord.lnk" "$INSTDIR\Overlord.exe"
+  WriteRegStr HKCU "${registration}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${registration}" "DisplayName" "Overlord"
   WriteRegStr HKCU "${registration}" "DisplayVersion" "${version}"
   WriteRegStr HKCU "${registration}" "DisplayIcon" "$INSTDIR\Overlord.exe"
@@ -62,6 +65,9 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
   StrCmp $INSTDIR "$LOCALAPPDATA\Programs\Overlord" +2
+    Abort
+  ReadRegStr $1 HKCU "${registration}" "InstallLocation"
+  StrCmp $1 "$INSTDIR" +2
     Abort
   !insertmacro CheckClosed
   ${remove.join('\n  ')}
@@ -74,7 +80,17 @@ SectionEnd
 }
 
 function linuxPackages(version) {
+  const checkClosed = `if [ -e /opt/overlord/Overlord ]; then
+  for exe in /proc/[0-9]*/exe; do
+    if [ "$exe" -ef /opt/overlord/Overlord ]; then
+      echo 'Quit Overlord from the tray and try again.' >&2
+      exit 1
+    fi
+  done
+fi
+`;
   return {
+    preInstall: '#!/bin/sh\n' + checkClosed,
     desktopEntry: `[Desktop Entry]
 Type=Application
 Name=Overlord
@@ -101,6 +117,8 @@ Requires: gtk3, nss, alsa-lib, libXScrnSaver, mesa-libgbm, libX11-xcb
 %global _build_id_links none
 %description
 Desktop client for an existing Overlord console.
+%pre
+${checkClosed}
 %install
 mkdir -p "%{buildroot}"
 cp -a "%{_sourcedir}/payload/." "%{buildroot}/"
@@ -114,7 +132,7 @@ cp -a "%{_sourcedir}/payload/." "%{buildroot}/"
 
 // @promise OINS-1
 function installationPlan({ platform, arch, version, files = [] }) {
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
+  if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
       version.split('.').some(n => Number(n) > 65535)) throw new Error('Invalid desktop version: ' + version);
   const prefix = `Overlord-${version}-${platform}-${arch}-unsigned`;
   const base = { ...identity, version };

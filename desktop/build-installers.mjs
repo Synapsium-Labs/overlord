@@ -30,6 +30,7 @@ async function buildLinux(plan, bundle, icon, work, run) {
   await copyFile(join(rpms, packages[0]), join(work, plan.outputs[1]));
   await mkdir(join(root, 'DEBIAN'));
   await writeFile(join(root, 'DEBIAN/control'), plan.debianControl);
+  await writeFile(join(root, 'DEBIAN/preinst'), plan.preInstall, { mode: 0o755 });
   run('dpkg-deb', ['--build', '--root-owner-group', root, plan.outputs[0]]);
 }
 

@@ -1,7 +1,7 @@
 // Only used by the desktop workflow on fresh, single-use hosted runners.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installationPlan } from './installation.cjs';
@@ -22,6 +22,8 @@ export function lifecycle() {
   assert.equal(env.GITHUB_ACTIONS, 'true');
   assert.ok(!existsSync(installed) && !existsSync(entry), 'requires a fresh hosted runner');
   const work = mkdtempSync(join(tmpdir(), 'overlord-install-check-'));
+  const sentinel = join(work, 'unrelated.txt');
+  writeFileSync(sentinel, 'preserve');
   function install(version) {
     const plan = installationPlan({ platform, arch, version });
     const media = join(output, plan.outputs[0]);
@@ -62,6 +64,7 @@ export function lifecycle() {
       run('sudo', 'apt-get', 'remove', '-y', 'overlord-desktop');
     }
     assert.ok(!existsSync(entry));
+    assert.equal(readFileSync(sentinel, 'utf8'), 'preserve');
     if (!mac) assert.ok(!existsSync(join(installed, windows ? 'Overlord.exe' : 'Overlord')));
     for (const name of readdirSync(work)) {
       if (name.startsWith('Overlord-0.0.2-')) renameSync(join(work, name), join(output, name));
