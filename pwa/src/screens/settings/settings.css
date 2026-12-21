@@ -37,6 +37,11 @@
 }
 .settings-index-status { overflow-wrap: anywhere; }
 
+/* Keep focused destinations above the fixed phone navigation. */
+.settings-page-title, .settings-index-row, .settings-index-name {
+  scroll-margin-block-end: var(--safe-bottom, 0px);
+}
+
 /* A section page's Back returns to the index at every width until R2c's nav sits beside the body: the desktop
    shell hides every other Back in the detail pane (shell.css, `.shell-detail .back-btn`), because the fleet sidebar
    is the way out of a screen, but the sidebar is not the way back to the sections index. */
