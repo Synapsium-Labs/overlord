@@ -189,6 +189,8 @@ describe('the closed route table', () => {
     [['landing', 'show'], 'GET', '/api/landing'],
     [['landing', 'entries'], 'POST', '/api/landing/entries'],
     [['landing', 'order'], 'POST', '/api/landing/order'],
+    // The settings document's read (settings plan S6, Task 4): what `ccrc settings export` prints.
+    [['settings', 'show'], 'GET', '/api/settings'],
     [['asks', 'list'], 'GET', '/api/asks'],
     // The claimant's two ask rows: the question door family's path since the old doors retired (K5 Q3l, D-7324).
     [['asks', 'answer', '7'], 'POST', '/api/questions/ask-7/rule'],
@@ -430,7 +432,8 @@ describe('the closed route table', () => {
     // One hundred and twenty-seven with `linking.capture` (linear-hierarchy wave 8, the one attached-issues capture).
     // One hundred and thirty-one with `request.open`, `request.drop`, `request.close` and `request.escalate` (Overlord W2, request
     // record PR B, the Overlord's four request doors).
-    expect(keys).toHaveLength(131);
+    // One hundred and thirty-two with `settings.show` (settings plan S6, Task 4, the read `ccrc settings export` prints).
+    expect(keys).toHaveLength(132);
   });
 
   it('states the row count in prose as the number the table actually holds', () => {
@@ -450,7 +453,7 @@ describe('the closed route table', () => {
       118: 'one-hundred-and-eighteen', 119: 'one-hundred-and-nineteen', 120: 'one-hundred-and-twenty', 121: 'one-hundred-and-twenty-one',
       122: 'one-hundred-and-twenty-two', 123: 'one-hundred-and-twenty-three', 124: 'one-hundred-and-twenty-four', 125: 'one-hundred-and-twenty-five', 126: 'one-hundred-and-twenty-six',
       127: 'one-hundred-and-twenty-seven', 128: 'one-hundred-and-twenty-eight', 129: 'one-hundred-and-twenty-nine',
-      130: 'one-hundred-and-thirty', 131: 'one-hundred-and-thirty-one',
+      130: 'one-hundred-and-thirty', 131: 'one-hundred-and-thirty-one', 132: 'one-hundred-and-thirty-two',
     };
     const want = WORDS[n];
     expect(want, `the ROUTES table outgrew this test's word list at ${n}`).toBeDefined();
@@ -635,7 +638,7 @@ describe('the four claimant rows send the question door family, and refuse local
       ['runs', 'route', '12'], ['runs', 'review-rounds', '12', '--json', '-'], ['mail', 'list', '--to', 'x'], ['mail', 'send', '--json', '-'], ['mail', 'fetch', '7'],
       ['mail', 'ack', '7'], ['mail', 'inbox'], ['peers', 'list'], ['lifecycle', 'list'], ['claims', 'list'], ['claims', 'take', '--json', '-'],
       ['claims', 'release', '3'], ['ledger', 'list'], ['ledger', 'allocate', '--json', '-'], ['landing', 'show', '--project', 'project-a'],
-      ['landing', 'entries', '--json', '-'], ['landing', 'order', '--json', '-'], ['asks', 'list'], ['feed', 'list'],
+      ['landing', 'entries', '--json', '-'], ['landing', 'order', '--json', '-'], ['settings', 'show'], ['asks', 'list'], ['feed', 'list'],
       ['coordinators', 'intent', 'set', '--session', 'demo-ws'], ['approvals', 'request', '--json', '-'],
       ['approvals', 'ruling', '41', '--nonce', '0123456789abcdef0123456789abcdef'], ['approvals', 'key'], ['approvals', 'show', '41'],
       ['testbox', 'status'], ['testbox', 'tools-sync'], ['testbox', 'frames', '--build', '2.1.332'], ['leases', 'retain', 'lease-7', '--json', '-'],
