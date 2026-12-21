@@ -10,6 +10,7 @@
 // The implementation PR removes only the `.fails` markers. The hold-off rides the generation as an additive, optional field
 // beside `due` (`holdOff`, its end in wall-clock ms): the frame does not carry it today (measured for this PR). Fixture ids
 // only; `api.renewNow` is a spy, so nothing renews.
+import { createElement, Fragment, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ToastHost } from '@overlord/ui';
@@ -52,6 +53,9 @@ const props = (s: FleetSession): HeaderHostProps => ({
   onOpenTerminal: vi.fn(), onChangeModel: vi.fn(), onChangeEffort: vi.fn(), onMoveAccount: vi.fn(), onArchive: vi.fn(),
   onRestore: vi.fn(), onOpenHistory: vi.fn(), onReapWorkspace: vi.fn(), card: true,
 });
+/** The session's header and open card under one command layer, with the toasts (no JSX, so the gate can read this file). */
+const page = (s: FleetSession): ReactElement =>
+  createElement(Fragment, null, createElement(ToastHost), createElement(SessionHeaderHost, props(s)));
 
 const overview = (): HTMLElement => document.querySelector<HTMLElement>('[data-section="overview"]')!;
 const renewRow = (): HTMLButtonElement | null => overview().querySelector<HTMLButtonElement>('button[data-command="session-renew"]');
@@ -111,7 +115,7 @@ describe('today\'s coordinator offer and its fault gate (passing controls)', () 
 
   it('the coordinator\'s card row and palette command run the one request', async () => {
     const spy = vi.spyOn(api, 'renewNow').mockResolvedValue({ ok: true, id: 1, shadow: false });
-    render(<><ToastHost /><SessionHeaderHost {...props(session('lane-a-project-a-c3', 'coordinator', live()))} /></>);
+    render(page(session('lane-a-project-a-c3', 'coordinator', live())));
     expect(paletteOffers()).toBe(true);
     fireEvent.click(within(overview()).getByRole('button', { name: /Renew now/ }));
     await settle();
@@ -137,7 +141,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       }
     }
     // The card and the palette draw what the entry offers.
-    render(<SessionHeaderHost {...props(body)} />);
+    render(page(body));
     expect(renewRow()).not.toBeNull();
     expect(paletteOffers()).toBe(true);
   });
@@ -147,7 +151,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     let answer: (v: { ok: true; id: number; shadow: boolean }) => void = () => {};
     const spy = vi.spyOn(api, 'renewNow').mockImplementation(() => new Promise((r) => { answer = r; }));
     const s = session('lane-a-project-a-c4', 'coordinator', live());
-    render(<><ToastHost /><SessionHeaderHost {...props(s)} /></>);
+    render(page(s));
     await runRenew();
     await runRenew(); // pressed again while the first is in flight
     expect(spy).toHaveBeenCalledTimes(1);
@@ -161,7 +165,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
 
     // The server already holds a request of this session's: its renew-pending reads the same, not as a failure.
     vi.spyOn(api, 'renewNow').mockRejectedValue(new ApiError(409, { ok: false, error: 'renew-pending' }));
-    render(<><ToastHost /><SessionHeaderHost {...props(session('lane-a-project-a-c5', 'coordinator', live()))} /></>);
+    render(page(session('lane-a-project-a-c5', 'coordinator', live())));
     await runRenew();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(rowWords()).toMatch(/Requested/);
@@ -190,20 +194,20 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
 
     // A coordinator: recorded is not restored; a walk in flight is not restored; the next generation, live, is Renewed.
     const coord = 'lane-a-project-a-c8';
-    const { rerender } = render(<><ToastHost /><SessionHeaderHost {...props(session(coord, 'coordinator', live({ n: 5 })))} /></>);
+    const { rerender } = render(page(session(coord, 'coordinator', live({ n: 5 }))));
     await runRenew();
     expect(rowWords()).not.toMatch(/Renewed/);
-    rerender(<><ToastHost /><SessionHeaderHost {...props(session(coord, 'coordinator', live({ n: 5, phase: 'renewing' })))} /></>);
+    rerender(page(session(coord, 'coordinator', live({ n: 5, phase: 'renewing' }))));
     expect(rowWords()).not.toMatch(/Renewed/);
-    rerender(<><ToastHost /><SessionHeaderHost {...props(session(coord, 'coordinator', live({ n: 6 })))} /></>);
+    rerender(page(session(coord, 'coordinator', live({ n: 6 }))));
     expect(rowWords()).toMatch(/Renewed/);
     cleanup();
 
     // A degraded renewal reported instead: Not restored, naming the step that failed.
     const stopped = 'lane-a-project-a-c9';
-    const second = render(<><ToastHost /><SessionHeaderHost {...props(session(stopped, 'coordinator', live({ n: 5 })))} /></>);
+    const second = render(page(session(stopped, 'coordinator', live({ n: 5 }))));
     await runRenew();
-    second.rerender(<><ToastHost /><SessionHeaderHost {...props(session(stopped, 'coordinator', live({ n: 5, phase: 'degraded' })))} /></>);
+    second.rerender(page(session(stopped, 'coordinator', live({ n: 5, phase: 'degraded' }))));
     expect(rowWords()).toMatch(/Not restored/);
     expect(rowWords()).toMatch(/renewal stopped/i);
     expect(rowWords()).not.toMatch(/Renewed/);
@@ -212,13 +216,13 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     // The Overlord: the next generation while the rung is still chat-only is Not restored; once it leaves chat-only, Renewed.
     holdLadder('chat');
     const body = 'overlord-a1b2c3d4';
-    const third = render(<><ToastHost /><SessionHeaderHost {...props(session(body, 'overlord', live({ n: 5 })))} /></>);
+    const third = render(page(session(body, 'overlord', live({ n: 5 }))));
     await runRenew();
-    third.rerender(<><ToastHost /><SessionHeaderHost {...props(session(body, 'overlord', live({ n: 6 })))} /></>);
+    third.rerender(page(session(body, 'overlord', live({ n: 6 }))));
     expect(rowWords()).toMatch(/Not restored/);
     expect(rowWords()).toMatch(/chat-only/i);
     holdLadder('full');
-    third.rerender(<><ToastHost /><SessionHeaderHost {...props(session(body, 'overlord', live({ n: 6 })))} /></>);
+    third.rerender(page(session(body, 'overlord', live({ n: 6 }))));
     expect(rowWords()).toMatch(/Renewed/);
     expect(rowWords()).not.toMatch(/Not restored/);
   });
