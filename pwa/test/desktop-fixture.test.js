@@ -192,3 +192,88 @@ it.fails('rejects unsafe SSH inputs and keeps credentials and connection details
   assert.equal(result.status, 'incomplete');
   assert.doesNotMatch(JSON.stringify(result), /synthetic-secret|beta\.example\.org/);
 });
+
+// @promise OVD-S90
+it.fails('keeps private console checks independent of public DNS and Fleet placement', async () => {
+  const { planAddress, checkAddress } = desktopModule('guided-setup');
+  const calls = [];
+  const ports = {
+    lookup: async () => calls.push('external'),
+    probe: async address => {
+      calls.push(address);
+      return { ok: true };
+    },
+  };
+  for (const choice of [{ mode: 'local' }, { mode: 'private', address: 'https://console.example.org' }]) {
+    const plan = planAddress(choice);
+    assert.equal(plan.exposure, undefined);
+    const result = await checkAddress(plan, ports);
+    assert.equal(result.status, 'ready');
+  }
+  assert.deepEqual(calls, ['http://127.0.0.1:7788', 'https://console.example.org']);
+  assert.throws(() => planAddress({ mode: 'private', address: 'http://console.example.org' }));
+});
+
+// @promise OVD-S91
+it.fails('requires separate approval for DuckDNS and distinguishes printed instructions from completed setup', async () => {
+  const { planAddress, checkAddress } = desktopModule('guided-setup');
+  const plan = planAddress({ mode: 'duckdns', label: 'my-console' });
+  assert.equal(plan.exposure, 'duckdns');
+  assert.equal(plan.requiresApproval, true);
+  assert.ok(plan.address.startsWith('https://my-console.'));
+  assert.throws(() => planAddress({ mode: 'duckdns', label: 'my-console', token: 'synthetic-secret' }));
+  const result = await checkAddress(plan, {
+    exposureStatus: async () => ({ configured: false, detail: 'synthetic-secret' }),
+  });
+  assert.equal(result.status, 'pending');
+  assert.equal(result.step, 'exposure');
+  assert.doesNotMatch(JSON.stringify(result), /synthetic-secret/);
+});
+
+// @promise OVD-S92
+it.fails('offers confirmed DNS records and reports conflicting aliases or stale IPv6 without guessing the zone', async () => {
+  const { planAddress, checkAddress } = desktopModule('guided-setup');
+  const name = 'console.team.example.org';
+  const target = '192.0.2.8';
+  const plan = planAddress({ mode: 'byo', name, ipv4: target });
+  assert.deepEqual(plan.records.map(r => [r.type, r.name, r.value]), [['A', name, target]]);
+  assert.equal(plan.records[0].host, undefined);
+  const zoned = planAddress({ mode: 'byo', name, zone: 'team.example.org', ipv4: target });
+  assert.equal(zoned.records[0].host, 'console');
+  assert.throws(() => planAddress({ mode: 'byo', name, ipv4: '127.0.0.1' }));
+  for (const conflict of [{ type: 'AAAA', value: '2001:db8::2' }, { type: 'CNAME', value: 'elsewhere.example.org' }]) {
+    const result = await checkAddress(plan, {
+      exposureStatus: async () => ({ configured: true, address: plan.address }),
+      lookup: async () => [{ type: 'A', value: target }, conflict],
+    });
+    assert.equal(result.step, 'dns');
+    assert.equal(result.status, 'conflict');
+  }
+});
+
+// @promise OVD-S93
+it.fails('retries only verification and preserves the prior console until all checks succeed', async () => {
+  const { planAddress, checkAddress } = desktopModule('guided-setup');
+  const target = '192.0.2.9';
+  const plan = planAddress({ mode: 'byo', name: 'new.example.org', ipv4: target });
+  const calls = [];
+  for (const step of ['dns', 'route', 'certificate', 'authentication', 'ready']) {
+    const result = await checkAddress(plan, {
+      exposureStatus: async () => ({ configured: true, address: plan.address }),
+      lookup: async () => step === 'dns' ? [] : [{ type: 'A', value: target }],
+      probe: async address => {
+        calls.push(address);
+        return step === 'ready' ? { ok: true } : { ok: false, step };
+      },
+    });
+    if (step === 'ready') {
+      assert.equal(result.address, plan.address);
+      assert.equal(result.status, 'ready');
+    } else {
+      assert.equal(result.step, step);
+      assert.ok(result.remedy.length > 0);
+      assert.equal(result.address, undefined);
+    }
+  }
+  assert.deepEqual(calls, Array(4).fill(plan.address));
+});
