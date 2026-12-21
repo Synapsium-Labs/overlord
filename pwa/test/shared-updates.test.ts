@@ -4,6 +4,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import type { UpdatesView } from '../../shared/api';
 import { FleetChromeProvider, useChromeUpdatesIfMounted } from '../src/fleet/FleetChrome';
 import type { UpdatesPoll } from '../src/fleet/useUpdatesView';
+import { startPollClock } from './settingsPollClock';
 import { navigate } from '../src/lib/router';
 import { clearScreenCache, peek, settingsKey } from '../src/lib/screenCache';
 import { SettingsDataProvider, useSettingsView } from '../src/screens/settings/SettingsDataProvider';
@@ -92,5 +93,18 @@ it('keeps the shell reading across ordinary failures and forgets its cache on no
     expect(peek(key)?.raw).toEqual(index ? undefined : good);
   }
   expect(app.reads).toHaveLength(3);
+  expect(app.writes).toEqual([]);
+});
+
+it('keeps the shell timer running outside Settings', async () => {
+  const advance = startPollClock();
+  const app = host('/');
+  await app.answer(0, updatesView());
+  await advance(59_999);
+  expect(app.reads).toHaveLength(1);
+  await advance(1);
+  expect(app.reads).toHaveLength(2);
+  await app.answer(1, updatesView());
+  expect(app.shell()?.seq).toBe(2);
   expect(app.writes).toEqual([]);
 });

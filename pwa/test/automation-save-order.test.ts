@@ -2,6 +2,7 @@
 // Each simulated write applies immediately. The test controls when its reply reaches the card.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { startPollClock } from './settingsPollClock';
 import { navigate } from '../src/lib/router';
 import { clearScreenCache, peek, settingsKey } from '../src/lib/screenCache';
 import { useFleetStore } from '../src/stores/fleet';
@@ -92,24 +93,26 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   clearScreenCache();
   navigate(path);
 });
 
-async function openAutomation(initial: boolean) {
+async function openAutomation(initial: boolean, section: 'automation' | null = 'automation', requests: string[] = []) {
   const cards = {
     'scope-sweep': endpoint('scope-sweep', initial),
     'delegation-adopt': endpoint('delegation-adopt', initial),
     'dispatch-abandon': endpoint('dispatch-abandon', initial),
   };
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    requests.push(url);
     for (const [name, card] of Object.entries(cards)) {
       if (url === '/api/coord/' + name) return card.request(init);
     }
     return new Promise<never>(() => {});
   });
-  await act(async () => { renderSettings('automation'); });
+  await act(async () => { renderSettings(section); });
   return cards;
 }
 
@@ -125,22 +128,28 @@ async function revisit(reads: readonly unknown[]) {
   }
 }
 
+it('keeps shared status on the index while the clock runs', async () => {
+  const advance = startPollClock();
+  const requests: string[] = [];
+  const cards = await openAutomation(false, null, requests);
+  await advance(60_000);
+  expect(requests).toContain('/api/coord/stall-watch');
+  expect(requests).toContain('/api/coord/collect-lane');
+  for (const card of Object.values(cards)) expect(card.writes).toEqual([]);
+});
+
 it('reads each Automation control once on entry, on the minute and when foregrounded', async () => {
-  vi.useFakeTimers();
-  try {
-    const cards = Object.values(await openAutomation(false));
-    const counts = () => cards.map(card => card.reads.length);
-    expect(counts()).toEqual([1, 1, 1]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(59_999); });
-    expect(counts()).toEqual([1, 1, 1]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(counts()).toEqual([2, 2, 2]);
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(counts()).toEqual([3, 3, 3]);
-    for (const card of cards) expect(card.writes).toEqual([]);
-  } finally {
-    vi.useRealTimers();
-  }
+  const advance = startPollClock();
+  const cards = Object.values(await openAutomation(false));
+  const counts = () => cards.map(card => card.reads.length);
+  expect(counts()).toEqual([1, 1, 1]);
+  await advance(59_999);
+  expect(counts()).toEqual([1, 1, 1]);
+  await advance(1);
+  expect(counts()).toEqual([2, 2, 2]);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(counts()).toEqual([3, 3, 3]);
+  for (const card of cards) expect(card.writes).toEqual([]);
 });
 
 it.each(cases)('reads a saved $control choice on return before the reply arrives (initial $initial)', async ({ control, initial }) => {
