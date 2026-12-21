@@ -277,3 +277,61 @@ it.fails('retries only verification and preserves the prior console until all ch
   }
   assert.deepEqual(calls, Array(4).fill(plan.address));
 });
+
+// @promise OVD-S94
+it.fails('recommends only applicable routes without granting approval', () => {
+  const { recommendAccess } = desktopModule('guided-setup');
+  for (const [server, audience, choices] of [
+    ['local', 'this-device', ['local']],
+    ['remote', 'this-device', ['tailscale', 'private']],
+    ['local', 'devices', ['tailscale', 'private']],
+    ['remote', 'public', ['duckdns', 'byo']],
+  ]) {
+    const result = recommendAccess({ server, audience });
+    assert.deepEqual(result.choices, choices);
+    assert.equal(result.approved, undefined);
+    if (server === 'remote' && audience === 'this-device') assert.ok(result.reason.toLowerCase().includes('loopback'));
+  }
+});
+
+// @promise OVD-S95
+it.fails('guides external Serve setup and probes the private address only on this device', async () => {
+  const { guideAccess, checkAddress } = desktopModule('guided-setup');
+  const address = 'https://console.example.org';
+  const guide = guideAccess({ server: 'remote', audience: 'devices', choice: 'tailscale', address });
+  const instructions = guide.steps.join(' ');
+  for (const term of ['server', 'connecting device', 'certificate', 'serve', 'sign in']) assert.ok(instructions.toLowerCase().includes(term));
+  assert.ok(guide.links.includes('https://tailscale.com/docs/features/tailscale-serve'));
+  const calls = [];
+  const result = await checkAddress(guide.plan, {
+    probe: async value => { calls.push(value); return { ok: true }; },
+    lookup: async () => calls.push('public'),
+  });
+  assert.deepEqual(calls, [address]);
+  assert.equal(result.status, 'ready');
+});
+
+// @promise OVD-S96
+it.fails('hands public access to existing exposure setup with separate consent', () => {
+  const { guideAccess } = desktopModule('guided-setup');
+  const input = { server: 'remote', audience: 'public', choice: 'duckdns', label: 'console' };
+  const guide = guideAccess(input);
+  assert.ok(guide.links.includes('https://www.duckdns.org/'));
+  assert.ok(guide.steps.join(' ').toLowerCase().includes('public'));
+  assert.equal(guide.plan.exposure, 'duckdns');
+  assert.equal(guide.plan.requiresApproval, true);
+  assert.throws(() => guideAccess({ ...input, token: 'synthetic-secret' }));
+});
+
+// @promise OVD-S97
+it.fails('resumes with selections only and rechecks authentication before offering a replacement', async () => {
+  const { guideAccess, checkAddress } = desktopModule('guided-setup');
+  const selection = { server: 'remote', audience: 'devices', choice: 'private', address: 'https://console.example.org' };
+  const { resume } = guideAccess({ ...selection, approved: true, status: 'ready', loginLink: 'synthetic-secret' });
+  assert.deepEqual(resume, selection);
+  assert.throws(() => guideAccess({ ...resume, audience: 'public' }));
+  const { plan } = guideAccess(resume);
+  const result = await checkAddress(plan, { probe: async () => ({ ok: false, step: 'authentication' }) });
+  assert.equal(result.step, 'authentication');
+  assert.equal(result.address, undefined);
+});
