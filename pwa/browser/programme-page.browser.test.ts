@@ -209,7 +209,7 @@ for (const width of WIDTHS) {
 }
 
 // @promise OVD-S45
-it.fails('workspace names the primary destination Programmes on phone and desktop', async () => {
+it('workspace names the primary destination Programmes on phone and desktop', async () => {
   for (const width of [390, 1280]) {
     const { ctx, page } = await openApp(browser!, { skin: REFINED, theme: 'light', width }, FIXTURE);
     try {
@@ -221,7 +221,7 @@ it.fails('workspace names the primary destination Programmes on phone and deskto
 });
 
 // @promise OVD-S46
-it.fails('workspace keeps the recovery action and deadline above compact phone tabs', async () => {
+it('workspace keeps the recovery action and deadline above compact phone tabs', async () => {
   const { ctx, page } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 390 }, FIXTURE);
   try {
     await page.goto(server!.origin + '/programmes/prog-a');
@@ -234,7 +234,7 @@ it.fails('workspace keeps the recovery action and deadline above compact phone t
 });
 
 // @promise OVD-S47
-it.fails('workspace reveals History after late tab growth and respects a subsequent manual scroll', async () => {
+it('workspace reveals History after late tab growth and respects a subsequent manual scroll', async () => {
   const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 360 }, FIXTURE);
   try {
     await page.goto(server!.origin + '/programmes/prog-a/history');
@@ -255,7 +255,7 @@ it.fails('workspace reveals History after late tab growth and respects a subsequ
 });
 
 // @promise OVD-S48
-it.fails('workspace retains the parent project and keyboard-selected tab on a wide screen', async () => {
+it('workspace retains the parent project and keyboard-selected tab on a wide screen', async () => {
   const member = { slug: 'prog-a', title: 'Programme A', state: 'open', homeProject: 'project-a' };
   const productIndex = { ok: true, unassigned: [], products: [{
     id: 7, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
@@ -275,7 +275,7 @@ it.fails('workspace retains the parent project and keyboard-selected tab on a wi
 });
 
 // @promise OVD-S49
-it.fails('workspace identifies unassigned work without inferring a project from its repository', async () => {
+it('workspace identifies unassigned work without inferring a project from its repository', async () => {
   const member = { slug: 'prog-a', title: 'Programme A', state: 'open', homeProject: 'project-a' };
   const productIndex = { ok: true, unassigned: [], products: [{
     id: 7, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,

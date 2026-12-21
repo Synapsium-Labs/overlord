@@ -1,7 +1,7 @@
 // Project navigation. Each programme and its coordinator share one row.
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BareRow, Button, Icon, QC_ACTIONS, Select, Sheet, StatusDot, TextInput, cn } from '@overlord/ui';
+import { BareRow, Button, Icon, QC_ACTIONS, Select, Sheet, StatusDot, TextInput, cn, useNow } from '@overlord/ui';
 import type { FleetSession } from '../../../shared/api';
 import type { ProductWire } from '../../../shared/products';
 import { useFleetChrome } from '../fleet/FleetChrome';
@@ -10,7 +10,7 @@ import { useFolded } from '../fleet/foldState';
 import { hibernatedSince } from '../fleet/hibernated';
 import { rowStateWord } from '../fleet/sessionFacts';
 import { sessionLabel } from '../fleet/sessionLabel';
-import { navigate } from '../lib/router';
+import { navigate, useLocation } from '../lib/router';
 import { nameToSend, projectsRefusal } from '../screens/settings/projectsWords';
 import { inAppClick } from '../fleet/settingsText';
 import { useHeard } from '../fleet/useHeard';
@@ -19,7 +19,7 @@ import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { programmePath, projectPath } from '../lib/routes';
 import { portfolioOrderOf } from '../overlord/portfolioWords';
 import { readValue, refreshProjectsIndex, useProjectsIndexStarted, useProjectsStore } from '../stores/projects';
-import { programmeWaitingCount } from './ledgerWords';
+import { ageWords, programmeWaitingCount } from './ledgerWords';
 import { projectTree, type TreeProgramme, type TreeProject } from './projectTree';
 import { TREE_WORDS as W, flagText, workersLine } from './treeWords';
 import './ledgers.css';
@@ -63,10 +63,12 @@ function AssignControl({ slug, products }: { slug: string; products: readonly Pr
 export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | null; onOpen: (id: string) => void }): ReactNode {
   useProjectsIndexStarted();
   const chrome = useFleetChrome();
+  const { path } = useLocation();
   const store = chrome.store;
   const { sessions, runs } = useHeard(store);
   const view = store((s) => s.waiting);
   const flows = useFleetFlows();
+  const now = useNow(60_000);
   const products = readValue(useProjectsStore((s) => s.products));
   const rows = readValue(useProjectsStore((s) => s.programmes));
   const portfolio = useProjectsStore((s) => s.portfolio);
@@ -118,13 +120,17 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
     const key = `tree-workers:${p.slug}`;
     const open = folded.has(key);
     const href = programmePath(p.slug);
+    const current = path === href || path.startsWith(href + '/');
     const lead = p.coordinator;
+    const moved = p.lastMoveAt === null ? null : new Date(p.lastMoveAt);
+    const age = moved && Number.isFinite(moved.getTime()) ? ageWords(moved.getTime(), now) : null;
+    const menuOpen = lead && chrome.actions.open && chrome.actions.session?.id === lead.id;
     const workers = workersLine(p.workers, runs ?? []);
     const summary = [lead ? rowStateWord(lead) : W.noCoordinator, workers || (p.openRuns ? W.openRuns(p.openRuns) : '')].filter(Boolean).join(' · ');
     return (
       <li key={p.slug} className="pt-programme" data-programme={p.slug} data-blocking={p.blocking || undefined}
-        data-selected={lead && lead.id === selectedId || undefined}>
-        <div className="tree-row" data-session={lead?.id}>
+        data-selected={current || lead?.id === selectedId || undefined}>
+        <div className="tree-row" data-session={lead?.id} data-menu={menuOpen || undefined}>
           {p.workers.length > 0 ? (
             <BareRow className="pt-chevron" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${workers} for ${p.title}`} onClick={() => toggle(key)}>
               <Icon name={open ? 'chevron-down' : 'chevron-right'} />
@@ -136,16 +142,20 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
               <span className="truncate">{p.title}</span>
             </BareRow>
           ) : (
-            <a className={cn(GHOST_ANCHOR, 'pt-name pt-lead')} href={href} title={p.title + " · " + summary} onClick={inAppClick(href)}>
+            <a className={cn(GHOST_ANCHOR, 'pt-name pt-lead')} aria-current={current ? 'page' : undefined} href={href} title={p.title + " · " + summary} onClick={inAppClick(href)}>
               <span className="truncate">{p.title}</span>
             </a>
           )}
-          {!lead && <Flag count={p.waiting} blocking={p.blocking} />}
-          {lead && <a className={cn(GHOST_ANCHOR, 'pt-overview')} aria-label={`${p.title} overview`} title={['Programme overview', summary, p.waiting ? W.waiting(p.waiting) : ''].filter(Boolean).join(' · ')}
+          {!lead && <span className="pt-status"><Flag count={p.waiting} blocking={p.blocking} /></span>}
+          {lead && <a className={cn(GHOST_ANCHOR, 'pt-overview')} aria-current={current ? 'page' : undefined} aria-label={`${p.title} overview`} title={['Programme overview', summary, p.waiting ? W.waiting(p.waiting) : ''].filter(Boolean).join(' · ')}
             href={href} onClick={inAppClick(href)}>
+              <Icon name="panel-right-open" />
               {p.waiting ? <Flag count={p.waiting} blocking={p.blocking} /> : <StatusDot status={lead.bucket} asleep={hibernatedSince(lead) !== null} />}
             </a>}
-          {lead && actions(lead)}
+          <span className="pt-tail">
+            {age && moved && <time title={age} dateTime={moved.toISOString()}>{age.replace('just now', 'now').replace(' ago', '')}</time>}
+            {lead && actions(lead)}
+          </span>
         </div>
         {g.product === null && products !== null && <AssignControl slug={p.slug} products={products.products} />}
         {open && p.workers.length > 0 && <ul className="pt-sessions">{p.workers.map(line)}</ul>}

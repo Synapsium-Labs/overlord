@@ -321,11 +321,11 @@ describe('the tip is drawn below the icon, by hover and by Tab', () => {
             let reached = false;
             for (let i = 0; i < 40 && !reached; i += 1) {
               await page.keyboard.press('Tab');
-              reached = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Projects'
+              reached = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Programmes'
                 && document.activeElement.matches('.ins-door:focus-visible'));
             }
             expect(reached, 'Tab reaches the Projects door').toBe(true);
-            const tabbed = await measureTip(page, 'Projects');
+            const tabbed = await measureTip(page, 'Programmes');
             expect(tabbed.opacity, 'Tab: opacity').toBe(1);
             expect(tabbed.clippedBy, 'Tab: clipped by').toEqual([]);
             expect(tabbed.onTop, 'Tab: the tip is drawn on top').toBe('tip');
