@@ -15,7 +15,7 @@ function destination(input) {
   return { id, transport, host: host.toLowerCase(), user, port };
 }
 
-// @promise OGST-1
+// @promise docs/promise/requirements/guided-setup/OGST-1.md
 function planSetup({ mode, server, fleet }) {
   if (mode === 'connect') return { hosts: [] };
   if (mode !== 'install') throw new Error('Unknown setup mode');

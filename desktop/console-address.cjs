@@ -25,7 +25,7 @@ function normalized(value) {
   return isIP(value) === 6 ? new URL('https://[' + value + ']').hostname.slice(1, -1) : value;
 }
 
-// @promise OADR-1
+// @promise docs/promise/requirements/console-address/OADR-1.md
 function planAddress(input) {
   const { mode, address, label, ipv4, ipv6 } = input;
   const allowed = { local: [], private: ['address'], duckdns: ['label', 'ipv4', 'ipv6'], byo: ['name', 'zone', 'ipv4', 'ipv6'] };

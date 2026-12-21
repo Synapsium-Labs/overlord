@@ -2,13 +2,13 @@
 capability: console-address
 exposure: external
 ---
-# Check console access from Desktop
+**Check console access from Desktop**
 
 Connect directly if you already know the address. To check an installed Server, open **Set up a new installation**, select its destination, then choose **Check or add access to an installed Server**. Local installation skips DNS. For a remote destination, use an account and SSH host you already trust.
 
 Choose **This computer only** for loopback or enter a trusted private HTTPS origin. Private checks use the device's normal networking. No public record checks are requested for either choice.
 
-## Public access
+**Public access**
 
 Anyone online could reach the sign-in page. Verify the intended host and enable sign-in before admitting traffic. Keep Fleet private. Use a dedicated name and confirm the public destination with your network operator. Never infer it from an SSH host. Include IPv6 only when reachable.
 
