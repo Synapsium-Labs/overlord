@@ -609,7 +609,7 @@ describe('the column across visits, the pane and the reader (from the rail file,
   // float's height cap go. This card is taller than that room, so the cap is what keeps the composer clear.
   for (const skin of SKINS) {
     it(`${skin}: a float taller than the room above the composer stops above it and scrolls itself`, async () => {
-      const { ctx, page, errors } = await openSession({ skin, theme: PHOSPHOR, width: 1280 }, TALL);
+      const { ctx, page, errors } = await openSession({ skin, theme: PHOSPHOR, width: 1152 }, TALL);
       try {
         expect((await measure(page)).placement).toBe('float');
         await page.locator(DOOR).click();

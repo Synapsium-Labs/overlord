@@ -447,6 +447,38 @@
     view-transition-name: none !important;
   }
 
+  .app-shell .shell-nav .fleet:has(.bucket-bar) { padding-inline: var(--sp-2); }
+  .shell-nav .bucket-bar { gap: var(--sp-1); }
+  .shell-nav .bucket-bar :is(.class-chooser, .bucket-head) {
+    padding-inline: var(--sp-1);
+    gap: var(--sp-1);
+  }
+  .shell-nav .proj-card { padding-inline: var(--sp-1); }
+
+  /* Let attention text use the full row below the lamp and action.
+     Reserve their hit areas on the title line in both skins. */
+  .shell-nav .sess-line:has(.sess-marker) > * { grid-row: 1; }
+  .shell-nav .sess-line:has(.sess-marker) > :first-child { grid-column: 1; }
+  .shell-nav .sess-line:has(.sess-marker) .sess-body {
+    grid-column: 1 / -1;
+    display: block;
+  }
+  .shell-nav .sess-line:has(.sess-marker) .sess-body > .sess-open {
+    display: flex;
+    min-height: var(--tap-min);
+    align-items: center;
+    margin-inline: var(--sp-4) calc(var(--tap-min) + var(--sp-2));
+  }
+  .shell-nav .sess-line:has(.sess-marker) .sess-actions {
+    align-self: start;
+    margin-top: calc((var(--tap-min) - var(--sp-8)) / 2);
+  }
+  .shell-nav .ins-row .sess-line:has(.sess-marker) .sess-body > .sess-meta:not(.sess-meta--context) {
+    float: none;
+    margin-inline: 0;
+    justify-content: flex-start;
+  }
+
   /* Session fills the detail pane edge-to-edge — use the whole width (the
      head/body/composer keep their own side padding, so text isn't flush to the
      pane border). Scrolls internally (.chat-body is the flex:1 scroll region).

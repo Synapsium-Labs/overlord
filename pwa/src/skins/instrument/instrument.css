@@ -472,6 +472,8 @@
     align-self: center;
     margin-top: 0;
   }
+  .shell-nav .ins-group-seen { width: var(--row-h); padding-inline: 0; }
+  .shell-nav .ins-group-head { padding-inline: 0; gap: 2px; font-size: var(--fs-base); }
   .ins-group-seen,
   .ins-group-head,
   .ins-toggle-option,
