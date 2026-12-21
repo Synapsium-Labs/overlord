@@ -15,7 +15,7 @@ const answers = {
   '/api/runs': [], '/api/projects': { roots: [], projects: [] }, '/api/claims': [], '/api/feed': { events: [] },
 };
 
-test('the companion is transparent, draggable and clickable', { timeout: 45000 }, async t => {
+test('the companion is transparent, draggable and clickable', { timeout: process.env.OVERLORD_TEST_INSTALL ? 240000 : 45000 }, async t => {
   assert.ok(fs.existsSync(path.join(root, 'index.html')), 'Build the PWA first');
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost').pathname;
@@ -56,18 +56,31 @@ test('the companion is transparent, draggable and clickable', { timeout: 45000 }
   const packaged = process.env.OVERLORD_TEST_PACKAGED === '1';
   const executable = { win32: 'Overlord.exe', darwin: 'Overlord.app/Contents/MacOS/Overlord', linux: 'Overlord' };
   const bundle = path.join(__dirname, 'out', ...(process.env.OVERLORD_TEST_PORTABLE ? ['portable'] : []), 'Overlord-' + process.platform + '-' + process.arch);
-  app = await _electron.launch({
-    executablePath: packaged ? path.join(bundle, executable[process.platform]) : require('electron'),
-    args: [...(packaged ? [] : [__dirname]), '--user-data-dir=' + profile],
-    env: { ...process.env, OVERLORD_URL: '' },
-  });
+  const lifecycle = process.env.OVERLORD_TEST_INSTALL === '1'
+    ? (await import('./installer-smoke.mjs')).lifecycle() : null;
+  const launch = async version => {
+    app = await _electron.launch({
+      executablePath: lifecycle ? lifecycle.install(version) : packaged ? path.join(bundle, executable[process.platform]) : require('electron'),
+      args: [...(packaged ? [] : [__dirname]), '--user-data-dir=' + profile],
+      env: { ...process.env, OVERLORD_URL: '' },
+    });
+    if (version) assert.equal(await app.evaluate(({ app }) => app.getVersion()), version);
+  };
+  await launch(lifecycle ? '0.0.1' : process.env.OVERLORD_DESKTOP_VERSION);
   const setup = await app.firstWindow();
   const address = 'http://127.0.0.1:' + server.address().port;
   const connected = app.waitForEvent('window');
   await setup.getByLabel('Server address').fill(address + '/fleet?test=ignored');
   await setup.getByRole('button', { name: 'Continue to sign in' }).click();
-  const page = await connected;
+  let page = await connected;
   assert.equal(fs.readFileSync(path.join(profile, 'server.txt'), 'utf8'), address);
+  if (lifecycle) {
+    await app.close();
+    app = null;
+    await launch('0.0.2');
+    page = await app.firstWindow();
+    assert.equal(fs.readFileSync(path.join(profile, 'server.txt'), 'utf8'), address);
+  }
   await page.getByRole('button', { name: 'Ongoing tasks' }).click();
   const opened = app.waitForEvent('window');
   await page.getByText('Float on desktop').click();
@@ -105,4 +118,11 @@ test('the companion is transparent, draggable and clickable', { timeout: 45000 }
   await page.waitForURL('**/s/alpha');
   await avatar.hover();
   await Promise.all([pip.waitForEvent('close'), pip.locator('.companion-close').click()]);
+  if (lifecycle) {
+    await app.close();
+    app = null;
+    lifecycle.remove();
+    assert.equal(fs.readFileSync(path.join(profile, 'server.txt'), 'utf8'), address);
+    assert.equal((await fetch(address + '/health')).status, 200);
+  }
 });
