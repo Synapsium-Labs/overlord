@@ -108,3 +108,67 @@ it('keeps the shell timer running outside Settings', async () => {
   expect(app.shell()?.seq).toBe(2);
   expect(app.writes).toEqual([]);
 });
+
+// @promise OVD-S58
+it.fails('reads once for both views on direct entry, timer and visibility', async () => {
+  const advance = startPollClock();
+  const app = host('/settings/updates');
+  for (let index = 0; index < 3; index++) {
+    if (index === 1) await advance(60_000);
+    if (index === 2) act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(app.reads).toHaveLength(index + 1);
+    const view = index === 1 ? updatesView({ nodes: [] }) : updatesView();
+    await app.answer(index, view);
+    for (const poll of [app.shell(), app.settings()]) {
+      expect(poll).toMatchObject({ view, seq: index + 1, failure: null });
+    }
+  }
+  expect(app.writes).toEqual([]);
+});
+
+// @promise OVD-S59
+it.fails('keeps the verified reading and refreshes once per Settings visit', async () => {
+  const app = host('/');
+  const first = updatesView();
+  await app.answer(0, first);
+  app.visit('/settings');
+  expect(app.reads).toHaveLength(2);
+  expect(app.settings()).toMatchObject({ view: first, seq: 1 });
+  expect(peek(key)?.raw).toEqual(first);
+  app.visit('/settings/notifications');
+  expect(app.reads).toHaveLength(2);
+  const next = updatesView({ nodes: [] });
+  await app.answer(1, next);
+  expect(app.shell()).toMatchObject({ view: next, seq: 2 });
+  app.visit('/');
+  app.visit('/settings/updates');
+  expect(app.reads).toHaveLength(3);
+  expect(app.settings()).toMatchObject({ view: next, seq: 2 });
+  expect(peek(key)?.raw).toEqual(next);
+  await app.answer(2, first);
+  expect(app.shell()).toMatchObject({ view: first, seq: 3 });
+  expect(app.settings()).toMatchObject({ view: first, seq: 3 });
+  expect(app.writes).toEqual([]);
+});
+
+// @promise OVD-S60
+it.fails('finishes verification in the shell and rejects a late answer after leaving Settings', async () => {
+  const app = host('/');
+  const old = updatesView();
+  await app.answer(0, old);
+  app.visit('/settings/updates');
+  expect(app.reads).toHaveLength(2);
+  const issue = app.settings()!.reload();
+  expect(peek(key)).toBeUndefined();
+  expect(app.reads).toHaveLength(3);
+  app.visit('/');
+  expect(app.reads[2]?.signal?.aborted).toBe(false);
+  expect(issue).toBe(3);
+  const view = updatesView({ nodes: [] });
+  await app.answer(2, view);
+  expect(app.shell()).toMatchObject({ view, seq: issue });
+  await app.answer(1, old);
+  expect(app.shell()).toMatchObject({ view, seq: issue, failure: null });
+  expect(peek(key)?.raw).toEqual(view);
+  expect(app.writes).toEqual([]);
+});
