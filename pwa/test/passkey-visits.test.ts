@@ -75,3 +75,46 @@ it('rejects an earlier list after a Security action refreshes sign-in', async ()
   expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
   expect(peek(settingsKey('passkeys'))?.raw).toEqual(PASSKEYS);
 });
+
+// @promise OVD-S64
+it.fails('keeps the enrolled count on the index and other sections without reading entries', async () => {
+  navigate('/settings');
+  await act(async () => { visit(); });
+  for (const path of ['/settings', '/settings/debug', '/settings/automation']) {
+    await act(async () => { navigate(path); });
+    expect(view().auth).toEqual({ kind: 'read', status: AUTH });
+    expect(api.passkeys).not.toHaveBeenCalled();
+    expect(peek(settingsKey('passkeys'))).toBeUndefined();
+  }
+});
+
+// @promise OVD-S65
+it.fails('reads entries once per eligible Security visit after a successful answer', async () => {
+  await act(async () => { visit(); });
+  expect(view().auth).toEqual({ kind: 'read', status: AUTH });
+  await act(async () => { navigate('/settings/security'); });
+  expect(api.passkeys).toHaveBeenCalledTimes(1);
+  expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
+  await act(async () => { navigate('/settings'); });
+  expect(api.passkeys).toHaveBeenCalledTimes(1);
+  await act(async () => { navigate('/settings/security'); });
+  expect(api.passkeys).toHaveBeenCalledTimes(2);
+  expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
+});
+
+// @promise OVD-S66
+it.fails('cancels a departing list and keeps the new answer when the earlier one arrives last', async () => {
+  const first = holdFirstList();
+  navigate('/settings/security');
+  await act(async () => { visit(); });
+  expect(first.signal()?.aborted).toBe(false);
+  await act(async () => { navigate('/settings'); });
+  expect(first.signal()?.aborted).toBe(true);
+  expect(view().auth).toEqual({ kind: 'read', status: AUTH });
+  await act(async () => { navigate('/settings/security'); });
+  expect(api.passkeys).toHaveBeenCalledTimes(2);
+  expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
+  await first.answer({ credentials: [], storeUnreadable: false });
+  expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
+  expect(peek(settingsKey('passkeys'))?.raw).toEqual(PASSKEYS);
+});
