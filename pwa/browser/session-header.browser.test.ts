@@ -762,7 +762,7 @@ it('coordinator context follows the binding, preserves drafts and scopes waiting
       expect((await head.locator('a[href="/programmes/current/waiting"]').textContent())?.trim()).toBe('1');
       const overview = page.locator('.overview-handle:visible, .keycap--overview:visible').first();
       if (await overview.getAttribute('aria-expanded') !== 'true') await overview.click();
-      await page.locator('.conversation-trail[aria-label="Programme overview links"] a[href="/programmes/current"]').waitFor({ timeout: 3000 });
+      await page.locator('[data-section="programme"] a[href="/programmes/current"]').waitFor({ timeout: 3000 });
       expect(await page.locator('a[href="/programmes/current"]:visible').count()).toBeGreaterThan(1);
       await page.keyboard.press('Escape');
       const draft = page.locator('.chat textarea:visible').first();
