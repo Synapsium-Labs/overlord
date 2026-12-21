@@ -1,0 +1,36 @@
+{
+  "base": "a7ec059144a5ee0562c3d4e6498a2da27809cf53",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "settings-document",
+      "id": "SDOC-1",
+      "tbd": "TBD-box-console"
+    },
+    {
+      "capability": "settings-document",
+      "id": "SDOC-2",
+      "tbd": "TBD-box-terminal"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S98",
+      "tbd": "TBD-box-fresh"
+    },
+    {
+      "id": "OVD-S99",
+      "tbd": "TBD-box-write"
+    },
+    {
+      "id": "OVD-S100",
+      "tbd": "TBD-box-only"
+    },
+    {
+      "id": "OVD-S101",
+      "tbd": "TBD-box-guard"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-settings-document-design.md"
+}
