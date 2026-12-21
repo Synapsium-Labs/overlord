@@ -336,10 +336,11 @@ export interface FleetIO {
   models(lane: string, action: ModelsAction, cls?: ModelClass): Promise<ModelsAsked>;
   /** The `settings-write` op (settings plan 2026-12-13, wave S6): runs `ccrc settings --json` (`show`) or
    *  `ccrc settings set <KEY> <VALUE>|--unset --expect <old> --from console` (`set`) on ITS box, and answers how it ended.
-   *  `models`' shape: the builder runs first, a refusal never reaches the wire; an agent that does not list the op, or
-   *  answers `bad-request`, is `unsupported`; before the link's first ready frame, or a frame that never left, is
-   *  `not-started`; anything after the send, the deadline, or a reply off `readSettingsWriteAnswer`'s grammar is `lost`
-   *  (UNKNOWN). The call's value and expect never reach a log line. */
+   *  Failure contract: never rejects. The builder's refusal is `refused` (nothing ran or was sent); an agent that does not
+   *  list the op, an older agent answering `bad-request`, and the bare `localIO` (no configured home) are `unsupported`;
+   *  a frame that never left, the link before its first ready frame, or a launcher that could not start, is `not-started`;
+   *  a held agent gate is `busy`; a fault after the send, the deadline, or a reply off `readSettingsWriteAnswer`'s grammar
+   *  is `lost` (UNKNOWN). The call's value and expect never reach a log line. */
   settingsWrite(call: SettingsWriteCall): Promise<SettingsWriteAsked>;
   /** The `overlord-history` op (Overlord W1, PR B1; plan w1-board-history.md Task 5): one read of `ccrc history`'s read
    *  verbs over every project, answered by the agent's worker thread. Failure contract: never rejects; `OverlordHistoryAsked`
