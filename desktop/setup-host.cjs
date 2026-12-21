@@ -193,7 +193,12 @@ async function probe(address, signal, version) {
 
 async function inspectAddress(choice, signal, key, verify) {
   const { planAddress, checkAddress } = require('./console-address.cjs');
-  const plan = planAddress(choice.input);
+  const { guideAccess } = require('./access-choice.cjs');
+  const { mode, ...fields } = choice.input;
+  const server = choice.host?.transport === 'local' ? 'local' : 'remote';
+  const plan = choice.audience || mode === 'tailscale'
+    ? guideAccess({ ...fields, server, audience: choice.audience || 'devices', choice: mode }).plan
+    : planAddress(choice.input);
   let state;
   if (plan.exposure) {
     const host = destination(choice.host);
