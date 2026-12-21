@@ -336,6 +336,12 @@ describe('the one writer of the kit tables', () => {
     expect(holders((f) => readFileSync(f, 'utf8'))).toEqual(['kit/kitStore.ts']);
   });
 
+  it('sees the install tables\' writes (Kit W25): kit_installs and kit_package_templates are held to kitStore.ts too', () => {
+    for (const sql of ['INSERT INTO kit_installs (id) VALUES (1)', 'UPDATE kit_installs SET state = 1', 'INSERT OR REPLACE INTO kit_package_templates (name) VALUES (1)',
+      'DELETE FROM kit_package_templates']) expect(WRITE.test(sql), sql).toBe(true);
+    // The census below holds every such write to kitStore.ts (the case after this one), so these tables need no source pin of their own.
+  });
+
   it('is proven live: a planted write in another file is found', () => {
     const planted = (f: string): string => (f.endsWith('kit/decideKit.ts') ? 'db.exec("delete from kit_packages")' : readFileSync(f, 'utf8'));
     expect(holders(planted)).toEqual(['kit/decideKit.ts', 'kit/kitStore.ts']);

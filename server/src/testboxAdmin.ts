@@ -386,7 +386,9 @@ export function registerTestboxAdminRoutes(app: FastifyInstance, deps: TestboxAd
     // The sub is a PATH parameter, so the gate can ask the right step-up of it before the body is checked. A body that names a
     // setting that guards secrets (`testboxAdminNeedsStepUp`) asks for it too: the body is read only to ask MORE of the caller.
     const raw = (req.params as { sub?: unknown }).sub;
-    const sub = isTestboxAdminSub(raw) && raw !== 'status' ? raw : null;
+    // `kit-pull` is the kit install lane's act (Kit W25): it is on the sub table so the builder and the verb agree on it, and
+    // off this route, so no operator body can name it (it answers as any word off the table does).
+    const sub = isTestboxAdminSub(raw) && raw !== 'status' && raw !== 'kit-pull' ? raw : null;
     const g = deps.gate(req, reply, { cap: TESTBOX_ADMIN_CAP, stepUp: sub !== null && testboxAdminNeedsStepUp(sub, fieldsOf(req)) });
     if (!g.pass) return reply;
     if (sub === null) return refuseRoute(reply, 'bad-request');

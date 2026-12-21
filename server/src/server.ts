@@ -108,6 +108,7 @@ import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
 import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
+import { packageTemplateSourceOf } from './kit/templateSource.js';
 import { kitArmReadFor } from './kit/kitArmRead.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
@@ -152,6 +153,8 @@ import { readHomeCensus } from './kit/homeCensus.js';
 import { mcpRemote } from './kit/mcpRemote.js';
 import { oauthHttp } from './kit/oauthHttp.js';
 import { registerKitOAuthRoutes } from './kit/oauthRoutes.js';
+import { createInstallLane } from './kit/installLane.js';
+import { registerKitInstallRoutes } from './kit/installRoutes.js';
 import { oauthSession } from './kit/oauthSession.js';
 import { OAuthStore, passthroughRowsOf } from './kit/oauthStore.js';
 import { GATEWAY_SERVICES } from '../../shared/gateway.js';
@@ -376,6 +379,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/history',
   // The operator's projects (Projects P1): programme titles a coordinator wrote.
   '/api/products',
+  // The Flows list (Kit W25): the templates it lists now include a package's own `flows/<stem>.json` text, a third party's.
+  '/api/flows',
   // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
   '/api/programmes/:slug/mail',
   // A Keryx ticket for the drawer (programme console C7): its title, description, status and comments are a third party's text.
@@ -439,7 +444,7 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   // is served; a text the masker would change is refused there, so this hook never changes a frame it passes.
   '/api/testbox/frames',
   // The kit's three reads (Kit W1 A8): a census `detail` is ccd's own words, and a name is what a home or an operator wrote.
-  '/api/kit', '/api/kit/drift', '/api/kit/seed',
+  '/api/kit', '/api/kit/drift', '/api/kit/seed', '/api/kit/installs',
   // The hand run's kit read (Kit W3 PR B): package names an operator wrote; a masked change fails `ccd kit-run`'s digest check.
   '/api/kit/route',
   // The console sign-in's reads (Kit W5): a sign-in view's `detail` is the store's own words; the callback's 303 carries a word
@@ -2856,7 +2861,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerFaceRoutes(app, { coord: deps.coord, list: () => readPrivateNameList(deps.operatorModel, deps.cfg.ccrcDir) });
   // Kit wave 15 PR A: every Flows write asks the account gate first (`flows/routes.ts`'s header).
   // Kit wave 19: Publish, the default and a move ask the kit store whether it can serve a flow's packages (`needs-packages`).
-  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db) });
+  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db),
+    packageTemplateFiles: packageTemplateSourceOf(() => deps.coord?.db), masker: deps.masker ?? SHAPE_ONLY_MASKER });
   // Comments on a document section's reader doors (spec 2026-11-30 §5, §6): the destination read (SC1), the send and the list
   // (SC2), behind the account gate, over the Docs index the server reads itself, the committed whole read, the store file's
   // functions (its one writer's transaction among them), bound here to the open store's handle, since binding is the
@@ -3445,6 +3451,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       const c = await readHomeCensus(deps.runCcd, deps.fleetState);
       return c.kind === 'read' ? c.line.homes : null;
     },
+  });
+  // The package install doors (Kit W25): behind the account gate, none the box token's. The lane runs the test box's fetch over the
+  // agent link and the delivery through the one `TestboxAdminOps` arm; the boot settle runs here, as the doors register.
+  const installLane = createInstallLane({ db: () => deps.coord?.db, io: () => deps.io, admin: () => deps.testboxAdmin, now: () => deps.time.clock.wall() });
+  registerKitInstallRoutes(app, {
+    gate: accountGate, db: () => deps.coord?.db, lane: () => installLane, fleetState: () => deps.fleetState, now: () => deps.time.clock.wall(),
+    flowReads: () => deps.coord,
   });
   registerDecisionModelRoutes(app, {
     store: () => deps.decisions?.store, ccrcDir: deps.cfg.ccrcDir, gate: accountGate, time: deps.time, notice,

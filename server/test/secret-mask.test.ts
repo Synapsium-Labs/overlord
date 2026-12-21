@@ -964,6 +964,26 @@ describe('the review findings: every egress of session text is masked (D-5995)',
     expect(leaksNone(res.body, OAT), res.body.slice(0, 300)).toBe(true);
   });
 
+  // Kit W25: the Flows list now carries a stored package's template text (its note and prompts, a third party's), so the one
+  // answer hook masks it. The case stores a template whose note holds an assembled credential and reads the list back.
+  it('GET /api/flows masks an assembled credential in a stored package template', async () => {
+    expect(answerMasked('GET', '/api/flows')).toBe(true);
+    const home = mkTmp('ccrc-mask-flows-list-');
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    app = await buildServer({ ...testDeps(home), coord });
+    await app.ready();
+    const t = findIn(templateCatalogueOf([]), 'ccrc')!;
+    const text = JSON.stringify({ ...t.doc, template: { version: 1, note: `rotate ${OAT} today` } });
+    coord.db.prepare("INSERT INTO kit_packages (name, version, source, kind, parts, origin, addedAt) VALUES ('pkg-a@owner-a-repo-a', 'v1', 'owner-a-repo-a', 'claude-code-plugin', '{}', 'install', 1)").run();
+    coord.db.prepare("INSERT INTO kit_package_templates (name, version, path, text) VALUES ('pkg-a@owner-a-repo-a', 'v1', 'flows/flow-a.json', ?)").run(text);
+    const res = await app.inject({ method: 'GET', url: '/api/flows' });
+    expect(res.statusCode, res.body).toBe(200);
+    // the control: the package template arrived, so the mask is what hid the credential
+    expect(res.body).toContain('pkg-a@owner-a-repo-a:flow-a');
+    expect(res.body).toContain(`rotate ${SECRET_MASK} today`);
+    expect(leaksNone(res.body, OAT), res.body.slice(0, 300)).toBe(true);
+  });
+
   // Flows wave 3b: the same read carries each programme's newest outcome as its coordinator reported it.
   it('GET /api/flows/:id/programmes masks an assembled credential in a programme\'s last outcome', async () => {
     const home = mkTmp('ccrc-mask-flows-outcome-');
@@ -1312,7 +1332,6 @@ describe('the rulings: every egress of session-derived text goes through the mas
     // Flows (spec 2026-11-19 §8): the operator's own flow documents, answered byte for byte, because the editor saves what it
     // read and a masked prompt would be written back masked. No session writes a flow; a prompt reaches a session only from
     // the engine wave, whose send is the egress that masks.
-    '/api/flows': 'the operator\'s flows and the shipped templates: operator-written text only, never a session\'s',
     '/api/flows/:id': 'one operator flow and its draft: operator-written text only, answered byte for byte for the editor',
     '/api/flows/:id/versions/:version': 'one published version of an operator flow: operator-written text only',
     '/api/responses': 'ids, kinds, states and times of the response rows about one item or digest line: no session text',

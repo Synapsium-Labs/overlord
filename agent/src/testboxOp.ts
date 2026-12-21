@@ -59,7 +59,7 @@ export const PROBES: Readonly<Record<TestboxTool, { readonly file: string | 'CCR
 /** The longest a token or build stamp read may be. */
 const SMALL_FILE_MAX = 64 * 1024;
 /** The WebSocket close code of a frame the service will not take (the service's `POLICY_CLOSE_CODE`). */
-const POLICY_CLOSE_CODE = 1008;
+export const POLICY_CLOSE_CODE = 1008;
 
 export interface TestboxOpSeams {
   /** The bounded spawner, given the child's whole environment and its bound. */
@@ -130,7 +130,7 @@ export function hostRelease(home: string): string | null {
   return isReleaseTag(v) ? v : null;
 }
 
-interface HostRead {
+export interface HostRead {
   readonly measure: TestboxHostMeasure;
   /** The settings, or why they could not be read. */
   readonly knobs: { readonly ok: true; readonly lines: ReadonlyMap<string, KnobLine> } | { readonly ok: false; readonly why: string };
@@ -141,7 +141,7 @@ const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== 
 /** The fleet host's test box settings: the fixed `ccrc test --testbox-knobs host` spawn on `pathEnv`, validated by the
  *  wrapper's own printer. The settings printer needs a shell's PATH of its own; the `testbox` ops give it the user
  *  manager's, the capture op the agent's. Never throws. */
-async function readKnobs(home: string, pathEnv: string, s: TestboxOpSeams): Promise<HostRead['knobs']> {
+export async function readKnobs(home: string, pathEnv: string, s: TestboxOpSeams): Promise<HostRead['knobs']> {
   // The launcher every fixed spawn of the update, token-sync and account ops starts from (`updateLauncherPath`).
   const knobRun = await Promise.resolve().then(() => s.exec({ HOME: home, PATH: pathEnv, LANG: 'C' }, TESTBOX_PROBE_DEADLINE_MS)(
     updateLauncherPath(home), KNOBS_ARGV,
@@ -172,12 +172,12 @@ async function readHost(home: string, s: TestboxOpSeams): Promise<HostRead> {
   return { measure: { tools: ordered, release: hostRelease(home), measuredAt: utcSecond(s.now()) }, knobs };
 }
 
-interface BoxTarget { readonly url: string; readonly token: string; readonly deadlineMs: number }
+export interface BoxTarget { readonly url: string; readonly token: string; readonly deadlineMs: number }
 
 const knob = (lines: ReadonlyMap<string, KnobLine>, key: string): string | null => lines.get(key)?.value ?? null;
 
 /** The settings to the box to call, or the op's failure. */
-function boxTarget(home: string, knobs: HostRead['knobs']): BoxTarget | Extract<TestboxBoxRead, { ok: false }> {
+export function boxTarget(home: string, knobs: HostRead['knobs']): BoxTarget | Extract<TestboxBoxRead, { ok: false }> {
   if (!knobs.ok) return { ok: false, failure: 'unreachable', detail: `the test box settings cannot be read: ${knobs.why}` };
   const url = knob(knobs.lines, 'CCRC_TESTBOX_URL');
   if (url === null) return { ok: false, failure: 'unreachable', detail: 'the settings printer gave no CCRC_TESTBOX_URL' };
@@ -193,7 +193,7 @@ function boxTarget(home: string, knobs: HostRead['knobs']): BoxTarget | Extract<
   }
 }
 
-const wsUrl = (u: string): string => u.replace(/^http(s?):\/\//, 'ws$1://');
+export const wsUrl = (u: string): string => u.replace(/^http(s?):\/\//, 'ws$1://');
 
 /** One connection: the hello, the status answer, and (for the sync) the frame after it, within the deadline. */
 export function callBox(t: BoxTarget, frame: ToolsSync | null): Promise<TestboxBoxRead> {

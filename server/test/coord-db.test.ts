@@ -852,9 +852,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[186] (admission_wake_mail.notice, the producer's word on a run notice's evidence row, run notice provenance).
     // and MIGRATIONS[188] (coord_unattended_resumption, the resumption record, and coord_unattended_programmes.watchDisabledAt,
     // coordinator unattended work A1),
-    // and MIGRATIONS[189] (claude_build_own_lists.unreads and unreadVersion, the own-lists unread bound, Overlord wave 400).
-    expect(COORD_SCHEMA_VERSION).toBe(190);
-    expect(MIGRATIONS.length).toBe(190);
+    // and MIGRATIONS[189] (claude_build_own_lists.unreads and unreadVersion, the own-lists unread bound, Overlord wave 400),
+    // and MIGRATIONS[190] (kit_installs and kit_package_templates, the package install record, Kit wave 25).
+    expect(COORD_SCHEMA_VERSION).toBe(191);
+    expect(MIGRATIONS.length).toBe(191);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1098,8 +1099,9 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // operator's project, Projects P1), and MIGRATIONS[184] (the hidden templates list, Kit wave 18), and MIGRATIONS[185]
     // (the tracker links, programme console C7), and MIGRATIONS[186] (a run notice's producer word, run notice
     // provenance), and MIGRATIONS[188] (the resumption record, coordinator unattended work A1), and MIGRATIONS[189] (the
-    // own-lists unread bound, Overlord wave 400); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(190);
+    // own-lists unread bound, Overlord wave 400), and MIGRATIONS[190] (the package install record, Kit wave 25); the migration
+    // above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(191);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();

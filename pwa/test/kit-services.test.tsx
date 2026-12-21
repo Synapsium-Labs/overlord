@@ -109,7 +109,8 @@ describe('each state in words', () => {
     const part = document.querySelector('[data-kit-part="packages"]')!;
     expect(part.querySelector('[data-kit-services]')).not.toBeNull();
     expect(within(part as HTMLElement).getByRole('heading', { name: S.title })).toBeInTheDocument();
-    expect(document.querySelectorAll('[data-kit-part]')).toHaveLength(3);
+    // Drift, Layers, Install and Packages: the Services block is inside Packages, not a part of its own.
+    expect(document.querySelectorAll('[data-kit-part]')).toHaveLength(4);
   });
 
   it("draws the OAuth services' gateway line beside Linear's, each from its own record (final review I1)", async () => {

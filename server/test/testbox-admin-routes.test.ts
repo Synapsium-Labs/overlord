@@ -53,8 +53,10 @@ const MIN: Record<TestboxAdminSub, Record<string, unknown>> = {
   'settings-fleet': { settings: { CCRC_TESTBOX_POLL: '1m' } }, 'settings-box': { settings: { CCRC_TESTBOX_WORKERS: '3' } },
   'cancel': {}, 'parity': {}, 'repair': {}, 'apply-release': {}, 'disconnect': {}, 'key-rotate': {}, 'key-revoke': {},
   'tools-home': {}, 'build-copy': { version: '2.1.330' },
+  'kit-pull': { install: 'a'.repeat(32), sha256: 'b'.repeat(64), listingSha256: 'c'.repeat(64), commit: 'd'.repeat(40) },
 };
-const POST_SUBS = (Object.keys(TESTBOX_ADMIN_SUB_MAP) as TestboxAdminSub[]).filter((s) => s !== 'status');
+// `kit-pull` is the install lane's sub: the route refuses it (server/src/testboxAdmin.ts), so it is not a console POST sub.
+const POST_SUBS = (Object.keys(TESTBOX_ADMIN_SUB_MAP) as TestboxAdminSub[]).filter((s) => s !== 'status' && s !== 'kit-pull');
 const STEP_UP_SUBS = POST_SUBS.filter((s) => TESTBOX_ADMIN_SUBS[s].stepUp);
 const SESSION_SUBS = POST_SUBS.filter((s) => !TESTBOX_ADMIN_SUBS[s].stepUp);
 
@@ -308,6 +310,18 @@ describe('the body is {fields} only and passes the builder before any op (T3)', 
     expect((await post(r, 'nonsense', { fields: {} }, cookie)).statusCode).toBe(400);
     expect((await post(r, 'nonsense', { fields: {} })).statusCode).toBe(401);
     expect(r.calls).toEqual([]);
+  });
+
+  it('kit-pull is the install lane\'s sub, never the console\'s: behind the gate it is 400 like an unknown sub, and runs no op (Kit W25)', async () => {
+    const r = await openApp();
+    const cookie = await fresh(r.app);
+    const fields = MIN['kit-pull'];
+    expect((await post(r, 'kit-pull', { fields }, cookie)).statusCode).toBe(400);
+    expect((await post(r, 'kit-pull', { fields })).statusCode).toBe(401);
+    expect(r.calls).toEqual([]);
+    expect(r.argv()).toEqual([]);
+    // the builder itself does name it, for the install lane's own caller
+    expect(buildTestboxAdminArgv('kit-pull', fields).ok).toBe(true);
   });
 
   it('a sub with no fields takes no body at all', async () => {

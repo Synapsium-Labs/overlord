@@ -345,7 +345,7 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     const src = name === 'ccd' ? ccdSource() : readFileSync(path.join(ccdRoot, name), 'utf8');
     if (name === HOOK) return executableText(src.replace(HOOK_EPOCH_COPY, ''));
     if (name === 'ccrc-testbox-admin') return executableText(src.replace(BOX_SIDE, '').replace(BOX_LINE, ''));
-    if (name === 'testbox-build-copy' || name === 'testbox-user-write') return executableText(src.replace(BOX_SIDE, ''));
+    if (name === 'testbox-build-copy' || name === 'testbox-user-write' || name === 'testbox-kit-pull') return executableText(src.replace(BOX_SIDE, ''));
     return executableText(name === 'ccd' ? src.replace(COLLECT_MV, '').replace(LIB_LOAD, '').replace(LIB_HASH_TOOLS, '') : src);
   }
 
@@ -537,6 +537,18 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     expect([...region.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1])).toEqual(['TBA_BUILD_COPY_SH', 'TBA_BUILD_WRITE_SH']);
     expect([...region.matchAll(/^(\w+)\(\) \{/gm)]).toEqual([]);
     expect(gnuHits(executableText(region)).map((h) => h.split(':')[0]).sort()).toEqual(['mv -T', 'sha256sum']);
+    expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
+  });
+
+  // The kit pull's two box programs (Kit wave 25, ccd/testbox-kit-pull) run on the test box too, in one marked region cut by the same
+  // BOX_SIDE expression: exactly its two programs and exactly one GNU spelling (the reader's hash of the tar it streams).
+  it('ccd/testbox-kit-pull\'s box-side region holds exactly its two programs and one GNU line, and the cut leaves none outside it', () => {
+    const src = readFileSync(path.join(ccdRoot, 'testbox-kit-pull'), 'utf8');
+    const region = BOX_SIDE.exec(src)?.[0] ?? '';
+    expect(region, 'the BOX-SIDE COMMANDS region is not in ccd/testbox-kit-pull').not.toBe('');
+    expect([...region.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1])).toEqual(['TBA_KIT_PULL_SH', 'TBA_KIT_READ_SH']);
+    expect([...region.matchAll(/^(\w+)\(\) \{/gm)]).toEqual([]);
+    expect(gnuHits(executableText(region)).map((h) => h.split(':')[0])).toEqual(['sha256sum']);
     expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
   });
 

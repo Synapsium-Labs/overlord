@@ -1337,7 +1337,7 @@ describe('the fleet node over a real agent (the exact-basename read set, and the
     // 2), the token-sync op (box-token lifecycle wave 1), the account op (accounts plan A8), the disk op (D-6614), the pressure op (#1170) and the test box's
     // two ops (test box plan TB9, D-7411), the eleventh word the models op (D-8688), and the inventory stores what the one reader, `readReadyOps`,
     // read off its ready frame.
-    expect(row).toMatchObject({ role: 'fleet', caps: ['verify', 'node-id', 'floor'], os: 'linux', highestVersion: 'v0.0.12', agentOps: ['update', 'token-sync', 'account', 'disk', 'pressure', 'testbox', 'testbox-tools-sync', 'testbox-admin', 'backup', 'readdir-mtimes', 'models', 'testbox-capture', 'witness', 'overlord-history'], reachable: true });
+    expect(row).toMatchObject({ role: 'fleet', caps: ['verify', 'node-id', 'floor'], os: 'linux', highestVersion: 'v0.0.12', agentOps: ['update', 'token-sync', 'account', 'disk', 'pressure', 'testbox', 'testbox-tools-sync', 'testbox-admin', 'backup', 'readdir-mtimes', 'models', 'testbox-capture', 'testbox-kit', 'witness', 'overlord-history'], reachable: true });
   });
 
   it('a build.json symlinked onto a secret file is unreadable across the wire, and nothing of the secret arrives', async () => {
