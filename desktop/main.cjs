@@ -17,8 +17,9 @@ function guidedSetup(setup) {
   const bootstrap = app.isPackaged ? path.join(process.resourcesPath, 'install.sh') : path.join(__dirname, '../install.sh');
   if (!fs.existsSync(bootstrap) || !fs.existsSync(path.join(__dirname, 'setup-host.cjs'))) return;
   const { inspectAddress, preview, apply, supportedLocal, SetupError } = require('./setup-host.cjs');
+  const { accessOptions, links } = require('./access-choice.cjs');
   let key, plan, active;
-  web.once('did-finish-load', () => web.send('setup-available', supportedLocal));
+  web.once('did-finish-load', () => web.send('setup-available', supportedLocal, accessOptions()));
   ipcMain.handle('setup-action', async (event, action, choice) => {
     if (event.sender !== web || event.senderFrame !== web.mainFrame) return;
     if (action === 'cancel') {
@@ -30,6 +31,10 @@ function guidedSetup(setup) {
     active = new AbortController();
     const { signal } = active;
     try {
+      if (action === 'access-link') {
+        if (!Object.values(links).includes(choice)) return false;
+        return require('electron').shell.openExternal(choice).then(() => true, () => false);
+      }
       if (action === 'address-review' || action === 'address-check') {
         plan = undefined;
         return await inspectAddress(choice, signal, key, action === 'address-check');
