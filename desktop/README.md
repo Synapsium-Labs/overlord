@@ -4,7 +4,7 @@ The optional launcher opens the Overlord console in a separate desktop profile. 
 
 ## Guided setup
 
-Connect directly to an existing console or choose **Set up a new installation** on builds that include the installer. See [local and SSH setup](../docs/promise/usage/guided-setup/setup.md) for supported hosts, trust checks and recovery. Guided setup runs the existing installer on the chosen machine. The console renderer has no access to its controls. Automatic split-host pairing is not available yet.
+Connect directly to an existing console or choose **Set up a new installation** on builds that include the installer. For installed hosts, [check console access](../docs/promise/usage/console-address/access.md) before switching addresses. See [local and SSH setup](../docs/promise/usage/guided-setup/setup.md) for supported hosts, trust checks and recovery. Guided setup runs the existing installer on the chosen machine. The console renderer has no access to its controls. Automatic split-host pairing is not available yet.
 
 ## Native installer test builds
 

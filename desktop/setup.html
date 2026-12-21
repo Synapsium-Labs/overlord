@@ -59,8 +59,45 @@
       <p>Use an existing private proxy to the host’s loopback port 7788. Keep public access off until sign-in is enabled.</p>
       <label><input type="checkbox" required style="width:auto"> I verified that only trusted devices can reach this proxy during installation.</label>
     </fieldset>
+    <button type="button" class="secondary" id="open-access">Check or add access to an installed Server</button>
     <p>Checking contacts GitHub for the stable version and reads the selected host’s identity, platform and installation status. You can review changes before installing.</p>
     <button id="check">Check host and stable release</button>
+  </fieldset>
+  <fieldset id="access" hidden disabled>
+    <h2>How will you connect?</h2>
+    <p>Check access to an installed Server from this device. Your current connection stays in place.</p>
+    <label for="method">Connection</label>
+    <select id="method">
+      <option value="local">This computer only</option>
+      <option value="private">Existing private HTTPS address</option>
+      <option value="duckdns">Public address with DuckDNS</option>
+      <option value="byo">Public address with my domain</option>
+    </select>
+    <fieldset id="private-fields">
+      <label for="private-url">Trusted HTTPS console address</label>
+      <input id="private-url" type="url" required placeholder="https://console.example.org">
+    </fieldset>
+    <fieldset id="public-fields">
+      <p>Anyone online could reach the sign-in page. Use a dedicated name. Check your router and proxy before changing ports. Keep Fleet private.</p>
+      <label id="name-label" for="dns-name">Hostname</label>
+      <input id="dns-name" required autocomplete="off">
+      <div id="zone-field">
+        <label for="zone">DNS zone (optional)</label>
+        <input id="zone" placeholder="example.org">
+      </div>
+      <p>Confirm the public target with your network provider. Only include IPv6 if Server is reachable over it.</p>
+      <label for="ipv4">Public IPv4</label><input id="ipv4">
+      <label for="ipv6">Reachable public IPv6</label><input id="ipv6">
+      <p>Review reads exposure status on the selected Server. No settings or records change.</p>
+    </fieldset>
+    <div id="instructions" hidden>
+      <p id="exposure"></p>
+      <div id="records"></div>
+      <label id="consent"><input id="approve-access" type="checkbox" style="width:auto"> I approve this public address and will complete setup on Server.</label>
+      <p id="handoff" hidden></p>
+    </div>
+    <button type="button" id="verify">Check connection</button>
+    <button type="button" id="leave-access" class="secondary">Back to destination</button>
   </fieldset>
   <fieldset id="review" hidden>
     <h2>Review changes</h2>

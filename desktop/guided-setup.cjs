@@ -73,4 +73,4 @@ async function runSetup(plan, ports, signal) {
   }
 }
 
-module.exports = { destination, planSetup, runSetup };
+module.exports = { ...require('./console-address.cjs'), destination, planSetup, runSetup };
