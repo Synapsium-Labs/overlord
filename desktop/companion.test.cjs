@@ -117,7 +117,16 @@ test('the companion is transparent, draggable and clickable', { timeout: process
   await pip.locator('.companion-task').click();
   await page.waitForURL('**/s/alpha');
   await avatar.hover();
-  await Promise.all([pip.waitForEvent('close'), pip.locator('.companion-close').click()]);
+  const close = pip.locator('.companion-close');
+  await close.waitFor({ state: 'visible' });
+  // Closing the native window can destroy Playwright's click target before
+  // the input acknowledgement returns on macOS. Still require the close event.
+  await Promise.all([
+    pip.waitForEvent('close'),
+    close.click().catch(error => {
+      if (!pip.isClosed() || !error.message.includes('Target page, context or browser has been closed')) throw error;
+    }),
+  ]);
   if (lifecycle) {
     await app.close();
     app = null;
