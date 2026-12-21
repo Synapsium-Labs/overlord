@@ -1573,12 +1573,12 @@ export const OPACITY_REGISTRY = {
 // retuning the "glow means life" motion language in DIRECTION.md, which is a
 // design decision and not a defect fix.
 export const KEYFRAME_TROUGHS = {
-  'shell.css work-orbit 1': 'The sidebar and session working ring rotates at full opacity. Reduced motion leaves the same open ring stationary beside its label.',
   'theme.css dot-breathe 0.55': 'status lamps (.dot--busy, .dot--attention). Reduced motion: animation none, opacity 0.85 — registered and measured above',
   'theme.css skel-shimmer 1': 'a background-position shimmer; the stops set no opacity below 1',
   'theme.css toast-in 0': 'a one-shot entrance from opacity 0; the resting state is opacity 1',
   'theme.css sheet-pop-in 0': 'the Sheet\'s desktop arm\'s one-shot entrance from opacity 0 (D-5933); the resting state is opacity 1, and reduced motion takes it to 1ms',
   'theme.css sheet-pop-out 0': 'the Sheet\'s desktop arm\'s one-shot exit to opacity 0 as the dialog unmounts (D-5933); reduced motion takes it to 1ms',
+  'shell.css work-orbit 1': 'The sidebar and session working ring rotates at full opacity. Reduced motion leaves the same open ring stationary beside its label.',
   'task-strip.css task-breathe 0.55': 'the running task mark (.task-mark--running). Reduced motion: animation none, opacity 0.85 — registered and measured above',
   'chat.css jump-in 0': 'a one-shot entrance for the jump-to-latest button; the resting state is opacity 1',
   'wordmark.css wordmark-type 1': 'a width animation (`Wordmark typed`); the stops set no opacity. Reduced motion: animation none, the whole word',
