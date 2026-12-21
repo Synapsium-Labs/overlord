@@ -661,3 +661,82 @@ describe.skipIf(!PY)('the request markers: the turn-state header and the turn (D
     expect([none, empty, odd]).toEqual([null, null, null]);
   });
 });
+
+// @promise OVD-S61, OVD-S62, OVD-S63
+it.fails('preserves interrupted text, guides exact summaries with or without tool additions and rejects lookalikes', () => {
+  const MARKER = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.';
+  const inText = (text: string) => ({ type: 'input_text', text });
+  const user = (...content: object[]) => ({ type: 'message', role: 'user', content });
+  const dev = (text: string) => ({ type: 'message', role: 'developer', content: [inText(text)] });
+
+  // Substitute only the synthetic template digest inside an isolated interpreter.
+  // The real client text stays out of source control and the ordinary driver.
+  const resumeTemplate = MARKER + '\nSummarize this conversation in <summary> tags. Synthetic resume fixture.';
+  const resumeNotice = 'The following tools just became available and are ready to use:\nGlob\nGrep';
+  const pendingText = 'Check the work and preserve all constraints.';
+  const resumeText = (text: string) => ({ type: 'text', text });
+  const addTool = (name: string) => ({ type: 'tool_addition', tool: { type: 'tool_reference', name } });
+  const resumeTrailer = (note = resumeNotice, names = ['Glob', 'Grep']) => ({
+    role: 'system', content: [resumeText(note), ...names.map(addTool)],
+  });
+  const resumeMessages = (trailer: object[] = [], prompt = resumeTemplate, pending = pendingText,
+    prior: object[] = [resumeText('Checked.')]) => [
+    { role: 'user', content: 'Start here.' },
+    { role: 'assistant', content: prior },
+    { role: 'user', content: [resumeText(pending), resumeText(prompt)] },
+    ...trailer,
+  ];
+
+  function translateResumes(cases: object[][]) {
+    const home = mkTmp('cb-resume-');
+    const file = join(home, 'resume.py');
+    writeFileSync(file, [
+      'import json, sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'from codexbridge import inbound',
+      'inbound._RESUME_TEMPLATE_SHA256 = sys.argv[2]',
+      'class Names:',
+      '    def name(self, *args): pass',
+      'for messages in json.load(sys.stdin):',
+      '    for headers in ({}, {"anthropic-beta": "claude-code-20250219"}):',
+      '        misses = []',
+      '        req = inbound.from_anthropic({"model": "model-6.1-alpha", "messages": messages},',
+      '                                     headers, names=Names(), on_handoff_miss=misses.append)',
+      '        print(json.dumps([req.handoff_guided, req.items, misses]))',
+    ].join('\n'));
+    const result = runPy(file, { home, stdin: JSON.stringify(cases), args: [
+      path.dirname(AUTH_LIB), createHash('sha256').update(resumeTemplate).digest('hex'),
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    const rows = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+    expect(rows).toHaveLength(2 * cases.length);
+    return rows;
+  }
+
+  const rows = translateResumes([
+    resumeMessages([], resumeTemplate + '!'),
+    resumeMessages([], 'Quoted: ' + resumeTemplate),
+    resumeMessages([], resumeTemplate, 'Please explain ' + MARKER),
+    resumeMessages([resumeTrailer('Unrelated notice')]),
+    resumeMessages([resumeTrailer(resumeNotice, ['Grep', 'Glob'])]),
+    resumeMessages([resumeTrailer(resumeNotice.replace('Grep', 'Glob'), ['Glob', 'Glob'])]),
+    resumeMessages([resumeTrailer(), resumeTrailer()]),
+    resumeMessages([], resumeTemplate, pendingText, [{ type: 'tool_use', name: 'Read', id: 'one', input: {} }]),
+  ]);
+  for (let i = 0; i < rows.length; i += 2) {
+    expect(rows.at(i + 1)![0]).toBe(false);
+    expect(rows.at(i + 1)![1]).toEqual(rows.at(i)![1]);
+    expect(rows.at(i + 1)![2]).toHaveLength(1);
+  }
+
+  for (const trailer of [[], [resumeTrailer()]]) {
+    const [plain, cli] = translateResumes([resumeMessages(trailer)]);
+    expect(plain[0]).toBe(false);
+    const suffix = trailer.length ? [dev(resumeNotice)] : [];
+    expect.soft(cli[0]).toBe(true);
+    expect.soft(cli[2]).toEqual([]);
+    expect.soft(cli[1]).toEqual([...plain[1].slice(0, -1 - suffix.length),
+      user(inText(pendingText), inText(resumeTemplate), inText(expect.stringContaining('28,000 characters'))),
+      ...suffix]);
+  }
+});
