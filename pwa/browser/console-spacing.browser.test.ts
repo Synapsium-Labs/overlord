@@ -1457,3 +1457,73 @@ it('dashboard opens the original blocking item once and does not answer it on re
     await expect.poll(() => new URL(page.url()).pathname).toBe('/waiting/1');
   } finally { await ctx.close(); }
 });
+
+// @promise OVD-S50
+it.fails('workspace aligns compact project controls across both skins', async () => {
+  const workspaceTree: AppFixture = { ...BUSY, api: {
+    ...BUSY.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  for (const skin of [INSTRUMENT, REFINED]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, workspaceTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+      await row.locator('.pt-actions').waitFor({ state: 'attached' });
+      await row.hover();
+      const bounds = await row.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const left = el.querySelector('.pt-chevron')!.getBoundingClientRect();
+        const right = el.querySelector('.pt-actions')!.getBoundingClientRect();
+        return [box.height, left.left + left.width / 2 - box.left, box.right - right.left - right.width / 2];
+      });
+      expect(bounds).toEqual([36, 18, 18]);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S51
+it.fails('workspace swaps time for the menu without shifting the count', async () => {
+  const workspaceTree: AppFixture = { ...BUSY, api: {
+    ...BUSY.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, workspaceTree);
+  try {
+    await page.goto(server!.origin + '/projects/1');
+    const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+    const badge = row.locator('.pt-flag');
+    await badge.waitFor();
+    const time = row.locator('time');
+    expect(await time.count()).toBe(1);
+    const centre = (el: Element) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; };
+    const x = await time.evaluate(centre);
+    const count = await badge.evaluate(centre);
+    await row.hover();
+    expect(await time.isVisible()).toBe(false);
+    expect(Math.abs(await row.locator('.pt-actions').evaluate(centre) - x)).toBeLessThanOrEqual(0.5);
+    expect(await badge.evaluate(centre)).toBe(count);
+    await page.mouse.move(0, 0);
+    await time.waitFor();
+    await row.locator('.pt-coordinator').focus();
+    await page.keyboard.press('Tab');
+    expect(await row.locator('.pt-overview').evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await time.isVisible()).toBe(false);
+  } finally { await ctx.close(); }
+});
