@@ -1527,3 +1527,30 @@ it('workspace swaps time for the menu without shifting the count', async () => {
     expect(await time.isVisible()).toBe(false);
   } finally { await ctx.close(); }
 });
+
+// @promise OVD-S83, OVD-S84
+it.fails('live chat matches sidebar motion to the session, respects reduced motion and stops on disconnect', async () => {
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const app = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1920 }, WITH_TRANSCRIPTS);
+    const { page, ctx } = app;
+    try {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.goto(server!.origin + '/s/prog-b-w1');
+      await page.locator('.chat-item').first().waitFor();
+      const sidebar = page.locator('.pt-programme[data-programme="prog-b"] .work-pulse:visible').first();
+      const chat = page.locator('.chat .work-pulse:visible').first();
+      for (const mark of [sidebar, chat]) {
+        expect(await mark.isVisible()).toBe(true);
+        expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
+      }
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      for (const mark of [sidebar, chat]) {
+        expect(await mark.isVisible()).toBe(true);
+        expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
+      }
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      app.cut();
+      await expect.poll(() => page.locator('.work-pulse:visible').count()).toBe(0);
+    } finally { await ctx.close(); }
+  }
+});

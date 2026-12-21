@@ -1228,3 +1228,106 @@ describe('measurements (printed)', () => {
     }, 180_000);
   }
 });
+
+// @promise OVD-S77, OVD-S79
+it.fails('live chat gives immediate feedback before the backlog and replaces file identity cleanly', async () => {
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const app = await openApp(browser!, { width: 390, skin, theme: PHOSPHOR }, FIXTURE);
+    const path = '/ws/session/' + SESSION.id;
+    const ts = new Date().toISOString();
+    const backlog = (uuid: string, text: string) => ({ type: 'backlog', uuid, offset: 1, file: '/w/' + uuid + '.jsonl',
+      missing: false, searchComplete: true, fileMeasured: true, events: [{ kind: 'assistant', uuid, ts, text }] });
+    const { page, ctx } = app;
+    try {
+      await page.goto(server!.origin + '/s/' + SESSION.id);
+      await page.locator('.chat-head').waitFor();
+      const status = page.locator('.chat-body [role="status"]').first();
+      expect(await status.isVisible()).toBe(true);
+      expect(await status.innerText()).toMatch(/connecting|loading|opening/i);
+      const started = Date.now();
+      app.send(path, backlog('first', 'Initial answer'));
+      await page.getByText('Initial answer', { exact: true }).first().waitFor({ timeout: 3000 });
+      report('live chat ' + skin + ' cold receipt to visible text ' + (Date.now() - started) + ' ms');
+      const next = Date.now();
+      app.send(path, { type: 'events', uuid: 'first', offset: 2, events: [{ kind: 'assistant', uuid: 'next', ts, text: 'New answer' }] });
+      await page.getByText('New answer', { exact: true }).first().waitFor({ timeout: 3000 });
+      report('live chat ' + skin + ' append ' + (Date.now() - next) + ' ms');
+      app.send(path, backlog('second', 'Replacement transcript'));
+      await page.getByText('Replacement transcript', { exact: true }).first().waitFor({ timeout: 3000 });
+      expect(await page.locator('.chat-body').innerText()).not.toMatch(/Initial answer|New answer/);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S80, OVD-S81, OVD-S82
+it.fails('live chat keeps one keyboard audit through commentary, parallel calls, failure and the next prompt', async () => {
+  for (const skin of [REFINED, INSTRUMENT]) for (const width of [390, 1280, 1920]) {
+    const path = '/ws/session/' + SESSION.id;
+    const ts = new Date().toISOString();
+    const call = (n: number) => ({ kind: 'tool_use', name: 'Bash', ts, uuid: 'call' + n, toolId: 't' + n,
+      input: JSON.stringify({ command: 'echo action' + n }) });
+    const result = (n: number) => ({ kind: 'tool_result', ts, toolId: 't' + n, text: 'result' + n, isError: n === 2 });
+    const events = [{ kind: 'user', uuid: 'q', ts, text: 'Review' }, call(1), call(2),
+      { kind: 'assistant', uuid: 'note', ts, text: 'Progress report' }, call(3)];
+    const backlog = { type: 'backlog', uuid: 'u', offset: 1, file: '/w/u.jsonl', missing: false, searchComplete: true, fileMeasured: true, events };
+    const app = await openApp(browser!, { width, skin, theme: PHOSPHOR }, { ...FIXTURE,
+      fleetFrames: [{ type: 'fleet', sessions: [{ ...SESSION, status: 'busy' }] }],
+      socketFrames: { [path]: [backlog, { type: 'status', status: 'busy', statusUpdatedAt: NOW }] } });
+    const { page, ctx } = app;
+    try {
+      await page.goto(server!.origin + '/s/' + SESSION.id);
+      await page.getByText('Progress report', { exact: true }).first().waitFor();
+      const rows = page.locator('.chat .tool-activity-row');
+      expect(await rows.count()).toBe(1);
+      const first = rows.first();
+      expect(await first.getAttribute('aria-expanded')).toBe('false');
+      await first.press('Enter');
+      expect(await page.locator('.tool-activity-body > div').count()).toBe(3);
+      app.send(path, { type: 'events', uuid: 'u', offset: 2, events: [result(3), result(2), result(1), call(4)] });
+      await expect.poll(() => page.locator('.tool-activity-body > div').count()).toBe(4);
+      expect(await first.getAttribute('aria-expanded')).toBe('true');
+      const cards = page.locator('.tool-activity-body > div');
+      for (const n of [1, 2, 3, 4]) {
+        const card = cards.nth(n - 1);
+        expect(await card.innerText()).toContain('action' + n);
+        if (n <= 3) {
+          const button = card.locator('.tool-row');
+          if (await button.getAttribute('aria-expanded') === 'false') await button.click();
+          expect(await card.innerText()).toContain('result' + n);
+        }
+      }
+      await first.press('Space');
+      expect(await first.getAttribute('aria-expanded')).toBe('false');
+      expect(await page.locator('.tool-activity').innerText()).toMatch(/fail|error/i);
+      app.send(path, { type: 'events', uuid: 'u', offset: 3, events: [{ kind: 'user', uuid: 'q2', ts, text: 'Continue' }, call(5)] });
+      await expect.poll(() => rows.count()).toBe(2);
+      expect(await first.getAttribute('aria-expanded')).toBe('false');
+      expect(await page.locator('.chat-body').evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    } finally { await ctx.close(); }
+  }
+}, 90_000);
+
+// @promise OVD-S78
+it.fails('live chat retains visible text through reconnect without duplicating the answer', async () => {
+  const sockets: WebSocketRoute[] = [];
+  const ts = new Date().toISOString();
+  const { ctx, page } = await openApp(browser!, { width: 1280, skin: REFINED, theme: PHOSPHOR }, {
+    ...FIXTURE, onSessionSocket: (ws) => { sockets.push(ws); },
+  });
+  try {
+    await page.goto(server!.origin + '/s/' + SESSION.id);
+    await expect.poll(() => sockets.length).toBe(1);
+    sockets[0]!.send(JSON.stringify({ type: 'backlog', uuid: 'u', offset: 1, file: '/w/u.jsonl', missing: false,
+      events: [{ kind: 'assistant', ts, uuid: 'one', text: 'Retained answer' }] }));
+    const answer = page.getByText('Retained answer', { exact: true });
+    await answer.waitFor();
+    await sockets[0]!.close();
+    await expect.poll(() => sockets.length, { timeout: 15000 }).toBe(2);
+    expect(await answer.isVisible()).toBe(true);
+    expect(await page.locator('.chat-body').innerText()).toMatch(/reconnecting|offline|last received|last known/i);
+    sockets[1]!.send(JSON.stringify({ type: 'events', uuid: 'u', offset: 2,
+      events: [{ kind: 'assistant', ts, uuid: 'two', text: 'Continued answer' }] }));
+    await page.getByText('Continued answer', { exact: true }).waitFor({ timeout: 3000 });
+    expect(await answer.count()).toBe(1);
+  } finally { await ctx.close(); }
+});
