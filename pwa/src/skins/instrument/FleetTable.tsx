@@ -197,7 +197,7 @@ export function FleetTable(): ReactNode {
             </Button>
           ))}
         </div>
-        {desk && <NewProjectDoor inline onNewProject={flows.openAddProject} />}
+        {desk && <NewProjectDoor inline icon onNewProject={flows.openAddProject} />}
       </div>
       {/* Project mode's class chooser is not on the head row (desktop polish wave 182, the coordinator's ruling A): the
           switch, the chooser and New project do not fit the column's one line, and the head row stays the same box in both

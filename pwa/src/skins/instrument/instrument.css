@@ -10,7 +10,6 @@
 
 @media (min-width: 900px) {
   .ins-frame {
-    grid-template-columns: 340px minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
   /* The bar's line clears the lanes row (C12 item 19, `top-bar-sits-clear-of-the-lanes-row`): the command field and
@@ -25,6 +24,8 @@
   .ins-frame .ins-topbar {
     margin-block-end: var(--sp-2);
   }
+  .ins-frame .ins-toggle { flex-wrap: wrap; }
+  .ins-frame .ins-toggle-option { flex: 1 1 max-content; width: auto; padding-inline: var(--sp-1); }
   .ins-frame .shell-nav {
     grid-column: 1;
     grid-row: 2;
@@ -69,14 +70,6 @@
   }
 }
 
-/* W2 desk polish T2e (D-6335): the list column widens at 1600. There is no third track: the frame keeps no inspector slot
-   (session overview card, wave F), so the detail reaches the viewport's edge and the session pane holds the overview card
-   beside the chat (Instrument's `--measure-chat` is 100% since D-8059). */
-@media (min-width: 1600px) {
-  .ins-frame {
-    grid-template-columns: 420px minmax(0, 1fr);
-  }
-}
 
 /* ---- The top bar --------------------------------------------------------- */
 
@@ -391,6 +384,12 @@
      sizes, so the state drops to a line of its own ONLY when the name and it do not fit together. This is the whole
      layout of a row without a context (a main checkout): one line, on the floor, when its name and state fit side by
      side, and two (the name, then the state) when they do not. A row with a context lays out by the T3b rules below. */
+  /* Keep one line each for the name and branch in the narrow desktop
+     column. The status can take a third line without moving the lamp. */
+  .shell-nav .ins-row :is(.sess-label-fit, .sess-open > .sess-label, .sess-context[data-context='branch']) {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
   .ins-row .sess-body {
     display: flex;
     flex-flow: row wrap;

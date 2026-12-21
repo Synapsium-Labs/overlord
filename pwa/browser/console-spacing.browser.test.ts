@@ -411,8 +411,10 @@ describe('Refined at a desk: Accounts, Settings, Mail, Archive, Runs, Waiting on
           expect(need(s, 'fleetPad')[0] - s.nav!.left, 'the list column keeps its 16 (--sp-4)').toBeCloseTo(16, 0);
           const pages = Object.entries(lefts).filter(([, v]) => v.kind === 'page');
           for (const [name, v] of pages) expect(v.left, `${name} against Accounts`).toBeCloseTo(lefts['Accounts']!.left, 0);
-          // Both wide columns are wider than the pane here, so each starts at the gutter.
-          for (const name of ['Runs', 'Waiting on you']) expect(lefts[name]!.left, `${name} at --gutter`).toBeCloseTo(gutter, 0);
+          // Once the detail pane exceeds the wide cap the centred column gains equal side margins.
+          const cap = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-max-wide')));
+          const inset = gutter + Math.max(0, (s.detail!.right - s.detail!.left - cap) / 2);
+          for (const name of ['Runs', 'Waiting on you']) expect(lefts[name]!.left, name).toBeCloseTo(inset, 0);
           expect(errors).toEqual([]);
         } finally {
           await ctx.close();
@@ -1569,7 +1571,7 @@ it('live chat matches sidebar motion to the session, respects reduced motion and
 });
 
 // @promise OVD-S98, OVD-S99, OVD-S100
-it.fails('compact sidebar preserves phone width and aligned controls while freeing desktop space', async () => {
+it('compact sidebar preserves phone width and aligned controls while freeing desktop space', async () => {
   const slimTree: AppFixture = { ...BUSY, api: {
       ...BUSY.api,
       '/api/products': { ok: true, unassigned: [], products: [{

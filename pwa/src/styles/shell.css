@@ -207,7 +207,7 @@
 @media (min-width: 900px) {
   .app-shell {
     display: grid;
-    grid-template-columns: clamp(300px, 25vw, 380px) minmax(0, 1fr);
+    grid-template-columns: clamp(210px, 17.5vw, 266px) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;

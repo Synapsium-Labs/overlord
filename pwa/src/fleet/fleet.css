@@ -4051,6 +4051,11 @@ button.proj-card-pool::before {
      what keep its words whole there, beside `.fleet-runs-line` above, wave 227). */
   .fleet-runs-line { flex-wrap: wrap; row-gap: var(--sp-2); }
   .fleet-runs-line .fleet-runs-row { flex: 1 0 auto; }
+  .shell-nav .fleet-runs-line > .fleet-count {
+    flex: 1 1 min-content;
+    line-height: var(--lh-normal);
+    text-wrap: balance;
+  }
   .fleet-runs-line .fleet-new-project { margin-inline-start: auto; }
   /* The count opens the runs line at a desk (desktop polish wave 227, `deskTop` in FleetScreen.tsx), so the column's top
      is two lines. The door's own 8px inset already spaces its words from the count and from New project (its "+" icon there), so

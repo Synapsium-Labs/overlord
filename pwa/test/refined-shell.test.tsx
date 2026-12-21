@@ -412,10 +412,11 @@ describe("Refined's frame (refined.css)", () => {
     return bodies.join('\n');
   };
 
-  it('the sidebar is clamp(320px, 24vw, 400px), and 400 at ≥1600', () => {
-    expect(block('(min-width: 900px)')).toMatch(/grid-template-columns:\s*clamp\(320px, 24vw, 400px\) minmax\(0, 1fr\);/);
+  it('shares the desktop width rule at every size while keeping the Refined header rows', () => {
+    const shell = readFileSync(path.join(import.meta.dirname, '..', 'src', 'styles', 'shell.css'), 'utf8');
+    expect(shell).toContain('grid-template-columns: clamp(210px, 17.5vw, 266px) minmax(0, 1fr);');
     expect(block('(min-width: 900px)')).toMatch(/grid-template-rows:\s*auto auto minmax\(0, 1fr\);/);
-    expect(block('(min-width: 1600px)')).toMatch(/grid-template-columns:\s*400px minmax\(0, 1fr\);/);
+    expect(declaredValues(css, '.app-shell.ref-frame', 'grid-template-columns')).toEqual([]);
   });
   // The tab is the bar's full height, so a ring drawn OUTSIDE it (Door's FOCUS_RING, offset 2px) loses its top edge
   // off the top of the page and its bottom edge under the banners and the sidebar row: a keyboard user sees two side
