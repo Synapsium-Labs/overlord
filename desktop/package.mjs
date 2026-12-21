@@ -44,7 +44,10 @@ async function bundleIcon() {
   return file;
 }
 
-const files = new Set(['', '/main.cjs', '/preload.cjs', '/setup.cjs', '/setup.html', '/platform.cjs', '/package.json']);
+const files = new Set([
+  '', '/main.cjs', '/preload.cjs', '/setup.cjs', '/setup.html', '/platform.cjs', '/package.json',
+  '/guided-setup.cjs', '/setup-host.cjs', '/console-address.cjs', '/access-choice.cjs',
+]);
 const [bundle] = await packager({
   dir, out, name: identity.appName, platform, arch, overwrite: true,
   appBundleId: identity.bundleId, icon: await bundleIcon(), appVersion: version,
@@ -54,7 +57,7 @@ const [bundle] = await packager({
     await writeFile(manifest, JSON.stringify({ ...data, version }));
   }] : [],
   asar: true, prune: false, ignore: file => !files.has(file),
-  extraResource: [path.join(dir, '../LICENSE'), path.join(dir, 'README.md'), appIcon],
+  extraResource: [path.join(dir, '../install.sh'), path.join(dir, '../LICENSE'), path.join(dir, 'README.md'), appIcon],
 });
 const archive = path.join(out, path.basename(bundle) + (platform === 'linux' ? '.tar.gz' : '.zip'));
 if (platform === 'darwin') {
