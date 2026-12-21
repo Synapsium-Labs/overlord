@@ -7,9 +7,8 @@
 //
 // A plugin's templates never live here: this repository is public (§6). They are read from the package's own tree
 // (`flows/<stem>.json`, D-9839) through the `packageTemplateFiles` port of `FlowsRouteOpts`. Kit wave 19 builds the format, its one
-// reader (`packageTemplatesOf`) and the catalogue the doors consult, and wires NO source: `server.ts` passes no port, so the
-// catalogue is `ccrc@1` alone until wave 25, where Kit's install path first reads a package's contents on the test box (the fleet
-// box holds no package tree today).
+// reader (`packageTemplatesOf`) and the catalogue the doors consult. Kit wave 25 wires the source: `kit/templateSource.ts` reads the
+// texts an install recorded, and answers `unreadable` rather than an empty list when it cannot.
 import { FLOW_SCHEMA, readFlowFile, validateFlow, type FlowDoc, type FlowTemplateView } from '../../../shared/flows.js';
 
 export type FlowTemplate = FlowTemplateView;
@@ -63,6 +62,13 @@ export const FLOW_TEMPLATES: readonly FlowTemplate[] = [
 /** A package's `flows/<stem>.json`, as a port hands it over: the package's name and version, the path inside its tree and the
  *  file's text. The port is the caller's (`FlowsRouteOpts.packageTemplateFiles`); this reader never touches a disk. */
 export interface PackageTemplateFile { package: string; version: string; path: string; text: string }
+
+/** What the `packageTemplateFiles` port answers (Kit W25): the files, or why the source cannot be read. The two are never one value:
+ *  an unreadable source is not "no packages". */
+export type PackageTemplateRead = { kind: 'read'; files: readonly PackageTemplateFile[] } | { kind: 'unreadable'; detail: string };
+
+/** What a door that names a template asks: the catalogue over a source that read, or the source's own failure, carried unchanged. */
+export type CatalogueRead = { kind: 'read'; catalogue: TemplateCatalogue } | { kind: 'unreadable'; detail: string };
 
 /** The templates the doors consult: what could be taken, and what could not with each reason (never dropped silently). */
 export interface TemplateCatalogue { templates: readonly FlowTemplate[]; skipped: readonly { id: string; reason: string }[] }
@@ -125,6 +131,11 @@ export function packageTemplatesOf(files: readonly PackageTemplateFile[]): Templ
 export function templateCatalogueOf(files: readonly PackageTemplateFile[]): TemplateCatalogue {
   const packages = packageTemplatesOf(files);
   return { templates: [...FLOW_TEMPLATES, ...packages.templates], skipped: packages.skipped };
+}
+
+/** The catalogue over a port's answer (Kit W25): a source that could not be read stays unreadable, never an empty package list. */
+export function templateCatalogueReadOf(read: PackageTemplateRead): CatalogueRead {
+  return read.kind === 'read' ? { kind: 'read', catalogue: templateCatalogueOf(read.files) } : { kind: 'unreadable', detail: read.detail };
 }
 
 /** The only finder: the newest version of `id` by default, or exactly `version`. */

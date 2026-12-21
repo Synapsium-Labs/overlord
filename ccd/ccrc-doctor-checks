@@ -13079,8 +13079,13 @@ _check_kit-store() {
 }
 _fix_kit-store() {
   _kit_store_create || { echo "FIX kit-store: refused — ~/.ccrc/kit could not be made a directory of mode 0700"; return 1; }
-  _kit_store_stage && echo "FIX kit-store: made ~/.ccrc/kit (mode 0700) and staged what the lanes' plugin caches prove, as install does" \
-    || echo "FIX kit-store: made ~/.ccrc/kit (mode 0700); staging could not run, see its line above"
+  local rc=0
+  _kit_store_stage || rc=$?
+  case "$rc" in
+    0) echo "FIX kit-store: made ~/.ccrc/kit (mode 0700) and staged what the lanes' plugin caches prove, as install does" ;;
+    4) echo "FIX kit-store: made ~/.ccrc/kit (mode 0700); staging stopped, see its line above" ;;   # a stop (disk-full, disk-low, disk-unmeasured)
+    *) echo "FIX kit-store: made ~/.ccrc/kit (mode 0700); staging could not run, see its line above" ;;
+  esac
 }
 
 # ── model-advance-held-back, model-held-behind, model-sessions-behind, model-advance-blocked ──

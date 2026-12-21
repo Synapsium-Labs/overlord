@@ -40,7 +40,7 @@ import type {
 import {
   ACCOUNT_OP, TESTBOX_ADMIN_OP, CCRC_DIR_NAME, NODE_FILE_BASENAMES, NODE_FILES, parseCcdCaps, parseObservedEpochDoc, POOL_EPOCH_FILE_NAME, TOKEN_SYNC_OP, DISK_OP, PRESSURE_OP, BACKUP_OP, READDIR_MTIMES_OP,
   WITNESS_OP, type WitnessReq, type BoxNames,
-  TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_CAPTURE_OP, type TestboxReq, type TestboxToolsSyncReq, type TestboxCaptureReq,
+  TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_CAPTURE_OP, TESTBOX_KIT_OP, readTestboxKitReq, type TestboxReq, type TestboxToolsSyncReq, type TestboxCaptureReq, type TestboxKitOpReq,
   TOKEN_SYNC_SPAWN_TIMEOUT_MS, UPDATE_OP, UPDATE_SPAWN_DRAIN_MS, UPDATE_SPAWN_TIMEOUT_MS, decideKilledSpawn, firstStderrLine,
   inFlightBusyDetail, isClaimCode, isReadFromRange, isUpdateLockHeldLine, lockHeldBusyDetail, tokenSyncSpawnArgv, updateLauncherPath,
   updateSpawnArgv, updateWriterMayLive,
@@ -52,6 +52,7 @@ import { measurePressure, measureSessions, type PressureSeams } from './pressure
 import { measureTestQueue } from './testQueue.js';
 import { measureBackup, type BackupSeams } from './backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools, type TestboxCaptureSeams, type TestboxOpSeams } from './testboxOp.js';
+import { kitTestbox, type TestboxKitSeams } from './testboxKitOp.js';
 import { isClaudeVersion } from '../../shared/claudeVersion.js';
 import { isDeliveryPart } from '../../shared/deliveryResult.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
@@ -124,7 +125,7 @@ export interface AgentOpts {
   diskSeams?: Partial<DiskSeams>; // default realDiskSeams() — tests inject the statfs/stat/mountinfo reads; the `disk` op's ONLY disk reads
   pressureSeams?: Partial<PressureSeams>; // default: the two /proc/pressure files — tests inject the text (#1170)
   backupSeams?: Partial<BackupSeams>; // default: this process's environment — tests inject CCRC_BACKUP_STATE_DIR (D-7858)
-  testboxSeams?: Partial<TestboxOpSeams & TestboxCaptureSeams>; // default realTestboxSeams() — tests inject the agent's PATH and the clock (D-7411)
+  testboxSeams?: Partial<TestboxOpSeams & TestboxCaptureSeams & TestboxKitSeams>; // default realTestboxSeams() — tests inject the agent's PATH and the clock (D-7411)
   historySeams?: Partial<HistoryOpSeams>; // default realHistoryOpSeams() — tests inject the worker resolver, the deadline and the platform (Overlord W1)
   boxNames?: () => BoxNames | 'unmeasured'; // default readBoxNames (this box's host name and interface addresses) — tests inject an answer; the ready frame's `boxNames` (Overlord W2r PR 4)
   hostRoots?: Partial<HostRoots>; // default the real /proc, /etc and platform — tests inject synthetic trees; the host report's ONLY id reads (Overlord W1, the isolation word)
@@ -520,7 +521,7 @@ interface ConnCtx {
   diskSeams: Partial<DiskSeams>;
   pressureSeams: Partial<PressureSeams>;
   backupSeams: Partial<BackupSeams>;
-  testboxSeams: Partial<TestboxOpSeams & TestboxCaptureSeams>;
+  testboxSeams: Partial<TestboxOpSeams & TestboxCaptureSeams & TestboxKitSeams>;
   /** The `overlord-history` op and its ONE slot, per agent PROCESS (Overlord W1): shared by every connection. */
   historyOp: HistoryOp;
 }
@@ -690,7 +691,7 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
     }
     case 'update': {
       // Design 2026-09-20 §10. One of the FOUR wire-triggered spawn classes outside the
-      // exec whitelist (agent/CLAUDE.md; the others are `token-sync`'s, `account`'s and `testbox`'s). `validateReq` has already refused a tag
+      // exec whitelist (agent/CLAUDE.md; the others are `token-sync`'s, `account`'s, `testbox`'s and `testbox-kit`'s). `validateReq` has already refused a tag
       // that fails `isReleaseTag` and a kind outside `RequestKind`, so this body
       // never sees an unvalidated argument. `updateSpawnArgv` checks both AGAIN
       // and throws on a caller bug, so an edit that lets one through reaches
@@ -829,6 +830,16 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       }
       console.warn(`ccrc-agent: testbox-capture -> ${reply.outcome}`);
       send(ws, ok(req.id, { ...reply }));
+      return;
+    }
+    case 'testbox-kit': {
+      // Kit W25 (D-9954). `validateReq` has already read the request body through `readTestboxKitReq`; the source, the install
+      // id and the hash are used only inside the one `kit.submit` or `kit.act` frame and reach no spawn, path, argv or
+      // environment. The only spawn is the fixed settings printer. No gate: each call is its own connection, and the box queues.
+      const { t: _t, id: _id, op: _op, ...body } = req;
+      const answer = await kitTestbox(body, { ...realTestboxSeams(), ...ctx.testboxSeams }, ctx.cfg.home);
+      console.warn(`ccrc-agent: testbox-kit ${body.act} -> ${'reply' in answer ? 'answered' : answer.reason}`);
+      send(ws, ok(req.id, { ...answer }));
       return;
     }
     case 'token-sync': {
@@ -1147,6 +1158,15 @@ function validateReq(msg: Record<string, unknown>): AgentReq | ReqRefusal | Acco
       if (msg.recipe === 'frames') return { t: 'req', id, op: 'testbox-capture', build: msg.build, recipe: 'frames', part: msg.part as number } satisfies TestboxCaptureReq;
       if (msg.recipe === 'own-lists') return { t: 'req', id, op: 'testbox-capture', build: msg.build, recipe: 'own-lists', role: msg.role as FleetRole } satisfies TestboxCaptureReq;
       return { t: 'req', id, op: 'testbox-capture', build: msg.build } satisfies TestboxCaptureReq;
+    }
+    case 'testbox-kit': {
+      // Kit W25 (D-9954). The ONE reader (`readTestboxKitReq`, never a regex here), handed the request's body: the frame less
+      // its envelope keys. A body it refuses (an extra field, a bad install id, a source or hash off its grammar, a release
+      // with no hash) is malformed: `null`, `bad-request`, and nothing connects.
+      const { t: _t, id: _id, op: _op, ...body } = msg;
+      const read = readTestboxKitReq(body);
+      if (read === null) return null;
+      return { t: 'req', id, op: 'testbox-kit', ...read } satisfies TestboxKitOpReq;
     }
     case 'token-sync': {
       // The ONE code guard (`isClaimCode`, never a regex here). A missing, non-string or malformed code is a
@@ -1574,7 +1594,7 @@ function handleConnection(
       // only when it is listed here), and `testbox-capture` (build capture runner spec 2026-11-22 §2.5: one field, the
       // build). It is required in `ReadyFrame`, so it cannot be dropped silently.
       const frame: ReadyFrame = {
-        t: 'ready', v: 1, ccdVerbs: verbCache.verbs, observedEpoch: readObservedEpoch(opts.home), ops: [UPDATE_OP, TOKEN_SYNC_OP, ACCOUNT_OP, DISK_OP, PRESSURE_OP, TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_ADMIN_OP, BACKUP_OP, READDIR_MTIMES_OP, MODELS_OP, TESTBOX_CAPTURE_OP, WITNESS_OP],
+        t: 'ready', v: 1, ccdVerbs: verbCache.verbs, observedEpoch: readObservedEpoch(opts.home), ops: [UPDATE_OP, TOKEN_SYNC_OP, ACCOUNT_OP, DISK_OP, PRESSURE_OP, TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_ADMIN_OP, BACKUP_OP, READDIR_MTIMES_OP, MODELS_OP, TESTBOX_CAPTURE_OP, TESTBOX_KIT_OP, WITNESS_OP],
         // `host` (Overlord W1, the isolation word, §7.4): this process's uid and its host ids digested under the bearer this
         // connection just proved, measured on every ready; the raw ids never leave this process.
         host: hostReportOf(readHostIds(opts.hostRoots), process.getuid?.(), opts.token),
