@@ -13,6 +13,8 @@ import { readIdentOf, writePrivateFile } from '../../agent/src/fileops.js';
 import type { BackupRead } from '../../shared/backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools } from '../../agent/src/testboxOp.js';
 import { makeModelsSpawn, modelsEnv, runModelsOp } from '../../agent/src/modelsop.js';
+import { makeSettingsWriteSpawn, runSettingsWriteOp } from '../../agent/src/settingsOp.js';
+import { settingsWriteFieldsOf, type SettingsWriteAsked, type SettingsWriteCall } from '../../shared/settings-write.js';
 import type { ModelClass } from '../../shared/models.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
 import type { OverlordHistoryRequest } from '../../shared/overlordHistory.js';
@@ -332,6 +334,13 @@ export interface FleetIO {
    *  a frame that never left, or a launcher that could not start, is `not-started`; a held agent gate is `busy`; a fault
    *  after the send, the deadline, or a reply off `readModelsOpAnswer`'s grammar is `lost` (UNKNOWN). */
   models(lane: string, action: ModelsAction, cls?: ModelClass): Promise<ModelsAsked>;
+  /** The `settings-write` op (settings plan 2026-12-13, wave S6): runs `ccrc settings --json` (`show`) or
+   *  `ccrc settings set <KEY> <VALUE>|--unset --expect <old> --from console` (`set`) on ITS box, and answers how it ended.
+   *  `models`' shape: the builder runs first, a refusal never reaches the wire; an agent that does not list the op, or
+   *  answers `bad-request`, is `unsupported`; before the link's first ready frame, or a frame that never left, is
+   *  `not-started`; anything after the send, the deadline, or a reply off `readSettingsWriteAnswer`'s grammar is `lost`
+   *  (UNKNOWN). The call's value and expect never reach a log line. */
+  settingsWrite(call: SettingsWriteCall): Promise<SettingsWriteAsked>;
   /** The `overlord-history` op (Overlord W1, PR B1; plan w1-board-history.md Task 5): one read of `ccrc history`'s read
    *  verbs over every project, answered by the agent's worker thread. Failure contract: never rejects; `OverlordHistoryAsked`
    *  (`coord/overlordHistory.ts`, the door's port) is the whole of it: `unsupported` (an agent that does not list the op, an
@@ -662,6 +671,8 @@ export const localIO: FleetIO = {
   // The bare localIO has no configured home: `localIOFor(home)` runs the local arm, so nothing here ever spawns against
   // the process home.
   models: async () => ({ kind: 'unsupported' }),
+  // The same for the `settings-write` op: `localIOFor(home)` runs the local arm.
+  settingsWrite: async () => ({ kind: 'unsupported' }),
   // A local fleet has no agent link, so no Overlord history in W1 (question 10): a stated re-check the door never reaches,
   // because `historyAgentFor` reads local mode's fleet state, which carries no agent ops, and answers `no-agent` first.
   overlordHistory: async () => ({ kind: 'unsupported' }),
@@ -696,6 +707,14 @@ export async function localModels(home: string, lane: string, action: ModelsActi
   try { return await runModelsOp(makeModelsSpawn(modelsEnv(home)), home, lane, action, cls); } catch { return { kind: 'not-started' }; }
 }
 
+/** The `settings-write` op's local arm on `home` (settings S6): the agent's own body (`runSettingsWriteOp`, the builder
+ *  again, the absolute `<home>/.local/bin/ccrc`, the bounded port with `{HOME, PATH, LANG}` and no stdin), as
+ *  `localModels` runs the `models` op's. No gate here: the verb's own update lock is a try, never a wait (`busy`).
+ *  Never rejects: a throw answers `not-started`. */
+export async function localSettingsWrite(home: string, call: SettingsWriteCall): Promise<SettingsWriteAsked> {
+  try { return await runSettingsWriteOp(makeSettingsWriteSpawn(modelsEnv(home)), home, call.sub, settingsWriteFieldsOf(call)); } catch { return { kind: 'not-started' }; }
+}
+
 /** The agent's own measurer on `home`: the one implementation of the `disk` op's arithmetic, so the two adapters
  *  cannot disagree about a root (D-6615). It never throws for a disk fault (a fault is a `missing` row). */
 export async function measureLocalDisk(home: string): Promise<MeasuredDisk> {
@@ -711,5 +730,6 @@ export function localIOFor(home: string): FleetIO {
     testboxMeasured: () => localTestbox(home), testboxToolsSync: () => localTestboxSync(home),
     testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, home, recipe, third),
     models: (lane, action, cls) => localModels(home, lane, action, cls),
+    settingsWrite: (call) => localSettingsWrite(home, call),
   };
 }

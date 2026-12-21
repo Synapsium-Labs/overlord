@@ -34,6 +34,19 @@ export type SettingsWriteReq =
   | { t: 'req'; id: number; op: 'settings-write'; sub: 'set'; key: string; value: string; expect: string }
   | { t: 'req'; id: number; op: 'settings-write'; sub: 'set'; key: string; unset: true; expect: string };
 
+/** One settings-write op, as the console asks it (the typed fields of a `SettingsWriteReq`, less the envelope). The ONE
+ *  definition: the server's seam (`FleetIO.settingsWrite`) and the fresh-read port both take it. */
+export type SettingsWriteCall =
+  | { sub: 'show' }
+  | { sub: 'set'; key: string; value: string; expect: string }
+  | { sub: 'set'; key: string; unset: true; expect: string };
+
+/** A call's fields, as `buildSettingsWriteArgv` and `runSettingsWriteOp` take them. */
+export function settingsWriteFieldsOf(call: SettingsWriteCall): { key?: string; value?: string; unset?: true; expect?: string } {
+  if (call.sub === 'show') return {};
+  return 'unset' in call ? { key: call.key, unset: true, expect: call.expect } : { key: call.key, value: call.value, expect: call.expect };
+}
+
 const REFUSALS: Record<'bad-sub' | 'bad-key' | 'bad-value' | 'bad-expect' | 'bad-shape', true> = {
   'bad-sub': true, 'bad-key': true, 'bad-value': true, 'bad-expect': true, 'bad-shape': true,
 };

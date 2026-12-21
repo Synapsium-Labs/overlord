@@ -17,16 +17,13 @@
 // asks the box itself (settings S6, D-9993: the plan's Task 3 says the check asks `show` fresh, which would put a round trip
 // inside the hold). State lives on the instance, never at module scope.
 import type { BoxSettingsDoc, BoxSettingsFailure } from '../../../shared/api.js';
-import type { SettingsWriteAsked } from '../../../shared/settings-write.js';
+import type { SettingsWriteAsked, SettingsWriteCall } from '../../../shared/settings-write.js';
 import { boxKeyOfDoc, type BoxSettingsSource } from '../settings/readings.js';
 import type { NodeRow } from '../coord/store.js';
 import { boxSettingsGate, parseBoxSettings } from './boxSettings.js';
 
-/** One settings-write op, as the console asks it. */
-export type SettingsWriteCall =
-  | { sub: 'show' }
-  | { sub: 'set'; key: string; value: string; expect: string }
-  | { sub: 'set'; key: string; unset: true; expect: string };
+/** One settings-write op, as the console asks it: defined once, in `shared/settings-write.ts`. */
+export type { SettingsWriteCall };
 
 /** What the fresh read needs of the fleet, declared by this consumer. */
 export interface BoxSettingsNodes {

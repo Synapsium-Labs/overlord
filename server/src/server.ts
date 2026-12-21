@@ -66,7 +66,10 @@ import { measuredIdentity, measuredProjectOf, readRegistryMeasured, readSessionR
 import type { SessionRecord } from './registry.js';
 import { readHookState } from './hookstate.js';
 import { FLEET_ROWS_MAX_AGE_MS, fleetRowsUsable, listProjects, listProjectsWalked, ProjectWalkCache, type CcdResult } from './lifecycle.js';
-import { localIO } from './io.js';
+import { localIO, localSettingsWrite } from './io.js';
+import { FLEET_LABEL } from './update/inventory.js';
+import { FreshBoxSettings, type BoxSettingsNodes } from './update/boxSettingsFresh.js';
+import { boxSettingWriters } from './update/boxSettingWriter.js';
 import { registerSetupRoutes } from './setup/routes.js';
 import { firstRunServedIn } from './setup/firstRun.js';
 import { anyStartOf, fleetCountOf, projectCountOf } from './setup/firstRunRead.js';
@@ -101,7 +104,7 @@ import { rollIdleWriters } from './coord/rollIdleAct.js';
 import { renewalSettingWriters } from './continuity/renewalSettings.js';
 import { updateIntentWriters } from './update/updateIntentSetting.js';
 import { authorityFold } from './coord/overlordAuthority.js';
-import { boxSourceOf, gatherReadings } from './settings/readings.js';
+import { boxSourceOf, gatherReadings, type BoxSettingsSource } from './settings/readings.js';
 import { projectsListingVerdict } from './settings/projectsListing.js';
 import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
@@ -3374,8 +3377,17 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const settingsPoolsRead = () => readProjectPools(deps.io, deps.cfg,
     (timeoutMs, signal) => deps.io.readdirMeasured(deps.cfg.registryDir, timeoutMs, signal).then((r) => (r.ok ? r.entries : null)),
     PROJECT_POOLS_REQUEST_BUDGET_MS);
-  const settingsRead = () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
-    box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
+  // Settings S6: the fresh box read. The fleet node's row goes through the fleet io (the agent's `settings-write` op); the
+  // server's own row is read locally through its own launcher (in local mode `deps.io` is `localIOFor(home)`, so both
+  // reach this box).
+  const boxNodes: BoxSettingsNodes = {
+    list: () => deps.coord === undefined ? { ok: false, why: 'no coordination store' } : { ok: true, nodes: deps.coord.nodes() },
+    ask: (label, call) => label === FLEET_LABEL ? deps.io.settingsWrite(call) : localSettingsWrite(deps.cfg.home, call),
+  };
+  const freshBoxSettings = new FreshBoxSettings(boxNodes);
+  const freshBox = async () => freshBoxSettings.sourceOf(await freshBoxSettings.read());
+  const settingsRead = (box?: BoxSettingsSource) => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
+    box: box ?? boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
     // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
     capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
       watcher === undefined ? undefined : () => watcher.hostMachine(),
@@ -3392,7 +3404,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return { ok: true, projects: listed.projects.map((p) => ({ name: p.name, pool: poolFor(pools, p.name) })) };
     } } });
   registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
-    snapshots: settingsSnapshots, read: settingsRead });
+    snapshots: settingsSnapshots, read: settingsRead, freshBox });
   // Settings S2 (Task 4): Check and Apply. Each writer wave adds its `registerSettingWriters` line here.
   const settingWriters = new Map<string, SettingWriter>();
   if (deps.coord !== undefined) {
@@ -3414,7 +3426,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     runCcd: deps.runCcd, fleetState: () => deps.fleetState }));
   registerSettingWriters(settingWriters, linkingSettingWriters({ coord: deps.coord, readLinearStore: () => readLinearStore(deps.cfg.ccrcDir),
     now: () => Date.now() }));
-  registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
+  registerSettingWriters(settingWriters, boxSettingWriters({ fresh: freshBoxSettings, nodes: boxNodes }));
+  registerSettingsApplyRoutes(app, { freshBox, read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
     operator: (a) => identity.operator(a), serial: coordRoutes.serial,
     // The journal's fold; a journal that cannot be read folds as no record, and each owner's door re-checks it when it writes.
     authority: () => { const r = deps.overlordAuthority?.readVerified(); return authorityFold(r?.kind === 'records' ? r.records : []); },
